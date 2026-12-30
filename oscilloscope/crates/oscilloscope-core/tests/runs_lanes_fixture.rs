@@ -102,7 +102,7 @@ fn the_folded_track_names_the_running_phase_and_what_is_ahead() {
     let (_, track, _) = moment("check");
     let at = place(&track, &usual());
     assert_eq!((at.at, at.of), (5, 10));
-    let (name, time) = at.phase.unwrap();
+    let (name, time, _) = at.phase.unwrap();
     assert_eq!((name.as_str(), time.as_str()), ("check", "3.7s of ~24s"));
     let ahead = ahead(&track, &usual());
     let texts: Vec<String> = ahead

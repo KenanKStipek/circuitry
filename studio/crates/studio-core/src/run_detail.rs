@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use oscilloscope_core::data_store::{self, Body, GroupsByHand, Mark, StoreView, Tone};
 use oscilloscope_core::format;
 use oscilloscope_core::model;
+use oscilloscope_core::observe::duration_seconds;
 use oscilloscope_core::silence::ModelWait;
 use serde::Serialize;
 use serde_json::Value;
@@ -267,7 +268,7 @@ impl Moment<'_> {
             depth: row.depth as u32,
             sign: match row.mark {
                 Mark::Stored => ValueSign::Stored,
-                Mark::Running => ValueSign::Running,
+                Mark::Running | Mark::Asks => ValueSign::Running,
                 Mark::Failed { handled: true } => ValueSign::Handled,
                 Mark::Failed { handled: false } => ValueSign::Failed,
                 Mark::Decision => ValueSign::Decision,
@@ -294,11 +295,19 @@ impl Moment<'_> {
         };
         let store = self.store(view, now);
         let entry = store.selected.filter(|entry| entry.path == id)?;
+        let times = self.flat.get(id);
+        let times =
+            times.and_then(|node| Some((node.created_at.as_ref()?, node.completed_at.as_ref()?)));
+        // The time of a step has the wait for a person in it, here and in its row.
+        let whole = times.and_then(|(from, to)| duration_seconds(from, to));
+        let whole = whole.or_else(|| self.reader.model.event_duration_s(id));
         Some(ValueDetail {
             names: entry.names,
             by: entry.by,
             written: entry.written.map(|at| self.clock_of(&at)),
-            took: entry.took_s.map(format::format_duration),
+            took: entry
+                .took_s
+                .map(|took| format::format_duration(whole.unwrap_or(took))),
             failed: entry.failed,
             holds: entry.holds,
             reference: entry.reference,

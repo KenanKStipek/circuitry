@@ -4,7 +4,8 @@
 
 use crate::diff::parse_instant;
 use crate::hangers::{Hanger, SeenAt, phase_hangers, status_with_containers};
-use crate::model::{StatusKind, subtree_span_s};
+use crate::model::{StatusKind, subtree_span};
+use crate::questions::{OwnTime, Wait};
 use crate::render::Row;
 use crate::track::{
     TrackCtx, call_lane, call_name, is_ahead, is_leaf, is_live, level_steps, started_at, subtree,
@@ -22,8 +23,13 @@ pub struct Span {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Timeline {
-    /// From the run's start to now, or to its end.
+    /// From the run's start to now, or to its end: its own time, which
+    /// stands while it only waits for a person.
     pub length_s: f64,
+    /// The same by the clock.
+    pub clock_length_s: f64,
+    /// Where its own time stood.
+    pub waits: Vec<Wait>,
     pub run_ended: bool,
     pub phases: Vec<TimelinePhase>,
     /// The scale last drawn with, and each phase's rows of calls on it.
@@ -37,6 +43,8 @@ impl Timeline {
     pub fn new(length_s: f64, run_ended: bool, phases: Vec<TimelinePhase>) -> Self {
         Timeline {
             length_s,
+            clock_length_s: length_s,
+            waits: Vec::new(),
             run_ended,
             phases,
             packed: RefCell::default(),
@@ -68,6 +76,8 @@ pub struct TimelinePhase {
     /// `None` for a phase that hasn't started, and for one a resumed run
     /// has from before its own start.
     pub span: Option<Span>,
+    /// The same by the clock.
+    pub clock_span: Option<Span>,
     /// What failed, warned and was decided in it, so far when it runs.
     pub hangers: std::sync::Arc<[Hanger]>,
     /// When, each with its place in `hangers`.
@@ -94,7 +104,7 @@ impl TimelineCall {
 }
 
 pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
-    let run_ended = ctx.header.status != crate::model::RunStatus::Running;
+    let run_ended = !ctx.header.status.is_going();
     let run_start = ctx.header.run_start_ts.as_deref().unwrap_or(ctx.now);
     let run_start = parse_instant(run_start);
     let run_end = ctx
@@ -107,7 +117,14 @@ pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
         let since = parse_instant(ts)?.signed_duration_since(run_start?);
         Some(since.num_microseconds()? as f64 / 1e6)
     };
-    let length_s = since_start(run_end).unwrap_or(0.0).max(0.0);
+    let clock_length_s = since_start(run_end).unwrap_or(0.0).max(0.0);
+    let start_ts = ctx.header.run_start_ts.as_deref().unwrap_or(ctx.now);
+    let own = OwnTime::new(&ctx.model.asked_and_worked().paused(), start_ts);
+    let span_of = |row: &Row| span_of(row, clock_length_s, &since_start, ctx);
+    let owns = |span: Span| Span {
+        start_s: own.at(span.start_s),
+        end_s: own.at(span.end_s),
+    };
     let (steps, phases) = level_steps(ctx);
     let hangers = phase_hangers(ctx.host, &steps, &phases, ctx);
     let phases = phases
@@ -117,7 +134,7 @@ pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
             let mut ran: Vec<(&Row, Span)> = subtree(&row.path, ctx)
                 .iter()
                 .filter(|r| is_leaf(r))
-                .filter_map(|call| Some((call, span_of(call, length_s, &since_start, ctx)?)))
+                .filter_map(|call| Some((call, owns(span_of(call)?))))
                 .collect();
             ran.sort_by(|(_, a), (_, b)| a.start_s.total_cmp(&b.start_s));
             let at_once = most_at_once(ran.iter().map(|&(_, span)| span));
@@ -139,15 +156,20 @@ pub(crate) fn build_timeline(ctx: &TrackCtx<'_>) -> Timeline {
                 name: row.label.clone(),
                 status: row.status.kind,
                 time_s: time_of(row, ctx),
-                span: span_of(row, length_s, &since_start, ctx),
-                marks: marks_of(&hangers, &since_start),
+                span: span_of(row).map(owns),
+                clock_span: span_of(row),
+                marks: marks_of(&hangers, &|ts| Some(own.at(since_start(ts)?))),
                 hangers,
                 at_once,
                 calls,
             }
         })
         .collect();
-    Timeline::new(length_s, run_ended, phases)
+    Timeline {
+        clock_length_s,
+        waits: own.waits(clock_length_s),
+        ..Timeline::new(own.at(clock_length_s), run_ended, phases)
+    }
 }
 
 fn marks_of(hangers: &[Hanger], since_start: &dyn Fn(&str) -> Option<f64>) -> Vec<(f64, usize)> {
@@ -190,7 +212,7 @@ fn span_of(
             .and_then(|n| n.completed_at.as_deref())
             .or_else(|| Some(ctx.model.last_step_interval(&row.path)?.end_ts.as_str()))
             .and_then(since_start)
-            .or_else(|| Some(start_s + subtree_span_s(&row.path, ctx.flat)?))
+            .or_else(|| since_start(subtree_span(&row.path, ctx.flat)?.1))
             // Cut off with the run.
             .unwrap_or(length_s)
     };
@@ -487,6 +509,7 @@ mod tests {
             status: StatusKind::Done,
             time_s: Some(9.0),
             span: None,
+            clock_span: None,
             hangers: [].into(),
             marks: Vec::new(),
             at_once: 2,

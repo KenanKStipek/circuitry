@@ -1,0 +1,507 @@
+//! The runs that wait for an answer on this computer, whoever started them, as the folder that all
+//! runs share has them. Every text here can come from anywhere, a model included.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use electricity_ask::folder::{self, WaitingQuestion, WaitingRun};
+use electricity_ask::one_line;
+use electricity_value::{Dict, Value};
+
+use crate::discovery::DiscoveredRun;
+use crate::names;
+use crate::questions::epoch_ms;
+use crate::render::Header;
+
+/// A run with a question open.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AskingRun {
+    pub run_id: String,
+    /// Clean, as `--label` gave it.
+    pub label: Option<String>,
+    pub document: Option<PathBuf>,
+    /// Where the run works: a path in an answer starts there.
+    pub works_in: PathBuf,
+    pub engine: Option<String>,
+    pub pid: Option<i64>,
+    pub started_at: Option<String>,
+    /// What it writes, if it was told to.
+    pub live_state: Option<PathBuf>,
+    pub events: Option<PathBuf>,
+    /// The oldest first. Never empty.
+    pub questions: Vec<OpenQuestion>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OpenQuestion {
+    /// `<run id>/1`
+    pub id: String,
+    /// The path of the step that asks.
+    pub step: String,
+    /// The file name of the document that asks.
+    pub document: String,
+    /// The title of the form, which is its question if it has only one.
+    pub title: String,
+    /// The first field's.
+    pub question: String,
+    /// The labels of the first field's.
+    pub options: Vec<String>,
+    /// How many the form has.
+    pub fields: usize,
+    pub asked_at: Option<String>,
+    /// A model wrote it.
+    pub by_model: bool,
+    /// Only a newer version of Circuitry can show and answer it.
+    pub is_of_a_newer_version: bool,
+}
+
+pub fn text(dict: &Dict, key: &str) -> Option<String> {
+    let text = dict.get(&Value::from(key))?.as_str()?;
+    Some(text.to_string())
+}
+
+fn line(dict: &Dict, key: &str) -> Option<String> {
+    text(dict, key).map(|text| one_line(&text))
+}
+
+impl AskingRun {
+    pub fn of(run: &WaitingRun) -> Self {
+        let data = &run.data;
+        let named = run.folder.file_name().unwrap_or_default();
+        let named = || named.to_string_lossy().into_owned();
+        let works_in = text(data, "cwd").map(PathBuf::from).unwrap_or_default();
+        let arguments = data.get(&Value::from("arguments"));
+        let arguments = arguments.and_then(Value::as_dict);
+        let written = |name: &str| Some(works_in.join(text(arguments?, name)?));
+        let pid = data.get(&Value::from("pid")).and_then(Value::as_int);
+        let questions = run.questions.iter();
+        AskingRun {
+            run_id: text(data, "run_id").unwrap_or_else(named),
+            label: text(data, "label").and_then(|label| names::clean_label(&label)),
+            document: text(data, "document").map(|document| works_in.join(document)),
+            engine: line(data, "engine"),
+            pid: pid.and_then(|pid| pid.to_string().parse().ok()),
+            started_at: text(data, "started_at"),
+            live_state: written("live_state"),
+            events: written("events"),
+            questions: questions
+                .map(|question| OpenQuestion::of(run, question))
+                .collect(),
+            works_in,
+        }
+    }
+
+    /// Whether it is the run that these say. Its process and its file tell only while the run id
+    /// isn't known: an earlier run can have written to the same file.
+    pub fn is(&self, run_id: Option<&str>, pid: Option<u32>, live_state: Option<&Path>) -> bool {
+        let is_its_process = pid.is_some() && pid.map(i64::from) == self.pid;
+        let is_its_file = live_state.is_some() && live_state == self.live_state.as_deref();
+        run_id.map_or(is_its_process || is_its_file, |id| id == self.run_id)
+    }
+
+    /// As the runs are that are found in another way.
+    pub fn as_found(&self) -> DiscoveredRun {
+        let file = self.live_state.as_ref().or(self.events.as_ref());
+        DiscoveredRun {
+            run_id: Some(self.run_id.clone()),
+            orchestration: self
+                .document
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            engine: self.engine.clone(),
+            pid: self.pid.and_then(|pid| pid.try_into().ok()),
+            run_dir: file.and_then(|file| file.parent()).map(Path::to_path_buf),
+            events: self.events.clone(),
+            live_state: self.live_state.clone(),
+            started_at: self.started_at.clone(),
+            label: self.label.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// Whether *found* is this run.
+    pub fn is_found(&self, found: &DiscoveredRun) -> bool {
+        let (run_id, live_state) = (found.run_id.as_deref(), found.live_state.as_deref());
+        self.is(run_id, found.pid, live_state)
+    }
+
+    /// What the run is called everywhere.
+    pub fn name(&self) -> String {
+        names::display_name(self.label.as_deref(), Some(&self.run_id)).unwrap_or_default()
+    }
+}
+
+/// Whether *found* has *run*. One that is known only by its process gets what the folder says:
+/// a process tells no run id, and off Linux not where a relative path of its arguments starts.
+pub fn complete_found(found: &mut Vec<DiscoveredRun>, run: &AskingRun) -> bool {
+    let Some(first) = found.iter().position(|found| run.is_found(found)) else {
+        return false;
+    };
+    if found[first].run_id.is_none() {
+        let config = found[first].config.take();
+        let config = config.map(|config| run.works_in.join(config));
+        found[first] = DiscoveredRun {
+            config: config.map(|config| config.to_string_lossy().into_owned()),
+            ..run.as_found()
+        };
+    }
+    // The current directory can have shown the same run by its absolute path.
+    let mut at = 0..;
+    found.retain(|found| at.next() == Some(first) || !run.is_found(found));
+    true
+}
+
+/// Adds those of *asking* that *found* doesn't have.
+pub fn add_asking<'a>(
+    found: &mut Vec<DiscoveredRun>,
+    asking: impl IntoIterator<Item = &'a AskingRun>,
+) {
+    for run in asking {
+        if !complete_found(found, run) {
+            found.push(run.as_found());
+        }
+    }
+}
+
+/// How often the folder of questions is read again while nothing new is known.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+
+/// The folder of questions, for whoever only shows them: nothing in it is written or
+/// removed.
+#[derive(Debug, Clone, Default)]
+pub struct QuestionsFolder {
+    /// `None` if there is none for this user.
+    place: Option<PathBuf>,
+    looked: Option<Instant>,
+    /// The runs that waited when it was last read, the oldest first.
+    pub runs: Vec<AskingRun>,
+    /// Why it can't be read.
+    pub trouble: Option<String>,
+    /// What [`Self::complete`] knew then.
+    asked: Vec<String>,
+}
+
+impl QuestionsFolder {
+    pub fn of_the_user() -> Self {
+        match folder::questions_dir() {
+            Ok(place) => Self::at(place),
+            Err(err) => QuestionsFolder {
+                trouble: Some(one_line(&err.to_string())),
+                ..Default::default()
+            },
+        }
+    }
+
+    pub fn at(place: PathBuf) -> Self {
+        QuestionsFolder {
+            place: Some(place),
+            ..Default::default()
+        }
+    }
+
+    pub fn look(&mut self) {
+        self.looked = Some(Instant::now());
+        let Some(place) = &self.place else { return };
+        (self.runs, self.trouble) = match folder::look_at_runs_in(place) {
+            Ok(runs) => (runs.iter().map(AskingRun::of).collect(), None),
+            Err(err) => (Vec::new(), Some(one_line(&err.to_string()))),
+        };
+    }
+
+    pub fn of_run(&self, run_id: &str) -> Option<&AskingRun> {
+        self.runs.iter().find(|run| run.run_id == run_id)
+    }
+
+    /// What the step *path* of a run asks, the latest if there are several.
+    pub fn of_step(&self, run_id: Option<&str>, path: &str) -> Option<&OpenQuestion> {
+        let asked = &self.of_run(run_id?)?.questions;
+        asked.iter().rfind(|asked| asked.step == path)
+    }
+
+    /// Adds what the folder says of the open questions of a run to *header*: it isn't
+    /// read for a run without one, and again only after a while or for a new one.
+    pub fn complete(&mut self, header: &mut Header) {
+        if header.waits.open.is_empty() {
+            return;
+        }
+        let asked = header.waits.open.iter().map(|open| open.path.clone());
+        let asked: Vec<String> = asked.collect();
+        let is_old = self.looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN);
+        if is_old || asked != self.asked {
+            self.look();
+            self.asked = asked;
+        }
+        let run_id = header.run_id.as_deref();
+        if let Some(run) = run_id.and_then(|run_id| self.of_run(run_id)) {
+            header.waits.read_from(&run.questions);
+        }
+    }
+}
+
+/// Which questions have called already: the bell of the terminal rings once for each that
+/// appears while somebody looks, and not for those that were there.
+#[derive(Debug)]
+pub struct Called {
+    since: u64,
+    known: BTreeSet<(String, String)>,
+}
+
+impl Called {
+    /// *since* is when somebody began to look.
+    pub fn new(since: &str) -> Self {
+        Called {
+            since: epoch_ms(since).unwrap_or(0),
+            known: BTreeSet::new(),
+        }
+    }
+
+    /// Whether there is a new one among those that are open now: each with its run's id,
+    /// its step, and when it was asked.
+    pub fn has_new<'a>(
+        &mut self,
+        open: impl IntoIterator<Item = (&'a str, &'a str, Option<&'a str>)>,
+    ) -> bool {
+        let known = std::mem::take(&mut self.known);
+        let mut has_new = false;
+        for (run_id, step, asked_at) in open {
+            let question = (run_id.to_string(), step.to_string());
+            let is_late = asked_at.and_then(epoch_ms) >= Some(self.since);
+            has_new |= is_late && !known.contains(&question);
+            self.known.insert(question);
+        }
+        has_new
+    }
+
+    /// Those of *run* have called somewhere else.
+    pub fn know(&mut self, run: Option<&AskingRun>) {
+        if let Some(run) = run {
+            let asked = run.questions.iter();
+            let asked = asked.map(|asked| (run.run_id.clone(), asked.step.clone()));
+            self.known.extend(asked);
+        }
+    }
+
+    pub fn has_new_of(&mut self, header: &Header) -> bool {
+        let run_id = header.run_id.as_deref().unwrap_or_default();
+        let open = header.waits.open.iter();
+        self.has_new(open.map(|open| (run_id, open.path.as_str(), Some(open.asked_at.as_str()))))
+    }
+
+    pub fn has_new_in(&mut self, runs: &[AskingRun]) -> bool {
+        let asked = runs.iter().flat_map(|run| {
+            let questions = run.questions.iter();
+            questions.map(|asked| {
+                let at = asked.asked_at.as_deref();
+                (run.run_id.as_str(), asked.step.as_str(), at)
+            })
+        });
+        self.has_new(asked)
+    }
+}
+
+impl OpenQuestion {
+    /// As the step's own `meta` has it. That a model wrote it isn't in there.
+    pub fn in_state(path: &str, meta: &serde_json::Value) -> Option<Self> {
+        let params = meta.get("params_rendered")?;
+        let line = |value: &serde_json::Value, name: &str| {
+            let text = value.get(name)?.as_str()?;
+            Some(one_line(text)).filter(|text| !text.is_empty())
+        };
+        let fields = params.get("fields").and_then(serde_json::Value::as_object);
+        let first = match fields {
+            Some(fields) => fields.iter().next(),
+            None => None,
+        };
+        let options = first.map_or(params, |(_, field)| field).get("options");
+        let options = options.and_then(serde_json::Value::as_array);
+        let label = |option: &serde_json::Value| {
+            let value = option.get("value").unwrap_or(option);
+            let text = value.as_str().map(one_line);
+            line(option, "label").unwrap_or_else(|| text.unwrap_or_else(|| value.to_string()))
+        };
+        let question = match first {
+            Some((name, field)) => line(field, "question").unwrap_or_else(|| one_line(name)),
+            None => line(params, "question")?,
+        };
+        Some(OpenQuestion {
+            step: path.to_string(),
+            title: line(params, "title").unwrap_or_else(|| question.clone()),
+            question,
+            options: options.into_iter().flatten().map(label).collect(),
+            fields: fields.map_or(1, |fields| fields.len()),
+            ..Default::default()
+        })
+    }
+
+    /// What it asks, in one line: a form with several questions has a title.
+    pub fn says(&self) -> String {
+        if self.is_of_a_newer_version {
+            return "asked by a newer version of Circuitry, which can answer it".to_string();
+        }
+        let said = match self.fields {
+            2.. => &self.title,
+            _ => &self.question,
+        };
+        said.clone()
+    }
+
+    /// `1 Open It   2 Stop Here`, or how many questions there are.
+    pub fn choices(&self) -> Option<String> {
+        if self.fields > 1 {
+            return Some(format!("{} questions", self.fields));
+        }
+        let options = self.options.iter().enumerate();
+        let options = options.map(|(at, label)| format!("{} {label}", at + 1));
+        let options = options.collect::<Vec<_>>().join("   ");
+        Some(options).filter(|options| !options.is_empty())
+    }
+
+    /// Said wherever the question of a model is shown: it isn't the document's.
+    pub fn author(&self) -> Option<String> {
+        let document = &self.document;
+        self.by_model
+            .then(|| format!("a model wrote this question, in {document}"))
+    }
+
+    fn of(run: &WaitingRun, question: &WaitingQuestion) -> Self {
+        let data = &question.data;
+        let document = text(data, "document").or_else(|| text(&run.data, "document"));
+        let document = document.unwrap_or_default();
+        let form = data.get(&Value::from("form")).and_then(Value::as_dict);
+        let fields = form.and_then(|form| form.get(&Value::from("fields")));
+        let fields = fields.and_then(Value::as_list).unwrap_or_default();
+        let first = fields.first().and_then(Value::as_dict);
+        let options = first.and_then(|first| first.get(&Value::from("options")));
+        let options = options.and_then(Value::as_list).unwrap_or_default().iter();
+        let labels = options.filter_map(|option| line(option.as_dict()?, "label"));
+        OpenQuestion {
+            id: text(data, "id").unwrap_or_default(),
+            step: text(data, "path").unwrap_or_default(),
+            document: Path::new(&document)
+                .file_name()
+                .map_or(document.clone(), |name| one_line(&name.to_string_lossy())),
+            title: form
+                .and_then(|form| line(form, "title"))
+                .unwrap_or_default(),
+            question: first
+                .and_then(|first| line(first, "question"))
+                .unwrap_or_default(),
+            options: labels.collect(),
+            fields: fields.len(),
+            asked_at: line(data, "asked_at"),
+            by_model: data.get(&Value::from("by_model")).and_then(Value::as_bool) == Some(true),
+            is_of_a_newer_version: question.is_of_a_newer_version(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use electricity_ask::folder::{QuestionsOfRun, look_at_runs_in};
+
+    fn dict(json: &str) -> Dict {
+        let value = electricity_json::loads(json).unwrap();
+        value.as_dict().unwrap().clone()
+    }
+
+    #[test]
+    fn a_run_that_asks_is_told_from_its_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("questions");
+        let about = r#"{"document": "flows/ship.yml", "label": "Delivery  windows", "cwd": "work",
+            "engine": "cof", "started_at": "2026-12-28T10:00:00+00:00",
+            "arguments": {"events": "out/events.jsonl", "live_state": null}}"#;
+        let mut run = QuestionsOfRun::new("run-1", dict(about)).within(place.clone());
+        let question = r#"{"path": "prime.ship.open_pr", "by_model": true, "document": "a/part.yml",
+            "asked_at": "2026-12-28T10:01:00+00:00", "form": {"title": "Ship\u001b[2J\nit?",
+            "fields": [{"question": "How?", "options": [{"label": "Open It"}, {"label": "Stop"}]},
+                       {"question": "Who?"}]}}"#;
+        let _open = run.ask(dict(question)).unwrap();
+        let found = look_at_runs_in(&place).unwrap();
+        let asking = AskingRun::of(&found[0]);
+        assert_eq!(asking.name(), "Delivery windows");
+        let work = Path::new("work");
+        assert_eq!(asking.document, Some(work.join("flows/ship.yml")));
+        assert_eq!(asking.events, Some(work.join("out/events.jsonl")));
+        assert_eq!(asking.live_state, None);
+        let asked = OpenQuestion {
+            id: "run-1/1".to_string(),
+            step: "prime.ship.open_pr".to_string(),
+            document: "part.yml".to_string(),
+            title: "Ship[2J it?".to_string(),
+            question: "How?".to_string(),
+            options: vec!["Open It".to_string(), "Stop".to_string()],
+            fields: 2,
+            asked_at: Some("2026-12-28T10:01:00+00:00".to_string()),
+            by_model: true,
+            is_of_a_newer_version: false,
+        };
+        assert_eq!(asking.questions, [asked]);
+    }
+
+    #[test]
+    fn a_question_calls_once_and_only_if_it_is_new() {
+        let mut called = Called::new("2026-12-29T10:00:00Z");
+        let (before, after) = (Some("2026-12-29T09:59:00Z"), Some("2026-12-29T10:01:00Z"));
+        assert!(!called.has_new([("r", "prime.a", before)]));
+        assert!(called.has_new([("r", "prime.a", before), ("r", "prime.b", after)]));
+        assert!(!called.has_new([("r", "prime.a", before), ("r", "prime.b", after)]));
+        assert!(called.has_new([("other", "prime.b", after)]));
+        // Answered, and asked again at the same place.
+        assert!(!called.has_new([]));
+        assert!(called.has_new([("r", "prime.b", after)]));
+    }
+
+    #[test]
+    fn a_file_or_a_process_tells_a_run_only_while_its_id_is_not_known() {
+        let live_state = Path::new("out/state.live.json");
+        let run = AskingRun {
+            run_id: "later".to_string(),
+            pid: Some(7),
+            live_state: Some(live_state.to_path_buf()),
+            ..Default::default()
+        };
+        let file = Some(live_state);
+        assert!(run.is(None, None, file) && run.is(None, Some(7), None));
+        assert!(run.is(Some("later"), Some(8), None));
+        assert!(!run.is(Some("earlier"), Some(7), file));
+        assert!(!run.is(None, None, None));
+    }
+
+    #[test]
+    fn the_state_says_what_a_step_asks() {
+        let form = |params: &str| {
+            let meta = serde_json::from_str(&format!(r#"{{"params_rendered": {params}}}"#));
+            OpenQuestion::in_state("prime.go", &meta.unwrap()).unwrap()
+        };
+        let single = form(
+            r#"{"title": "Release", "question": "Ship\u001b[2J it?",
+                "options": [{"value": "a", "label": "Open It"}, {"value": "b"}, "c", 7]}"#,
+        );
+        assert_eq!(single.says(), "Ship[2J it?");
+        assert_eq!(single.options, ["Open It", "b", "c", "7"]);
+        let several = form(r#"{"title": "Release", "fields": {"what": {}, "why": {}}}"#);
+        assert_eq!((several.says().as_str(), several.fields), ("Release", 2));
+        assert_eq!(several.question, "what");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_or_open_to_others_is_no_trouble_for_the_rest() {
+        let around = tempfile::tempdir().unwrap();
+        let mut none = QuestionsFolder::at(around.path().join("none"));
+        none.look();
+        assert_eq!((none.runs.len(), none.trouble), (0, None));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = around.path().join("open");
+            std::fs::create_dir(&open).unwrap();
+            std::fs::set_permissions(&open, PermissionsExt::from_mode(0o755)).unwrap();
+            let mut open = QuestionsFolder::at(open);
+            open.look();
+            assert!(open.trouble.unwrap().contains("chmod 700"));
+        }
+    }
+}

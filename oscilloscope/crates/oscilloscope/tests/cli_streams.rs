@@ -21,6 +21,7 @@ fn isolate_history(cmd: &mut Command, home: &std::path::Path) {
     // Issue #698: same discipline for the run registry -- every
     // bare-`osi` test in this file discovers runs through it.
     cmd.env("OSI_RUNS_DIR", home.join("runs"));
+    cmd.env("CIRCUITRY_QUESTIONS_DIR", home.join("questions"));
     cmd.env_remove("XDG_RUNTIME_DIR");
 }
 

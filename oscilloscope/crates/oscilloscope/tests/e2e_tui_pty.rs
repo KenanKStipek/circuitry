@@ -3910,7 +3910,11 @@ fn the_help_overlay_opens_on_the_tapes_keys_and_pages_to_its_key() {
     send_bytes(&mut master, "\x1b[C".as_bytes());
     let screen = wait_for_screen_texts(
         &captured_buf,
-        &["Help · Tape · Key", "done · failed", "running · ahead"],
+        &[
+            "Help · Tape · Key",
+            "done · failed",
+            "running · asks · ahead",
+        ],
         Duration::from_secs(10),
     );
     assert!(
@@ -3918,7 +3922,7 @@ fn the_help_overlay_opens_on_the_tapes_keys_and_pages_to_its_key() {
         "expected the Key page's own title; got:\n{screen}"
     );
     assert!(
-        screen.contains("running · ahead"),
+        screen.contains("running · asks · ahead"),
         "expected the Key page's own glyph legend; got:\n{screen}"
     );
 
@@ -3972,7 +3976,7 @@ fn the_tapes_help_overlay_merges_on_one_page_at_120x30() {
             "select a row",
             "tokens:",
             "done · failed",
-            "running · ahead",
+            "running · asks · ahead",
         ],
         Duration::from_secs(10),
     );
@@ -3985,7 +3989,7 @@ fn the_tapes_help_overlay_merges_on_one_page_at_120x30() {
         "expected §4's own Tape keys on the merged page; got:\n{screen}"
     );
     assert!(
-        screen.contains("done · failed") && screen.contains("running · ahead"),
+        screen.contains("done · failed") && screen.contains("running · asks · ahead"),
         "expected §3.7's own glyph legend on the merged page; got:\n{screen}"
     );
 

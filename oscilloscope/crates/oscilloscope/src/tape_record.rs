@@ -7,12 +7,13 @@ use crate::tui::{DrawCtx, tape_deviation_style, tape_head_rule_line, tape_rule_l
 use oscilloscope_core::format;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, truncate_display_width_left_marked};
+use oscilloscope_core::rail::{EdgeStyle, edge_style};
 use oscilloscope_core::record::{
     self, AheadPhase, CallRow, Preview, Record, RecordAgent, RecordPhase, RecordStep, StepCost,
     StepKind,
 };
 use oscilloscope_core::screens::{TapeHead, TapeScreen};
-use oscilloscope_core::track::AgentCall;
+use oscilloscope_core::track::{AgentCall, going_text};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
@@ -144,7 +145,8 @@ pub(crate) fn title(record: &Record, head: &TapeHead) -> String {
         None => {}
     }
     if !ended && !record.now.is_empty() {
-        parts.push(format!("{} Running", record.now.len()));
+        let going = going_text(record.now.len(), record.asking());
+        parts.push(going.replace("running", "Running").replace("ask", "Ask"));
     }
     if ended && record.handled_failures > 0 {
         parts.push(count(record.handled_failures, "Handled Failure"));
@@ -352,7 +354,7 @@ fn rule(
     if !running.is_empty() {
         parts.push(running.join(", "));
     }
-    parts.push(format!("{} running", record.now.len()));
+    parts.push(going_text(record.now.len(), record.asking()));
     let accent = ctx.theme.accent_primary;
     tape_rule_line(&parts.join(" · "), accent, accent, true, width)
 }
@@ -414,6 +416,7 @@ impl Rows<'_> {
             StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
                 ('●', self.accent())
             }
+            StatusKind::Asks => ('?', crate::tui::asks_style(self.theme())),
             StatusKind::Done => ('✓', color(self.theme().status_done)),
             StatusKind::Pending | StatusKind::Skipped | StatusKind::Cancelled => {
                 ('·', self.faint())
@@ -486,12 +489,12 @@ impl Rows<'_> {
     ) -> Line<'static> {
         let mut cells = Cells::new(self.columns.width);
         let glyph = self.glyph(phase.status);
-        let live = glyph.0 == '●';
+        let live = edge_style(phase.status) == EdgeStyle::Live;
         let x = self.lead(&mut cells, phase.started.as_deref(), glyph, 0);
         let end = self.columns.name_end();
         let name = record::cut_to(&phase.name, end.saturating_sub(x));
         let bold = self.text().add_modifier(Modifier::BOLD);
-        let x = cells.put(x, &name, if live { self.accent() } else { bold }) + 2;
+        let x = cells.put(x, &name, if live { glyph.1 } else { bold }) + 2;
         if let Some(fold) = phase.fold_text(shown) {
             let short = fold.split(" · ").next().unwrap_or_default();
             let fits = |text: &str| x + display_width(text) <= end;
@@ -716,8 +719,9 @@ impl Rows<'_> {
     fn now_row(&self, step: &RecordStep, selectable: bool) -> Line<'static> {
         let c = &self.columns;
         let mut cells = Cells::new(c.width);
-        let x = self.lead(&mut cells, step.started.as_deref(), ('●', self.accent()), 0);
-        self.name(&mut cells, x, c.name_end(), step, self.accent());
+        let glyph = self.glyph(step.status);
+        let x = self.lead(&mut cells, step.started.as_deref(), glyph, 0);
+        self.name(&mut cells, x, c.name_end(), step, glyph.1);
         let room = (c.width - 1).saturating_sub(c.doing());
         let is_long = display_width(&step.result) > room;
         if is_long && oscilloscope_core::silence::is_row_text(&step.result) {

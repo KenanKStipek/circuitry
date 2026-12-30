@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use electricity_ask::folder::{self, Outcome};
 use oscilloscope_core::observe::now_rfc3339;
+use oscilloscope_core::questions::answered_from;
 
 use super::{Runs, State};
 use crate::answer_form::{FieldDraft, LookedAt};
 use crate::questions::{self, AnswerSent, Became, FROM, Found, OpenedQuestion, Questions};
-use crate::run_question::answered_from;
 use crate::run_view::LocalZone;
 use crate::run_watch::Watched;
 

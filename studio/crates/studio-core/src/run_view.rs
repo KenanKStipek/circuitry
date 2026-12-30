@@ -1006,12 +1006,13 @@ impl<'a> Moment<'a> {
             StatusKind::LikelyRunning | StatusKind::RunningOrQueued if knows_starts => {
                 StepStatus::Waiting
             }
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
-                match self.asks(&row.path) {
-                    true => StepStatus::Asks,
-                    false => StepStatus::Running,
-                }
-            }
+            StatusKind::Running
+            | StatusKind::LikelyRunning
+            | StatusKind::RunningOrQueued
+            | StatusKind::Asks => match self.asks(&row.path) {
+                true => StepStatus::Asks,
+                false => StepStatus::Running,
+            },
             StatusKind::Done => StepStatus::Done,
             StatusKind::Failed => StepStatus::Failed,
             StatusKind::FailedHandled => StepStatus::Handled,

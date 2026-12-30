@@ -45,6 +45,7 @@ use crate::model::{RunModel, StepInterval, ended_outcome, run_totals};
 use crate::observe::duration_seconds;
 use crate::phase::{PhaseRecord, PhaseUsual, RunEta, phase_usuals, record_phases, run_eta};
 use crate::plan::PlanTree;
+use crate::questions::{AskedAndWorked, OwnTime};
 use crate::system::{private, try_lock, unlock};
 
 /// The history record's own `v` (format version) -- a line with any
@@ -143,6 +144,8 @@ pub struct HistoryRecord {
     pub started_at: String,
     pub ended_at: String,
     pub outcome: Outcome,
+    /// From its start to its end, without the time in which it only
+    /// waited for a person. So are the times of its steps and phases.
     pub wall_s: f64,
     /// This run reused steps an earlier run had finished (`--resume
     /// state`, issue #936), so its own wall time, tokens and step
@@ -250,6 +253,8 @@ struct ResolvedInterval {
     key: String,
     start_s: f64,
     end_s: f64,
+    /// When it did something, by the clock.
+    worked: Vec<(f64, f64)>,
     ok: bool,
     tokens_sent: Option<u64>,
     tokens_received: Option<u64>,
@@ -260,13 +265,17 @@ fn resolve_interval_with_key(
     interval: &StepInterval,
     key: String,
     run_start_ts: &str,
+    asked: &AskedAndWorked,
+    runs_own: &OwnTime,
 ) -> Option<ResolvedInterval> {
     let start_s = duration_seconds(run_start_ts, &interval.start_ts)?;
     let end_s = duration_seconds(run_start_ts, &interval.end_ts)?;
+    let own = OwnTime::new(&asked.paused_in(&interval.path), run_start_ts);
     Some(ResolvedInterval {
         key,
-        start_s,
-        end_s,
+        start_s: runs_own.at(start_s),
+        end_s: runs_own.at(end_s),
+        worked: own.going(start_s, end_s),
         ok: interval.ok,
         tokens_sent: interval.tokens_sent,
         tokens_received: interval.tokens_received,
@@ -339,6 +348,11 @@ fn build_steps(
     max_steps: usize,
 ) -> BTreeMap<String, StepRecord> {
     let reused = reused_step_keys(saved_paths, plan);
+    let asked = model.asked_and_worked();
+    let runs_own = OwnTime::new(&asked.paused(), run_start_ts);
+    let resolve = |interval: &StepInterval, key: String| {
+        resolve_interval_with_key(interval, key, run_start_ts, asked, &runs_own)
+    };
     let mut by_key: BTreeMap<String, Vec<ResolvedInterval>> = BTreeMap::new();
     let mut literal_keys_seen: HashMap<String, BTreeSet<String>> = HashMap::new();
     for interval in model.step_intervals() {
@@ -347,7 +361,7 @@ fn build_steps(
         }
         let stripped_key = display_key(&interval.path, plan);
         if let Some(key) = stripped_key.clone() {
-            if let Some(resolved) = resolve_interval_with_key(interval, key, run_start_ts) {
+            if let Some(resolved) = resolve(interval, key) {
                 by_key
                     .entry(resolved.key.clone())
                     .or_default()
@@ -370,7 +384,7 @@ fn build_steps(
                 let keep = seen.contains(&key) || seen.len() < MAX_LITERAL_KEYS_PER_STEP;
                 if keep {
                     seen.insert(key.clone());
-                    if let Some(resolved) = resolve_interval_with_key(interval, key, run_start_ts) {
+                    if let Some(resolved) = resolve(interval, key) {
                         by_key
                             .entry(resolved.key.clone())
                             .or_default()
@@ -386,7 +400,7 @@ fn build_steps(
         if reused.contains(&key) {
             continue;
         }
-        let ranges: Vec<(f64, f64)> = intervals.iter().map(|i| (i.start_s, i.end_s)).collect();
+        let ranges = intervals.iter().flat_map(|i| i.worked.iter().copied());
         let start_s = intervals
             .iter()
             .map(|i| i.start_s)
@@ -395,7 +409,7 @@ fn build_steps(
             .iter()
             .map(|i| i.end_s)
             .fold(f64::NEG_INFINITY, f64::max);
-        let busy_s = merged_busy_s(ranges);
+        let busy_s = merged_busy_s(ranges.collect());
         let passes = intervals.len() as u64;
         let ok = intervals.iter().all(|i| i.ok);
         let tokens_sent = sum_optional(intervals.iter().map(|i| i.tokens_sent));
@@ -580,13 +594,18 @@ pub fn build_record(
         .get("started_at")
         .and_then(Value::as_str)?
         .to_string();
-    let wall_s = duration_seconds(&started_at, completed_at).unwrap_or(0.0);
     let outcome = match ended_outcome(state) {
         crate::model::EndedOutcome::Ok => Outcome::Ok,
         crate::model::EndedOutcome::Failed => Outcome::Failed,
         crate::model::EndedOutcome::Cancelled => Outcome::Cancelled,
     };
     let totals = run_totals(state);
+    let paused_s = totals
+        .as_ref()
+        .and_then(|t| t.get("paused_s"))
+        .and_then(Value::as_f64);
+    let wall_s = duration_seconds(&started_at, completed_at).unwrap_or(0.0);
+    let wall_s = (wall_s - paused_s.unwrap_or(0.0)).max(0.0);
     let effects_run = totals
         .as_ref()
         .and_then(|t| t.get("effects_run"))
@@ -1399,7 +1418,9 @@ pub fn apply_history_to_header(
         header.history_eta_ts = header.run_end_ts.clone().filter(|_| knows_a_phase);
         header.history_eta_rarer = Vec::new();
     } else {
-        header.history_eta_ts = figures.eta.eta_ts(now);
+        // Nobody knows when the answer comes.
+        let asks = !header.waits.open.is_empty();
+        header.history_eta_ts = figures.eta.eta_ts(now).filter(|_| !asks);
         header.history_eta_rarer = figures.eta.rarer.clone();
     }
     let succeeded = match state.filter(|state| crate::model::run_ended(state)) {

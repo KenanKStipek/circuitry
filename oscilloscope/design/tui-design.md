@@ -990,6 +990,7 @@ reply, a few hundred characters each -- never the whole text; the pane says the 
 | `✓` | done | `status.success` |
 | `✗` | failed; a handled failure (`on_error: continue`) | `status.error`; `status.warning` when handled |
 | `●` | running | `accent.primary`, bold |
+| `?` | waits for a person's answer; on an axis, where the run waited | `accent.secondary`, bold |
 | `·` | ahead, queued, skipped | `fg.faint` |
 | `◆` | decision (`if`) | `accent.secondary` |
 | `⟳` | loop | `accent.secondary` |
@@ -1219,6 +1220,7 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `signal--finished--187x61` | the same run after it ended: no `Ahead`, the cost without `≥` |
 | `flow--build--187x61`, `--120x30`, `--80x24` | `design/fixtures/lanes`: ten phases on one track, `build` opened below it, two repositories with their files four at a time |
 | `flow--silent--120x30`, `--80x24` | the same moment as `tape--silent`, the silent call selected; drawn by osi itself, no `.png` |
+| `flow--asks--187x61`, `--120x30`, `--80x24` | the same run at its `ship`, where a question that has been open for 3m12s is in the place of the push. Drawn by osi itself (`OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope asks`), no `.png` |
 | `flow--check--187x61` | the same run in `check`: three branches, two of them with a row per repository and its calls |
 | `flow--verify--187x61` | the same run in `verify`: one agent running alone, and the `ahead` table |
 | `flow--timeline--187x61` | the same run after it ended, against time (`t`) |
@@ -1228,6 +1230,8 @@ plain-text goldens for the new screens at their sizes once the widgets exist.
 | `runs--five--187x61`, `--120x30`, `--80x24` | five runs of the `lanes/` document on one clock: three running, one ended, one failed; at `--187x61` ten earlier ones |
 | `runs--one-running--187x61` | one run going, opened to its calls, and three finished |
 | `runs--clock--187x61` | the five runs as lanes against time (`t`), with their input per minute |
+| `runs--asks--187x61`, `--120x30`, `--80x24` | a run that waits for a person, one of which only its question is known, two that run and one that has ended; drawn by osi itself like `flow--asks`, no `.png` |
+| `runs--asks-clock--187x61` | the same runs against time |
 
 The `tape--*` frames not from `design/fixtures/lanes` show the osi that ships today.
 

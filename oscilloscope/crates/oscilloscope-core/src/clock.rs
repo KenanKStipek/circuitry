@@ -7,6 +7,7 @@ use std::cell::Cell;
 use crate::diff::parse_instant;
 use crate::model::StatusKind;
 use crate::phase::PhaseUsual;
+use crate::questions::Paused;
 use crate::spending::{Columns, InputSpan};
 use crate::timeline::{Timeline, tick_step_s};
 use crate::track::{Track, is_live};
@@ -35,6 +36,9 @@ pub struct RunClock {
     pub phases: Vec<ClockPhase>,
     /// In seconds from `start_s`.
     pub input: Vec<InputSpan>,
+    /// From when to when it only waited for a person: as long as the
+    /// last wait goes on, it has no end.
+    pub waits: Vec<(f64, Option<f64>)>,
 }
 
 impl RunClock {
@@ -48,8 +52,18 @@ impl RunClock {
         timeline: &Timeline,
         usual: &[PhaseUsual],
         input: Vec<InputSpan>,
+        paused: &Paused,
     ) -> Self {
-        let now_s = ended_s.unwrap_or(start_s + timeline.length_s);
+        let now_s = ended_s.unwrap_or(start_s + timeline.clock_length_s);
+        let seconds = |ms: u64| ms as f64 / 1000.0;
+        let waits = paused.spans.iter();
+        let waits = waits.map(|(from, to)| (seconds(*from), to.map(seconds)));
+        let waits: Vec<_> = waits.collect();
+        let waited_from = |from_s: f64| -> f64 {
+            let waits = waits.iter();
+            let waits = waits.map(|(from, to)| to.unwrap_or(now_s) - from.max(from_s));
+            waits.map(|waited_s| waited_s.max(0.0)).sum()
+        };
         let usual_of = |name: &str| {
             let usual = usual.iter().find(|usual| usual.name == name)?;
             Some((usual.usual_s?, usual.usually_works()))
@@ -57,7 +71,9 @@ impl RunClock {
         let mut phases = Vec::new();
         let mut ahead_from_s = now_s;
         for phase in &timeline.phases {
-            let Some(span) = phase.span else { continue };
+            let Some(span) = phase.clock_span else {
+                continue;
+            };
             if matches!(phase.status, StatusKind::Skipped) {
                 continue;
             }
@@ -66,7 +82,7 @@ impl RunClock {
             let mut end_s = ran_until_s;
             if is_live(phase.status) && ended_s.is_none() {
                 if let Some((usual_s, _)) = usual_of(&phase.name) {
-                    end_s = end_s.max(start_s + usual_s);
+                    end_s = end_s.max(start_s + usual_s + waited_from(start_s));
                 }
                 ahead_from_s = ahead_from_s.max(end_s);
             }
@@ -110,6 +126,24 @@ impl RunClock {
             start_s,
             phases,
             input,
+            waits,
+        }
+    }
+
+    /// Of a run of which nothing is known but that it asks.
+    pub(crate) fn unknown(start_s: f64, now_s: f64, asked_s: Option<f64>) -> Self {
+        let whole = ClockPhase {
+            name: String::new(),
+            status: StatusKind::Asks,
+            start_s,
+            ran_until_s: Some(now_s),
+            end_s: now_s,
+        };
+        RunClock {
+            start_s,
+            phases: vec![whole],
+            input: Vec::new(),
+            waits: asked_s.map(|from_s| (from_s, None)).into_iter().collect(),
         }
     }
 
@@ -555,6 +589,7 @@ mod tests {
                 status: *status,
                 time_s: *time_s,
                 span,
+                clock_span: span,
                 hangers: Vec::new().into(),
                 marks: Vec::new(),
                 at_once: 1,
@@ -563,7 +598,9 @@ mod tests {
         });
         let timeline = Timeline::new(length_s, ended, on_timeline.collect());
         let ended_s = ended.then_some(1000.0 + length_s);
-        RunClock::new(1000.0, ended_s, &track, &timeline, usual, Vec::new())
+        let input = Vec::new();
+        let paused = Paused::default();
+        RunClock::new(1000.0, ended_s, &track, &timeline, usual, input, &paused)
     }
 
     /// `build` has run for 10 s and `check` for 5 s, 15 s into the run.
@@ -808,6 +845,7 @@ mod tests {
         let run = |start_s: f64, length_s: f64, new: f64, cached: f64| RunClock {
             start_s,
             phases: Vec::new(),
+            waits: Vec::new(),
             input: vec![InputSpan {
                 start_s: 0.0,
                 end_s: length_s,

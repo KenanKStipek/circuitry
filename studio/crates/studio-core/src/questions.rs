@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use electricity_ask::folder::{self, Clock, WaitingQuestion, WaitingRun};
-use electricity_ask::{PlaceKind, default_answer, one_line};
-use electricity_value::{Dict, Value};
+use electricity_ask::{PlaceKind, default_answer};
+use electricity_value::Value;
+use oscilloscope_core::asking_runs::{AskingRun, OpenQuestion, text};
 use oscilloscope_core::diff::parse_instant;
-use oscilloscope_core::names;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -113,11 +113,6 @@ struct KeptDraft {
     fields: Vec<FieldDraft>,
 }
 
-fn text(dict: &Dict, key: &str) -> Option<String> {
-    let text = dict.get(&Value::from(key))?.as_str()?;
-    Some(text.to_string())
-}
-
 pub(crate) fn id_of(question: &WaitingQuestion) -> String {
     text(&question.data, "id").unwrap_or_default()
 }
@@ -125,11 +120,6 @@ pub(crate) fn id_of(question: &WaitingQuestion) -> String {
 fn form_of(question: &WaitingQuestion) -> Value {
     let form = question.data.get(&Value::from("form"));
     form.cloned().unwrap_or(Value::None)
-}
-
-fn run_id_of(run: &WaitingRun) -> String {
-    let named = run.folder.file_name().unwrap_or_default();
-    text(&run.data, "run_id").unwrap_or_else(|| named.to_string_lossy().into_owned())
 }
 
 /// Where the run works: a path in an answer starts there.
@@ -140,34 +130,26 @@ pub(crate) fn works_in(run: &WaitingRun) -> PathBuf {
 }
 
 /// What the page is told of a question's run, from the run's own files if they are known.
-fn source_of(run: &WaitingRun, places: &Places) -> Source {
-    let cwd = works_in(run);
-    let path = |name: &str| Some(cwd.join(text(&run.data, name)?));
-    let arguments = run.data.get(&Value::from("arguments"));
-    let arguments = arguments.and_then(Value::as_dict);
-    let written = |name: &str| Some(cwd.join(text(arguments?, name)?));
-    let live_state = written("live_state").unwrap_or_default();
+fn source_of(run: &AskingRun, places: &Places) -> Source {
+    let live_state = run.live_state.clone().unwrap_or_default();
     let own = own_name(places, &live_state);
     if let Some(own) = own.and_then(|name| RunFolder::named(places, &name)) {
         return Source::of_folder(&own);
     }
-    let id = run_id_of(run);
-    let pid = run.data.get(&Value::from("pid"));
-    let pid = pid.and_then(|pid| electricity_ask::as_typed(pid).parse().ok());
     Source {
-        run_id: Some(id.clone()),
-        id,
+        run_id: Some(run.run_id.clone()),
+        id: run.run_id.clone(),
         files: RunFiles {
             live_state,
-            events: written("events").unwrap_or_default(),
-            document: path("document"),
-            started_in: Some(cwd.clone()),
-            engine: text(&run.data, "engine"),
-            label: text(&run.data, "label"),
+            events: run.events.clone().unwrap_or_default(),
+            document: run.document.clone(),
+            started_in: Some(run.works_in.clone()),
+            engine: run.engine.clone(),
+            label: run.label.clone(),
             ..RunFiles::default()
         },
-        pid,
-        started_at: text(&run.data, "started_at"),
+        pid: run.pid.and_then(|pid| pid.try_into().ok()),
+        started_at: run.started_at.clone(),
         asks: run.questions.len() as u32,
         ..Source::default()
     }
@@ -184,35 +166,27 @@ fn countdown(clock: Clock, fails: bool) -> CountdownLine {
 }
 
 fn line_of(
-    run: &WaitingRun,
+    run: &AskingRun,
+    asked: &OpenQuestion,
     question: &WaitingQuestion,
-    source: Option<&Source>,
+    source: &Source,
     home: &Path,
 ) -> QuestionLine {
-    let data = &question.data;
-    let said = |key: &str| text(data, key).map(|text| one_line(&text));
-    let document = text(data, "document").or_else(|| text(&run.data, "document"));
-    let document = document.unwrap_or_default();
-    let label = text(&run.data, "label").and_then(|label| names::clean_label(&label));
-    let form = data.get(&Value::from("form")).and_then(Value::as_dict);
-    let title = form.and_then(|form| text(form, "title"));
     // As the run itself finds it out when the time is over.
     let fails = || {
-        let places = AnswerPlaces::new(works_in(run), home);
+        let places = AnswerPlaces::new(run.works_in.clone(), home);
         default_answer(&form_of(question), Some(&places)).is_err()
     };
-    let source = source.filter(|it| it.note.is_some() || crate::run_list::has_files(&it.files));
+    let is_known = source.note.is_some() || crate::run_list::has_files(&source.files);
     QuestionLine {
-        id: id_of(question),
-        run: source.map(|source| source.id.clone()),
-        run_name: names::display_name(label.as_deref(), Some(&run_id_of(run))).unwrap_or_default(),
-        document: Path::new(&document)
-            .file_name()
-            .map_or(document.clone(), |name| one_line(&name.to_string_lossy())),
-        step: text(data, "path").unwrap_or_default(),
-        title: title.unwrap_or_default(),
-        asked_at: said("asked_at").unwrap_or_default(),
-        by_model: data.get(&Value::from("by_model")).and_then(Value::as_bool) == Some(true),
+        id: asked.id.clone(),
+        run: is_known.then(|| source.id.clone()),
+        run_name: run.name(),
+        document: asked.document.clone(),
+        step: asked.step.clone(),
+        title: asked.title.clone(),
+        asked_at: asked.asked_at.clone().unwrap_or_default(),
+        by_model: asked.by_model,
         countdown: question.clock().map(|clock| countdown(clock, fails())),
     }
 }
@@ -386,15 +360,16 @@ impl Asking {
                 Some(error.to_string())
             }
         };
-        for run in &self.runs {
-            let source = source_of(run, places);
-            self.sources.insert(run_id_of(run), source);
+        let mut questions = Vec::new();
+        for waiting in &self.runs {
+            let run = AskingRun::of(waiting);
+            let source = source_of(&run, places);
+            let both = run.questions.iter().zip(&waiting.questions);
+            questions.extend(
+                both.map(|(asked, question)| line_of(&run, asked, question, &source, &places.home)),
+            );
+            self.sources.insert(run.run_id, source);
         }
-        let questions = self.found_questions().map(|(run, question)| {
-            let source = self.sources.get(&run_id_of(run));
-            line_of(run, question, source, &places.home)
-        });
-        let mut questions: Vec<QuestionLine> = questions.collect();
         // The same moment is written in one way by both engines, but anybody can write it.
         questions.sort_by_key(|line| parse_instant(&line.asked_at));
         let now = Questions { questions, trouble };
@@ -446,7 +421,7 @@ impl Asking {
     /// The runs that ask, for the list.
     pub fn sources(&self) -> Vec<Source> {
         let runs = self.runs.iter();
-        let sources = runs.filter_map(|run| self.sources.get(&run_id_of(run)));
+        let sources = runs.filter_map(|run| self.sources.get(&AskingRun::of(run).run_id));
         sources.cloned().collect()
     }
 

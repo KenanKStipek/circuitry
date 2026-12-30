@@ -247,6 +247,12 @@ impl AheadPhase {
 }
 
 impl Record {
+    /// How many of `now` wait for a person.
+    pub fn asking(&self) -> usize {
+        let asks = |step: &&RecordStep| step.status == StatusKind::Asks;
+        self.now.iter().filter(asks).count()
+    }
+
     /// The names of the phases that are running, or likely are.
     pub fn live_phases(&self) -> Vec<&str> {
         let live = self.phases.iter();
@@ -677,7 +683,7 @@ fn row_steps(
         };
         let kind = match kind {
             "agent" => StepKind::Agent,
-            "tool" => StepKind::Tool,
+            "tool" | "asks" => StepKind::Tool,
             _ => StepKind::Prompt,
         };
         let live = crate::track::is_live(row.status.kind);

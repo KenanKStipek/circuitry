@@ -173,6 +173,10 @@ OSI_PROCESS_SCAN=0 limits bare osi's discovery (no orchestration, no TTY, or
 --log) to the run registry, skipping the process scan and any state.live.json
 in the current directory.
 .TP
+.B CIRCUITRY_QUESTIONS_DIR
+The folder of the questions that runs ask, instead of circuitry/questions
+under XDG_STATE_HOME. osi only reads it.
+.TP
 .B XDG_STATE_HOME
 The base osi's history and run registry directories are rooted under, when
 OSI_HISTORY_DIR/OSI_RUNS_DIR aren't set.

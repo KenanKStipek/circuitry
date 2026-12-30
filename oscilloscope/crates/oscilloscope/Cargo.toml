@@ -66,5 +66,6 @@ indexmap = "2"
 # Only for the TUI's own golden tests, which build a small plan by
 # hand the same way oscilloscope-core's own plan.rs tests do: no new
 # code path exercises these two outside `#[cfg(test)]`.
+electricity-ask = { path = "../../../electricity/crates/electricity-ask" }
 electricity-bytecode = { path = "../../../electricity/crates/electricity-bytecode" }
 electricity-value = { path = "../../../electricity/crates/electricity-value" }

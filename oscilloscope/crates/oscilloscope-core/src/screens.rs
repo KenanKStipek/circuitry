@@ -17,6 +17,7 @@ use crate::format::{ClockZone, format_clock_time};
 use crate::model::{NodeMeta, RowStatus, RunModel, RunStatus, StatusKind};
 use crate::observe::duration_seconds;
 use crate::plan::{Flow, LeafEffectKind, PlanEntryKind, PlanTree};
+use crate::questions::SelectedQuestion;
 use crate::render::{Header, Row, RowKind, TokenBlock, details_for};
 
 /// Which of a run's four screens is on display. A run opens on its
@@ -158,21 +159,29 @@ pub fn header_line(
     icon_frame: u64,
     current: Option<Screen>,
 ) -> Vec<HeaderSegment> {
-    let running = matches!(header.status, RunStatus::Running);
+    let running = header.status.is_going();
     let icon_text = crate::icon::header_trace_text(icon_frame, running, animate);
 
     let (status_text, status_role) = match header.status {
         RunStatus::Running => ("running", HeaderRole::Status),
+        RunStatus::Waits => ("waits", HeaderRole::Status),
         RunStatus::Ok => ("ok", HeaderRole::Status),
         RunStatus::Failed => ("failed", HeaderRole::Status),
         RunStatus::Cancelled => ("cancelled", HeaderRole::Status),
         RunStatus::Aborted => ("aborted", HeaderRole::Status),
     };
-    let elapsed_text = crate::format::format_duration(header.elapsed_s);
+    let waits = &header.waits;
+    // How long it has waited, while it does nothing else.
+    let elapsed_s = waits.paused_now_s.unwrap_or(header.elapsed_s);
+    let elapsed_text = crate::format::format_duration(elapsed_s);
     let clock_text = format_clock_time(now, zone).unwrap_or_default();
     // Issue #649: the whole-run ETA from history, once there are
     // enough runs, in place of the innermost loop's own.
-    let eta_text = if let Some(hhmmss) = header
+    // Nobody knows when a person answers.
+    let eta_text = if !waits.open.is_empty() {
+        let run_id = header.run_id.as_deref();
+        run_id.map(crate::questions::answer_command)
+    } else if let Some(hhmmss) = header
         .history_eta_ts
         .as_deref()
         .and_then(|ts| format_clock_time(ts, zone))
@@ -450,6 +459,8 @@ pub enum FocusDetail {
     /// screen a decision can be selected from, not only the Flow's
     /// own Selected pane.
     Decision(Box<SelectedDecision>),
+    /// A step that asks a person, or has.
+    Question(Box<SelectedQuestion>),
     /// Issue #704's own Loop section, for a loop row's own
     /// `FocusedStep`: one summary per pass, in plan order.
     Loop(Vec<LoopPassSummary>),
@@ -786,8 +797,19 @@ pub(crate) fn build_focused_step(
             None => duration_seconds(start, run_ended_at.unwrap_or(now)),
         }
     });
+    // Waiting for a person isn't its work.
+    let has_asked = !model.asked_and_worked().asked.is_empty();
+    let elapsed_s = row.duration_s.filter(|_| has_asked).or(elapsed_s);
     let details = details_for(&row.path, plan, model, state);
     let agent = is_agent_row(row, flat, plan);
+    let question = node.and_then(|node| {
+        SelectedQuestion::new(
+            &row.path,
+            node.meta,
+            &header.waits,
+            header.run_id.as_deref(),
+        )
+    });
     let detail = if agent {
         let live = node.and_then(|n| n.live.clone()).map(Box::new);
         let running = row.status.kind.may_be_running();
@@ -822,6 +844,8 @@ pub(crate) fn build_focused_step(
             raw_context_tokens: raw.context_tokens,
             raw_context_window: raw.context_window,
         }
+    } else if let Some(question) = question {
+        FocusDetail::Question(Box::new(question))
     } else if row.kind == RowKind::Tool {
         let is_http = is_http_tool_row(row, node, plan);
         FocusDetail::Tool {
@@ -1350,6 +1374,8 @@ pub struct TapeEndedDetail {
     pub usual_total_tokens: Option<u64>,
     pub usual_dev_pct: Option<f64>,
     pub usual_total_s: Option<f64>,
+    /// How long it only waited for a person: not in `duration_s`.
+    pub paused_s: f64,
     pub effects_done: u64,
     pub effects_planned: Option<u64>,
     /// `gate → then`, the first decision taken.
@@ -1539,10 +1565,7 @@ fn tape_tool_what(
     // the engine actually writing its own node) -- never shows a
     // bare provider word with nothing beside it; it reads `starting`
     // until a real start time arrives.
-    let running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let running = row.status.kind.may_be_running();
     match (row.duration_s, command) {
         (Some(d), Some(cmd)) => format!("{} · {cmd}", crate::format::format_duration(d)),
         (Some(d), None) => crate::format::format_duration(d),
@@ -1785,7 +1808,10 @@ pub(crate) fn tape_step_preview(
             let template = ctx.plan.prompt_template(&row.path)?;
             return Some(whole(tape_preview_line(&template)));
         }
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+        StatusKind::Running
+        | StatusKind::LikelyRunning
+        | StatusKind::RunningOrQueued
+        | StatusKind::Asks => {
             if let Some(live) =
                 crate::model::prompt_live_figures(node, &row.path, ctx.model, ctx.now)
             {
@@ -2039,10 +2065,7 @@ fn build_tape_selected_detail(
             ..Default::default()
         };
     }
-    let is_running = matches!(
-        row.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let is_running = row.status.kind.may_be_running();
     // A running prompt's own `tokens_sent`/`tokens_received` are
     // always `null` (DESIGN.md), so `node_tokens` would otherwise
     // report a bogus `0`/`0` here -- `None` instead, so the Tokens
@@ -2360,6 +2383,7 @@ fn build_tape_ended_detail(
         usual_total_tokens,
         usual_dev_pct,
         usual_total_s: header.history_usual_total_s,
+        paused_s: header.waits.paused_s,
         effects_done: header.effects_done,
         effects_planned: header.effects_planned,
         decision_text,
@@ -2471,7 +2495,7 @@ pub(crate) fn build_run_head(
         return TapeHead::Starting;
     }
     match header.status {
-        RunStatus::Running => TapeHead::Normal,
+        RunStatus::Running | RunStatus::Waits => TapeHead::Normal,
         RunStatus::Failed => {
             // The deepest failed leaf, not the root (`prime`
             // itself reads `Failed` too, by the same chain-
@@ -2552,7 +2576,10 @@ fn tape_loop_pass_counts(rows: &[Row], loop_path: &str) -> (u64, u64) {
         };
         let entry = per_pass.entry(idx).or_insert((false, true));
         match r.status.kind {
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => {
+            StatusKind::Running
+            | StatusKind::LikelyRunning
+            | StatusKind::RunningOrQueued
+            | StatusKind::Asks => {
                 entry.0 = true;
             }
             StatusKind::Done | StatusKind::FailedHandled | StatusKind::Failed => {}
@@ -3069,12 +3096,7 @@ fn loop_story_lines(
 /// carries that op's kind and a `Pending` status on its own row while
 /// its steps run underneath.
 pub(crate) fn default_pass_path(rows: &[Row]) -> Option<&str> {
-    let live = |r: &Row| {
-        matches!(
-            r.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        )
-    };
+    let live = |r: &Row| r.status.kind.may_be_running();
     let passes = || {
         rows.iter()
             .filter(|r| crate::rail::is_pass_row_path(&r.path))
@@ -3096,12 +3118,7 @@ pub(crate) fn default_pass_path(rows: &[Row]) -> Option<&str> {
 /// running at all (the same fallback then lands on the first pass,
 /// or on nothing).
 pub fn default_follow_path(rows: &[Row]) -> Option<&str> {
-    let live = |r: &Row| {
-        matches!(
-            r.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        )
-    };
+    let live = |r: &Row| r.status.kind.may_be_running();
     let running = rows.iter().find(|r| {
         live(r) && matches!(r.kind, RowKind::Prompt | RowKind::Reflector | RowKind::Tool)
     })?;
@@ -3142,16 +3159,12 @@ fn build_selected_pass(
         .collect();
     let active = children
         .iter()
-        .find(|r| {
-            matches!(
-                r.status.kind,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            )
-        })
+        .find(|r| r.status.kind.may_be_running())
         .or_else(|| children.last())
         .copied();
+    let is_active = |r: &Row| matches!(r.status.kind, StatusKind::Running | StatusKind::Asks);
     let slot = active.and_then(|active| {
-        if active.status.kind != StatusKind::Running {
+        if !is_active(active) {
             return None;
         }
         let siblings: Vec<&Row> = rows
@@ -3159,7 +3172,7 @@ fn build_selected_pass(
             .filter(|r| {
                 crate::rail::is_pass_row_path(&r.path)
                     && r.path.starts_with(&format!("{loop_path}."))
-                    && r.status.kind == StatusKind::Running
+                    && is_active(r)
             })
             .collect();
         let mut ordered: Vec<(&str, Option<String>)> = siblings
@@ -3275,12 +3288,7 @@ fn build_selected_lane(
     }
     let active = children
         .iter()
-        .find(|r| {
-            matches!(
-                r.status.kind,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            )
-        })
+        .find(|r| r.status.kind.may_be_running())
         .or_else(|| children.last())
         .copied();
     let steps = selected_pass_steps(&children, flat, plan, header);
@@ -3922,6 +3930,7 @@ mod tests {
             history_step_usual: Default::default(),
             latest_report: None,
             engine_alive: true,
+            waits: Default::default(),
         }
     }
 

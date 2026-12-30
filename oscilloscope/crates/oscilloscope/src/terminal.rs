@@ -238,6 +238,12 @@ impl<W: Write> FullScreenTerminal<W> {
         self.hand_off()
     }
 
+    /// The bell of the terminal, once.
+    pub fn ring(&mut self) -> io::Result<()> {
+        self.pending.borrow_mut().write_all(b"\x07")?;
+        self.hand_off()
+    }
+
     pub fn size(&self) -> io::Result<ratatui::layout::Size> {
         self.terminal.size()
     }

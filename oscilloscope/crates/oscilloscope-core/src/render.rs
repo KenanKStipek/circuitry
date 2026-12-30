@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::asking_runs::OpenQuestion;
 use crate::diff::LogLine;
 use crate::model::{
     NodeMeta, ProcessState, RowStatus, RunModel, RunStatus, StatusKind, estimated_prompt_tokens,
@@ -18,6 +19,7 @@ use crate::model::{
 };
 use crate::observe::duration_seconds;
 use crate::plan::{LeafEffectKind, PlanEntryKind, PlanTree};
+use crate::questions::{Paused, epoch_ms};
 
 /// A row's own effect type (§6.3's dim provider/model column, and the
 /// details pane's "type"): a leaf's own kind when the plan or the
@@ -347,6 +349,53 @@ pub struct Header {
     /// watch`, the pid `--events`' own `run_start` carried, read by
     /// the caller the same way `run_start_pid` already does.
     pub engine_alive: bool,
+    /// What it waits for a person for, and how long it did.
+    pub waits: Waits,
+}
+
+/// The questions of a run, and the time in which it did nothing else.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Waits {
+    /// Those that are open, the oldest first.
+    pub open: Vec<Unanswered>,
+    /// In milliseconds since 1970.
+    pub paused: Paused,
+    /// How long it was paused so far. [`Header::elapsed_s`] is without it.
+    pub paused_s: f64,
+    /// How long it is paused now, if it is.
+    pub paused_now_s: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unanswered {
+    /// The step that asks.
+    pub path: String,
+    /// A run without a state tells none.
+    pub form: Option<OpenQuestion>,
+    pub asked_at: String,
+    pub waited_s: f64,
+}
+
+impl Waits {
+    /// The open question of the step *path*.
+    pub fn of(&self, path: &str) -> Option<&Unanswered> {
+        self.open.iter().find(|open| open.path == path)
+    }
+
+    /// The step that has waited longest: what following selects before anything that works.
+    pub fn oldest(&self) -> Option<&str> {
+        self.open.first().map(|open| open.path.as_str())
+    }
+
+    /// What the folder of questions says of them: more than the state does.
+    pub fn read_from(&mut self, asked: &[OpenQuestion]) {
+        for open in &mut self.open {
+            let found = asked.iter().find(|asked| asked.step == open.path);
+            if let Some(found) = found.filter(|found| !found.is_of_a_newer_version) {
+                open.form = Some(found.clone());
+            }
+        }
+    }
 }
 
 /// A run's cost ([`Header::cost`]).
@@ -749,6 +798,7 @@ fn state_row_dim(
     event_duration_s: Option<f64>,
     run_end_ts: Option<&str>,
     now: &str,
+    took: &dyn Fn(&str, &str) -> Option<f64>,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(model) = matches!(kind, RowKind::Prompt | RowKind::Reflector)
@@ -771,20 +821,16 @@ fn state_row_dim(
     // shows no duration at all.
     match (&node.created_at, &node.completed_at) {
         (Some(created), Some(completed)) => {
-            if let Some(secs) = duration_seconds(created, completed) {
+            if let Some(secs) = took(created, completed) {
                 parts.push(crate::format::format_duration(secs));
             }
         }
         (Some(created), None) => {
-            let is_running = matches!(
-                status_kind,
-                StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-            );
+            let is_running = status_kind.may_be_running();
             let secs = if is_running {
-                duration_seconds(created, now)
+                took(created, now)
             } else {
-                event_duration_s
-                    .or_else(|| run_end_ts.and_then(|end| duration_seconds(created, end)))
+                event_duration_s.or_else(|| run_end_ts.and_then(|end| took(created, end)))
             };
             if let Some(secs) = secs {
                 parts.push(crate::format::format_duration(secs));
@@ -932,6 +978,12 @@ fn flatten_state_tree(
         let tokens = (sent > 0 || received > 0).then_some((sent, received));
         let has_children = !node.children.is_empty();
         let kind = row_kind_for_with_has_children(&full_path, plan, flat, has_children);
+        // An open question has nothing but the time it has waited.
+        let is_open = (model.questions()).any(|q| q.path == full_path && q.over_at.is_none());
+        let took = |from: &str, to: &str| match is_open {
+            true => duration_seconds(from, to),
+            false => model.asked_and_worked().worked_s(&full_path, from, to),
+        };
         let dim = node.own.and_then(|n| {
             state_row_dim(
                 n,
@@ -940,6 +992,7 @@ fn flatten_state_tree(
                 model.event_duration_s(&full_path),
                 run_end_ts,
                 now,
+                &took,
             )
         });
         out.push(StateRow {
@@ -1574,6 +1627,16 @@ fn build_header(
         (Some(start), None) => duration_seconds(start, now).unwrap_or(fallback_elapsed_s),
         (None, _) => fallback_elapsed_s,
     };
+    let is_going = status == RunStatus::Running;
+    let end = run_end_ts.as_deref().unwrap_or(now);
+    let mut waits = waits(model, flat, is_going, now, end);
+    // What the engine itself says at the end of the run.
+    let said = state.and_then(run_totals);
+    let said = said.and_then(|totals| totals.get("paused_s")?.as_f64());
+    if let Some(said) = said.filter(|_| !is_going) {
+        waits.paused_s = said;
+    }
+    let elapsed_s = (elapsed_s - waits.paused_s).max(0.0);
 
     let (effects_planned_full, effects_planned_full_is_lower_bound) = if plan.has_plan() {
         let countable_paths: std::collections::BTreeSet<&String> =
@@ -1743,14 +1806,7 @@ fn build_header(
         let planned = effects_planned.map(|planned| {
             let running_count = statuses
                 .iter()
-                .filter(|(path, status)| {
-                    matches!(
-                        status.kind,
-                        crate::model::StatusKind::Running
-                            | crate::model::StatusKind::LikelyRunning
-                            | crate::model::StatusKind::RunningOrQueued
-                    ) && is_effects_row(path)
-                })
+                .filter(|(path, status)| status.kind.may_be_running() && is_effects_row(path))
                 .count() as u64;
             planned.max(done + running_count + ahead_count())
         });
@@ -1948,7 +2004,7 @@ fn build_header(
                 && statuses.get(*path).is_some_and(|s| {
                     matches!(
                         s.kind,
-                        crate::model::StatusKind::Running | crate::model::StatusKind::LikelyRunning
+                        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::Asks
                     )
                 })
         })
@@ -1970,6 +2026,10 @@ fn build_header(
         ts: r.ts.clone(),
     });
 
+    let status = match waits.paused_now_s {
+        Some(_) => RunStatus::Waits,
+        None => status,
+    };
     Header {
         document: document_file_name(document),
         description: plan.document_description().map(str::to_string),
@@ -2007,6 +2067,38 @@ fn build_header(
         history_step_usual: Default::default(),
         latest_report,
         engine_alive,
+        waits,
+    }
+}
+
+fn waits(
+    model: &RunModel,
+    flat: &BTreeMap<String, NodeMeta>,
+    is_going: bool,
+    now: &str,
+    end: &str,
+) -> Waits {
+    let asked = model.questions();
+    let open = asked.filter(|asked| is_going && asked.over_at.is_none());
+    let open = open.map(|asked| Unanswered {
+        path: asked.path.clone(),
+        form: flat
+            .get(&asked.path)
+            .and_then(|node| OpenQuestion::in_state(&asked.path, node.meta)),
+        asked_at: asked.asked_at.clone(),
+        waited_s: duration_seconds(&asked.asked_at, now).unwrap_or(0.0),
+    });
+    let mut open: Vec<Unanswered> = open.collect();
+    open.sort_by_key(|question| epoch_ms(&question.asked_at));
+    let paused = model.asked_and_worked().paused();
+    let since = paused.since().filter(|_| is_going);
+    let seconds = |ms: u64| ms as f64 / 1000.0;
+    let end = epoch_ms(end).unwrap_or(0);
+    Waits {
+        open,
+        paused_s: seconds(paused.between(0, end)),
+        paused_now_s: since.map(|since| seconds(end.saturating_sub(since))),
+        paused,
     }
 }
 
@@ -2563,7 +2655,7 @@ fn pass_status_from_children(
     statuses: &BTreeMap<String, RowStatus>,
     plan: &PlanTree,
 ) -> Option<RowStatus> {
-    let mut any_running = false;
+    let (mut any_running, mut any_asks) = (false, false);
     let mut any_failed = false;
     let mut all_terminal = true;
     let mut saw_any = false;
@@ -2577,9 +2669,8 @@ fn pass_status_from_children(
         }
         saw_any = true;
         match statuses.get(descendant.as_str()).map(|s| s.kind) {
-            Some(StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued) => {
-                any_running = true
-            }
+            Some(StatusKind::Asks) => any_asks = true,
+            Some(kind) if kind.may_be_running() => any_running = true,
             Some(StatusKind::Failed) => any_failed = true,
             Some(StatusKind::Done | StatusKind::FailedHandled) => {}
             _ => all_terminal = false,
@@ -2590,6 +2681,8 @@ fn pass_status_from_children(
     }
     let kind = if any_running {
         StatusKind::Running
+    } else if any_asks {
+        StatusKind::Asks
     } else if any_failed {
         StatusKind::Failed
     } else if all_terminal {
@@ -2666,28 +2759,37 @@ fn walk_rows(
     // ticking once the run has ended, so it prefers an `--events` end
     // duration, then the run's own end instant, then no duration at
     // all.
-    let is_running_kind = matches!(
-        status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
-    let duration_s = node
-        .and_then(|n| match (&n.created_at, &n.completed_at) {
-            (Some(start), Some(end)) => duration_seconds(start, end),
-            (Some(start), None) if is_running_kind => duration_seconds(start, now),
-            (Some(start), None) => model
-                .event_duration_s(path)
-                .or_else(|| run_end_ts.and_then(|end| duration_seconds(start, end))),
-            _ => None,
-        })
-        .or_else(|| match status.kind {
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => model
-                .event_started_at(path)
-                .and_then(|start| duration_seconds(start, now)),
-            StatusKind::Done | StatusKind::Failed | StatusKind::FailedHandled => {
-                model.event_duration_s(path)
-            }
-            _ => None,
-        });
+    let is_running_kind = status.kind.may_be_running();
+    let worked = |from: &str, to: &str| model.asked_and_worked().worked_s(path, from, to);
+    let waits_since = model
+        .questions()
+        .find(|asked| asked.path == path && asked.over_at.is_none())
+        .filter(|_| status.kind == StatusKind::Asks)
+        .map(|asked| asked.asked_at.as_str());
+    let started = node.and_then(|node| node.created_at.as_deref());
+    let duration_s = match (started, node.and_then(|node| node.completed_at.as_deref())) {
+        // How long it has waited is all that there is to say of it.
+        _ if waits_since.is_some() => waits_since.and_then(|since| duration_seconds(since, now)),
+        (Some(start), Some(end)) => worked(start, end),
+        (Some(start), None) if is_running_kind => worked(start, now),
+        (Some(start), None) => model
+            .event_duration_s(path)
+            .or_else(|| run_end_ts.and_then(|end| worked(start, end))),
+        _ => None,
+    }
+    .or_else(|| match status.kind {
+        kind if kind.may_be_running() => {
+            let started = model.event_started_at(path);
+            started.and_then(|start| worked(start, now))
+        }
+        StatusKind::Done | StatusKind::Failed | StatusKind::FailedHandled => {
+            let last = model.last_step_interval(path);
+            let last = last.filter(|_| !model.asked_and_worked().asked.is_empty());
+            last.and_then(|last| worked(&last.start_ts, &last.end_ts))
+                .or_else(|| model.event_duration_s(path))
+        }
+        _ => None,
+    });
     let loop_progress = node.and_then(|n| {
         n.progress_done.map(|done| LoopProgress {
             done,

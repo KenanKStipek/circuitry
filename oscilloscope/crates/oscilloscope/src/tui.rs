@@ -92,6 +92,9 @@ pub(crate) fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: Statu
     if matches!(status, StatusKind::Pending | StatusKind::Skipped) {
         return '·';
     }
+    if status == StatusKind::Asks {
+        return '?';
+    }
     match kind {
         RowKind::If => '◆',
         RowKind::Loop => '⟳',
@@ -100,6 +103,7 @@ pub(crate) fn tape_glyph(kind: oscilloscope_core::render::RowKind, status: Statu
             StatusKind::Failed | StatusKind::Cancelled | StatusKind::Aborted => '✗',
             StatusKind::FailedHandled => '✗',
             StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => '●',
+            StatusKind::Asks => '?',
             StatusKind::Pending | StatusKind::Skipped => '·',
         },
     }
@@ -132,14 +136,22 @@ pub(crate) fn tape_glyph_style(
                     .fg(theme.accent_primary)
                     .add_modifier(Modifier::BOLD)
             }
+            StatusKind::Asks => asks_style(theme),
             StatusKind::Pending | StatusKind::Skipped => Style::default().fg(theme.dim),
         },
     }
 }
 
+/// Of everything that waits for a person.
+pub(crate) fn asks_style(theme: &Theme) -> Style {
+    let style = Style::default().fg(theme.accent_secondary);
+    style.add_modifier(Modifier::BOLD)
+}
+
 fn tape_status_text(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Running => "Running",
+        RunStatus::Waits => "Waits for You",
         RunStatus::Ok => "Ended",
         RunStatus::Failed => "Failed",
         RunStatus::Cancelled => "Cancelled",
@@ -194,6 +206,11 @@ fn draw_tape_header_band(
                 ctx.theme.accent_primary,
                 tape_status_text(header.status),
             ),
+            RunStatus::Waits => (
+                '?',
+                ctx.theme.accent_secondary,
+                tape_status_text(header.status),
+            ),
             RunStatus::Ok => ('✓', ctx.theme.status_done, tape_status_text(header.status)),
             _ => (
                 '✗',
@@ -210,11 +227,7 @@ fn draw_tape_header_band(
     } else {
         format!(
             " {}  ",
-            oscilloscope_core::icon::header_trace_text(
-                icon_frame,
-                header.status == RunStatus::Running,
-                true
-            )
+            oscilloscope_core::icon::header_trace_text(icon_frame, header.status.is_going(), true)
         )
     };
     let osi_color = if ctx.no_animation {
@@ -239,7 +252,10 @@ fn draw_tape_header_band(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            oscilloscope_core::format::format_duration(header.elapsed_s),
+            // A run that waits stands: how long it has waited goes on.
+            oscilloscope_core::format::format_duration(
+                header.waits.paused_now_s.unwrap_or(header.elapsed_s),
+            ),
             Style::default().fg(ctx.theme.text).bg(bg),
         ),
     ];
@@ -367,6 +383,7 @@ fn draw_tape_header_band(
 fn shared_run_chrome_status_spans(
     head: &oscilloscope_core::screens::TapeHead,
     header: &oscilloscope_core::render::Header,
+    width: u16,
     ctx: &DrawCtx,
 ) -> Option<Vec<Span<'static>>> {
     use oscilloscope_core::screens::TapeHead;
@@ -442,8 +459,46 @@ fn shared_run_chrome_status_spans(
                 Span::styled(format!("· {summary}"), Style::default().fg(ctx.theme.dim)),
             ])
         }
-        TapeHead::Normal => None,
+        TapeHead::Normal => question_spans(header, None, width, ctx),
     }
+}
+
+/// The oldest question that is open, and how to answer it, in at most *width* cells: how
+/// long ago it was asked goes first, then the end of the step's place. *run* is its name,
+/// where more than one is shown.
+pub(crate) fn question_spans(
+    header: &oscilloscope_core::render::Header,
+    run: Option<&str>,
+    width: u16,
+    ctx: &DrawCtx,
+) -> Option<Vec<Span<'static>>> {
+    use oscilloscope_core::names::{display_width, truncate_display_width};
+    use oscilloscope_core::{format::format_duration, questions};
+    let question = header.waits.open.first()?;
+    let mut place = questions::place(&question.path);
+    if let Some(run) = run {
+        place = format!("{run} · {place}");
+    }
+    let mut ago = format!(" · {} ago", format_duration(question.waited_s));
+    if header.waits.open.len() > 1 {
+        ago.push_str(&format!(" · {} more", header.waits.open.len() - 1));
+    }
+    let command = header.run_id.as_deref().map(questions::answer_command);
+    let command = command.map_or(String::new(), |command| format!(" · {command}"));
+    let room = (width as usize).saturating_sub(" ?  asks ".len() + display_width(&command));
+    if display_width(&place) + display_width(&ago) > room {
+        ago.clear();
+    }
+    let text = Style::default().fg(ctx.theme.text);
+    Some(vec![
+        Span::styled(" ? ", asks_style(ctx.theme)),
+        Span::styled(
+            format!("{} asks", truncate_display_width(&place, room)),
+            text,
+        ),
+        Span::styled(ago, Style::default().fg(ctx.theme.dim)),
+        Span::styled(command, text),
+    ])
 }
 
 /// A run osi couldn't compile a plan for says so on the status line
@@ -485,7 +540,7 @@ fn draw_tape_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -863,8 +918,8 @@ mod shared_run_chrome_status_spans_tests {
             duration_s: 5.0,
             handled_failure: Some(("flaky".to_string(), "exit 1".to_string())),
         };
-        let spans =
-            shared_run_chrome_status_spans(&head, &header, &ctx).expect("Ended has its own chrome");
+        let spans = shared_run_chrome_status_spans(&head, &header, 120, &ctx)
+            .expect("Ended has its own chrome");
         let text = spans_text(&spans);
         assert!(text.contains("run ok"), "{text}");
         assert!(text.contains("1 handled failure"), "{text}");
@@ -889,7 +944,7 @@ mod shared_run_chrome_status_spans_tests {
                 duration_s: 1.0,
                 handled_failure: None,
             };
-            let spans = shared_run_chrome_status_spans(&head, &header, &ctx)
+            let spans = shared_run_chrome_status_spans(&head, &header, 120, &ctx)
                 .expect("Ended has its own chrome");
             let text = spans_text(&spans);
             assert!(text.contains(word), "{status:?}: {text}");
@@ -908,7 +963,7 @@ mod shared_run_chrome_status_spans_tests {
         };
         let header = header_with_status(RunStatus::Running);
         assert_eq!(
-            shared_run_chrome_status_spans(&TapeHead::Normal, &header, &ctx),
+            shared_run_chrome_status_spans(&TapeHead::Normal, &header, 120, &ctx),
             None
         );
     }
@@ -1886,6 +1941,7 @@ fn tape_status_glyph_word_style(kind: StatusKind, theme: &Theme) -> (char, &'sta
                 .fg(theme.accent_primary)
                 .add_modifier(Modifier::BOLD),
         ),
+        StatusKind::Asks => ('?', "Waits for You", asks_style(theme)),
         StatusKind::Failed => ('✗', "Failed", Style::default().fg(theme.status_failed)),
         StatusKind::FailedHandled => ('✗', "Handled", Style::default().fg(theme.warning)),
         StatusKind::Pending | StatusKind::Skipped => {
@@ -1906,7 +1962,7 @@ fn detail_text_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static
 
 /// `text` line by line: only a line wider than `width` is wrapped, and
 /// it loses its indent.
-fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap_each_line(text: &str, width: usize) -> Vec<String> {
     let fits = |line: &str| oscilloscope_core::names::display_width(line) <= width;
     text.lines()
         .map(|line| line.trim_end().replace('\t', "    "))
@@ -1997,6 +2053,13 @@ fn tool_detail_fields(
     ctx: &DrawCtx,
 ) -> DetailFields {
     use oscilloscope_core::screens::FocusDetail;
+    if let FocusDetail::Question(question) = &step.detail {
+        let text = Style::default().fg(ctx.theme.text);
+        let fields = question.fields().into_iter();
+        return fields
+            .map(|(name, said)| (name, vec![Span::styled(said, text)]))
+            .collect();
+    }
     let FocusDetail::Tool {
         command,
         exit_code,
@@ -2038,17 +2101,13 @@ fn tool_detail_fields(
 /// own real duration already said everything worth saying) or
 /// without the 3-run threshold history needs.
 fn tool_usual_busy_suffix(step: &oscilloscope_core::screens::FocusedStep) -> Option<String> {
-    use oscilloscope_core::model::StatusKind;
     if !matches!(
         step.detail,
         oscilloscope_core::screens::FocusDetail::Tool { .. }
     ) {
         return None;
     }
-    let running = matches!(
-        step.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let running = step.status.kind.may_be_running();
     if !running {
         return None;
     }
@@ -2472,7 +2531,7 @@ fn detail_key_width_for_step(step: &oscilloscope_core::screens::FocusedStep) -> 
         FocusDetail::Agent { .. } => "Context".len(),
         // An `http` call's own `Response` key (issue #864) is one
         // character wider than a plain tool's `Command`.
-        FocusDetail::Tool { .. } => "Response".len(),
+        FocusDetail::Tool { .. } | FocusDetail::Question(_) => "Response".len(),
         FocusDetail::Decision(_) | FocusDetail::Loop(_) | FocusDetail::Plain => "Status".len(),
     }
 }
@@ -3173,6 +3232,7 @@ mod detail_renderer_tests {
             history_step_usual: Default::default(),
             latest_report: None,
             engine_alive: true,
+            waits: Default::default(),
         }
     }
 
@@ -3837,12 +3897,7 @@ fn tape_normal_detail_lines_and_end(
         if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
             lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
-        let running = matches!(
-            step.status.kind,
-            oscilloscope_core::model::StatusKind::Running
-                | oscilloscope_core::model::StatusKind::LikelyRunning
-                | oscilloscope_core::model::StatusKind::RunningOrQueued
-        );
+        let running = step.status.kind.may_be_running();
         if live.is_none() && running {
             lines.push(tape_detail_line(vec![Span::styled(*note, muted)], width));
         }
@@ -4148,6 +4203,11 @@ fn tape_ended_detail_lines(
             ],
         ),
     ];
+    if detail.paused_s >= 1.0 {
+        let waited = oscilloscope_core::format::format_duration(detail.paused_s);
+        let waited = Span::styled(format!("{waited} for you"), default);
+        fields.insert(1, ("Waited", vec![waited]));
+    }
     let mut usual_spans = Vec::new();
     match (detail.usual_total_tokens, detail.usual_dev_pct) {
         (Some(tokens), Some(dev)) => {
@@ -4713,7 +4773,7 @@ fn draw_tape(
             header,
             full_area.width < 80,
             app.dialog != Dialog::None,
-            app.status_notice(),
+            app.status_notice(!header.waits.open.is_empty()),
             ctx,
             now,
         );
@@ -4772,7 +4832,7 @@ fn draw_tape(
         header,
         full_area.width < 80,
         app.dialog != Dialog::None,
-        app.status_notice(),
+        app.status_notice(!header.waits.open.is_empty()),
         ctx,
         now,
     );
@@ -4810,7 +4870,7 @@ fn draw_signal(
         sections[2],
         screen,
         header,
-        app.status_notice(),
+        app.status_notice(!header.waits.open.is_empty()),
         ctx,
         now,
     );
@@ -4862,10 +4922,12 @@ fn draw_signal_pane(
         .title(tape_block_title(&title, border, ctx));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let length_s = screen.spending.length_s;
+    let clock_s =
+        |at_s: f64| oscilloscope_core::questions::by_the_clock(&screen.spending.waits, at_s);
+    let length_s = clock_s(screen.spending.length_s);
     let clock_at = |at_s: f64| {
         let now = chrono::DateTime::parse_from_rfc3339(&screen.now_ts).ok();
-        let before = chrono::Duration::milliseconds(((length_s - at_s) * 1e3) as i64);
+        let before = chrono::Duration::milliseconds(((length_s - clock_s(at_s)) * 1e3) as i64);
         let at = now.and_then(|now| now.checked_sub_signed(before));
         at.and_then(|at| oscilloscope_core::format::format_clock_time(&at.to_rfc3339(), ctx.zone))
             .unwrap_or_default()
@@ -4968,7 +5030,7 @@ fn draw_signal_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -5058,7 +5120,6 @@ fn focused_step_full_lines(
     width: usize,
     ctx: &DrawCtx,
 ) -> Vec<Line<'static>> {
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let muted = Style::default().fg(ctx.theme.fg_muted);
     let default = Style::default().fg(ctx.theme.text);
@@ -5313,10 +5374,7 @@ fn focused_step_full_lines(
         if let Some(text) = agent_idle_text(*stopped, *quiet_s) {
             lines.push(tape_detail_line(vec![Span::styled(text, muted)], width));
         }
-        let running = matches!(
-            step.status.kind,
-            StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-        );
+        let running = step.status.kind.may_be_running();
         if live.is_none() && running {
             lines.push(tape_detail_line(vec![Span::styled(*note, muted)], width));
         }
@@ -5722,16 +5780,7 @@ fn agent_transcript_tail_lines(
             // `call.stopped` -- the step's own status (not running
             // any more) is enough on its own to call this
             // unfinished, not still running.
-            None if call.stopped
-                || !matches!(
-                    step.status.kind,
-                    oscilloscope_core::model::StatusKind::Running
-                        | oscilloscope_core::model::StatusKind::LikelyRunning
-                        | oscilloscope_core::model::StatusKind::RunningOrQueued
-                ) =>
-            {
-                text.push_str(" stopped")
-            }
+            None if call.stopped || !step.status.kind.may_be_running() => text.push_str(" stopped"),
             None => match call
                 .start_t
                 .as_deref()
@@ -6072,6 +6121,18 @@ fn help_key_header(ctx: &DrawCtx) -> Line<'static> {
     Line::from(Span::styled("Key", Style::default().fg(ctx.theme.fg_muted)))
 }
 
+/// What a question looks like, for the Key of a screen that draws time.
+fn waits_help_row(theme: &Theme, width: u16) -> Vec<Line<'static>> {
+    let text = Style::default().fg(theme.text);
+    help_row(
+        help_cell("?", asks_style(theme)),
+        help_cell("waits for your answer", text),
+        help_cell("─?─", asks_style(theme)),
+        help_cell("the run waited here", text),
+        width,
+    )
+}
+
 /// Lays a screen's own Keys rows and Key rows across as many pages
 /// as the popup's own interior (`capacity`) needs (issue #738): both
 /// groups merge onto a single page, sized to their combined content,
@@ -6266,9 +6327,11 @@ fn tape_help_key_rows(
             vec![
                 ("●".into(), running),
                 (" ".into(), default),
+                ("?".into(), asks_style(theme)),
+                (" ".into(), default),
                 ("·".into(), ahead),
             ],
-            help_cell("running · ahead, queued", default),
+            help_cell("running · asks · ahead", default),
             width,
         ),
         help_row(
@@ -6446,6 +6509,7 @@ fn signal_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
             help_cell("running · ahead", default),
             width,
         ),
+        waits_help_row(theme, width),
         help_row(
             help_cell("~", default),
             help_cell("the usual of earlier runs", default),
@@ -6556,6 +6620,7 @@ fn flow_help_key_rows(ctx: &DrawCtx, unit: u64, width: u16) -> Vec<Vec<Line<'sta
             help_cell("running · ahead", default),
             width,
         ),
+        waits_help_row(theme, width),
         help_row(
             vec![
                 ("◆".into(), decision),
@@ -6654,11 +6719,16 @@ fn store_help_key_rows(ctx: &DrawCtx, width: u16) -> Vec<Vec<Line<'static>>> {
         )
     };
     vec![
-        row(
-            ("●", running),
-            "still running",
-            ("✗", warning),
-            "failed, and why",
+        help_row(
+            vec![
+                ("●".into(), running),
+                (" ".into(), default),
+                ("?".into(), asks_style(theme)),
+            ],
+            help_cell("still running · asks you", default),
+            help_cell("✗", warning),
+            help_cell("failed, and why", default),
+            width,
         ),
         row(
             ("◆", bold(theme.accent_secondary)),
@@ -6735,11 +6805,11 @@ fn draw_store_status_line(
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
-    if let Some(notice) = app.status_notice() {
+    if let Some(notice) = app.status_notice(!header.waits.open.is_empty()) {
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -6787,12 +6857,12 @@ fn draw_store(
     let wide = full_area.width >= 100;
     draw_tape_header_band(frame, sections[0], header, "STORE", now, icon_frame, ctx);
     draw_store_status_line(frame, sections[2], screen, header, app, ctx, now);
-    let running = header.status == oscilloscope_core::model::RunStatus::Running;
+    let is_going = header.status.is_going();
     let step_open = app.tape_fullscreen_step && screen.step.is_some();
     let key_bar_items = if step_open {
         fullscreen_step_key_bar_items(true)
     } else {
-        store_key_bar_items(wide, running, app.store_value_scroll.is_some())
+        store_key_bar_items(wide, is_going, app.store_value_scroll.is_some())
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
@@ -7562,6 +7632,7 @@ fn tape_status_kind_word(kind: StatusKind) -> &'static str {
     match kind {
         StatusKind::Done => "Done",
         StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued => "Running",
+        StatusKind::Asks => "Waits for You",
         StatusKind::Failed | StatusKind::Cancelled | StatusKind::Aborted => "Failed",
         StatusKind::FailedHandled => "Failed",
         StatusKind::Pending | StatusKind::Skipped => "Pending",
@@ -7603,6 +7674,10 @@ fn flow_selected_step_head(
         ctx,
     );
     lines.push(Line::from(step.breadcrumb.clone()));
+    // The question says it, and the pane can have two rows.
+    if matches!(&step.detail, FocusDetail::Question(asks) if asks.form.is_some()) {
+        return lines;
+    }
     let mut meta = vec![step.kind_label.to_string()];
     match &step.detail {
         FocusDetail::Agent {
@@ -7667,15 +7742,11 @@ fn flow_selected_step_lines(
     content_width: usize,
     meta_unfolded: bool,
 ) -> Vec<Line<'static>> {
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::screens::FocusDetail;
     let dim = Style::default().fg(ctx.theme.dim);
     let mut lines = flow_selected_step_head(step, content_width, ctx);
 
-    let running = matches!(
-        step.status.kind,
-        StatusKind::Running | StatusKind::LikelyRunning | StatusKind::RunningOrQueued
-    );
+    let running = step.status.kind.may_be_running();
     let finished = matches!(
         step.status.kind,
         StatusKind::Done | StatusKind::Failed | StatusKind::FailedHandled
@@ -7733,6 +7804,15 @@ fn flow_selected_step_lines(
     // First, because the pane has few rows.
     if let FocusDetail::Prompt { wait, .. } = &step.detail {
         lines.extend(wait_lines(wait, content_width, ctx.theme));
+    }
+    if let FocusDetail::Question(question) = &step.detail {
+        let question = wait_lines(&question.sentences(), content_width, ctx.theme);
+        // The pane's title says which step it is, too.
+        let is_short = max_lines.is_some_and(|max| max < lines.len() + question.len());
+        if is_short && step.status.kind == StatusKind::Asks {
+            lines.clear();
+        }
+        lines.extend(question);
     }
 
     let asked = match &step.detail {
@@ -7817,7 +7897,7 @@ fn flow_selected_step_lines(
                 Style::default().fg(ctx.theme.error),
             ));
         }
-    } else if running {
+    } else if running && step.status.kind != StatusKind::Asks {
         produced.push(Line::styled("(when done)", dim));
     }
     if !produced.is_empty() {
@@ -8061,7 +8141,7 @@ fn draw_flow_status_line(
         draw_plan_notice_status_line(frame, area, notice, ctx);
         return;
     }
-    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, ctx) {
+    if let Some(spans) = shared_run_chrome_status_spans(&screen.head, header, area.width, ctx) {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
         return;
     }
@@ -8089,7 +8169,6 @@ fn flow_now_text(header: &oscilloscope_core::render::Header, now: &str, ctx: &Dr
 #[cfg(test)]
 mod flow_layout_tests {
     use super::*;
-    use oscilloscope_core::model::StatusKind;
     use oscilloscope_core::render::RowKind;
 
     #[test]
@@ -8393,7 +8472,7 @@ fn draw_flow(
         sections[2],
         screen,
         header,
-        app.status_notice(),
+        app.status_notice(!header.waits.open.is_empty()),
         ctx,
         now,
     );
@@ -12437,6 +12516,7 @@ mod highlight_tests {
                 history_step_usual: Default::default(),
                 latest_report: None,
                 engine_alive: true,
+                waits: Default::default(),
             },
             unfolded_rows: Vec::new(),
             rows: vec![Row {
@@ -13435,6 +13515,18 @@ mod tape_frame_goldens {
         )
     }
 
+    /// The lines that say what an `asks` frame shows.
+    fn asks_frame_head(screen: &str) -> String {
+        format!(
+            "#! title: osi — {screen} · a run that waits for a person\n\
+             #! state: asks\n\
+             #! note: data: oscilloscope/design/fixtures/lanes/cof/ended up to its `ship`, where a \
+             question that has been open for 3m12s is in the place of the push\n\
+             #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo \
+             test -p oscilloscope asks writes it\n"
+        )
+    }
+
     /// How a drawn cell differs from the frame's, if it does.
     fn cell_mismatch(
         cell: &ratatui::buffer::Cell,
@@ -13548,6 +13640,7 @@ mod tape_frame_goldens {
                 history_step_usual: Default::default(),
                 latest_report: None,
                 engine_alive: true,
+                waits: Default::default(),
             },
             unfolded_rows: Vec::new(),
             rows: Vec::new(),
@@ -14073,6 +14166,8 @@ mod tape_frame_goldens {
                 | LogKind::Decision
                 | LogKind::Report
                 | LogKind::Failure
+                | LogKind::Question
+                | LogKind::Answer
         )
     }
 
@@ -14100,7 +14195,9 @@ mod tape_frame_goldens {
                 }
             }
         }
-        for line in differ.diff(state, plan) {
+        let mut lines = differ.diff(state, plan);
+        lines.extend(differ.flush_pending_ends());
+        for line in lines {
             if is_story_kind(line.kind) {
                 story.push(line);
             }
@@ -14360,7 +14457,7 @@ mod tape_frame_goldens {
     fn flow_down_on_the_timeline_goes_on_from_the_followed_lane() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let (rendered, screen, now) = build_lanes_flow_screen("check", None);
-        let lane = oscilloscope_core::track::followed_row(&screen.track).unwrap();
+        let lane = oscilloscope_core::track::followed_row(&screen.track, None).unwrap();
         let mut app = App::new(false);
         app.flow_timeline = true;
         app.flow_followed_row = Some(lane.to_string());
@@ -14580,19 +14677,80 @@ mod tape_frame_goldens {
             .unwrap()
             .to_utc();
 
+        run.plan = lanes_plan_with(|_, text| text.replace("on_error: continue", "on_error: fail"));
+        run
+    }
+
+    /// The step that asks in [`lanes_run_that_asks`].
+    const ASKING_STEP: &str = "prime.ship.open_pr";
+
+    /// The fixture's run at its `ship`, where a question is in the place
+    /// of the push: it has been open for 3m12s.
+    fn lanes_run_that_asks() -> LanesRun {
+        let mut run = lanes_run("ended");
+        let is_push = |e: &serde_json::Value| e["path"] == "prime.ship.push";
+        let push = run.events.iter().position(is_push).unwrap();
+        let mut asks = run.events[push].clone();
+        run.events.truncate(push);
+        asks["path"] = ASKING_STEP.into();
+        run.events.push(asks.clone());
+        asks["ev"] = "ask".into();
+        run.events.push(asks);
+
+        let mut ship = run.state["prime"]["ship"].take();
+        let asked_at = ship["push"]["meta"]["created_at"].clone();
+        ship.as_object_mut().unwrap().remove("push");
+        ship["open_pr"] = serde_json::json!({"value": null, "meta": {
+            "created_at": asked_at,
+            "completed_at": null,
+            "provider": "ask",
+            "params_rendered": {
+                "question": "Open a pull request with this change?",
+                "options": [
+                    {"value": "open", "label": "Open It"},
+                    {"value": "change", "label": "Change Something"},
+                    {"value": "stop", "label": "Stop Here"}
+                ]
+            },
+            "question": {"id": "363ec50a-bc26-4c13-9e1d-fabdbc7380fd/1", "asked_at": asked_at}
+        }});
+        run.state["prime"]["ship"] = ship;
+        stop_state_at(&mut run.state, asked_at.as_str().unwrap());
+        let last_run = run.state["runtime"]["last_run"].as_object_mut().unwrap();
+        last_run.remove("totals");
+        last_run.insert("completed_at".to_string(), serde_json::Value::Null);
+        let asked_at = chrono::DateTime::parse_from_rfc3339(asked_at.as_str().unwrap()).unwrap();
+        run.taken = asked_at.to_utc() + chrono::Duration::seconds(192);
+
+        let push = "name: push\n    provider: shell\n    \
+                    params: {command: task, args: [push], allowed_commands: [task]}";
+        let ask = "name: open_pr\n    provider: ask\n    params: {question: Open it?}";
+        run.plan = lanes_plan_with(|file, text| match file {
+            "ship.yml" => {
+                assert!(text.contains(push));
+                text.replace(push, ask)
+            }
+            _ => text,
+        });
+        run
+    }
+
+    /// The fixture's plan with its parts as *change* leaves them.
+    fn lanes_plan_with(
+        change: impl Fn(&str, String) -> String,
+    ) -> oscilloscope_core::plan::PlanTree {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("parts")).unwrap();
         for part in std::fs::read_dir(lanes_fixture_dir().join("parts")).unwrap() {
             let part = part.unwrap();
             let text = std::fs::read_to_string(part.path()).unwrap();
-            let text = text.replace("on_error: continue", "on_error: fail");
+            let text = change(part.file_name().to_str().unwrap(), text);
             std::fs::write(dir.path().join("parts").join(part.file_name()), text).unwrap();
         }
         for file in ["change.yml", "config.json", "replies.yaml"] {
             std::fs::copy(lanes_fixture_dir().join(file), dir.path().join(file)).unwrap();
         }
-        run.plan = lanes_plan(dir.path());
-        run
+        lanes_plan(dir.path())
     }
 
     /// The sum of `meta.<key>` over the steps of `node`.
@@ -14732,6 +14890,15 @@ mod tape_frame_goldens {
         width: u16,
         height: u16,
     ) -> String {
+        draw_runs_on(screen, state, scan_enabled, (width, height)).to_string()
+    }
+
+    fn draw_runs_on(
+        screen: &RunsScreen,
+        state: &RunsState,
+        scan_enabled: bool,
+        (width, height): (u16, u16),
+    ) -> TestBackend {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -14744,7 +14911,7 @@ mod tape_frame_goldens {
         terminal
             .draw(|f| crate::runs_screen::draw_runs(f, screen, state, scan_enabled, RUNS_NOW, &ctx))
             .unwrap();
-        terminal.backend().to_string()
+        terminal.backend().clone()
     }
 
     #[test]
@@ -14829,7 +14996,6 @@ mod tape_frame_goldens {
 
     fn assert_runs_frame_in(name: &str, screen: &RunsScreen, state: &RunsState) {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
-        let mock = parse_mock(name, &theme);
         let zone = frame_zone();
         let ctx = DrawCtx {
             theme: &theme,
@@ -14837,11 +15003,17 @@ mod tape_frame_goldens {
             zone: &zone,
             no_animation: true,
         };
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        let size = name.rsplit_once("--").unwrap().1.split_once('x').unwrap();
+        let backend = TestBackend::new(size.0.parse().unwrap(), size.1.parse().unwrap());
+        let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|f| crate::runs_screen::draw_runs(f, screen, state, true, RUNS_NOW, &ctx))
             .unwrap();
         let buffer = terminal.backend().buffer();
+        if name.contains("asks") {
+            update_frame(name, &asks_frame_head("runs"), buffer, &theme);
+        }
+        let mock = parse_mock(name, &theme);
         let (last_row, edge) = (mock.height - 1, mock.width - 1);
         let want_row = |y: u16| -> String { mock.cells[y as usize].iter().map(|c| c.0).collect() };
         let mut wrong: Vec<String> = Vec::new();
@@ -14916,6 +15088,386 @@ mod tape_frame_goldens {
         blocks.push(third);
         let screen = RunsScreen::new(blocks, lanes_earlier_runs(&[&latest.key]));
         assert_runs_frame("runs--one-running--187x61", &screen);
+    }
+
+    /// A run that waits, one that nothing but the folder of questions
+    /// knows, two that work and one that has ended.
+    fn runs_that_ask() -> RunsScreen {
+        let asked = oscilloscope_core::asking_runs::OpenQuestion {
+            step: "prime.approve".to_string(),
+            question: "What should happen with these notes?".to_string(),
+            options: ["Publish", "Change Something", "Stop Here"]
+                .map(str::to_string)
+                .to_vec(),
+            fields: 1,
+            asked_at: Some("2026-12-22T01:49:05.000Z".to_string()),
+            document: "release.yml".to_string(),
+            by_model: true,
+            ..Default::default()
+        };
+        let unknown = oscilloscope_core::asking_runs::AskingRun {
+            run_id: "7be1c2a4-0d33-4bb6-a2b5-5b1f1a3c9e02".to_string(),
+            document: Some("release.yml".into()),
+            started_at: Some("2026-12-22T01:49:00.000Z".to_string()),
+            questions: vec![asked],
+            ..Default::default()
+        };
+        let name = "Release notes".to_string();
+        let blocks = vec![
+            build_lanes_run(lanes_run("build"), "Order status", 0.0),
+            build_lanes_run(lanes_run("check"), "Cart totals", 0.0),
+            build_lanes_run(lanes_run("ended"), "Holiday hours", 38.0),
+            build_lanes_run(lanes_run_that_asks(), "Delivery windows", 0.0),
+            oscilloscope_core::runs::asking_block(&unknown, name, RUNS_NOW),
+        ];
+        RunsScreen::new(blocks, lanes_earlier_runs(&[]))
+    }
+
+    /// The line loses the time first, and then the end of the place.
+    #[test]
+    fn the_line_of_a_question_keeps_what_to_type_at_every_width() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let LanesMoment { mut rendered, .. } = lanes_moment("asks");
+        let line = |header: &oscilloscope_core::render::Header, width| {
+            let spans = question_spans(header, Some("Delivery windows"), width, &ctx).unwrap();
+            Line::from(spans).to_string()
+        };
+        let whole = " ? Delivery windows · ship › open_pr asks · 3m12s ago · cof answer 363ec50a";
+        assert_eq!(line(&rendered.header, 80), whole);
+        let short = " ? Delivery windows · ship › open_pr asks · cof answer 363ec50a";
+        assert_eq!(line(&rendered.header, 70), short);
+        let cut = line(&rendered.header, 50);
+        assert!(Line::from(cut.as_str()).width() <= 50, "{cut}");
+        assert!(cut.contains("Delivery") && cut.ends_with(" asks · cof answer 363ec50a"));
+        let open = &mut rendered.header.waits.open;
+        open.push(open[0].clone());
+        let two = line(&rendered.header, 90);
+        assert!(two.contains(" · 3m12s ago · 1 more · "), "{two}");
+    }
+
+    /// The one that says why there is no plan is there for the whole run.
+    #[test]
+    fn a_question_is_on_the_status_line_whatever_else_would_be() {
+        let mut app = App::new(false);
+        app.plan_notice = Some("no plan".to_string());
+        assert_eq!(app.status_notice(true), None);
+        app.warn("careful");
+        assert_eq!(app.status_notice(true), Some("careful"));
+    }
+
+    #[test]
+    fn runs_says_why_it_cannot_see_who_asks() {
+        let screen = RunsScreen {
+            trouble: Some("Others can read questions. chmod 700 questions".to_string()),
+            ..runs_that_ask()
+        };
+        let text = draw_runs_text(&screen, &RunsState::default(), true, 80, 24);
+        assert!(text.contains("chmod 700 questions"), "{text}");
+        assert!(text.contains("Delivery windows"), "{text}");
+    }
+
+    #[test]
+    fn runs_asks_matches_the_frames() {
+        for size in ["187x61", "120x30", "80x24"] {
+            assert_runs_frame(&format!("runs--asks--{size}"), &runs_that_ask());
+        }
+    }
+
+    /// Another branch works, so the run does too, but the phase named beside its track asks.
+    #[test]
+    fn a_phase_that_asks_has_its_own_colour_in_a_run_that_works() {
+        let mut run = build_lanes_run(lanes_run_that_asks(), "Delivery windows", 0.0);
+        run.state = oscilloscope_core::runs::RunState::Running;
+        let screen = RunsScreen::new(vec![run], Vec::new());
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let backend = draw_runs_on(&screen, &RunsState::default(), true, (120, 30));
+        let buffer = backend.buffer();
+        let row_of = |y| -> Vec<&str> { (0..120).map(|x| buffer[(x, y)].symbol()).collect() };
+        let at = (0..30).find_map(|y| {
+            let row = row_of(y).concat();
+            let before = row.split_once("8/10 ship")?.0.chars().count();
+            Some((before as u16 + 5, y))
+        });
+        assert_eq!(buffer[at.unwrap()].fg, theme.accent_secondary);
+    }
+
+    #[test]
+    fn runs_asks_clock_matches_the_frame() {
+        let state = RunsState {
+            clock: true,
+            ..RunsState::default()
+        };
+        assert_runs_frame_in("runs--asks-clock--187x61", &runs_that_ask(), &state);
+    }
+
+    /// A step works beside one that asks, in an earlier branch of the document, and a
+    /// second question is newer.
+    fn work_beside_two_questions() -> LanesMoment {
+        let asks = |at: &str, id: &str, question: &str| {
+            serde_json::json!({"value": null, "meta": {
+                "created_at": at, "completed_at": null, "provider": "ask",
+                "params_rendered": {"question": question, "options": ["now", "later"]},
+                "question": {"id": id, "asked_at": at}
+            }})
+        };
+        let begun = "2026-12-22T10:00:00.000000+00:00";
+        let state = serde_json::json!({
+            "runtime": {"last_run": {"run_id": "363ec50a-bc26", "started_at": begun}},
+            "prime": {"value": null, "meta": {"created_at": begun, "completed_at": null},
+                "both": {"value": null, "meta": {"created_at": begun, "completed_at": null},
+                    "work": {"value": null, "meta": {
+                        "created_at": begun, "completed_at": null, "provider": "shell"
+                    }},
+                    "tell": asks("2026-12-22T10:00:02.000000+00:00", "r/2", "Tell them?"),
+                    "go": asks("2026-12-22T10:00:01.000000+00:00", "r/1", "Publish this?")
+                }
+            }
+        });
+        moment_of(state, "2026-12-22T10:00:05.000Z")
+    }
+
+    /// *state* as it is *now*, in a run without a plan and events.
+    fn moment_of(state: serde_json::Value, now: &str) -> LanesMoment {
+        let now = now.to_string();
+        let plan = oscilloscope_core::plan::PlanTree::empty();
+        let mut model = oscilloscope_core::model::RunModel::new();
+        let rendered = oscilloscope_core::render::build_folded(
+            "ship.yml",
+            "watch",
+            &plan,
+            &mut model,
+            Some(&state),
+            oscilloscope_core::model::ProcessState::Running,
+            0.0,
+            &now,
+            &[],
+            true,
+            &Default::default(),
+        );
+        LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story: Vec::new(),
+            now,
+            dir: Default::default(),
+        }
+    }
+
+    /// The *screen* of an osi that has just been opened on *moment*, as the event loop builds
+    /// it, or with *selected* chosen by hand.
+    fn draw_opened(
+        moment: &LanesMoment,
+        screen: oscilloscope_core::screens::Screen,
+        (width, height): (u16, u16),
+        selected: Option<&str>,
+    ) -> (App, TestBackend) {
+        let LanesMoment {
+            rendered,
+            plan,
+            model,
+            state,
+            story,
+            now,
+            ..
+        } = moment;
+        let state = Some(state);
+        let mut app = App::new(false);
+        app.screen = screen;
+        app.follow = selected.is_none();
+        app.selected_path = Some(selected.unwrap_or("prime").to_string());
+        crate::follow_the_run(&mut app, rendered);
+        let tape = crate::build_tape_if_active(&mut app, rendered, plan, model, state, now);
+        let store =
+            crate::build_store_screen_if_active(&mut app, rendered, plan, model, state, now);
+        let flow =
+            crate::build_flow_screen_if_active(&mut app, rendered, plan, model, state, story, now);
+        let signal =
+            crate::build_signal_screen_if_active(&mut app, rendered, plan, model, state, now);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(
+                    f,
+                    rendered,
+                    None,
+                    &[],
+                    &mut app,
+                    None,
+                    &ctx,
+                    0,
+                    now,
+                    tape.as_ref(),
+                    store.as_ref(),
+                    flow.as_ref(),
+                    signal.as_ref(),
+                    None,
+                )
+            })
+            .unwrap();
+        (app, terminal.backend().clone())
+    }
+
+    /// Whether only a question is open, or another branch works beside it: what a person has
+    /// come for is selected at once, and what they select themselves stays.
+    fn assert_opens_on_the_question(
+        screen: oscilloscope_core::screens::Screen,
+        shows: impl Fn((u16, u16), &App, &str, &oscilloscope_core::asking_runs::OpenQuestion, &str),
+    ) {
+        let alone = (lanes_moment("asks"), ASKING_STEP);
+        let beside = (work_beside_two_questions(), "prime.both.go");
+        for size in [(120, 30), (80, 24)] {
+            for (moment, step) in [&alone, &beside] {
+                let (app, drawn) = draw_opened(moment, screen, size, None);
+                let text = drawn.to_string();
+                assert!(app.follow);
+                let name = step.rsplit('.').next().unwrap();
+                let form = moment.rendered.header.waits.open[0].form.as_ref();
+                shows(size, &app, name, form.unwrap(), &text);
+            }
+            let (moment, _) = &beside;
+            let (app, _) = draw_opened(moment, screen, size, Some("prime.both.work"));
+            assert_eq!(app.selected_path.as_deref(), Some("prime.both.work"));
+            assert!(!app.follow);
+        }
+    }
+
+    /// The rows of *text* that have *what*.
+    #[track_caller]
+    fn row_with<'a>(text: &'a str, what: &str) -> &'a str {
+        let row = text.lines().find(|row| row.contains(what));
+        row.unwrap_or_else(|| panic!("{what:?} isn't in:\n{text}"))
+    }
+
+    #[test]
+    fn the_flow_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Flow;
+        assert_opens_on_the_question(screen, |_, app, name, form, text| {
+            row_with(text, &format!("{name} · Selected"));
+            let (_, pane) = text.split_once(" · Selected").unwrap();
+            row_with(pane, &form.says());
+            row_with(pane, &form.choices().unwrap());
+            row_with(pane, "cof answer 363ec50a");
+            let row = app.flow_followed_row.as_deref().unwrap();
+            assert!(row.ends_with(name), "{row}");
+        });
+    }
+
+    #[test]
+    fn the_tape_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Tape;
+        assert_opens_on_the_question(screen, |(width, _), app, name, form, text| {
+            let selected = app.selected_path.as_deref().unwrap();
+            assert!(selected.ends_with(name), "{selected}");
+            row_with(text, &format!("? {name}"));
+            // Below 100 columns the Tape has no pane beside it: `enter` opens the step.
+            if width >= 100 {
+                row_with(text, &format!("{name} · Selected"));
+                let says = form.says();
+                let first_words = says.split(' ').take(4).collect::<Vec<_>>().join(" ");
+                row_with(text, &format!("Asks  {first_words}"));
+                row_with(text, "Options  1 ");
+                row_with(text, "Answer  cof answer 363ec50a");
+            }
+        });
+    }
+
+    #[test]
+    fn the_signal_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Signal;
+        assert_opens_on_the_question(screen, |_, _, name, _, text| {
+            let selected = row_with(text, "❯");
+            // A step without tokens has a row below its phase only to ask, unless it runs
+            // beside others.
+            if name == "open_pr" {
+                assert!(selected.contains("? ship"), "{text}");
+                assert!(row_with(text, "╚═ ? open_pr").contains("asks · Open a"));
+            } else {
+                assert!(selected.contains("? go"), "{text}");
+                assert!(selected.contains("asks · Publi"), "{text}");
+                assert_eq!(text.matches("? go ").count(), 1, "{text}");
+            }
+        });
+    }
+
+    /// The Signal's rows stop at the lanes, and the question is in one of them.
+    #[test]
+    fn a_question_in_a_lane_has_a_row_of_its_own_on_the_signal() {
+        let mut state = work_beside_two_questions().state;
+        let both = state["prime"]["both"].as_object_mut().unwrap();
+        both.remove("tell");
+        let steps = ["go", "work"].map(|name| (name, both.remove(name).unwrap()));
+        let [first, last] = steps.map(
+            |(name, step)| serde_json::json!({"value": null, "meta": both["meta"], name: step}),
+        );
+        both.insert("iter_0".to_string(), last);
+        both.insert("iter_1".to_string(), first);
+        both["meta"]["mode"] = "each".into();
+        let moment = moment_of(state, "2026-12-22T10:00:05.000Z");
+        let screen = oscilloscope_core::screens::Screen::Signal;
+        for size in [(120, 30), (80, 24)] {
+            let text = draw_opened(&moment, screen, size, None).1.to_string();
+            assert!(row_with(&text, "❯").contains("╠═ ? pass 2"), "{text}");
+            assert!(row_with(&text, "╚═ ").contains("? go"), "{text}");
+            assert!(row_with(&text, "╚═ ").contains("asks · Publi"), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_store_opens_on_the_question() {
+        let screen = oscilloscope_core::screens::Screen::Store;
+        assert_opens_on_the_question(screen, |_, _, name, form, text| {
+            assert!(row_with(text, "❯").contains(&format!("? {name}")), "{text}");
+            row_with(text, &form.says());
+            row_with(text, &form.choices().unwrap());
+            row_with(text, "waits for you ");
+        });
+    }
+
+    #[test]
+    fn a_name_that_asks_has_one_colour_with_its_sign_on_the_signal() {
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let screen = oscilloscope_core::screens::Screen::Signal;
+        let draw = |moment| draw_opened(&moment, screen, (120, 30), None).1;
+        let alone = draw(lanes_moment("asks"));
+        let beside = draw(work_beside_two_questions());
+        for (name, drawn) in [("? ship", &alone), ("? open_pr", &alone), ("? go", &beside)] {
+            let buffer = drawn.buffer();
+            let at = (0..30).find_map(|y| {
+                let row: Vec<&str> = (0..120).map(|x| buffer[(x, y)].symbol()).collect();
+                let row = row.concat();
+                let (before, _) = row.split_once(&format!("{name}  "))?;
+                Some((before.chars().count() as u16, y))
+            });
+            let (x, y) = at.unwrap_or_else(|| panic!("{name} isn't there"));
+            for x in [x, x + 2] {
+                assert_eq!(buffer[(x, y)].fg, theme.accent_secondary, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn flow_asks_matches_the_frames() {
+        for size in ["187x61", "120x30", "80x24"] {
+            let name = format!("flow--asks--{size}");
+            assert_lanes_frame(&name, ("asks", None));
+        }
     }
 
     fn lanes_plan(dir: &std::path::Path) -> oscilloscope_core::plan::PlanTree {
@@ -15055,8 +15607,10 @@ mod tape_frame_goldens {
     fn lanes_moment(which: &str) -> LanesMoment {
         use oscilloscope_core::model::{ProcessState, RunModel};
         let dir = lanes_fixture_dir();
-        let (plan, _history_dir, history) = lanes_plan_and_history();
+        let (mut plan, _history_dir, history) = lanes_plan_and_history();
         let is_silent = which == "silent";
+        let asks = which == "asks";
+        let which = if asks { "ended" } else { which };
         let moment = dir
             .join("cof")
             .join(if is_silent { "build" } else { which });
@@ -15079,15 +15633,23 @@ mod tape_frame_goldens {
             make_silent(&mut state);
             now += SILENT_FOR;
         }
+        let mut events: Vec<serde_json::Value> =
+            std::fs::read_to_string(moment.join("events.jsonl"))
+                .unwrap()
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+        let mut process = process;
+        if asks {
+            let run = lanes_run_that_asks();
+            (state, events, plan, now) = (run.state, run.events, run.plan, run.taken);
+            add_turn_times(&mut state, &moment.join("transcripts"));
+            process = ProcessState::Running;
+        }
         let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let events: Vec<serde_json::Value> = std::fs::read_to_string(moment.join("events.jsonl"))
-            .unwrap()
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
         let mut model = RunModel::new();
-        let ended = which == "ended";
+        let ended = which == "ended" && !asks;
         let story = build_story_lines(&events, &state, &plan, &mut model, ended);
         let mut rendered = oscilloscope_core::render::build_folded(
             "change.yml",
@@ -15160,7 +15722,8 @@ mod tape_frame_goldens {
             Some(std::rc::Rc::new(view))
         });
         let selected = selected
-            .or_else(|| oscilloscope_core::track::followed_row(&track))
+            .or(rendered.header.waits.oldest())
+            .or_else(|| oscilloscope_core::track::followed_row(&track, None))
             .map(str::to_string);
         let mut flow_screen = oscilloscope_core::screens::build_flow(
             &rendered.unfolded_rows,
@@ -15214,7 +15777,9 @@ mod tape_frame_goldens {
         let flat = model.flatten_run_state(&state);
         let ended = rendered.header.run_end_ts.is_some();
         let selected = selected
-            .or_else(|| App::follow_target(&rendered.rows).filter(|_| !ended))
+            .or_else(|| {
+                App::follow_target(&rendered.rows, &rendered.header.waits).filter(|_| !ended)
+            })
             .map(str::to_string);
         let selected = selected.as_deref();
         let mut screen = oscilloscope_core::screens::build_tape(
@@ -15798,6 +16363,7 @@ mod tape_frame_goldens {
             tokens_received: 0,
             usual_total_tokens: None,
             usual_dev_pct: None,
+            paused_s: 0.0,
             usual_total_s: None,
             effects_done: 0,
             effects_planned: None,
@@ -15949,8 +16515,10 @@ mod tape_frame_goldens {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        if which == "silent" {
-            update_frame(name, &silent_frame_head("flow"), buffer, &theme);
+        match which {
+            "silent" => update_frame(name, &silent_frame_head("flow"), buffer, &theme),
+            "asks" => update_frame(name, &asks_frame_head("flow"), buffer, &theme),
+            _ => {}
         }
         let mock = parse_mock(name, &theme);
         for y in [0, mock.height - 1] {
@@ -17387,9 +17955,22 @@ effects:
     /// The Store at a moment of the lanes fixture, whole, against its
     /// frame, the status line with it.
     fn assert_store_frame(name: &str, which: &str, selected: Option<&str>, opened: &[&str]) {
-        let moment = lanes_moment(which);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
+        let buffer = draw_lanes_store(which, selected, opened, (mock.width, mock.height));
+        // The frames leave the last cell of both bars unpainted.
+        let allowed = [(mock.width - 1, 0), (mock.width - 1, mock.height - 1)];
+        assert_matches_mock(&buffer, &mock, name, &allowed);
+    }
+
+    fn draw_lanes_store(
+        which: &str,
+        selected: Option<&str>,
+        opened: &[&str],
+        (width, height): (u16, u16),
+    ) -> ratatui::buffer::Buffer {
+        let moment = lanes_moment(which);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
             theme: &theme,
@@ -17405,7 +17986,7 @@ effects:
         let flat = oscilloscope_core::model::flatten_state(&moment.state);
         // The fixture's state has its transcripts' paths without the
         // directory they were in.
-        let dir = lanes_fixture_dir().join("cof").join(which);
+        let dir = &moment.dir;
         let mut transcripts = crate::transcript_files::TranscriptFiles::default();
         let file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
             .into_iter()
@@ -17426,7 +18007,7 @@ effects:
             &file_calls,
             app.store_view(),
         );
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|f| {
                 draw(
@@ -17447,9 +18028,19 @@ effects:
                 )
             })
             .unwrap();
-        // The frames leave the last cell of both bars unpainted.
-        let allowed = [(mock.width - 1, 0), (mock.width - 1, mock.height - 1)];
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
+        terminal.backend().buffer().clone()
+    }
+
+    /// Only an ended run has nothing to follow.
+    #[test]
+    fn the_store_of_a_run_that_waits_can_follow_it() {
+        let keys = |which: &str| {
+            let buffer = draw_lanes_store(which, None, &[], (120, 30));
+            let row = (0..120).map(|x| buffer[(x, 29)].symbol());
+            row.collect::<String>()
+        };
+        assert!(keys("asks").contains("f Follow"), "{}", keys("asks"));
+        assert!(!keys("ended").contains("f Follow"));
     }
 
     #[test]
@@ -17880,7 +18471,7 @@ effects:
                 "expected the global f/m keys:\n{merged}"
             );
             assert!(
-                merged.contains("done · failed") && merged.contains("running · ahead"),
+                merged.contains("done · failed") && merged.contains("running · asks · ahead"),
                 "expected §3.7's shared glyph legend:\n{merged}"
             );
             assert!(
@@ -17961,7 +18552,7 @@ effects:
             "expected the Key page's own title:\n{key_page}"
         );
         assert!(
-            key_page.contains("done · failed") && key_page.contains("running · ahead"),
+            key_page.contains("done · failed") && key_page.contains("running · asks · ahead"),
             "expected §3.7's shared glyph legend:\n{key_page}"
         );
         assert!(
@@ -18571,7 +19162,7 @@ effects:
             "quit · confirms if running",
             "cancel · confirms",
             "done · failed",
-            "running · ahead, queued",
+            "running · asks · ahead",
             "decision · loop",
             "report · starting",
             "a handled failure",
@@ -18804,7 +19395,7 @@ effects:
             "quit · confirms if running",
             "cancel · confirms",
             "colour theme",
-            "still running",
+            "still running · asks you",
             "failed, and why",
             "a decision and its answer",
             "a group, folded and open",

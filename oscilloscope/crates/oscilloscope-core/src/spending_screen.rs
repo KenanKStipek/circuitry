@@ -30,8 +30,9 @@ pub struct SpendingScreen {
 
 impl SpendingScreen {
     /// `selected_path` is the selection every screen shares, or `None`
-    /// to select what the Signal selects by itself: the running phase,
-    /// and once the run has ended the one that used the most.
+    /// to select what the Signal selects by itself: the row of the step
+    /// that waits for a person, else the running phase, and once the run
+    /// has ended the one that used the most.
     pub fn build(
         source: &SpendingSource<'_>,
         folded_rows: &[Row],
@@ -41,6 +42,7 @@ impl SpendingScreen {
         let spending = source.build();
         let row = selected_path
             .and_then(|path| spending.row_holding(path))
+            .or_else(|| spending.row_holding(header.waits.oldest()?))
             .or_else(|| spending.default_row());
         let run_start_ts = header.run_start_ts.as_deref();
         SpendingScreen {
@@ -123,7 +125,8 @@ pub enum LedgerLine {
     /// A lane or a step, after its `╠═ ` or `╚═ `: its phase, and then
     /// the child to take at each level below that.
     Under(String, usize, Vec<usize>),
-    /// What a phase's only call is doing.
+    /// What a phase's only call is doing, or the question that is open in it
+    /// and has no row.
     Doing(usize),
     /// This many phases as one row.
     Folded(Fold, usize),
@@ -160,18 +163,27 @@ pub struct LedgerView {
     pub selected: Option<String>,
 }
 
+/// Whether [`rows_below`] has a row for the step at `path`.
+fn has_row_below(row: &LedgerRow, path: &str, steps: bool) -> bool {
+    let is_it = |child: &LedgerRow| child.path == path;
+    let below = |child: &LedgerRow| steps && has_row_below(child, path, steps);
+    row.children
+        .iter()
+        .any(|child| is_it(child) || below(child))
+}
+
 /// The rows of an opened phase: its lanes, and with `steps` theirs.
-/// `above` is where `row` is.
+/// `above` is where `row` is. With `goes_on` another row follows them.
 fn rows_below(
     row: &LedgerRow,
     above: (usize, &[usize]),
     lead: &str,
-    steps: bool,
+    (steps, goes_on): (bool, bool),
     out: &mut Vec<LedgerLine>,
 ) {
     let (phase, above) = above;
     for (i, child) in row.children.iter().enumerate() {
-        let is_last = i + 1 == row.children.len();
+        let is_last = i + 1 == row.children.len() && !goes_on;
         let joint = if is_last { "╚═ " } else { "╠═ " };
         let at = [above, &[i]].concat();
         out.push(LedgerLine::Under(
@@ -181,7 +193,7 @@ fn rows_below(
         ));
         if steps {
             let lead = format!("{lead}{}", if is_last { "   " } else { "║  " });
-            rows_below(child, (phase, &at), &lead, steps, out);
+            rows_below(child, (phase, &at), &lead, (steps, false), out);
         }
     }
 }
@@ -234,8 +246,12 @@ impl Spending {
         let mut below: Vec<Vec<LedgerLine>> = Vec::new();
         for (at, phase) in self.phases.iter().enumerate() {
             let mut out = Vec::new();
-            rows_below(&phase.row, (at, &[]), "", view.steps_in_lanes, &mut out);
-            out.extend(phase.doing.as_ref().map(|_| LedgerLine::Doing(at)));
+            let steps = view.steps_in_lanes;
+            let doing = phase.doing.as_ref();
+            let doing = doing.filter(|doing| !has_row_below(&phase.row, &doing.path, steps));
+            let goes_on = doing.is_some();
+            rows_below(&phase.row, (at, &[]), "", (steps, goes_on), &mut out);
+            out.extend(doing.map(|_| LedgerLine::Doing(at)));
             below.push(out);
         }
         let mut opened: Vec<bool> = self

@@ -8,7 +8,7 @@
 //! replaced by the rail (`crate::rail`); it is documented there as
 //! replaced, not maintained here any further.
 
-use crate::diff::{LogKind, LogLine};
+use crate::diff::{BEFORE_COMMAND, LogKind, LogLine};
 use crate::format::{ClockZone, format_clock_time};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +90,15 @@ fn shorten_decision_path(text: &str) -> String {
     format!("\u{25c6} {short} {tail}")
 }
 
+/// `? ship › approve asks: Publish this?`, without what to type: the
+/// question may be long over.
+fn name_asking_step(line: &LogLine) -> String {
+    let path = line.path.as_deref().unwrap_or_default();
+    let said = line.text.rsplit_once(BEFORE_COMMAND);
+    let said = said.map_or(line.text.as_str(), |(said, _)| said);
+    said.replacen(path, &crate::questions::place(path), 1)
+}
+
 /// The run's own story (DESIGN.md: "the run's notable events, oldest
 /// first, with clock times"): `story_lines` is the caller's own
 /// bounded buffer of real `--log` lines, raw `ts`/`text` (never
@@ -120,6 +129,9 @@ pub fn build_story(
             let body = match &failed {
                 Some((path, failed)) => name_failed_step(&l.text, path, failed),
                 None if l.kind == LogKind::Decision => shorten_decision_path(&l.text),
+                None if matches!(l.kind, LogKind::Question | LogKind::Answer) => {
+                    name_asking_step(l)
+                }
                 None => l.text.clone(),
             };
             let text = match &clock {

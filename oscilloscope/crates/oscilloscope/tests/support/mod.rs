@@ -137,6 +137,7 @@ pub fn osi_command(home: &TestHome) -> Command {
     // inherited `XDG_RUNTIME_DIR`/`XDG_STATE_HOME` would otherwise
     // still point it at a real, shared directory.
     cmd.env("OSI_RUNS_DIR", home.path().join("runs"));
+    cmd.env("CIRCUITRY_QUESTIONS_DIR", home.path().join("questions"));
     cmd.env_remove("XDG_RUNTIME_DIR");
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
@@ -1685,6 +1686,7 @@ pub fn spawn_osi_on_pty_with_env(
     cmd.env("OSI_HISTORY_DIR", home.path().join("history"));
     // Issue #698: same discipline for the run registry.
     cmd.env("OSI_RUNS_DIR", home.path().join("runs"));
+    cmd.env("CIRCUITRY_QUESTIONS_DIR", home.path().join("questions"));
     // Issue #825: a per-spawn trace file inside this test's own
     // temp directory, so `diagnose_stalled_wait` can print exactly
     // why *this* osi exited, with no inherited `OSI_EXIT_TRACE` of

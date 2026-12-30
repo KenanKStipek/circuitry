@@ -70,6 +70,8 @@ fn load_fixture(name: &str) -> Fixture {
                 | Event::Report { ts, .. }
                 | Event::Pass { ts, .. }
                 | Event::Decision { ts, .. }
+                | Event::Ask { ts, .. }
+                | Event::Answer { ts, .. }
                 | Event::RunEnd { ts, .. } => ts,
             };
             let parsed = chrono::DateTime::parse_from_rfc3339(ts).expect("a real RFC-3339 ts");
