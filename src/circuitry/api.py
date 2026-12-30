@@ -30,6 +30,7 @@ from .cli.shared_library import (
 )
 from .core.diagnostics import find_divergence_paths as _find_divergence_paths
 from .core.saved_state import dumps_saved_state as _dumps_saved_state
+from .core.whole_file import write_whole as _write_whole
 
 
 def _coerce_capabilities(allow_capabilities: Iterable[str] | None) -> frozenset[str] | None:
@@ -56,10 +57,7 @@ def _write_out_path(result: RunResult, *, pretty: bool) -> None:
     """
     if result.out_path is None:
         return
-    result.out_path.parent.mkdir(parents=True, exist_ok=True)
-    result.out_path.write_text(
-        _dumps_saved_state(result.state, pretty=pretty) + "\n", encoding="utf-8"
-    )
+    _write_whole(result.out_path, _dumps_saved_state(result.state, pretty=pretty) + "\n")
 
 
 class CircuitryExecutionError(RuntimeError):

@@ -62,24 +62,21 @@ pub fn replace_within(from: &Path, to: &Path, wait: Duration) -> io::Result<()> 
     }
 }
 
-/// Writes *body* to the file at *path*, for a reader all at once: next to it
-/// first, and then in its place. Something that is no file (`NUL`) is written to.
-pub fn write_whole(path: &Path, body: &[u8]) -> io::Result<()> {
-    let is_file = match path.symlink_metadata() {
-        Ok(found) => found.is_file(),
-        Err(err) => err.kind() == io::ErrorKind::NotFound,
-    };
-    let Some(name) = path.file_name().filter(|_| is_file) else {
-        return std::fs::write(path, body);
-    };
-    let mut next = name.to_os_string();
-    next.push(format!(".{}.tmp", std::process::id()));
-    let next = path.with_file_name(next);
-    let written = std::fs::write(&next, body).and_then(|()| super::replace(&next, path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&next);
-    }
-    written
+/// What the file at *path* is before it is replaced. Whether it may be written shows
+/// when it is: a read-only file isn't replaced here.
+pub fn to_replace(path: &Path, _file: &Path) -> io::Result<Option<Metadata>> {
+    path.metadata().map(Some)
+}
+
+/// Whose *file* is, and who gets at it, is a matter of the folder it is in.
+pub fn own_as(_file: &File, _before: &Metadata) -> io::Result<()> {
+    Ok(())
+}
+
+/// Whether the disk is full.
+pub fn is_out_of_room(err: &io::Error) -> bool {
+    use io::ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull};
+    matches!(err.kind(), StorageFull | QuotaExceeded | FileTooLarge)
 }
 
 /// When a file was changed: seconds since 1970, rounded down, and nanoseconds

@@ -9,11 +9,15 @@ mod system;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod system;
+mod whole_file;
 
 pub use system::{
     access, create_dir, is_link_loop, modified, not_through_links, private, replace_within,
-    st_mode, temp_dir, try_lock, try_share_lock, unlock, without_waiting, write_whole,
+    st_mode, temp_dir, try_lock, try_share_lock, unlock, without_waiting,
 };
+pub use whole_file::{NewFile, replace_file, write_whole};
+
+use system::{is_out_of_room, own_as, to_replace};
 
 use std::path::Path;
 use std::time::Duration;

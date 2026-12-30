@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -10,6 +8,7 @@ from typing import Any
 
 from ..core.cancellation import deferred_signal_region
 from ..core.saved_state import dumps_saved_state
+from ..core.whole_file import replace_file
 
 logger = logging.getLogger(__name__)
 
@@ -29,28 +28,9 @@ def _encode(state: dict[str, Any]) -> str | None:
 
 
 def _replace_file(path: Path, payload: str) -> None:
-    """Write *payload* to *path* atomically via tmp-file + rename.
-
-    ``mkstemp`` opens with ``O_CREAT | O_EXCL`` under a random name it
-    generates itself, in the same directory as *path* (so the rename stays
-    on one filesystem) — unlike a predictable ``path.with_suffix(".tmp")``
-    sibling, a local attacker can't pre-create this path as a symlink and
-    have it followed on write.
-    """
+    """A reader sees all of the old file or all of the new one, which is for its owner only."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(payload)
-        os.replace(tmp_name, str(path))
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    replace_file(path, payload)
 
 
 def write_live_state(path: Path, state: dict[str, Any]) -> None:
