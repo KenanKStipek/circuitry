@@ -446,11 +446,12 @@ class _Player:
             self.copies.append(_Copy(name, state, before, after, by))
             self.seen["when a step begins"] += 1
 
-    def _stops(self, run: subprocess.Popen[str], ends: signal.Signals) -> bool:
+    def _stops(self, run: subprocess.Popen[str], ends: signal.Signals, before: int) -> bool:
         """Lets the waiting steps of *run* go, one after the other, and stops it at some moment
-        when nothing else goes on. False if it ended before."""
+        when nothing else goes on. False if it ended before. The log had *before* lines
+        when it was started."""
         until, since = time.monotonic() + _DEADLINE_S, time.monotonic()
-        before = seen = len(self._log())
+        seen = before
         while run.poll() is None:
             assert time.monotonic() < until, f"it didn't end: {self._log()}"
             time.sleep(0.01)
@@ -486,7 +487,7 @@ class _Player:
             kept = self._log()
             run = self.runs.start(engine, "doc.yml", *given, "--out", "out.json")
             ends = pick.choice([signal.SIGINT, signal.SIGTERM])
-            has_stopped = self._stops(run, ends)
+            has_stopped = self._stops(run, ends, len(kept))
             code, said = self.runs.end(run)
             lines = self._log()[len(kept) :]
             assert code == ({signal.SIGINT: 130, signal.SIGTERM: 143}[ends] if has_stopped else 0), f"{said}\n{lines}"
