@@ -1125,7 +1125,7 @@ fn draw_runs_help(frame: &mut Frame, clock: bool, ctx: &DrawCtx) {
         ("↑ ↓", "select a run", "enter", "open its Flow"),
         ("j k", "same as ↑ ↓", "esc", "from a run: back here"),
         ("g G", "first / last run, Home End", "?", "this help"),
-        ("x", "dismiss a finished run", "X", "dismiss all finished"),
+        ("x", "dismiss, or forget", "X", "dismiss all finished"),
         ("t", "one clock / blocks", "T", "colour theme"),
         ("← →", "on the clock: scroll", "+ -", "on the clock: zoom"),
         ("q", "quit; the runs go on", "a", "answer what a run asks"),

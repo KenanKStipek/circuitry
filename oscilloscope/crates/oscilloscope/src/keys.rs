@@ -1967,6 +1967,8 @@ impl RunsState {
             }
             KeyCode::Enter if run_count > 0 => return RunsKeyOutcome::Open,
             KeyCode::Char('x') => {
+                // The row below takes the dismissed run's place.
+                self.key = None;
                 return RunsKeyOutcome::Dismiss;
             }
             KeyCode::Char('X') => return RunsKeyOutcome::DismissAll,

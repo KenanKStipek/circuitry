@@ -355,7 +355,8 @@ in a form.
 **In [`osi`](https://github.com/KenanKStipek/circuitry/blob/main/oscilloscope/README.md#when-a-run-waits-for-you),** the runs that wait are
 on top of the list, whoever started them, each with its question and its options. A run
 that is open in `osi` shows the question on each of its screens, and the terminal's bell
-rings once. `a` opens the same form as in the run's own terminal.
+rings once. `a` opens the same form as in the run's own terminal. A run that
+[isn't there any more](#after-a-restart) goes on in `osi` after your answer.
 
 **`countdown`** limits the wait. When the time is over, the defaults are the answer,
 and what you had typed until then isn't used. If they aren't a whole answer, the step
@@ -403,6 +404,8 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   electricity isn't installed. A run that has all its answers goes on with `cof answer
   <run>`. `--no-start` only leaves the answer there, and so does `--json`, which gives
   the command that goes on as `goes_on_with`.
+- **`osi`** lists such a run as `paused, not running`. `a` opens the form, and the answer starts
+  the run again, which is then `osi`'s own. `x` forgets it.
 - **`cof run --resume <run>`** does the same without `cof answer`, with the id of the run or
   the beginning of it, and so does `electricity run --resume <run>`. It needs no document
   and no inputs: the run has both. Options that say how it is shown and saved count, as

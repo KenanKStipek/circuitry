@@ -940,11 +940,11 @@ fn run_runs_leg(
                         let run = runs.screen.running.get(state.cursor);
                         let paused = run.filter(|run| run.state == runs::RunState::Paused);
                         if let Some(run) = paused {
+                            state.key = Some(run.key.clone());
                             state.forgets = Some(run.key.clone());
                             continue;
                         }
-                        // The row below takes the dismissed run's place.
-                        state.key = None;
+
                         runs.dismiss(Some(state.cursor), &now_rfc3339());
                     }
                     keys::RunsKeyOutcome::DismissAll => runs.dismiss(None, &now_rfc3339()),
