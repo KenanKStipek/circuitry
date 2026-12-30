@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-import resource
 import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -46,7 +45,7 @@ def folder(tmp_path: Path) -> Path:
 
 
 def start(
-    engine: str, binary: Path, folder: Path, *, before: Callable[[], None] | None = None
+    engine: str, binary: Path, folder: Path, *, under: Sequence[str] = ()
 ) -> subprocess.Popen[str]:
     program = [str(binary)] if engine == "electricity" else [sys.executable, "-m", "circuitry.cli.app"]
     kept = {
@@ -56,14 +55,13 @@ def start(
     }
     options = ["--config", "config.json", "--state", "state.json", "--out", "runs/out.json"]
     return subprocess.Popen(
-        [*program, "run", "doc.yml", *options],
+        [*under, *program, "run", "doc.yml", *options],
         cwd=folder,
         env={**kept, "HOME": str(folder / "home")},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        preexec_fn=before,
     )
 
 
@@ -101,16 +99,15 @@ def test_a_run_that_is_killed_while_it_writes_leaves_the_old_file_or_the_new_one
     pytest.fail("no run was killed before its file had its name")
 
 
-def _room_for_a_million_bytes() -> None:
-    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (1_000_000, 1_000_000))
+#: What it starts can't write a file of more than about a million bytes, and gets an error if it tries.
+SMALL_FILES_ONLY = ("sh", "-c", 'trap "" XFSZ; ulimit -f 1000; exec "$@"', "sh")
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_without_room_for_the_new_file_the_old_one_stays_and_the_error_names_it(
     folder: Path, electricity_binary: Path, engine: str
 ) -> None:
-    run = start(engine, electricity_binary, folder, before=_room_for_a_million_bytes)
+    run = start(engine, electricity_binary, folder, under=SMALL_FILES_ONLY)
     _, stderr = run.communicate(timeout=PATIENCE_S)
     out = folder / "runs" / "out.json"
     assert (run.returncode, out.read_text(encoding="utf-8")) == (1, OLD), stderr
