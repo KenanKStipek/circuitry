@@ -49,6 +49,8 @@ from .resume import (
     begin_step,
     effect_completed_ok,
     forget_effects,
+    forget_ends,
+    forget_ends_below,
     forget_unnamed_record,
     forget_unnamed_records,
     is_parallel,
@@ -256,7 +258,7 @@ class LoopDefinition:
 
 
 def _write_passes(meta: dict[str, Any], completed: list[int], failed: list[int]) -> None:
-    """Which passes ended well, and which didn't, when the loop ends. They come after the
+    """Which passes ended well, and which didn't, so far. They come after the
     other fields, also if an earlier run left some."""
     for name in ("completed_passes", "failed_passes"):
         meta.pop(name, None)
@@ -453,10 +455,8 @@ class LoopRuntime:
             # carryover or a `cof run --resume`, and a stale meta.error left
             # over from an earlier failed attempt would make a later resume
             # treat this loop as still unfinished even after it just
-            # completed cleanly (#270 F4). `meta.completed_passes`, read
-            # below to compute resume_from, is deliberately left untouched:
-            # it's the previous call's own authoritative record, not a
-            # stale leftover.
+            # completed cleanly (#270 F4). `meta.completed_passes` stays only
+            # for a loop that goes on: resume_from is computed from it below.
             meta["completed_at"] = None
             meta["error"] = None
             if self.defn.max_iterations is not None:
@@ -519,6 +519,13 @@ class LoopRuntime:
                     )
                 if isinstance(node.get(f"iter_{resume_from}"), dict):
                     resume_pass = resume_from
+                # The later ones all run again, too.
+                later = (
+                    pass_node
+                    for name, pass_node in node.items()
+                    if (match := PASS_KEY.match(name)) and int(match.group(1)) > resume_from
+                )
+                forget_ends_below(store, *later)
 
             # `meta.pass_labels` (#861) never outlives the passes this call
             # actually resumes from: a named loop's node is reused across an
@@ -531,6 +538,10 @@ class LoopRuntime:
             # previous run's own list for the moment between the two.
             if not self.resume:
                 forget_unnamed_records(node)
+                # Or a run that is killed in this loop's first pass goes on after
+                # the passes of an earlier run (#1052).
+                meta.pop("completed_passes", None)
+                meta.pop("failed_passes", None)
             self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
             iterations_effects.extend(self._kept_record(node, i) for i in completed_indices)
             pass_labels = meta.get("pass_labels")
@@ -1098,6 +1109,9 @@ class LoopRuntime:
                                                 progress["eta_s"],
                                             )
                                         )
+                                # A run that is killed goes on after them.
+                                if meta is not None:
+                                    _write_passes(meta, completed_indices, failed_passes)
                                 # Publish after every completed pass, the same
                                 # path the tree flow uses since #291 — otherwise
                                 # --live-state and other state observers see
@@ -1346,6 +1360,9 @@ class LoopRuntime:
                                             progress["eta_s"],
                                         )
                                     )
+                            # A run that is killed goes on after them.
+                            if meta is not None:
+                                _write_passes(meta, completed_indices, failed_passes)
                             # Publish after every completed pass — see the each
                             # (chain) branch above and #299.
                             if store.on_write:
@@ -2155,6 +2172,13 @@ Answer (yes/no):"""
                 iter_store, effect, effect_key, region.goes_into(body_idx, existing_node)
             )
             if not is_report:
+                if region.asks_nodes:
+                    forget_ends(
+                        self.defn.body,
+                        body_idx + 1,
+                        store=iter_store,
+                        prefix=f"iter_{iteration}.",
+                    )
                 region.ran()
 
             if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:

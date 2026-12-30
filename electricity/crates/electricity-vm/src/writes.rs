@@ -309,6 +309,39 @@ pub(crate) fn part_of(place: &str) -> u64 {
     number.parse().unwrap_or(u64::MAX)
 }
 
+/// Which steps of a list wrote a node: those before some place in it, or those from there
+/// on.
+pub(crate) enum WrittenFrom {
+    /// `meta.writes` doesn't tell.
+    Unknown,
+    /// The last one was one before it.
+    Before,
+    /// The last one was one from there on, and one before it wrote it earlier.
+    Both,
+    Here,
+}
+
+/// Who wrote *name*, seen from *place*.
+pub(crate) fn written_from(writes: &Dict, place: &str, name: &str) -> WrittenFrom {
+    let Some(entry) = last_write(writes, place, name) else {
+        return WrittenFrom::Unknown;
+    };
+    let is_before = |version: &Dict| by(version).map(|by| place_order(by) < place_order(place));
+    if is_before(entry) == Some(true) {
+        return WrittenFrom::Before;
+    }
+    let mut versions = before(entry).filter_map(Value::as_dict);
+    match versions.any(|version| is_before(version) == Some(true)) {
+        true => WrittenFrom::Both,
+        false => WrittenFrom::Here,
+    }
+}
+
+/// Nobody has written *name* since the group of *place* began.
+pub(crate) fn forget_writer(writes: &mut Dict, place: &str, name: &str) {
+    writes.shift_remove(&key_at(place, name));
+}
+
 /// What [`take_back`] found.
 pub(crate) enum TakenBack {
     /// Nothing was written later.

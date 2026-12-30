@@ -56,6 +56,7 @@ fn request(config_path: PathBuf, orchestration_path: PathBuf) -> RunRequest {
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     }
 }
 
@@ -584,6 +585,7 @@ async fn a_document_that_passes_every_check_still_writes_full_observability_toda
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     };
 
     let result = run(&req).await;
@@ -639,6 +641,7 @@ async fn run_start_names_only_the_config_files_own_file_name() {
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     };
 
     let result = run(&req).await;
@@ -688,6 +691,7 @@ async fn a_token_cancelled_before_the_run_is_an_interrupted_run_without_events()
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     };
 
     let token = CancellationToken::new();
@@ -811,6 +815,7 @@ fn a_run_with_no_live_state_never_touches_tokios_timer_driver() {
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -1350,6 +1355,7 @@ async fn a_secret_echoed_by_the_server_is_masked_everywhere_a_run_writes() {
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     };
 
     let result = run(&req).await;
@@ -1461,6 +1467,7 @@ async fn a_secret_straddling_the_error_excerpts_cut_leaves_no_fragment_in_any_ru
         answers: None,
         no_ask: true,
         arguments: None,
+        goes_on_with: None,
     };
 
     let result = run(&req).await;

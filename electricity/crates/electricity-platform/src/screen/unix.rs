@@ -67,7 +67,7 @@ impl Screen {
         // Also for a second signal, which leaves out every cleanup but this.
         // SAFETY: the function takes nothing, and unwinds nowhere.
         AT_EXIT.call_once(|| unsafe {
-            libc::atexit(put_back_at_the_end);
+            libc::atexit(put_back_at_exit);
         });
         let before = settings()?;
         let mut now = before;
@@ -261,8 +261,13 @@ fn settle() {
     }
 }
 
-/// This program ends, and nothing is drawn any more.
-extern "C" fn put_back_at_the_end() {
+extern "C" fn put_back_at_exit() {
+    put_back_at_the_end();
+}
+
+/// This program ends, and nothing is drawn any more. Any thread can call it, more than
+/// once.
+pub fn put_back_at_the_end() {
     IS_OVER.store(true, Ordering::SeqCst);
     let editor = EDITOR.swap(0, Ordering::SeqCst);
     if editor > 0 {

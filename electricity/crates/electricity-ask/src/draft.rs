@@ -2,7 +2,7 @@
 //! (`ask/draft.py`). Circuitry Studio uses it, too.
 
 use crate::Places;
-use crate::answers::{Looked, fields_of, look_at_answer};
+use crate::answers::{Looked, fields_of, look_at_answer, still_fitting};
 use crate::form::{Field, Kind};
 use crate::plain::kind_of;
 use crate::texts::as_text;
@@ -45,15 +45,31 @@ fn default_of(field: &Field) -> Option<&Value> {
 
 /// What the fields of *form* have when it opens: their defaults.
 pub fn first_drafts(form: &Value) -> Vec<Draft> {
-    fields_of(form).0.iter().map(first_draft).collect()
+    drafts_with(form, None, None)
 }
 
-fn first_draft(field: &Field) -> Draft {
+/// As [`first_drafts`], with what still fits of *filled_in*, which somebody has answered
+/// before the form changed (`filled_in` in `question.json`).
+pub fn drafts_with(
+    form: &Value,
+    filled_in: Option<&Value>,
+    places: Option<&dyn Places>,
+) -> Vec<Draft> {
+    let (fields, is_single) = fields_of(form);
+    let kept = still_fitting(&fields, is_single, filled_in, places);
+    let first = |field: &Field| {
+        let kept = kept.get(&Value::from(field.name.as_str()));
+        first_draft(field, kept.or(default_of(field)))
+    };
+    fields.iter().map(first).collect()
+}
+
+fn first_draft(field: &Field, first: Option<&Value>) -> Draft {
     let mut draft = Draft::default();
-    let Some(default) = default_of(field) else {
+    let Some(first) = first.filter(|it| !it.is_none()) else {
         return draft;
     };
-    let entries = match default {
+    let entries = match first {
         Value::List(entries) => entries.as_slice(),
         one => std::slice::from_ref(one),
     };
@@ -68,7 +84,7 @@ fn first_draft(field: &Field) -> Draft {
             draft.chosen.push(place);
         }
     } else if is_switch(field) {
-        draft.yes = default.as_bool();
+        draft.yes = first.as_bool();
     } else {
         let entries: Vec<String> = entries.iter().map(as_typed).collect();
         draft.text = entries.join("\n");

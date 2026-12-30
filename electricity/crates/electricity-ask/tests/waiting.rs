@@ -56,3 +56,16 @@ fn what_runs_beside_a_question_is_no_pause() {
     drop(first);
     assert!(!goes_on());
 }
+
+#[test]
+fn a_countdown_is_written_now_and_then_for_whoever_goes_on_after_a_restart() {
+    let mut countdown = Countdown::new(60_000, seconds(0));
+    let is_written = |second: &u64| {
+        // It stands from 24 on, and nothing about it changes then.
+        let stands = *second > 23;
+        countdown.tick(seconds(*second), stands);
+        countdown.has_to_be_written(stands, seconds(*second))
+    };
+    let written: Vec<u64> = (0..35).filter(is_written).collect();
+    assert_eq!(written, [0, 11, 22, 24]);
+}

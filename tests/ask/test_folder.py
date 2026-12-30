@@ -21,9 +21,14 @@ from circuitry.ask import folder as folder_module
 from circuitry.ask.folder import (
     VERSION,
     FolderError,
+    GoesOnAlready,
     OpenQuestion,
     QuestionsOfRun,
+    WaitingRun,
+    all_runs,
+    forget,
     hold,
+    leave_answer,
     let_go,
     questions_dir,
     send,
@@ -527,3 +532,155 @@ def test_where_the_folder_is(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     for relative in ("", "relative"):
         monkeypatch.setenv("XDG_STATE_HOME", relative)
         assert questions_dir() == tmp_path / ".local" / "state" / "circuitry" / "questions"
+
+
+# --- A run that has died, and the one that goes on with it.
+
+
+def _paused(questions: Path, name: str = "dead", **about: object) -> WaitingRun:
+    """What a run that can go on has left: an open question, and one with an answer."""
+    folder = _dead(questions, name, **about)
+    form = {"single": True, "fields": []}
+    _written(folder, {
+        "state.json": {"prime": {}},
+        "1/question.json": {"v": VERSION, "id": f"{name}/1", "path": "prime.go", "form": form, "asked_at": "then"},
+        "1/clock.json": {"remaining_ms": 5000, "at": "2020-01-01T00:00:00+00:00", "stands": False},
+        "2/question.json": {"v": VERSION, "id": f"{name}/2", "path": "prime.b", "form": form, "asked_at": "then"},
+        "2/answer.json": {"v": VERSION, "answer": "yes", "from": "cof answer", "at": "later"},
+    })  # fmt: skip
+    [run] = [run for run in all_runs() if run.folder == folder]
+    return run
+
+
+def test_a_run_that_can_go_on_stays_however_old(questions: Path) -> None:
+    run = _paused(questions)
+    for file in run.folder.rglob("*"):
+        os.utime(file, (0, 0))
+    assert waiting_runs() == []
+    [found] = all_runs()
+    assert (found.is_paused, found.is_there()) == (True, False)
+    assert [question.is_answered for question in found.questions] == [False, True]
+    assert found.questions[0].remaining_ms() == (5000, True)
+
+
+@pytest.mark.parametrize("lacks", ["its state", "a question", "a run of its own"])
+def test_a_run_that_cannot_go_on_is_removed(questions: Path, lacks: str) -> None:
+    about = {"within": "outer"} if lacks == "a run of its own" else {}
+    folder = _dead(questions, **about)
+    if lacks != "its state":
+        _written(folder, {"state.json": {}})
+    if lacks == "a question":
+        (folder / "1" / "question.json").unlink()
+    assert all_runs() == []
+    assert _tree(questions) == []
+
+
+def test_a_run_that_has_gone_on_once_needs_no_question_to_go_on_again(questions: Path) -> None:
+    folder = _dead(questions, continues="before")
+    _written(folder, {"state.json": {}})
+    (folder / "1" / "question.json").unlink()
+    [run] = all_runs()
+    assert (run.is_paused, run.questions) == (True, [])
+
+
+def test_the_run_that_goes_on_has_the_folder_and_its_questions(run: QuestionsOfRun, questions: Path) -> None:
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    run.take_over(paused)
+    [taken] = waiting_runs()
+    assert (taken.folder, taken.data["run_id"], taken.data["continues"]) == (questions / "run-1", "run-1", "dead")
+    assert [path.name for path in questions.iterdir()] == ["run-1"]
+    assert run.has_answer("prime.b", form)
+    assert not run.has_answer("prime.go", form)
+    assert not run.has_answer("prime.b", {**form, "title": "Another"})
+
+    again = run.ask({"path": "prime.go", "form": form, "asked_at": "now"})
+    assert (again.id, again.data["asked_at"], again.remaining_ms) == ("run-1/1", "then", 5000)
+    # Its number is one that no question has had.
+    assert run.ask({"path": "prime.new", "form": form, "asked_at": "now"}).id == "run-1/4"
+
+    other = run.ask({"path": "prime.b", "form": {**form, "title": "Another"}, "asked_at": "now"})
+    assert (other.data["asked_at"], other.data["filled_in"], other.answer()) == ("now", "yes", None)
+
+
+def test_of_many_that_go_on_with_a_run_one_does(questions: Path) -> None:
+    paused = _paused(questions)
+    runs = [_run(f"run-{number}") for number in range(8)]
+    start = threading.Barrier(len(runs))
+
+    def takes_over(run: QuestionsOfRun) -> bool:
+        start.wait(10)
+        try:
+            run.take_over(paused)
+        except GoesOnAlready:
+            return False
+        return True
+
+    with ThreadPoolExecutor(len(runs)) as pool:
+        assert sorted(pool.map(takes_over, runs)) == [False] * 7 + [True]
+    [there] = waiting_runs()
+    assert len(there.questions) == 2
+    for run in runs:
+        run.close()
+
+
+def test_a_run_that_dies_while_it_takes_the_folder_over_loses_nothing(
+    run: QuestionsOfRun, questions: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paused = _paused(questions)
+
+    def dies(_self: Path, _target: Path) -> None:
+        raise OSError(errno.EIO, "gone")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "rename", dies)
+        # Nobody else goes on with it.
+        with pytest.raises(FolderError, match="The folder for questions can't be used: ") as raised:
+            run.take_over(paused)
+    assert not isinstance(raised.value, GoesOnAlready)
+    about = json.loads((questions / "dead" / "run.json").read_text())
+    assert (about["run_id"], about["continues"]) == ("run-1", "dead")
+    [still] = all_runs()
+    # Named as its folder is: that is what another one goes on with.
+    assert (still.is_paused, still.data["run_id"], len(still.questions)) == (True, "dead", 2)
+    _run("run-2").take_over(still)
+    assert [path.name for path in questions.iterdir()] == ["run-2"]
+
+
+def test_an_answer_waits_for_the_run_and_the_first_one_counts(questions: Path) -> None:
+    paused = _paused(questions)
+    [open_one, answered] = paused.questions
+    assert leave_answer(answered, "no", source="osi").kind == "another"
+    start = threading.Barrier(8)
+
+    def answers(number: int) -> str:
+        start.wait(10)
+        return leave_answer(open_one, number, source="osi").kind
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sorted(pool.map(answers, range(8))) == ["another"] * 7 + ["waits"]
+    assert json.loads((open_one.folder / "answer.json").read_text())["from"] == "osi"
+    _run().take_over(paused)
+    assert leave_answer(open_one, "late", source="osi").kind == "gone"
+
+
+def test_a_paused_run_can_be_forgotten_but_not_one_that_is_there(run: QuestionsOfRun, questions: Path) -> None:
+    paused = _paused(questions)
+    forget(paused)
+    assert _tree(questions) == []
+    assert leave_answer(paused.questions[0], "late", source="osi").kind == "gone"
+    paused = _paused(questions)
+    run.take_over(paused)
+    [there] = waiting_runs()
+    with pytest.raises(GoesOnAlready):
+        forget(there)
+    assert waiting_runs()
+
+
+def test_the_answer_of_a_forgotten_run_does_not_bring_it_back(questions: Path) -> None:
+    paused = _paused(questions)
+    # A minute after it, whoever has sent it doesn't look any more.
+    leave_answer(paused.questions[0], "yes", source="osi")
+    forget(paused)
+    assert all_runs() == []
+    assert not questions.exists() or _tree(questions) == []

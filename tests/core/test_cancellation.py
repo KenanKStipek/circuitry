@@ -2229,3 +2229,43 @@ def test_acquire_promptly_releases_the_semaphore_if_interrupted_right_after_acqu
     )
     if reacquired:
         sem.release()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGTERM") or os.name != "posix", reason="needs signals")
+def test_a_shutdown_puts_a_run_aside_only_while_a_question_can_wait(
+    ending_token: CancellationToken, exit_codes: list[int], capfd: pytest.CaptureFixture[str]
+) -> None:
+    ends = [ending_token.can_be_put_aside(f"{name} waits\n") for name in "ab"]
+    assert ending_token.puts_aside(signal.SIGTERM)
+    assert not ending_token.puts_aside(signal.SIGINT)
+    # No `finally:` begins.
+    assert not ending_token.request(signal.SIGTERM)
+    ending_token.check()
+    for end in ends:
+        end()
+    # The answers came first: the signal is for the run.
+    assert not ending_token.put_aside(143)
+    assert exit_codes == []
+    assert ending_token.request(signal.SIGTERM)
+    ending_token.can_be_put_aside("late")
+    assert not ending_token.puts_aside(signal.SIGTERM)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs signals")
+def test_no_question_closes_once_the_run_is_put_aside(
+    ending_token: CancellationToken, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    end = ending_token.can_be_put_aside("it waits\n")
+    closed = threading.Event()
+    closing = threading.Thread(target=lambda: (end(), closed.set()), daemon=True)
+    said = []
+
+    def ends_the_process(exit_code: int, last_words: str) -> None:
+        said.append((exit_code, last_words))
+        closing.start()
+        assert not closed.wait(0.2)
+
+    monkeypatch.setattr(ending_token, "end_process", ends_the_process)
+    assert ending_token.put_aside(143)
+    assert said == [(143, "it waits\n")]
+    closing.join(10)

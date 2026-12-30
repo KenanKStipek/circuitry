@@ -140,7 +140,7 @@ class DrawnForm:
         self._places = places
         self._today = today
         self._size = size
-        self._drafts = first_drafts(self._form)
+        self._drafts = first_drafts(self._form, question.get("filled_in"), places=places)
         self._views = [_first_view(entry, draft) for entry, draft in zip(self._fields, self._drafts, strict=True)]
         #: The pages: which fields each one has.
         self._pages: list[list[int]] = []

@@ -1829,9 +1829,10 @@ An entry of `options` can be a mapping, with:
   line on stderr says what waits. Give a run that nobody watches `--no-ask`,
   `--answers` or a `countdown`.
 - **While it waits,** other branches go on, and the question takes no place of
-  `runtime.max_concurrency` or a group. Ctrl-C and SIGTERM stop the run at once. A
+  `runtime.max_concurrency` or a group. Ctrl-C stops the run at once. A
   [hangup](#resuming-a-run-cof-run---resume) doesn't: the question stays open for `cof
-  answer`.
+  answer`. SIGTERM, a crash and a restart of the computer [put the run
+  aside](./plugins/ask.md#after-a-restart): it goes on once somebody has answered.
 - **Who can answer.** The questions are files in a folder that only you can open:
   `CIRCUITRY_QUESTIONS_DIR`, else `circuitry/questions` in `XDG_STATE_HOME`, else
   `~/.local/state/circuitry/questions`. If others can open it, the step fails. A step of
@@ -3799,10 +3800,9 @@ that directory (not the replaying invocation's own cwd) when they're
 relative, and prints one line naming what it resolved — the same on both
 engines. A stash written before this (with no recorded working
 directory), or one replayed from the same directory it was written in,
-needs no such resolution and prints nothing. A bare
-run-id (the one remaining row of the table below) still isn't supported:
-`runtime.persistence` stays refused on electricity, so `--resume <run-id>`
-refuses the same way cof's own safety checks do (before anything runs,
+needs no such resolution and prints nothing. `--resume <run-id>` works on electricity for
+a run that waits for an answer. `runtime.persistence` stays refused there, so it refuses
+the id of any other run the same way cof's own safety checks do (before anything runs,
 writing no state, exit 1).
 
 **What gets skipped, what reruns.** Every effect's node already carries
@@ -3819,9 +3819,12 @@ every later node in that chain reruns too, even one that itself looks
 finished. A later node's saved content either postdates the point this run
 actually diverged from (stale, from an earlier `--state`/persistence
 carryover) or was produced after an absorbed failure the chain is now
-redoing differently — neither is safe to reuse. A **tree**-flow dynamic's
+redoing differently — neither is safe to reuse. Until such a node reruns, it keeps
+its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
-have no "later in the chain" to protect.
+have no "later in the chain" to protect. A named branch that didn't finish goes on
+inside, by the same rules as anywhere else, unless another branch has a step with its
+name.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished
@@ -3834,7 +3837,7 @@ contain — a pass interrupted partway through its body, or an unnamed `if`
 in the body whose condition raised before writing anything, can leave an
 `iter_<N>` node that holds some finished-looking children without the pass
 itself having completed, and the loop's own record is what tells those
-apart. The loop writes that record when it fails and also when the run is
+apart. The loop writes that record after each pass, when it fails, and also when the run is
 interrupted (Ctrl-C, SIGTERM or SIGHUP, or a cancelled run): it records the
 interruption as its `meta.error`, keeps the passes it finished, and lets the
 interrupt carry on stopping the run.
@@ -3861,8 +3864,8 @@ pass has none of them until it asks its next question. Only an `if` that
 A **tree**-flow `each` loop finishes its passes out of order, and an
 **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
 last at the same path) — neither is sound to resume pass-by-pass, so both
-rerun their whole loop when it didn't finish. A finished one is skipped whole,
-named or not.
+rerun their whole loop when it didn't finish: a `flow: tree` loop begins again, with
+what its finished passes did. A finished one is skipped whole, named or not.
 
 An `if` whose node already finished without error is skipped whole. One
 that didn't finish evaluates its condition again (a `mode: model`
@@ -3983,10 +3986,9 @@ check runs again. A `use` with `retries` continues inside its child on its
 first attempt only; a retry runs the whole child again, as always. Its
 `meta.attempts` then lists the resumed run's attempts only, as
 `meta.retries_used` counts them. A `use` inside a resumed loop pass or `if`
-branch continues inside its child by the same rules, at any depth. A `use` as a branch of a `flow: tree` dynamic
-(including a `flow: tree` root), or inside a pass or branch that runs from
-its start, reruns from its start: a tree branch starts from only the
-finished nodes of the saved state.
+branch continues inside its child by the same rules, at any depth, and so does one that is a
+branch of a `flow: tree` dynamic (including a `flow: tree` root). A `use` inside a pass or
+branch that runs from its start reruns from its start.
 
 <a id="resume-restart"></a>
 **`resume: restart`.** A scope whose first effects acquire something its
@@ -4017,7 +4019,8 @@ wrote:
 |---|---|
 | `--state <file> --resume <anything>` | that file, read directly — the value after `--resume` is ignored |
 | `--resume last` | the most recent run's own `--out` file, found through the `--last` stash (`~/.config/circuitry/last-run.json`), shared by cof and electricity; that file already carries its own resolved `input.*`, so nothing from the stash's `-e` args is replayed on top of it |
-| `--resume <run-id>` | looked up in the orchestration's configured `runtime.persistence` backend, scoped to that same orchestration path — a run that *failed* is looked up and found here too, not only one that succeeded |
+| `--resume <run-id>`, of a run that waits for an answer | what the run has left beside its question when it was [put aside](./plugins/ask.md#after-a-restart). The beginning of the id is enough, and the document needn't be named. This is looked for first |
+| `--resume <run-id>`, of any other run | looked up in the orchestration's configured `runtime.persistence` backend, scoped to that same orchestration path — a run that *failed* is looked up and found here too, not only one that succeeded |
 
 A run interrupted by Ctrl-C/SIGINT, killed by SIGTERM (`kill <pid>`, a
 process manager, a system shutdown), or hung up by SIGHUP (closing the
@@ -4032,7 +4035,10 @@ The same goes for a run that has reached one of its
 One signal doesn't always stop a run: while an [`ask`](#ask-a-question-to-a-person)
 step waits for a person, a SIGHUP leaves it alone, and so does every SIGHUP after that
 one. The run goes on without its terminal, and the question can be answered with `cof
-answer`. (Under Windows, a console that closes ends every program in it.)
+answer`. (Under Windows, a console that closes ends every program in it.) A SIGTERM ends the
+program then and puts the run aside: without its `finally:`, `--out` and the rest of the above,
+because the run isn't over. It [goes on](./plugins/ask.md#after-a-restart) once the question
+has its answer.
 If a step ends by itself just as the signal arrives, it depends on the moment
 whether its result is kept or `--resume` runs the step again. So a step that
 must never happen twice, such as a payment, has to check for itself whether it
@@ -4223,7 +4229,7 @@ step, it went to its end, and a warning says so.
 **To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
 an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
 rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
-`flow: tree`, an unfinished branch of a `flow: tree` group, and a `use` without
+`flow: tree`, and a `use` without
 [`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
 all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
 step, give it its own value with `--set`: that is refused only in a group that [starts again as

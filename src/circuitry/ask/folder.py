@@ -7,8 +7,10 @@ refuses it (:class:`OpenQuestion`). A file is written under another name first, 
 that nobody reads half of it, and an answer gets its name only if there is none
 yet, so that one of several counts. A run is there as long as it holds the lock in
 its folder. Nothing is ever removed that isn't of this format: the folder can be one in
-which the user has other things. electricity has a port in ``electricity-ask/src/folder.rs``: whatever
-one of the two writes, the other reads.
+which the user has other things. While a question is open, the state of the run is there as well
+(:class:`~circuitry.ask.kept_state.KeptState`). So a run that has died can go on
+(:func:`all_runs`): the new one takes the folder over. electricity has a port in
+``electricity-ask/src/folder.rs``: whatever one of the two writes, the other reads.
 """
 
 from __future__ import annotations
@@ -26,7 +28,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+
+if TYPE_CHECKING:
+    from .kept_state import KeptState
 
 #: Of the files here. A reader leaves those of a newer version alone.
 VERSION = 1
@@ -41,9 +46,11 @@ _MAX_FROM = 40
 
 #: All that a run's folder has besides those of its questions. `run.json` goes last: as
 #: long as it is there, somebody else removes what one that has died has left.
-_FILES_OF_RUN = ("lock", "run.json")
+_FILES_OF_RUN = ("lock", "state.json", "run.json")
 #: `question.json` goes first: without it, nobody waits for an answer.
 _FILES_OF_QUESTION = ("question.json", "answer.json", "refused.json", "clock.json", "hold.json")
+#: A power cut leaves the others whole, or as they were.
+_NOT_NEEDED_AFTER_A_RESTART = frozenset({"refused.json", "clock.json", "hold.json"})
 #: The other name under which a file is written.
 _UNFINISHED = re.compile(r"\.[0-9a-f]{16}")
 #: The folder of a question. One with a dot before it has its answer.
@@ -61,6 +68,13 @@ class FolderError(ValueError):
 
 class QuestionGone(Exception):
     """The question has its answer, or its run has ended."""
+
+
+class GoesOnAlready(FolderError):
+    """Somebody else has taken the folder of a paused run over."""
+
+    def __init__(self) -> None:
+        super().__init__("Somebody else goes on with this run already.")
 
 
 def questions_dir() -> Path:
@@ -103,13 +117,16 @@ def unusable(exc: OSError, folder: Path) -> FolderError:
     return _unusable(f"{exc.strerror}: {folder}")
 
 
-def _new_file(path: Path, data: bytes) -> None:
-    """Raises ``FileExistsError`` if there is one, and leaves none that isn't whole."""
+def _new_file(path: Path, data: bytes, *, lasts: bool) -> None:
+    """Raises ``FileExistsError`` if there is one, and leaves none that isn't whole. If it
+    *lasts*, it is on the disk before it gets its name."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     with open(os.open(path, flags, 0o600), "wb") as file:
         try:
             file.write(data)
             file.flush()
+            if lasts:
+                os.fsync(file.fileno())
         except BaseException:
             _unlink(path)
             raise
@@ -148,6 +165,16 @@ def _remove_question(folder: Path) -> None:
     _remove(folder, _FILES_OF_QUESTION)
 
 
+def _take_away(question: Path) -> None:
+    """In one step: nobody puts an answer into a folder that is going."""
+    gone = question.with_name(f".{question.name}")
+    try:
+        _patiently(lambda: question.rename(gone))
+    except OSError:
+        gone = question
+    _remove_question(gone)
+
+
 def _remove_run(folder: Path) -> None:
     """For the folder of a run that has ended. It stays as long as somebody may look
     there what has become of their answer: they remove it then."""
@@ -170,11 +197,13 @@ def _may_be_read(question: Path) -> bool:
 
 
 @contextlib.contextmanager
-def _under_another_name(folder: Path, data: Mapping[str, Any]) -> Iterator[tuple[Path, bytes]]:
-    text = json.dumps(data).encode()
+def _under_another_name(
+    folder: Path, data: Mapping[str, Any] | str, *, lasts: bool
+) -> Iterator[tuple[Path, bytes]]:
+    text = (data if isinstance(data, str) else json.dumps(data)).encode()
     path = folder / f".{secrets.token_hex(8)}"
     try:
-        _new_file(path, text)
+        _new_file(path, text, lasts=lasts)
         yield path, text
     finally:
         _unlink(path)
@@ -193,14 +222,16 @@ def _patiently(change: Callable[[], object]) -> None:
         time.sleep(_POLL_S)
 
 
-def _put(folder: Path, name: str, data: Mapping[str, Any]) -> None:
-    with _under_another_name(folder, data) as (written, _text):
+def put(folder: Path, name: str, data: Mapping[str, Any] | str) -> None:
+    """In place in one step: a reader sees all of it, or what was there before."""
+    lasts = name not in _NOT_NEEDED_AFTER_A_RESTART
+    with _under_another_name(folder, data, lasts=lasts) as (written, _text):
         _patiently(lambda: os.replace(written, folder / name))
 
 
 def _put_first(folder: Path, name: str, data: Mapping[str, Any]) -> bool:
     """Whether it is there now: False if another one was there before."""
-    with _under_another_name(folder, data) as (written, text):
+    with _under_another_name(folder, data, lasts=True) as (written, text):
         try:
             os.link(written, folder / name)
         except FileExistsError:
@@ -210,7 +241,7 @@ def _put_first(folder: Path, name: str, data: Mapping[str, Any]) -> bool:
         except OSError:
             # A disk without hard links. Others may see half of this one.
             try:
-                _new_file(folder / name, text)
+                _new_file(folder / name, text, lasts=True)
             except FileExistsError:
                 return False
     return True
@@ -319,29 +350,115 @@ def _is_held(path: Path) -> bool:
 
 class QuestionsOfRun:
     """The folder of one run, which is made for its first question. *about* gives
-    what ``run.json`` has, besides what is known here."""
+    what ``run.json`` has, besides what is known here. With *kept*, the state of the
+    run is there as long as a question is open, so that the run can go on after a
+    restart."""
 
-    def __init__(self, run_id: str, about: Callable[[], Mapping[str, Any]]) -> None:
+    def __init__(
+        self,
+        run_id: str,
+        about: Callable[[], Mapping[str, Any]],
+        *,
+        kept: KeptState | None = None,
+    ) -> None:
         self.run_id = run_id
         self._about = about
+        self._kept = kept
+        #: The questions of the run that this one goes on with, by the paths of their steps.
+        self._earlier: dict[str, WaitingQuestion] = {}
         self._folder: Path | None = None
         self._lock: _Lock | None = None
         self._count = 0
         self._making = threading.Lock()
 
+    def take_over(self, paused: WaitingRun) -> None:
+        """Go on with *paused*: its folder is that of this run from now on, with the
+        questions in it. Raises :class:`GoesOnAlready` if somebody was faster."""
+        folder = paused.folder
+        lock = _lock_of(paused)
+        own = folder.with_name(self.run_id)
+        try:
+            if not _can_go_on(folder, _read(folder / "run.json")):
+                raise GoesOnAlready
+            # Before the folder has its new name: `continues` says whose it is until then.
+            put(folder, "run.json", {**self._run_json(), "continues": folder.name})
+            if os.name == "posix":
+                folder.rename(own)
+            else:
+                # Windows renames no folder in which a file is open.
+                lock.release()
+                _patiently(lambda: folder.rename(own))
+                lock = _Lock(own / "lock")
+        except (OSError, FolderError) as exc:
+            lock.release()
+            raise _why_not_taken(folder, exc) from exc
+        self._folder, self._lock = own, lock
+        # Also those that are closed, and only there for whoever has sent an answer.
+        numbers = (child.name.removeprefix(".") for child in _children(own))
+        self._count = max((int(number) for number in numbers if _NUMBERED.fullmatch(number)), default=0)
+        for question in _questions_in(own, is_paused=True):
+            self._earlier.setdefault(str(question.data.get("path")), question)
+        if self._kept is not None:
+            self._kept.keep_until_the_end(own)
+
+    def has_answer(self, path: str, form: Mapping[str, Any]) -> bool:
+        """Whether somebody has answered this question while no run was there."""
+        earlier = self._earlier.get(path)
+        return earlier is not None and earlier.is_answered and earlier.data.get("form") == form
+
     def ask(self, question: Mapping[str, Any]) -> OpenQuestion:
         """*question* is what ``question.json`` has, besides its version and id."""
+        question = dict(question)
         with self._making:
+            is_counted = False
             try:
                 run = self._folder or self._make()
-                self._count += 1
-                folder = run / str(self._count)
-                _make_folder(folder)
-                identified = {"v": VERSION, "id": f"{self.run_id}/{self._count}", **question}
-                _put(folder, "question.json", identified)
+                is_kept = self._kept is not None and self._kept.open_question(run)
+                is_counted = True
+                opened = self._ask_again(question)
+                if opened is None:
+                    self._count += 1
+                    folder = run / str(self._count)
+                    _make_folder(folder)
+                    opened = OpenQuestion(folder, f"{self.run_id}/{self._count}", question)
+                    put(folder, "question.json", opened.data)
             except OSError as exc:
+                if self._kept is not None and is_counted:
+                    self._kept.close_question()
                 raise unusable(exc, self._folder or questions_dir()) from exc
-        return OpenQuestion(folder, identified["id"])
+        opened.outlives_restart = is_kept
+        if self._kept is not None:
+            opened.on_closed = self._kept.close_question
+        return opened
+
+    def _ask_again(self, question: dict[str, Any]) -> OpenQuestion | None:
+        """The question that the run before this one had open at the same step. If the
+        form is another one now, that one goes, and its answer is only filled in."""
+        earlier = self._earlier.pop(question["path"], None)
+        if earlier is None:
+            return None
+        folder, filled_in = earlier.folder, earlier.data.get("filled_in")
+        is_the_same = question["form"] == earlier.data.get("form")
+        if not is_the_same:
+            sent = _read(folder / "answer.json")
+            filled_in = sent.get("answer") if isinstance(sent, dict) else filled_in
+        if filled_in is not None:
+            question["filled_in"] = filled_in
+        if not is_the_same:
+            # In one step: nobody answers it any more, and no answer to it is one to this.
+            _take_away(folder)
+            return None
+        question["asked_at"] = earlier.data.get("asked_at", question["asked_at"])
+        left = earlier.remaining_ms()
+        for name in ("hold.json", "refused.json"):
+            _unlink(folder / name)
+        opened = OpenQuestion(folder, f"{self.run_id}/{folder.name}", question)
+        opened.remaining_ms = None if left is None else left[0]
+        put(folder, "question.json", opened.data)
+        return opened
+
+    def _run_json(self) -> dict[str, Any]:
+        return {"v": VERSION, "run_id": self.run_id, **self._about(), "pid": os.getpid()}
 
     def _make(self) -> Path:
         parent = questions_dir()
@@ -356,8 +473,7 @@ class QuestionsOfRun:
         try:
             lock = _Lock(folder / "lock")
             # After the lock: a run that has this file, and doesn't hold its lock, is gone.
-            about = {"v": VERSION, "run_id": self.run_id, **self._about(), "pid": os.getpid()}
-            _put(folder, "run.json", about)
+            put(folder, "run.json", self._run_json())
         except BaseException:
             if lock is not None:
                 lock.release()
@@ -373,6 +489,11 @@ class QuestionsOfRun:
         lock, self._lock = self._lock, None
         if folder is None:
             return
+        # Before the lock: without its state, nobody takes the run for a paused one.
+        if self._kept is not None:
+            self._kept.close()
+        for question in self._earlier.values():
+            _remove_question(question.folder)
         # In this order: whoever has read it removes it, and then looks for the lock.
         if lock is not None:
             lock.release()
@@ -410,9 +531,18 @@ class Sent:
 class OpenQuestion:
     """A question of this run."""
 
-    def __init__(self, folder: Path, question_id: str) -> None:
+    def __init__(self, folder: Path, question_id: str, question: Mapping[str, Any]) -> None:
         self.folder = folder
         self.id = question_id
+        #: What ``question.json`` has.
+        self.data = {"v": VERSION, "id": question_id, **question}
+        #: What the run before this one had left of the countdown.
+        self.remaining_ms: int | None = None
+        #: Whether the state of the run is beside it.
+        self.outlives_restart = False
+        #: Called before the question goes, and after it has gone.
+        self.on_closing: Callable[[], None] = lambda: None
+        self.on_closed: Callable[[], None] = lambda: None
         self._is_open = True
 
     def is_there(self) -> bool:
@@ -451,24 +581,23 @@ class OpenQuestion:
 
     def refuse(self, sent: Sent, errors: Sequence[str]) -> None:
         """The question stays open."""
-        _put(self.folder, "refused.json", {**sent.as_file(), "errors": list(errors)})
+        put(self.folder, "refused.json", {**sent.as_file(), "errors": list(errors)})
         _unlink(self.folder / "answer.json")
 
     def take(self) -> None:
         """The question goes, and with it the answer, which counts."""
-        self._is_open = False
-        gone = self.folder.with_name(f".{self.folder.name}")
-        try:
-            _patiently(lambda: self.folder.rename(gone))
-        except OSError:
-            gone = self.folder
-        _remove_question(gone)
+        self.on_closing()
+        was_open, self._is_open = self._is_open, False
+        _take_away(self.folder)
+        if was_open:
+            self.on_closed()
 
     def close(self) -> None:
         """Nobody waits for it any more. Whoever has sent an answer in this moment
         reads that it wasn't taken."""
         if not self._is_open:
             return
+        self.on_closing()
         try:
             if self.send(None, source="run"):
                 self.take()
@@ -477,11 +606,12 @@ class OpenQuestion:
             self.refuse(sent, [_WAS_CLOSED])
             self._is_open = False
             _unlink(self.folder / "question.json")
+            self.on_closed()
         except OSError:
             self.take()
 
     def write_clock(self, remaining_ms: int, *, stands: bool) -> None:
-        _put(self.folder, "clock.json", {"remaining_ms": remaining_ms, "at": timestamp(), "stands": stands})
+        put(self.folder, "clock.json", {"remaining_ms": remaining_ms, "at": timestamp(), "stands": stands})
 
     def is_held(self) -> bool:
         """If somebody is typing an answer."""
@@ -509,17 +639,25 @@ class WaitingQuestion:
     folder: Path
     #: What ``question.json`` has.
     data: dict[str, Any]
+    #: Whether its run isn't there, so that nobody takes an answer yet.
+    is_paused: bool = False
+
+    @property
+    def is_answered(self) -> bool:
+        return os.path.lexists(self.folder / "answer.json")
 
     @property
     def is_of_a_newer_version(self) -> bool:
         return not _is_known(self.data)
 
     def remaining_ms(self) -> tuple[int, bool] | None:
-        """How long the countdown still takes, and if it stands. None without one."""
+        """How long the countdown still takes, and if it stands, as it does while no
+        run is there. None without one."""
         clock = _read(self.folder / "clock.json")
         if not isinstance(clock, dict):
             return None
         at, remaining, stands = _moment(clock.get("at")), clock.get("remaining_ms"), clock.get("stands") is True
+        stands = stands or self.is_paused
         if at is None or not isinstance(remaining, int):
             return None
         passed = timedelta() if stands else max(timedelta(), datetime.now(timezone.utc) - at)
@@ -532,6 +670,8 @@ class WaitingRun:
     #: What ``run.json`` has.
     data: dict[str, Any]
     questions: list[WaitingQuestion] = field(default_factory=list)
+    #: Whether it isn't there, and can go on.
+    is_paused: bool = False
 
     def is_there(self) -> bool:
         return _is_held(self.folder / "lock")
@@ -541,10 +681,35 @@ def _is_known(data: Mapping[str, Any]) -> bool:
     return type(data.get("v")) is int and data["v"] == VERSION
 
 
+def _can_go_on(folder: Path, about: Any) -> bool:
+    """Whether a run that isn't there any more has left all that another one needs. One
+    that a step of a run had started goes with that run."""
+    return (
+        isinstance(about, dict)
+        and _is_known(about)
+        and "within" not in about
+        and os.path.isfile(folder / "state.json")
+        # A run that has gone on already mustn't do again what it did since.
+        and ("continues" in about or any(_questions_in(folder)))
+    )
+
+
+def _questions_in(folder: Path, *, is_paused: bool = False) -> list[WaitingQuestion]:
+    numbered = (it for it in _children(folder) if _NUMBERED.fullmatch(it.name) and _is_folder(it))
+    found = ((it, _read(it / "question.json")) for it in sorted(numbered, key=lambda it: int(it.name)))
+    return [WaitingQuestion(it, data, is_paused) for it, data in found if isinstance(data, dict)]
+
+
 def waiting_runs() -> list[WaitingRun]:
-    """The runs that are there and have a question open, the oldest first. The
-    folder of one that isn't there any more is removed, unless it is of another
-    version. What isn't the folder of a run is left alone."""
+    """The runs that are there and have a question open, the oldest first."""
+    return [run for run in all_runs() if not run.is_paused]
+
+
+def all_runs() -> list[WaitingRun]:
+    """These, and the paused ones: they have died while a question was open, or after
+    they had gone on once, and can go on. The folder of any other one that isn't there is
+    removed, unless it is of another version. What isn't the folder of a run is left
+    alone."""
     parent = questions_dir()
     try:
         os.stat(parent)
@@ -556,24 +721,59 @@ def waiting_runs() -> list[WaitingRun]:
     runs = []
     for folder in _children(parent):
         about = _read(folder / "run.json") if _is_folder(folder) else None
-        if not isinstance(about, dict) or about.get("run_id") != folder.name:
+        if not isinstance(about, dict) or folder.name not in (about.get("run_id"), about.get("continues")):
             continue
-        run = WaitingRun(folder, about)
-        if not run.is_there():
-            if _is_known(about):
+        # Its new name, if another run has died while it took the folder over.
+        about = {**about, "run_id": folder.name}
+        run = WaitingRun(folder, about, is_paused=not _is_held(folder / "lock"))
+        if run.is_paused and not _can_go_on(folder, about):
+            if _is_known(about) and not run.is_there():
                 _remove_run(folder)
             continue
-        numbered = sorted(
-            (child for child in _children(folder) if _NUMBERED.fullmatch(child.name) and _is_folder(child)),
-            key=lambda it: int(it.name),
-        )
-        for child in numbered:
-            question = _read(child / "question.json")
-            if isinstance(question, dict):
-                run.questions.append(WaitingQuestion(child, question))
-        if run.questions:
+        run.questions.extend(_questions_in(folder, is_paused=run.is_paused))
+        if run.questions or run.is_paused:
             runs.append(run)
     return sorted(runs, key=lambda run: (str(run.data.get("started_at")), run.folder.name))
+
+
+def _lock_of(paused: WaitingRun) -> _Lock:
+    try:
+        return _Lock(paused.folder / "lock")
+    except (OSError, FolderError) as exc:
+        raise _why_not_taken(paused.folder, exc) from exc
+
+
+def _why_not_taken(folder: Path, exc: OSError | FolderError) -> FolderError:
+    """A full disk, for example, is nobody who was faster."""
+    if isinstance(exc, OSError) and not _has_gone(folder, exc):
+        return unusable(exc, folder)
+    return GoesOnAlready()
+
+
+def forget(run: WaitingRun) -> None:
+    """Remove a paused *run*, with its questions. Raises :class:`GoesOnAlready` if it is
+    there again."""
+    lock = _lock_of(run)
+    _unlink(run.folder / "state.json")
+    for child in _children(run.folder):
+        if _NUMBERED.fullmatch(child.name.removeprefix(".")):
+            _remove_question(child)
+    lock.release()
+    _remove_run(run.folder)
+
+
+def leave_answer(question: WaitingQuestion, answer: Any, *, source: str) -> Outcome:
+    """Put the *answer* beside a question whose run isn't there. The run that goes on
+    with it uses the answer."""
+    if question.is_of_a_newer_version:
+        raise FolderError(NEWER_VERSION)
+    try:
+        is_first = _put_first(question.folder, "answer.json", Sent(answer, source, timestamp()).as_file())
+    except OSError as exc:
+        if not _has_gone(question.folder, exc):
+            raise unusable(exc, question.folder) from exc
+        return Outcome("gone")
+    return Outcome("waits" if is_first else "another")
 
 
 @dataclass(frozen=True)
@@ -660,7 +860,7 @@ def hold(question: WaitingQuestion | OpenQuestion, *, by: str) -> None:
     """The countdown stands from now on: with each key that somebody types."""
     until = timestamp(datetime.now(timezone.utc) + HOLD)
     with contextlib.suppress(OSError):
-        _put(question.folder, "hold.json", {"by": by, "until": until})
+        put(question.folder, "hold.json", {"by": by, "until": until})
 
 
 def let_go(question: WaitingQuestion | OpenQuestion) -> None:

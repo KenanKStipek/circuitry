@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::future::Future;
 use std::process::{Command, Stdio};
 
-const RUN_ID: &str = "CIRCUITRY_RUN_ID";
+pub const RUN_ID: &str = "CIRCUITRY_RUN_ID";
 
 struct OfRun {
     has_empty_stdin: Cell<bool>,

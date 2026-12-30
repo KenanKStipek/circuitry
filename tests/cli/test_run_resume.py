@@ -216,6 +216,37 @@ effects:
     assert with_inputs.exit_code == 0, with_inputs.stdout
 
 
+@pytest.mark.skipif(os.name != "posix", reason="needs file modes")
+def test_a_saved_run_is_resumed_although_the_folder_for_questions_is_unusable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "runs.jsonl"
+    orch = _write(
+        tmp_path / "doc.yml",
+        f"""
+runtime:
+  persistence: {{enabled: true, backend: jsonl-file, path: "{db_path}"}}
+effects:
+  - {{type: yield, name: s, template: x}}
+""".lstrip(),
+    )
+    assert runner.invoke(app, ["run", str(orch)]).exit_code == 0
+    run_id = json.loads(db_path.read_text(encoding="utf-8").splitlines()[-1])["run_id"]
+    questions = tmp_path / "questions"
+    questions.mkdir()
+    questions.chmod(0o777)
+    monkeypatch.setenv("CIRCUITRY_QUESTIONS_DIR", str(questions))
+    unusable = "The folder for questions can't be used"
+
+    resumed = runner.invoke(app, ["run", str(orch), "--resume", run_id])
+    assert resumed.exit_code == 0, resumed.output
+    assert unusable in resumed.stderr
+    # Without a document, it can only be a run that waits.
+    refused = runner.invoke(app, ["run", "--resume", run_id])
+    assert refused.exit_code == 1
+    assert unusable in refused.output
+
+
 def test_resume_by_run_id_scoped_to_its_own_orchestration(tmp_path: Path) -> None:
     db_path = tmp_path / "runs.jsonl"
     orch_a = _write(

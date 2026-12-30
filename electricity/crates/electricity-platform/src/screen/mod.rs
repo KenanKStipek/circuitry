@@ -11,4 +11,4 @@ mod system;
 #[path = "windows.rs"]
 mod system;
 
-pub use system::Screen;
+pub use system::{Screen, put_back_at_the_end};

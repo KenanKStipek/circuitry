@@ -26,7 +26,7 @@ Execute an orchestration.
 | `--label` LABEL | Literal text for this run's label, shown wherever a run's label appears (e.g. `--events`' run_start, `runtime.last_run.label`). Beats the document's top-level name: template; never rendered. Cleaned the same way either way: whitespace collapsed to one space, control characters and escape sequences dropped, trimmed, and cut at 64 characters; empty after cleaning means no label. `--resume` re-renders the document's name from the same inputs unless this is given. |
 | `--tail` | Print only the final effect's value as plain text. Ideal for piping. |
 | `--last` | Re-run the most recent orchestration with the same arguments. The options that say how the run is shown and saved count beside it, for this run and the next `--last`: `--out`, `--pretty`, `--print`, `--json`, `--quiet`, `--verbose`, `--tail`, `--live-state`, `--events`, `--explain-routing`, `--decompose-out`, `--label`, `--skip-preflight`. So do `--from` and `--set`, which start from the last run's `--out`, and `--until`. So do `--allow-capabilities` and `--dry-run`, for this run only. A dry run beside it is a look: it writes only to a file that you name beside it, and the next `--last` is the real run again. Any other option is an error, and so is an orchestration. |
-| `--resume` RESUME | Resume an interrupted or failed run of the SAME orchestration from its saved state: 'last' (the most recent run's `--out`) or a run-id (looked up in the orchestration's configured `runtime.persistence` backend). Effects whose node already finished without error are skipped and reused; the first unfinished or failed one, and everything after it, reruns. A named loop resumes at its first unfinished pass. Combine with `--state` \<file\> to resume from a specific saved state file directly instead of 'last'/a run-id. |
+| `--resume` RESUME | Resume an interrupted or failed run of the SAME orchestration from its saved state: 'last' (the most recent run's `--out`) or a run-id: of a run that waits for an answer and isn't there any more, or else looked up in the orchestration's configured `runtime.persistence` backend. Effects whose node already finished without error are skipped and reused; the first unfinished or failed one, and everything after it, reruns. A named loop resumes at its first unfinished pass. Combine with `--state` \<file\> to resume from a specific saved state file directly instead of 'last'/a run-id. |
 | `--as` PATH | Run the text of the file as if it stood in the document at this path: relative paths, profiles and names are those of that document. It isn't read or changed, and needn't be there; its folder does. |
 | `--from` PATH | Start from this step of an earlier run (e.g. `prime.fix.iter_1.review`): everything before it is reused as recorded, it and what comes after it runs. Needs `--state` \<file\>, `--resume` or `--last`, whose file isn't changed. |
 | `--set` PATH.value=VALUE | Give a step of an earlier run this value (or =@FILE, what is in the file). The run goes on after it, or starts at `--from`. Repeatable with `--from`. Needs `--state` \<file\>, `--resume` or `--last`. |
@@ -60,7 +60,10 @@ Show the questions that wait for a person, and answer one.
 | `ANSWER` | The answer to a question, or a JSON object with a value for each field of a form. One that begins with - goes behind --. |
 | `--set` NAME=VALUE | The answer to one field of a form. Repeat it for others. |
 | `--step` PATH | The step that asks, if several do. Without pass numbers, it is any pass. |
-| `--json` | Output machine-readable JSON only. |
+| `--no-start` | Leave the answer of a paused run beside its question, and don't let the run go on now. |
+| `--forget` | Remove a paused run, with its questions and what it has done so far. |
+| `--yes` | With `--forget`: don't ask first. |
+| `--json` | Output machine-readable JSON only. A paused run doesn't go on then. |
 
 ## `cof validate`
 

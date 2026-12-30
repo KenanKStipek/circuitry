@@ -277,6 +277,19 @@ def test_a_countdown_when_the_computer_sleeps() -> None:
     assert countdown.has_to_be_written(stands=False, wall=3710)
 
 
+def test_a_countdown_is_written_now_and_then_for_whoever_goes_on_after_a_restart() -> None:
+    now = 0.0
+    countdown = Countdown(60_000, now=lambda: now)
+    written = []
+    for second in range(35):
+        now = float(second)
+        countdown.tick(stands=second > 23)
+        if countdown.has_to_be_written(stands=second > 23, wall=now):
+            written.append(second)
+    # It stands from 24 on, and nothing about it changes then.
+    assert written == [0, 11, 22, 24]
+
+
 def test_what_runs_beside_a_question_is_no_pause() -> None:
     now = 0.0
     paused = PausedTime(now=lambda: now)

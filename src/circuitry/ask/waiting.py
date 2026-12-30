@@ -15,12 +15,21 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from ..core.cancellation import deferred_signal_region, get_token, process_token
 from .drawn import Clock
 from .drawn_terminal import DrawnTerminal
-from .folder import OpenQuestion, QuestionsOfRun, hold, let_go, timestamp, unusable
+from .folder import (
+    OpenQuestion,
+    QuestionsOfRun,
+    Sent,
+    hold,
+    let_go,
+    timestamp,
+    unusable,
+)
 from .form import Form, Places, check_answer, default_answer, joined
 from .plain import PlainForm, introduction
 from .terminal import LATER_KEY, Asked, Terminal, Typed, announcement
@@ -28,6 +37,8 @@ from .terminal import LATER_KEY, Asked, Terminal, Typed, announcement
 #: How often a question that waits looks for its answer, and for a stop.
 _POLL_S = 0.1
 _CLOCK_MAY_BE_OFF_MS = 1000
+#: How old ``clock.json`` gets: of a run that has died, nobody knows when it did.
+_CLOCK_IS_WRITTEN_EVERY_S = 10
 
 FOLDER_REMOVED = "somebody has removed the folder of this question, so nobody can answer it"
 
@@ -52,6 +63,8 @@ class Waited:
     source: str
     record: dict[str, Any]
     waited_ms: int
+    #: If it was given while the run wasn't there.
+    answered_at: str | None = None
 
 
 class Countdown:
@@ -81,7 +94,8 @@ class Countdown:
         if self._written is not None:
             remaining, at, stood = self._written
             passed_ms = 0 if stood else max(0.0, wall - at) * 1000
-            if stood is stands and abs(remaining - passed_ms - self.remaining_ms) <= _CLOCK_MAY_BE_OFF_MS:
+            is_old = not stands and wall - at > _CLOCK_IS_WRITTEN_EVERY_S
+            if not is_old and stood is stands and abs(remaining - passed_ms - self.remaining_ms) <= _CLOCK_MAY_BE_OFF_MS:
                 return False
         self._written = (self.remaining_ms, wall, stands)
         return True
@@ -162,6 +176,10 @@ class People:
         self._on_ask = on_ask
         self._now = now
 
+    def has_answer(self, path: str, question: Question) -> bool:
+        """Whether the question was answered while no run was there."""
+        return self._folder.has_answer(path, question.form.data)
+
     def wait(self, path: str, question: Question) -> Waited | None:
         """The answer to *question*, of the step at *path*. A stop ends this: with
         its exception, or with None in a ``finally:``. Raises ``ValueError`` if
@@ -184,9 +202,16 @@ class People:
     def _wait(
         self, path: str, question: Question, data: Mapping[str, Any], started: float
     ) -> Waited | None:
-        asked_at, countdown_ms = data["asked_at"], question.form.countdown_ms
+        asked_now = data["asked_at"]
+        countdown_ms = question.form.countdown_ms
         with deferred_signal_region():
             opened = self._folder.ask(data)
+            if opened.outlives_restart:
+                opened.on_closing = process_token().can_be_put_aside(self._last_words(path))
+        data = opened.data
+        asked_at, was_asked_before = data["asked_at"], data["asked_at"] != asked_now
+        if countdown_ms is not None and opened.remaining_ms is not None:
+            countdown_ms = min(countdown_ms, opened.remaining_ms)
         countdown = None if countdown_ms is None else Countdown(countdown_ms, now=self._now)
         asked = self._shown_as(data, question)
         asked.clock = lambda: Clock(
@@ -200,6 +225,11 @@ class People:
             if countdown is not None:
                 _keep(countdown, opened)
             record = {"id": opened.id, "asked_at": asked_at}
+            sent = opened.answer()
+            if sent is not None and (given := self._taken(opened, question, sent)) is not None:
+                # From the time when no run was there.
+                waited_ms = _ms_between(asked_at, sent.at)
+                return Waited(given[0], sent.source, record, waited_ms, answered_at=sent.at)
             question.on_open(dict(record))
             self._on_ask(path, countdown_ms)
             if self._terminal is None:
@@ -216,6 +246,8 @@ class People:
                 said = self._terminal.came_to(asked, value, source=elsewhere)
             # 0 says that nobody was waited for, however quick somebody was.
             waited_ms = max(1, round((self._now() - started) * 1000))
+            if was_asked_before:
+                waited_ms = _ms_between(asked_at, timestamp())
             return Waited(given, source, record, waited_ms)
         except FileNotFoundError:
             raise ValueError(FOLDER_REMOVED) from None
@@ -241,12 +273,35 @@ class People:
             path=data["path"],
             title=question.form.data["title"],
             introduction=introduction(data, how=how, places=question.places),
-            form=PlainForm(question.form.data, places=question.places),
+            form=PlainForm(question.form.data, places=question.places, filled_in=data.get("filled_in")),
             elsewhere=elsewhere,
             question=data,
             places=question.places,
             command=command,
         )
+
+    def _last_words(self, path: str) -> str:
+        return (
+            f"\n{self._document} is paused, not running: {path} still waits for an answer.\n"
+            f"Answer it with: cof answer {self._folder.run_id[:8]}\n"
+        )
+
+    def _taken(
+        self, opened: OpenQuestion, question: Question, sent: Sent, asked: Asked | None = None
+    ) -> tuple[Any, str, Any] | None:
+        """What was given, where, and the value that it comes to. None if it was refused."""
+        if sent.unread is not None:
+            value, errors = None, [sent.unread]
+        else:
+            value, problems = check_answer(question.form.data, sent.given, places=question.places)
+            errors = [problem.sentence() for problem in problems]
+        if not errors:
+            opened.take()
+            return sent.given, sent.source, value
+        opened.refuse(sent, errors)
+        if sent.source == "terminal" and self._terminal is not None and asked is not None:
+            self._terminal.refused(asked, joined(errors))
+        return None
 
     def _answer(
         self, opened: OpenQuestion, question: Question, countdown: Countdown | None, asked: Asked
@@ -261,17 +316,9 @@ class People:
                 return None
             sent = opened.answer()
             if sent is not None:
-                if sent.unread is not None:
-                    value, errors = None, [sent.unread]
-                else:
-                    value, problems = check_answer(form, sent.given, places=places)
-                    errors = [problem.sentence() for problem in problems]
-                if not errors:
-                    opened.take()
-                    return sent.given, sent.source, value
-                opened.refuse(sent, errors)
-                if sent.source == "terminal" and self._terminal is not None:
-                    self._terminal.refused(asked, joined(errors))
+                taken = self._taken(opened, question, sent, asked)
+                if taken is not None:
+                    return taken
                 continue
             if self._terminal is not None:
                 typed = typed or _turn(self._terminal, asked, opened)
@@ -294,6 +341,14 @@ class People:
                 time.sleep(_POLL_S)
             else:
                 self._terminal.wait(asked, _POLL_S)
+
+
+def _ms_between(start: str, end: str) -> int:
+    try:
+        passed = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, round(passed.total_seconds() * 1000))
 
 
 def _turn(terminal: Terminal | DrawnTerminal, asked: Asked, opened: OpenQuestion) -> Typed | None:

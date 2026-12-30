@@ -406,6 +406,8 @@ pub enum Event {
 pub struct RecordingObserver {
     events: RefCell<Vec<Event>>,
     next_instance: std::cell::Cell<electricity_vm::observer::InstanceId>,
+    /// How often [`RunObserver::step_begins`] was called.
+    pub steps_begun: std::cell::Cell<usize>,
 }
 
 impl Default for RecordingObserver {
@@ -413,6 +415,7 @@ impl Default for RecordingObserver {
         RecordingObserver {
             events: RefCell::new(Vec::new()),
             next_instance: std::cell::Cell::new(0),
+            steps_begun: std::cell::Cell::new(0),
         }
     }
 }
@@ -461,6 +464,10 @@ impl RunObserver for RecordingObserver {
 
     fn write(&self) {
         self.events.borrow_mut().push(Event::Write);
+    }
+
+    fn step_begins(&self) {
+        self.steps_begun.set(self.steps_begun.get() + 1);
     }
 
     fn register_child_graft(&self, node_path: &EffectPath, child_root: &electricity_vm::NodeRef) {

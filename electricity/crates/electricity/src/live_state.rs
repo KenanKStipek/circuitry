@@ -213,7 +213,7 @@ fn overlay_at_path(root: &Value, segments: &[&str], mirrored: &Dict) -> Value {
 /// node.update(snapshot)`. Each branch's own current content is read
 /// straight off its live [`NodeRef`] via [`Store::saved`] -- lazily,
 /// right here, never pushed on every write (this function is only
-/// ever called from [`LiveStateMirror::apply_grafts`], itself only
+/// ever called from [`Grafts::apply`], itself only
 /// called from [`LiveStateMirror::flush_if_due`], the one place that
 /// enforces the whole mirror's own coalescing). A branch that hasn't
 /// written anything yet resolves to an empty dict, contributing
@@ -263,13 +263,13 @@ fn tree_overlay_snapshot(
     overlay_at_path(root, &segments, &merged)
 }
 
-/// One [`LiveStateMirror::grafts`] entry: either a `use` child's own
+/// One [`Grafts::grafts`] entry: either a `use` child's own
 /// still-live root [`NodeRef`], read lazily
-/// ([`LiveStateMirror::register_child_graft`]), or a tree's own
+/// ([`Grafts::register_child_graft`]), or a tree's own
 /// still-live branch `NodeRef`s, read lazily
-/// ([`LiveStateMirror::register_tree_branches`]) -- see each
+/// ([`Grafts::register_tree_branches`]) -- see each
 /// variant's own constructor for which. Both variants are read the
-/// same way, at the same point ([`LiveStateMirror::apply_grafts`]):
+/// same way, at the same point ([`Grafts::apply`]):
 /// issue #662 brought a `use` child's own overlay in line with a
 /// tree's, which never pushed a snapshot up front to begin with.
 enum GraftEntry {
@@ -277,23 +277,17 @@ enum GraftEntry {
     Tree(Vec<NodeRef>),
 }
 
-/// The `--live-state` writer -- see this module's own doc comment.
-pub struct LiveStateMirror {
-    path: PathBuf,
-    interval: Duration,
-    next_due: Cell<Option<Instant>>,
-    /// Set by [`Self::mark_pending`] (the observer hook); cleared by
-    /// [`Self::flush_if_due`] once it actually writes. `close` ignores
-    /// this entirely -- its own write is unconditional.
-    pending: Cell<bool>,
-    had_failure: Cell<bool>,
+/// The parts of a run that write into nodes of their own while they run, by where each
+/// of them comes to be: whoever saves the state in the middle of a run lays them over it.
+#[derive(Default)]
+pub struct Grafts {
     /// Every currently in-flight overlay -- a `use` child's own live
     /// root ([`Self::register_child_graft`]/[`Self::clear_graft`],
     /// issue #448 item U6, read lazily since issue #662) or a tree's
     /// own still-live branches
     /// ([`Self::register_tree_branches`]/[`Self::clear_tree_branches`],
     /// issue #465) -- keyed by the overlaid node's own absolute dotted
-    /// path. A `BTreeMap`, not a `HashMap`, so [`Self::apply_grafts`]
+    /// path. A `BTreeMap`, not a `HashMap`, so [`Self::apply`]
     /// walks shallower paths before any deeper one nested under them (a
     /// dotted path that is a strict prefix of another always sorts
     /// first), composing a nested `use`/tree correctly on top of its
@@ -324,26 +318,11 @@ pub struct LiveStateMirror {
     grafts: RefCell<BTreeMap<String, Vec<GraftEntry>>>,
 }
 
-impl LiveStateMirror {
-    pub fn new(path: PathBuf) -> Self {
-        LiveStateMirror::with_interval(path, LIVE_STATE_INTERVAL)
-    }
-
-    fn with_interval(path: PathBuf, interval: Duration) -> Self {
-        LiveStateMirror {
-            path,
-            interval,
-            next_due: Cell::new(None),
-            pending: Cell::new(false),
-            had_failure: Cell::new(false),
-            grafts: RefCell::new(BTreeMap::new()),
-        }
-    }
-
+impl Grafts {
     /// [`electricity_vm::RunObserver::register_child_graft`]'s own
     /// implementation: records *child_root* as a *new* live overlay at
     /// *node_path*, read lazily -- straight off the still-running
-    /// child's own tree, through [`Self::apply_grafts`] -- every time
+    /// child's own tree, through [`Self::apply`] -- every time
     /// this mirror actually publishes, the same lazy-pull pattern
     /// [`Self::register_tree_branches`] already used for a tree's own
     /// branches (issue #662: a `use` child's own overlay used to be a
@@ -352,7 +331,7 @@ impl LiveStateMirror {
     /// could have written anything yet -- so, like
     /// [`Self::register_tree_branches`], this never marks a write
     /// pending on its own; the child's own first write does that
-    /// through the ordinary [`Self::mark_pending`] path. Always pushed,
+    /// through the ordinary [`LiveStateMirror::mark_pending`] path. Always pushed,
     /// never replacing an existing entry there (this struct's own
     /// `grafts` field doc comment): two concurrent `use` children can
     /// share a path (an unnamed `flow: tree` loop's own body), and each
@@ -399,7 +378,7 @@ impl LiveStateMirror {
     /// write pending on its own -- it runs once, before any branch has
     /// written anything at all, so there would be nothing new to
     /// publish yet; every branch's own first effect write already
-    /// calls [`Self::mark_pending`] through the ordinary
+    /// calls [`LiveStateMirror::mark_pending`] through the ordinary
     /// [`electricity_vm::RunObserver::write`] hook.
     pub fn register_tree_branches(&self, node_path: &EffectPath, branches: &[NodeRef]) {
         self.grafts
@@ -456,11 +435,11 @@ impl LiveStateMirror {
     /// through the run's own *store* -- not the child's own, separate
     /// `Store`, which this function never even sees -- is exactly as
     /// correct as resolving it through any other `Store` value would
-    /// be. Only [`Self::flush_if_due`] ever calls this:
-    /// [`Self::write_initial`] runs before anything could have
-    /// grafted, and [`Self::close`] writes the final, already-really-
+    /// be. Of the mirror, only [`LiveStateMirror::flush_if_due`] calls this:
+    /// [`LiveStateMirror::write_initial`] runs before anything could have
+    /// grafted, and [`LiveStateMirror::close`] writes the final, already-really-
     /// merged state, where no overlay should ever still apply.
-    fn apply_grafts(&self, store: &Store, snapshot: Value) -> Value {
+    pub fn apply(&self, store: &Store, snapshot: Value) -> Value {
         self.grafts
             .borrow()
             .iter()
@@ -474,6 +453,37 @@ impl LiveStateMirror {
                     }
                 })
             })
+    }
+}
+
+/// The `--live-state` writer -- see this module's own doc comment.
+pub struct LiveStateMirror {
+    path: PathBuf,
+    interval: Duration,
+    next_due: Cell<Option<Instant>>,
+    /// Set by [`Self::mark_pending`] (the observer hook); cleared by
+    /// [`Self::flush_if_due`] once it actually writes. `close` ignores
+    /// this entirely -- its own write is unconditional.
+    pending: Cell<bool>,
+    had_failure: Cell<bool>,
+    /// What runs apart from the run's own state just now.
+    pub grafts: Rc<Grafts>,
+}
+
+impl LiveStateMirror {
+    pub fn new(path: PathBuf) -> Self {
+        LiveStateMirror::with_interval(path, LIVE_STATE_INTERVAL)
+    }
+
+    fn with_interval(path: PathBuf, interval: Duration) -> Self {
+        LiveStateMirror {
+            path,
+            interval,
+            next_due: Cell::new(None),
+            pending: Cell::new(false),
+            had_failure: Cell::new(false),
+            grafts: Rc::default(),
+        }
     }
 
     /// The run's very first write: synchronous and fatal on error
@@ -526,7 +536,7 @@ impl LiveStateMirror {
             return;
         }
         self.pending.set(false);
-        let state = self.apply_grafts(store, snapshot());
+        let state = self.grafts.apply(store, snapshot());
         // A state `render_state` still can't serialize even with its own
         // `default=str` fallback (issue #512) is skipped, same as
         // `cli/live_state.py::_encode` returning `None` -- not counted as
@@ -647,7 +657,9 @@ mod tests {
         );
 
         let node_path = EffectPath::root().push_name("fetch");
-        mirror.register_child_graft(&node_path, &child_store.root);
+        mirror
+            .grafts
+            .register_child_graft(&node_path, &child_store.root);
         mirror.mark_pending();
         let store = Store::new();
         mirror.flush_if_due(&store, || root.clone());
@@ -695,8 +707,10 @@ mod tests {
             Value::from("leftover"),
         );
         let node_path = EffectPath::root().push_name("fetch");
-        mirror.register_child_graft(&node_path, &child_store.root);
-        mirror.clear_graft(&node_path, &child_store.root);
+        mirror
+            .grafts
+            .register_child_graft(&node_path, &child_store.root);
+        mirror.grafts.clear_graft(&node_path, &child_store.root);
 
         mirror.mark_pending();
         let store = Store::new();
@@ -735,7 +749,9 @@ mod tests {
         fast_child.set_leaf(&fast_prime, str_key("value"), Value::None);
         fast_child.set_leaf(&fast_prime, str_key("meta"), Value::Dict(Dict::new()));
         fast_child.set_leaf(&fast_prime, str_key("slow"), Value::from("finished"));
-        mirror.register_child_graft(&node_path, &fast_child.root);
+        mirror
+            .grafts
+            .register_child_graft(&node_path, &fast_child.root);
 
         let slow_child = Store::new();
         let slow_prime = slow_child
@@ -744,12 +760,14 @@ mod tests {
         slow_child.set_leaf(&slow_prime, str_key("value"), Value::None);
         slow_child.set_leaf(&slow_prime, str_key("meta"), Value::Dict(Dict::new()));
         slow_child.set_leaf(&slow_prime, str_key("slow"), Value::from("running"));
-        mirror.register_child_graft(&node_path, &slow_child.root);
+        mirror
+            .grafts
+            .register_child_graft(&node_path, &slow_child.root);
 
         // The fast child finishes and clears its own graft by identity
         // -- the slow child's own entry, registered at the same path,
         // must survive.
-        mirror.clear_graft(&node_path, &fast_child.root);
+        mirror.grafts.clear_graft(&node_path, &fast_child.root);
 
         mirror.mark_pending();
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -769,7 +787,7 @@ mod tests {
             "the slow child's own overlay must survive the fast child's own clear, got {text}"
         );
 
-        mirror.clear_graft(&node_path, &slow_child.root);
+        mirror.grafts.clear_graft(&node_path, &slow_child.root);
         mirror.mark_pending();
         std::thread::sleep(Duration::from_millis(5));
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -787,8 +805,7 @@ mod tests {
     /// Issue #662: a nested `use` composes through two live
     /// grafts the same way [`grafted_snapshot_composes_at_a_nested_path`]
     /// already proves for the pure transform -- here through the real
-    /// [`LiveStateMirror::register_child_graft`]/[`LiveStateMirror::
-    /// apply_grafts`] path, with each level's own, separate live
+    /// [`Grafts::register_child_graft`]/[`Grafts::apply`] path, with each level's own, separate live
     /// child [`Store`], exactly the shape `run_isolated_inner` builds
     /// for a `use` effect nested inside another `use` child.
     #[test]
@@ -823,7 +840,9 @@ mod tests {
             .unwrap();
         outer_child_store.set_leaf(&inner_skeleton, str_key("value"), Value::None);
         outer_child_store.set_leaf(&inner_skeleton, str_key("meta"), Value::Dict(Dict::new()));
-        mirror.register_child_graft(&outer_path, &outer_child_store.root);
+        mirror
+            .grafts
+            .register_child_graft(&outer_path, &outer_child_store.root);
 
         // The inner `use` child -- its own, separate live store,
         // registered at `prime.outer.inner`, the same way a nested
@@ -842,7 +861,9 @@ mod tests {
             Value::Dict(Dict::new()),
         );
         inner_child_store.set_leaf(&inner_child_prime, str_key("deep"), Value::from("found"));
-        mirror.register_child_graft(&inner_path, &inner_child_store.root);
+        mirror
+            .grafts
+            .register_child_graft(&inner_path, &inner_child_store.root);
 
         mirror.mark_pending();
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -893,7 +914,9 @@ mod tests {
         child_store.set_leaf(&child_prime, str_key("value"), Value::None);
         child_store.set_leaf(&child_prime, str_key("meta"), Value::Dict(Dict::new()));
         child_store.set_leaf(&child_prime, str_key("inner"), Value::from("running"));
-        mirror.register_child_graft(&node_path, &child_store.root);
+        mirror
+            .grafts
+            .register_child_graft(&node_path, &child_store.root);
 
         mirror.mark_pending();
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -918,7 +941,7 @@ mod tests {
         // `execute_use`'s own merge write does, mirrored here
         // directly), and its graft is cleared.
         store.set_leaf(&step, str_key("inner"), Value::from("merged for real"));
-        mirror.clear_graft(&node_path, &child_store.root);
+        mirror.grafts.clear_graft(&node_path, &child_store.root);
 
         mirror.mark_pending();
         std::thread::sleep(Duration::from_millis(5));
@@ -958,7 +981,7 @@ mod tests {
     #[test]
     fn grafted_snapshot_composes_at_a_nested_path() {
         // A nested `use` (`prime.outer.inner_use`) grafts correctly
-        // onto its own already-grafted parent -- `apply_grafts`'
+        // onto its own already-grafted parent -- `Grafts::apply`'
         // shallowest-first application, exercised here directly
         // against `grafted_snapshot` rather than through the mirror.
         let root = Value::Dict(Dict::new());
@@ -1216,7 +1239,7 @@ mod tests {
 
         let branches = store.parallel_branches(&lp, 2).unwrap();
         let node_path = EffectPath::root().push_name("lp");
-        mirror.register_tree_branches(&node_path, &branches);
+        mirror.grafts.register_tree_branches(&node_path, &branches);
 
         // Branch 0 ("fast") finishes first, writing its own effect
         // plus a `note` key both branches happen to use; branch 1
@@ -1267,7 +1290,7 @@ mod tests {
 
         let branches = store.parallel_branches(&draft, 2).unwrap();
         let node_path = EffectPath::root().push_name("draft");
-        mirror.register_tree_branches(&node_path, &branches);
+        mirror.grafts.register_tree_branches(&node_path, &branches);
 
         let iter_0 = store.ensure_dict(&branches[0], str_key("iter_0")).unwrap();
         store.set_leaf(&iter_0, str_key("step"), Value::from("pass 0 done"));
@@ -1308,9 +1331,9 @@ mod tests {
 
         let branches = store.parallel_branches(&lp, 1).unwrap();
         let node_path = EffectPath::root().push_name("lp");
-        mirror.register_tree_branches(&node_path, &branches);
+        mirror.grafts.register_tree_branches(&node_path, &branches);
         store.set_leaf(&branches[0], str_key("fast"), Value::from("leftover"));
-        mirror.clear_tree_branches(&node_path, &branches);
+        mirror.grafts.clear_tree_branches(&node_path, &branches);
 
         mirror.mark_pending();
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -1357,7 +1380,9 @@ mod tests {
 
         let outer_path = EffectPath::root().push_name("outer");
         let outer_branches = store.parallel_branches(&outer, 1).unwrap();
-        mirror.register_tree_branches(&outer_path, &outer_branches);
+        mirror
+            .grafts
+            .register_tree_branches(&outer_path, &outer_branches);
 
         // The outer tree's one branch writes its own effect directly,
         // and also starts its own nested tree -- creating the `inner`
@@ -1377,7 +1402,9 @@ mod tests {
 
         let inner_path = outer_path.clone().push_name("inner");
         let inner_branches = store.parallel_branches(&inner_skeleton, 1).unwrap();
-        mirror.register_tree_branches(&inner_path, &inner_branches);
+        mirror
+            .grafts
+            .register_tree_branches(&inner_path, &inner_branches);
         store.set_leaf(&inner_branches[0], str_key("leaf"), Value::from("deep"));
 
         mirror.mark_pending();
@@ -1410,7 +1437,7 @@ mod tests {
     /// segment of its own). Both entries must compose rather than one
     /// replacing the other -- and a *later* write to the child's own
     /// live store must show up at the next flush with no second
-    /// [`LiveStateMirror::register_child_graft`] call at all (issue
+    /// [`Grafts::register_child_graft`] call at all (issue
     /// #662: the overlay is read lazily off the child's own tree each
     /// time, never a snapshot pushed per write), never disturbing the
     /// tree overlay already registered there.
@@ -1433,7 +1460,7 @@ mod tests {
         // whose own root is the tree -- `execute_tree` runs before any
         // branch could ever call `write()`).
         let branches = store.parallel_branches(&step, 1).unwrap();
-        mirror.register_tree_branches(&node_path, &branches);
+        mirror.grafts.register_tree_branches(&node_path, &branches);
         store.set_leaf(&branches[0], str_key("fast"), Value::from("fast done"));
 
         // A child graft registers at the same path -- a live,
@@ -1451,7 +1478,9 @@ mod tests {
             str_key("sibling"),
             Value::from("from child write"),
         );
-        mirror.register_child_graft(&node_path, &child_store.root);
+        mirror
+            .grafts
+            .register_child_graft(&node_path, &child_store.root);
 
         mirror.mark_pending();
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -1524,7 +1553,9 @@ mod tests {
 
         let node_path = EffectPath::root().push_name("lp");
         let outer_branches = store.parallel_branches(&lp, 1).unwrap();
-        mirror.register_tree_branches(&node_path, &outer_branches);
+        mirror
+            .grafts
+            .register_tree_branches(&node_path, &outer_branches);
         store.set_leaf(
             &outer_branches[0],
             str_key("outer_key"),
@@ -1538,7 +1569,9 @@ mod tests {
         // here is the exact same path the outer tree already
         // registered.
         let inner_branches = store.parallel_branches(&outer_branches[0], 1).unwrap();
-        mirror.register_tree_branches(&node_path, &inner_branches);
+        mirror
+            .grafts
+            .register_tree_branches(&node_path, &inner_branches);
         store.set_leaf(
             &inner_branches[0],
             str_key("inner_key"),
@@ -1570,7 +1603,9 @@ mod tests {
         );
 
         // Clearing the inner tree by identity leaves the outer one.
-        mirror.clear_tree_branches(&node_path, &inner_branches);
+        mirror
+            .grafts
+            .clear_tree_branches(&node_path, &inner_branches);
         mirror.mark_pending();
         std::thread::sleep(Duration::from_millis(5));
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -1611,11 +1646,11 @@ mod tests {
 
         let node_path = EffectPath::root().push_name("shared");
         let sibling_a = store.parallel_branches(&shared, 1).unwrap();
-        mirror.register_tree_branches(&node_path, &sibling_a);
+        mirror.grafts.register_tree_branches(&node_path, &sibling_a);
         store.set_leaf(&sibling_a[0], str_key("note"), Value::from("from a"));
 
         let sibling_b = store.parallel_branches(&shared, 1).unwrap();
-        mirror.register_tree_branches(&node_path, &sibling_b);
+        mirror.grafts.register_tree_branches(&node_path, &sibling_b);
         store.set_leaf(&sibling_b[0], str_key("note"), Value::from("from b"));
         store.set_leaf(&sibling_b[0], str_key("b_key"), Value::from("b"));
 
@@ -1640,7 +1675,7 @@ mod tests {
 
         // Clearing sibling a by identity leaves sibling b's overlay
         // (and content) untouched.
-        mirror.clear_tree_branches(&node_path, &sibling_a);
+        mirror.grafts.clear_tree_branches(&node_path, &sibling_a);
         mirror.mark_pending();
         std::thread::sleep(Duration::from_millis(5));
         mirror.flush_if_due(&store, || store.saved(&store.root));
@@ -1652,7 +1687,7 @@ mod tests {
         assert_eq!(get(&shared_node, "b_key"), Value::from("b"));
 
         // Clearing sibling b too leaves no overlay at that path at all.
-        mirror.clear_tree_branches(&node_path, &sibling_b);
+        mirror.grafts.clear_tree_branches(&node_path, &sibling_b);
         mirror.mark_pending();
         std::thread::sleep(Duration::from_millis(5));
         mirror.flush_if_due(&store, || store.saved(&store.root));
