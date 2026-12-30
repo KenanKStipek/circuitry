@@ -21,6 +21,7 @@ from typing import Any, Literal
 from ..core.cancellation import get_token
 from ..core.loop import PASS_KEY
 from ..core.resume import effect_completed_ok
+from ..core.tree_passes import begun_passes, has_finished_passes
 from ..core.yaml_load import load_yaml
 from .form import Form, Places, check_answer, default_answer, joined
 from .lines import Lines
@@ -129,13 +130,16 @@ def _answered_from_the_file(node: Any, path: list[str]) -> Iterator[list[str]]:
     question = meta.get("question")
     if isinstance(question, Mapping) and question.get("from") == "answers" and effect_completed_ok(node):
         yield path
-    if "iter_1" in node and "completed_passes" not in meta:
-        # Its passes run at the same time (`flow: tree`), and it begins again.
+    is_tree = has_finished_passes(meta)
+    if "iter_1" in node and "completed_passes" not in meta and not is_tree:
+        # Its passes run at the same time (`flow: tree`), and an older version left it, so
+        # it begins again.
         return
+    begun = {f"iter_{number}" for number in begun_passes(meta)}
     # The last pass of a loop is there a second time.
-    others = {"value", "meta", *({"last"} if "iter_0" in node else ())}
+    others = {"value", "meta", *({"last"} if "iter_0" in node or is_tree else ())}
     for name, below in node.items():
-        if name not in others:
+        if name not in others and (name in begun or not is_tree):
             yield from _answered_from_the_file(below, [*path, str(name)])
 
 

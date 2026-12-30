@@ -565,7 +565,7 @@ def test_an_unnamed_loop_reruns_whole(tmp_path: Path) -> None:
     assert calls == ["a-0", "b-0", "c-0", "a-1", "b-1", "c-1"]
 
 
-def test_a_tree_flow_each_loop_reruns_whole(tmp_path: Path) -> None:
+def test_a_tree_flow_each_loop_goes_on_in_the_pass_that_failed(tmp_path: Path) -> None:
     orch = _write(
         tmp_path,
         "tree.yml",
@@ -579,7 +579,7 @@ def test_a_tree_flow_each_loop_reruns_whole(tmp_path: Path) -> None:
 
     second, calls = _resume_calls(orch, adapter, first)
     assert second.ok is True, second.error
-    assert sorted(calls) == ["a-0", "a-1", "b-0", "b-1", "c-0", "c-1"]
+    assert calls == ["b-1", "c-1"]
 
 
 def test_a_reflector_in_a_resumed_pass_is_skipped_once_it_finished(tmp_path: Path) -> None:

@@ -1684,8 +1684,12 @@ def run(req: RunRequest) -> RunResult:
         if people is not None:
             start_observers.append(totals_accumulator.paused.on_start)
             effect_observers.append(totals_accumulator.paused.on_complete)
+        settled_observers: list[Callable[[str], None]] = []
+        if req.branch_settled_observer is not None:
+            settled_observers.append(req.branch_settled_observer)
         if kept_state is not None and keeps_state:
             effect_observers.append(kept_state.on_complete)
+            settled_observers.append(kept_state.on_branch_settled)
         if until is not None:
             start_observers.append(until.observe_start)
             effect_observers.append(until.observe)
@@ -1772,7 +1776,7 @@ def run(req: RunRequest) -> RunResult:
             effect_complete=_compose_effect_observers(effect_observers),
             effect_start=_compose_effect_observers(start_observers),
             concurrent_dispatch=_compose_dispatch_observers(dispatch_observers),
-            branch_settled=req.branch_settled_observer,
+            branch_settled=_compose_branch_observers(settled_observers),
             report=_compose_report_observers(report_observers),
             progress=_compose_progress_observers(progress_observers),
             decision=None if event_log is None else event_log.on_decision,
@@ -2160,6 +2164,21 @@ def _compose_report_observers(
     def fan_out(path: str, level: str, message: str, data: Any) -> None:
         for observer in observers:
             observer(path, level, message, data)
+
+    return fan_out
+
+
+def _compose_branch_observers(
+    observers: list[Callable[[str], None]],
+) -> Callable[[str], None] | None:
+    """Fold ``RunRequest.branch_settled_observer`` and that of the state beside a question
+    into the single callback ``Store`` takes."""
+    if len(observers) < 2:
+        return observers[0] if observers else None
+
+    def fan_out(path: str) -> None:
+        for observer in observers:
+            observer(path)
 
     return fan_out
 

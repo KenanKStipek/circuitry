@@ -55,6 +55,7 @@ from .resume import (
     writes_of,
     written_again,
 )
+from .tree_passes import begun_passes, finished_passes, has_finished_passes
 from .use import UseDefinition
 
 __all__ = [
@@ -886,6 +887,8 @@ def _in_loop(
         if isinstance(labels, list) and not tree:
             del labels[n:]
         meta["completed_passes"] = [i for i in ok if i in keep]
+        if has_finished_passes(meta):
+            meta["finished_passes"] = [i for i in _numbers(meta["finished_passes"]) if i in keep]
         meta["failed_passes"] = [i for i in failed if i in keep]
         if not meta["failed_passes"]:
             del meta["failed_passes"]
@@ -1489,12 +1492,17 @@ def _resume_keeps_inside(
         )
     if isinstance(effect, LoopDefinition):
         match = PASS_KEY.match(rest[0])
-        if not named or match is None or len(rest) == 1 or effect.flow == "tree":
+        if not named or match is None or len(rest) == 1:
             return False
         n = int(match.group(1))
         finished = _numbers(meta.get("completed_passes"))
         body = saved.get(rest[0])
-        if not isinstance(body, dict) or any(i not in finished for i in range(n)):
+        if is_parallel(effect):
+            finished = sorted(finished_passes(meta))
+            missing = {n} - begun_passes(meta)
+        else:
+            missing = {*range(n)} - {*finished}
+        if not isinstance(body, dict) or missing:
             return False
         return n in finished or _resume_keeps(
             effect.body, body, saved, f"{rest[0]}.", rest[1:], load
