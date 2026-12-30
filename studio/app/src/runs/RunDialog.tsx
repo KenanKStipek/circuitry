@@ -8,6 +8,7 @@ import { wordsOf } from "../kit/words-of";
 import { ModelLine } from "../models/ModelLine";
 import { ModelList } from "../models/ModelList";
 import { useStudio } from "../studio";
+import { RunsWithCof } from "./RunsWithCof";
 import type { Asked } from "./watching";
 
 /** What a document needs and takes, before it runs. */
@@ -272,15 +273,7 @@ function RunForm(props: { asked: Asked }) {
       {/* A long list is read with the arrow keys too. */}
       <div class="run-body" role="group" aria-label="Before it runs" tabindex="0">
         <Show when={isUnsupported()}>
-          <section aria-label="What electricity can’t run yet">
-            <h3 class="sub">electricity can’t run it yet</h3>
-            <ul class="run-needs">
-              <For each={before().unsupported}>{(why) => <li>{visible(why)}</li>}</For>
-            </ul>
-            <Show when={engines() && !cof()?.new_enough}>
-              <p class="muted">cof can. It isn’t installed here, or it is too old.</p>
-            </Show>
-          </section>
+          <RunsWithCof all={before().unsupported} cof={cof()} />
         </Show>
         <Show when={before().not_fetched.length > 0}>
           <section aria-label="What must be fetched">

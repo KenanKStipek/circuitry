@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { beforeEach, expect, vi } from "vitest";
 import { App } from "../App";
-import type { Core, Theme } from "../core/core";
+import type { Core, Platform, Theme } from "../core/core";
 import recordedThemes from "../core/recorded-themes.json";
 import { firstSettings, standInCore } from "../core/stand-in-core";
 import { createStudio, StudioContext } from "../studio";
@@ -14,7 +14,8 @@ beforeEach(() => {
 /** The whole app with the stand-in, and `core` in place of some of its answers. */
 export async function open(address = "", core: Partial<Core> = {}) {
   let leave = (_runs: string[], _tries: string[]) => {};
-  const standIn = standInCore(new URLSearchParams(`platform=linux${address}`));
+  const asked = new URLSearchParams(`platform=linux${address}`);
+  const standIn = standInCore(asked);
   const startRun = vi.fn<Core["startRun"]>((...given) => standIn.startRun(...given));
   const all: Core = { ...standIn, startRun, onLeave: async (asked) => void (leave = asked), ...core };
   const themes = { themes: recordedThemes as Theme[], problems: [], folder: "" };
@@ -23,7 +24,7 @@ export async function open(address = "", core: Partial<Core> = {}) {
     core: all,
     themes,
     settings: firstSettings,
-    info: { version: "1", platform: "linux" },
+    info: { version: "1", platform: asked.getAll("platform").at(-1) as Platform },
     systemDark,
   });
   render(() => (

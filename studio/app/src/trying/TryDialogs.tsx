@@ -1,5 +1,5 @@
-import { createSignal, For, Show, untrack } from "solid-js";
-import type { GoOnWith, StartNote } from "../core/core";
+import { createSignal, For, onSettled, Show, untrack } from "solid-js";
+import type { Engines, GoOnWith, StartNote } from "../core/core";
 import { Button } from "../kit/button";
 import { Dialog } from "../kit/dialog";
 import { visible } from "../kit/quoted";
@@ -7,6 +7,7 @@ import { wordsOf } from "../kit/words-of";
 import { Leaves, ModelLine } from "../models/ModelLine";
 import { ModelList } from "../models/ModelList";
 import { WhatItNeeds } from "../runs/RunDialog";
+import { canRun, RunsWithCof } from "../runs/RunsWithCof";
 import { useStudio } from "../studio";
 import type { StartAsked } from "./trying";
 
@@ -72,6 +73,10 @@ function StartForm(props: { asked: StartAsked }) {
   const studio = useStudio();
   const { trying } = studio;
   const before = () => props.asked.before;
+  const isUnsupported = () => before().run.unsupported.length > 0;
+  const isCofMissing = () => isUnsupported() && engines() !== null && !canRun(engines()!.cof, true);
+  const canStart = () => before().cannot === null && !before().run.must_fetch && !isCofMissing();
+  const [engines, setEngines] = createSignal<Engines | null>(null);
   const choice = () => (props.asked.what === "choose" ? props.asked : null);
   const [own, setOwn] = createSignal(false);
   const [error, setError] = createSignal<string | null>(() => props.asked.problem);
@@ -83,6 +88,7 @@ function StartForm(props: { asked: StartAsked }) {
   let form!: HTMLFormElement;
   const field = () => form.querySelector<HTMLTextAreaElement>(".start-value");
   const start = async () => {
+    if (!canStart()) return;
     const value: GoOnWith | undefined = choice() ? (own() ? { value: typed } : "nothing") : undefined;
     try {
       await studio.startAskedOver(value);
@@ -90,6 +96,9 @@ function StartForm(props: { asked: StartAsked }) {
       setError(wordsOf(problem));
     }
   };
+  onSettled(() => {
+    if (isUnsupported()) studio.engines().then(setEngines, (problem: unknown) => setError(wordsOf(problem)));
+  });
   const needsYes = () => before().asks.length > 0;
   const does = () => (props.asked.what === "try" ? "Try" : "Go On");
   return (
@@ -119,6 +128,9 @@ function StartForm(props: { asked: StartAsked }) {
       </div>
       <div class="run-body" role="group" aria-label="Before it starts" tabindex="0">
         <Show when={before().cannot}>{(cannot) => <p class="form-error">{visible(cannot().text)}</p>}</Show>
+        <Show when={isUnsupported()}>
+          <RunsWithCof all={before().run.unsupported} cof={engines()?.cof} fromAStep />
+        </Show>
         <Show when={choice()}>
           <div class="start-choice" role="group" aria-label="The step">
             <Button class="btn btn-outline" aria-pressed={own() ? "false" : "true"} onClick={() => choose(false)}>
@@ -149,12 +161,6 @@ function StartForm(props: { asked: StartAsked }) {
           <ModelLine model={before().run.model} />
         </Show>
         <Notes notes={before().notes} />
-        <Show when={before().run.unsupported.length > 0}>
-          <h3 class="sub">electricity can’t run it yet, so it goes with cof</h3>
-          <ul class="run-needs">
-            <For each={before().run.unsupported}>{(why) => <li>{visible(why)}</li>}</For>
-          </ul>
-        </Show>
         <Show when={before().run.not_fetched.length > 0}>
           <h3 class="sub">Not fetched yet</h3>
           <ul class="run-needs">
@@ -169,12 +175,7 @@ function StartForm(props: { asked: StartAsked }) {
         </p>
       </Show>
       <div class="pane-actions">
-        <Button
-          class="btn btn-primary"
-          type="submit"
-          data-press="off"
-          disabled={before().cannot !== null || before().run.must_fetch}
-        >
+        <Button class="btn btn-primary" type="submit" data-press="off" disabled={!canStart()}>
           {needsYes() ? `Allow and ${does()}` : does()}
         </Button>
         <Button class="btn btn-ghost" onClick={() => trying.dontStart()}>

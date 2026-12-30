@@ -1,7 +1,9 @@
 import type {
   BeforeRun,
   Core,
+  Engines,
   LastRun,
+  OnlyInCof,
   Outline,
   RunChange,
   RunLine,
@@ -107,12 +109,35 @@ const ABOUT_WAIT = [
 /** The recorded run that asks a person. The recorded list doesn't have it: it is there once it was started. */
 const ASKS = "release";
 
+/** Which cof there is, with `?cof=old` or `?cof=none`. */
+const COFS: Record<string, Engines["cof"]> = {
+  new: { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "/usr/local/bin/cof" },
+  old: { version: "0.2.0", new_enough: false, starts_from_a_step: false, place: "/usr/local/bin/cof" },
+};
+const tool = (name: string, ...steps: string[]): OnlyInCof => ({ kind: "tool", name, steps });
+const TWO_TOOLS = [
+  tool("pdf_extract", "extracted", "appendix", "tables", "figures", "references"),
+  tool("python_eval", "pages", "chapters", "numbers", "summary"),
+];
+/** What only cof has, with `?unsupported=yes`, and more of it with `?unsupported=many`. */
+const ONLY_IN_COF: Record<string, OnlyInCof[]> = {
+  yes: TWO_TOOLS,
+  many: [
+    { kind: "field", name: "runtime.persistence", steps: [] },
+    ...TWO_TOOLS,
+    tool("web_search", "sources"),
+    tool("notion", "publish"),
+    tool("slack", "tell"),
+    { kind: "adapter", name: "litellm", steps: ["review"] },
+  ],
+};
+
 /**
  * Stands in for the app's runs. A run that is started is the recorded one of a document with that
  * name, or else `issue`, and is played at the speed it had; `?speed=10` in the address makes it ten
  * times as fast. The others are over. With `?needs=yes` a document needs commands and the network
  * (`many` and `long` are for the size of the question, and a run of the second is refused),
- * and with `?unsupported=yes` electricity can't run it. With `?asks=yes` a run of `release.yml` waits at its
+ * and with `?unsupported=yes` electricity can't run it (`many` has more reasons; `?cof=none` and `?cof=old` are for the cof there is). With `?asks=yes` a run of `release.yml` waits at its
  * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?picture=yes` every value names a picture. With
  * `?silent=yes` the model of `issue`'s second `review` says nothing any more.
  */
@@ -269,8 +294,8 @@ export function standInRuns(
     questions: () => begunElsewhere.then(() => questions.questions()),
     ...standInTries({ address, speed, tell, begin, readFile, runModel: models.runModel }),
     engines: async () => ({
-      electricity: { version: "0.3.0", new_enough: true, place: "~/.local/bin/electricity" },
-      cof: { version: "0.3.0", new_enough: true, place: "/usr/local/bin/cof" },
+      electricity: { version: "0.3.0", new_enough: true, starts_from_a_step: false, place: "~/.local/bin/electricity" },
+      cof: COFS[address.get("cof") ?? "new"] ?? null,
     }),
     chooseElectricity: async () => null,
     async beforeRun(document) {
@@ -290,7 +315,7 @@ export function standInRuns(
         not_fetched: [],
         must_fetch: false,
         asks: allowed.has(document) ? [] : needs.map(({ word }) => word),
-        unsupported: address.has("unsupported") ? ["The tool `git` isn't in electricity yet"] : [],
+        unsupported: ONLY_IN_COF[address.get("unsupported") ?? ""] ?? [],
         inputs: await inputsOf(document),
         last: lastInputs.get(document) ?? {},
         model: await models.runModel(document),
