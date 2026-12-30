@@ -358,12 +358,13 @@ class DynamicRuntime:
         # whose own node already finished without error, reusing it as-is —
         # see ``core.resume``. Carried down into every nested ``dynamic``/
         # ``loop`` this instance constructs, so the skip applies at any
-        # depth a chain of ``dynamic``s reaches. A ``reflector`` child isn't
-        # passed this flag: it always reruns whole once reached. A ``use``
-        # child gets it, and continues inside its child when the saved state
-        # has the child's steps (#567, #1230; see ``UseRuntime.execute``). A ``conditional`` gets it, and
-        # continues inside the branch its saved node took when its
-        # condition selects that branch again (#573).
+        # depth a chain of ``dynamic``s reaches. A ``reflector``
+        # child continues in a plan that hasn't ended, and otherwise plans
+        # again. A ``use`` child continues inside its child when the saved
+        # state has the child's steps (#567, #1230; see
+        # ``UseRuntime.execute``). A ``conditional`` continues inside the
+        # branch its saved node took when its condition selects that branch
+        # again (#573).
         self.resume = resume
 
     def execute(

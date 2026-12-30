@@ -147,8 +147,8 @@ class ReflectorRuntime:
         # See DynamicRuntime: gates the loop-progress line, forwarded the
         # same way ``verbose`` is to the inner and generated runs.
         progress_display: bool = False,
-        # `cof run --from` a step of the planning or of a plan. An ordinary
-        # `--resume` never goes into a reflector.
+        # `cof run --from` a step of the planning or of a plan, or `--resume`: that
+        # goes on in a plan that hasn't ended (#1230), never in the planning.
         resume: Resume = False,
     ):
         self.defn = definition
@@ -164,6 +164,11 @@ class ReflectorRuntime:
         self.verbose = verbose
         self.progress_display = progress_display
         self._cursor = resume if isinstance(resume, Cursor) and resume else None
+        self._resumes = resume is True
+        #: The iteration whose plan is made already, and what that plan is told.
+        self._goes_on: tuple[int, Resume] | None = None
+        if self._cursor and not self._cursor.level["planning"]:
+            self._goes_on = self._cursor.level["iteration"], self._cursor.rest
         #: How many plans were refused when the reflector gave up on one.
         self._refused_in_a_row = 0
 
@@ -174,7 +179,11 @@ class ReflectorRuntime:
         plans = meta.setdefault("iterations", [])
         generated = node.setdefault(self.defn.generated_key, {})
         if not self._cursor and plans and not plan_ended(plans[-1], generated):
-            del plans[-1]  # The run ended in this plan, and now another one is made.
+            # The run ended in this plan.
+            if self._resumes and self._can_go_on(plans[-1], generated):
+                self._goes_on = plans[-1]["i"], True
+            else:
+                del plans[-1]  # Another one is made.
         # A rerun (resumed after an earlier failed attempt, or any other
         # reason this reflector runs again) starts with a clean slate:
         # `effect_completed_ok` cares about *this* attempt's own outcome,
@@ -206,6 +215,8 @@ class ReflectorRuntime:
         try:
             iterations = max(1, int(self.defn.max_iterations or 1))
             first = self._cursor.level["iteration"] if self._cursor else 0
+            if self._goes_on:
+                first = self._goes_on[0]
             if first >= iterations:
                 path = call_path(store, self.defn.name)
                 raise ChildChangedError(
@@ -269,15 +280,21 @@ class ReflectorRuntime:
 
         get_token().check()
         plans: list[Any] = _store_root(reflector_store)["meta"]["iterations"]
+        if self._goes_on and i == self._goes_on[0]:
+            # Its plan is made: it goes on in there.
+            rec = plans[-1]
+            rec["error"] = None
+            reasons = self._run_plan(
+                rec, store=store, reflector_store=reflector_store, resume=self._goes_on[1]
+            )
+            if self._cursor or reasons is None:
+                return rec
+            # What is around it has changed (`--force`), and refuses this plan now.
+            del plans[-1]
+            _store_root(reflector_store)[self.defn.generated_key].pop(f"iter_{i}", None)
         levels: Resume = False
         if self._cursor and i == self._cursor.level["iteration"]:
             levels = self._cursor.rest
-            if not self._cursor.level["planning"]:
-                # Its plan is made: it goes on in there.
-                rec = plans[-1]
-                rec["error"] = None
-                self._run_plan(rec, store=store, reflector_store=reflector_store, resume=levels)
-                return rec
         rec = {
             "i": i,
             "plan_from_step": self.defn.plan_from_step,
@@ -366,6 +383,21 @@ class ReflectorRuntime:
                 return rec
             # The next repair begins with the first question, not with this one.
             questions[question_at] = question
+
+    def _can_go_on(self, record: dict[str, Any], generated: dict[str, Any]) -> bool:
+        """Whether the state has the plan of *record*, and that it had begun. Then it
+        wasn't refused."""
+        i = record.get("i")
+        node = generated.get(f"iter_{i}")
+        meta = node.get("meta") if isinstance(node, dict) else None
+        return (
+            type(i) is int
+            and 0 <= i < max(1, int(self.defn.max_iterations or 1))
+            and isinstance(record.get("parsed"), dict)
+            and isinstance(meta, dict)
+            and isinstance(meta.get("inputs"), dict)
+            and not meta.get("completed_at")
+        )
 
     def _say_refused(self, repair: int, reasons: list[str]) -> None:
         if self.verbose:

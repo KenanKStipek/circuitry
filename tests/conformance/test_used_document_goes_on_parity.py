@@ -6,14 +6,20 @@ Each run is a program of its own, as in ``test_paused_run_parity.py``.
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import signal
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+
+from circuitry.core.yaml_load import read_yaml
 
 # ruff: noqa: F811  (`runs` is a fixture of the other file)
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
@@ -93,15 +99,19 @@ def test_the_steps_before_the_question_run_once(
     assert runs.log() == expected
 
 
+def _two_ask(runs: _Runs) -> None:
+    until = time.monotonic() + _DEADLINE_S
+    while len(list(runs.questions.glob("*/[0-9]*/question.json"))) < 2:
+        assert time.monotonic() < until, f"only {runs.log()} ran, and two questions never came"
+        time.sleep(0.02)
+
+
 @_ACROSS
 def test_two_used_documents_wait_at_once(runs: _Runs, first: str, second: str) -> None:
     both = ", ".join(f"{{type: use, name: {at}, path: part.yml, inputs: {{at: {at}}}}}" for at in "ab")
     _write(runs, f"effects:\n  - {{type: dynamic, name: both, flow: tree, effects: [{both}]}}\n")
     run = runs.start(first, "doc.yml")
-    until = time.monotonic() + _DEADLINE_S
-    while len(list(runs.questions.glob("*/[0-9]*/question.json"))) < 2:
-        assert time.monotonic() < until, f"only {runs.log()} ran, and two questions never came"
-        time.sleep(0.02)
+    _two_ask(runs)
     runs.dies(run)
     runs.answer()
     runs.answer()
@@ -183,22 +193,226 @@ def test_what_an_older_run_left_in_the_use_does_not_count(runs: _Runs, first: st
     assert runs.log() == ["upload", "after"]
 
 
+def _live(runs: _Runs, seen: Callable[[Any], Any], what: str) -> None:
+    """Until what `--live-state` has of the `use` is as *seen* says."""
+    until = time.monotonic() + _DEADLINE_S
+    while True:
+        file = runs.work / "live.json"
+        state = json.loads(file.read_text()) if file.exists() else {}
+        if seen(state.get("prime", {}).get("part") or {}):
+            return
+        assert time.monotonic() < until, f"the live state never had {what}"
+        time.sleep(0.02)
+
+
+def _has_uploaded(part: Any) -> bool:
+    return bool(part.get("upload", {}).get("meta", {}).get("completed_at"))
+
+
+def _goes_on_from(runs: _Runs, engine: str, file: str, *args: str) -> Any:
+    """The state that the run has at its end which goes on with the one in *file*."""
+    given = ("--state", file, "--resume", "it", "--out", "end.json", *args)
+    code, said = runs.end(runs.start(engine, "doc.yml", *given))
+    assert code == 0, said
+    return json.loads((runs.work / "end.json").read_text())["prime"]
+
+
 @_ACROSS
 def test_the_live_state_of_a_killed_run_is_enough(runs: _Runs, first: str, second: str) -> None:
     slow = _writes("slow", "slow", then="; test -e fast || sleep 60")
     _write(runs, f"effects:\n  - {_USE}\n", f"effects:\n  - {_writes('upload', 'upload')}\n  - {slow}\n")
     run = runs.start(first, "doc.yml", "--live-state", "live.json")
     runs.wait_for("slow")
-
-    def upload() -> Any:
-        return json.loads((runs.work / "live.json").read_text()).get("prime", {}).get("part", {}).get("upload", {})
-
-    until = time.monotonic() + _DEADLINE_S
-    while not (upload().get("meta") or {}).get("completed_at"):
-        assert time.monotonic() < until, "the live state never had the step as finished"
-        time.sleep(0.02)
+    _live(runs, _has_uploaded, "the step as finished")
     runs.dies(run)
     (runs.work / "fast").touch()
-    code, said = runs.end(runs.start(second, "doc.yml", "--state", "live.json", "--resume", "it"))
-    assert code == 0, said
+    _goes_on_from(runs, second, "live.json")
     assert runs.log() == ["upload", "slow", "slow"]
+
+
+@_ACROSS
+def test_a_run_that_dies_between_two_tries_goes_on_with_the_second(runs: _Runs, first: str, second: str) -> None:
+    tries = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
+    _write(
+        runs,
+        "effects:\n  - {type: use, name: part, path: part.yml, retries: {max_attempts: 2, backoff_ms: 60000}}\n",
+        f"effects:\n  - {_writes('upload', 'upload')}\n  - {tries}\n",
+    )
+    run = runs.start(first, "doc.yml", "--live-state", "live.json")
+    _live(runs, lambda part: part.get("meta", {}).get("error"), "the first try as failed")
+    runs.dies(run)
+    part = _goes_on_from(runs, second, "live.json")["part"]
+    assert runs.log() == ["upload", "tries", "upload", "tries"]
+    assert part["meta"]["retries_used"] == 1
+    assert [bool(each["error"]) for each in part["meta"]["attempts"]] == [True, False]
+
+
+@_ACROSS
+def test_a_run_that_dies_while_a_model_checks_the_output_only_checks_again(
+    runs: _Runs, first: str, second: str
+) -> None:
+    asked, may_answer = threading.Event(), threading.Event()
+
+    class Ollama(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response_only(200)
+            self.end_headers()
+            self.wfile.write(b'{"models": [{"name": "m"}]}')
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            asked.set()
+            if may_answer.wait(_DEADLINE_S):
+                self.send_response_only(200)
+                self.end_headers()
+                self.wfile.write(b'{"response": "true", "done": true}\n')
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    use = f"{_USE[:-1]}, expect: {{mode: model, template: 'Is it good?'}}}}"
+    part = f"interface: {{outputs: {{said: prime.upload.value}}}}\neffects: [{_writes('upload', 'upload')}]\n"
+    _write(runs, f"adapter: ollama\nmodel: m\neffects:\n  - {use}\n", part)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ollama) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        config = {"runtime": {"adapters": {"ollama": {"base_url": url}}}}
+        (runs.work / "config.json").write_text(json.dumps(config))
+        args = ("--config", "config.json")
+        try:
+            run = runs.start(first, "doc.yml", "--live-state", "live.json", *args)
+            assert asked.wait(_DEADLINE_S), "the model was never asked"
+            _live(runs, _has_uploaded, "the step as finished while the model is asked")
+            runs.dies(run)
+            may_answer.set()
+            part_node = _goes_on_from(runs, second, "live.json", *args)["part"]
+        finally:
+            may_answer.set()
+            server.shutdown()
+    assert runs.log() == ["upload"]
+    assert part_node["meta"]["expect"]["result"] is True
+
+
+@_ACROSS
+def test_after_until_a_step_in_the_document_the_next_run_goes_on_there(runs: _Runs, first: str, second: str) -> None:
+    _write(runs, f"effects:\n  - {_USE}\n", f"effects:\n  - {_writes('upload', 'upload')}\n  - {_writes('after', 'after')}\n")
+    code, said = runs.end(runs.start(first, "doc.yml", "--until", "prime.part.upload", "--out", "until.json"))
+    assert (code, runs.log()) == (0, ["upload"]), said
+    _goes_on_from(runs, second, "until.json")
+    assert runs.log() == ["upload", "after"]
+
+
+#: What the used document has around its questions, how often the run dies, and what runs.
+_DOCUMENTS = {
+    "a loop": (
+        ("effects:\n  - {type: tool, name: list, provider: cel, params: {expr: \"['a', 'b']\"}}\n"
+        "  - type: loop\n    name: pages\n    each: {in: prime.list.value, as: page}\n    body:\n"
+        f"      - {_writes('draft', 'draft-{{page}}')}\n      - {_ASKS}\n      - {_writes('publish', 'publish-{{page}}')}\n"),
+        2,
+        "draft-a publish-a draft-b publish-b",
+    ),
+    "a cleanup": (
+        f"effects:\n  - {_writes('upload', 'upload')}\n  - {_ASKS}\nfinally:\n  - {_writes('cleanup', 'cleanup')}\n",
+        1,
+        "upload cleanup",
+    ),
+    "a document in a branch": (
+        ("effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n"
+        "      - {type: use, name: deep, path: deep.yml}\n"
+        f"      - {{type: dynamic, name: b, effects: [{_writes('one', 'one')}, {_ASKS}, {_writes('two', 'two')}]}}\n"),
+        1,
+        "after-x one two upload-x",
+    ),
+}
+
+
+@pytest.mark.parametrize("has", _DOCUMENTS)
+@_ACROSS
+def test_the_used_document_has(runs: _Runs, first: str, second: str, has: str) -> None:
+    part, deaths, expected = _DOCUMENTS[has]
+    _write(runs, f"effects:\n  - {_USE}\n", part)
+    (runs.work / "deep.yml").write_text(_PART)
+    at_once = "branch" in has
+    engine = first
+    run = runs.start(engine, "doc.yml")
+    for _ in range(deaths):
+        if at_once:
+            _two_ask(runs)
+        runs.asked()
+        runs.dies(run)
+        runs.answer()
+        if at_once:
+            runs.answer()
+        engine = second if engine == first else first
+        run = runs.start(engine, "--resume", runs.folder().name)
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert (sorted(runs.log()) if at_once else runs.log()) == expected.split()
+
+
+def _write_plans(runs: _Runs, *plans: Any) -> None:
+    replies = [{"text": yaml.safe_dump(plan)} for plan in plans]
+    (runs.work / "replies.yml").write_text(yaml.safe_dump({"prime.part.inner.propose_steps": replies}))
+
+
+def _plan_that_asks(runs: _Runs, *, allow_tools: str = "[shell, ask]") -> None:
+    """A reflector whose second plan has a question."""
+    own = _writes("own", "own")
+    reflector = (
+        f"{{type: reflector, name: part, prime_template: Plan it., max_iterations: 3, allow_tools: {allow_tools}, "
+        "effects: [{type: prompt, name: propose_steps, template: x}]}"
+    )
+    (runs.work / "doc.yml").write_text(f"adapter: scripted\nmodel: m\neffects:\n  - {own}\n  - {reflector}\n")
+    config = {"runtime": {"adapters": {"scripted": {"replies_file": "replies.yml"}}}}
+    (runs.work / "config.json").write_text(json.dumps(config))
+    steps = [_writes("upload", "upload"), _ASKS, _writes("after", "after")]
+    _write_plans(
+        runs,
+        {"effects": [read_yaml(_writes("draft", "draft"))]},
+        {"effects": [read_yaml(step) for step in steps]},
+    )
+
+
+@pytest.mark.parametrize("ended_by", [signal.SIGTERM, signal.SIGKILL], ids=["shutdown", "kill"])
+@_ACROSS
+def test_a_plan_that_asks_is_not_made_again(
+    runs: _Runs, first: str, second: str, ended_by: signal.Signals, tmp_path: Path
+) -> None:
+    _plan_that_asks(runs)
+    run = runs.start(first, "doc.yml", "--config", "config.json")
+    runs.asked()
+    runs.dies(run, ended_by)
+    runs.answer()
+    _write_plans(runs, {"done": True, "effects": []})
+    out = tmp_path / "out.json"
+    _goes_on(runs, second, "--out", str(out))
+    assert runs.log() == ["own", "draft", "upload", "after"]
+    part = json.loads(out.read_text())["prime"]["part"]
+    assert [plan["i"] for plan in part["meta"]["iterations"]] == [0, 1, 2]
+    assert part["value"] is True
+
+
+@_ACROSS
+def test_after_until_a_step_of_a_plan_the_next_run_goes_on_there(runs: _Runs, first: str, second: str) -> None:
+    _plan_that_asks(runs)
+    path = "prime.part.generated.iter_1.upload"
+    given = ("--config", "config.json")
+    code, said = runs.end(runs.start(first, "doc.yml", "--until", path, "--out", "until.json", *given))
+    assert (code, runs.log()) == (0, ["own", "draft", "upload"]), said
+    _write_plans(runs, {"done": True, "effects": []})
+    (runs.work / "answers.json").write_text('{"prime.part.generated.iter_1.go": "go"}')
+    _goes_on_from(runs, second, "until.json", "--config", "config.json", "--answers", "answers.json")
+    assert runs.log() == ["own", "draft", "upload", "after"]
+
+
+@_ENGINES
+def test_a_plan_that_its_document_no_longer_allows_is_made_again(runs: _Runs, engine: str) -> None:
+    _plan_that_asks(runs)
+    run = runs.start(engine, "doc.yml", "--config", "config.json")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    _plan_that_asks(runs, allow_tools="[shell]")
+    _write_plans(runs, {"effects": [read_yaml(_writes("other", "other"))]}, {"done": True, "effects": []})
+    _goes_on(runs, engine, "--force")
+    assert runs.log() == ["own", "draft", "upload", "other"]
