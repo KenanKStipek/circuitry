@@ -859,6 +859,8 @@ pub(crate) fn check_document(
     };
     let siblings = compose::tree_sibling_warnings(document, origin, &program.prompts);
     checked.warnings.extend(siblings);
+    let in_files = lint::prompt_file_warnings(document, origin);
+    checked.warnings.extend(in_files);
 
     // After the compiler, as some tools have sentences of their own there.
     let params = tool_param_check::tool_param_findings(document, &|_| false);

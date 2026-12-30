@@ -66,6 +66,7 @@ PROBLEM_CODES: dict[str, str] = {
     "generic-name": "a step is named after a kind of step",
     "loop-reference": "a path into a loop that doesn't mean what it looks like",
     "sibling-reference": "a step reads another that runs at the same time",
+    "whole-step": "a text takes a whole step, not its value",
     "no-effect": "the setting does nothing here",
     "not-a-string": "YAML reads an argument as something other than text",
     "missing-merge-template": "a prompt that may be split can't be merged",

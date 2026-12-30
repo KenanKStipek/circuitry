@@ -64,6 +64,7 @@ codes! {
     GenericName,
     LoopReference,
     SiblingReference,
+    WholeStep,
     NoEffect,
     NotAString,
     MissingMergeTemplate,

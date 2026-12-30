@@ -25,6 +25,7 @@ from ..core.prompt_files import document_folder, document_path
 from ..core.resume import _legacy_document_sha256
 from ..core.saved_state import dumps_saved_state
 from ..core.store import build_persistence_backend
+from ..core.whole_file import replace_file, write_whole
 from ..core.yaml_load import load_yaml
 from ..output import (
     ResilientConsole,
@@ -272,8 +273,17 @@ def _label_override_header_line(label: str) -> str | None:
 
 
 def _write_state_json(*, out: Path, state: dict, pretty: bool) -> None:
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(dumps_saved_state(state, pretty=pretty) + "\n", encoding="utf-8")
+    text = dumps_saved_state(state, pretty=pretty) + "\n"
+    try:
+        write_whole(out, text)
+    except OSError as exc:
+        err_console.print(
+            f"[red]Error:[/red] could not write --out {escape(str(out))}: "
+            f"{escape(exc.strerror or str(exc))}",
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1) from exc
 
 
 def _print_run_warnings(warnings: list[str]) -> None:
@@ -601,24 +611,16 @@ def _current_cwd_or_none() -> str | None:
 def _save_last_run(args: dict[str, Any]) -> None:
     """Stash the current run args for --last replay.
 
-    Written atomically — a sibling temp file, 0600 from creation
-    (``tempfile.mkstemp``'s own default, unaffected by umask: its bits add
-    nothing a umask could strip), renamed over any previous stash — in a
-    directory created 0700 whatever the umask. The stash holds every ``-e``
-    value of the run, so a reader must never see a half-written file, and
-    neither the directory nor the file may end up looser than that.
+    Written atomically (:func:`~circuitry.core.whole_file.replace_file`),
+    0600 from creation, in a directory created 0700 whatever the umask. The
+    stash holds every ``-e`` value of the run, so a reader must never see a
+    half-written file, and neither the directory nor the file may end up
+    looser than that.
     """
     try:
         stash_dir = _LAST_RUN_PATH.parent
         stash_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=stash_dir, prefix=".last-run.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps(args) + "\n")
-            os.replace(tmp_name, _LAST_RUN_PATH)
-        except BaseException:
-            Path(tmp_name).unlink(missing_ok=True)
-            raise
+        replace_file(_LAST_RUN_PATH, json.dumps(args) + "\n")
     except Exception:
         pass  # Best-effort; don't fail the run
 
@@ -1363,7 +1365,8 @@ def run_cmd(
         None, "--state", "-s", help="Optional input state JSON."
     ),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Write resulting state JSON to this path."
+        None, "--out", "-o", help="Write resulting state JSON to this path.",
+        readable=False,
     ),
     pretty: bool = typer.Option(
         False, "--pretty", help="Pretty-print JSON when writing/printing."
@@ -1391,11 +1394,13 @@ def run_cmd(
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
+        readable=False,
         help="Mirror state atomically to this file while the run goes (at most every "
         "0.5 s, and once more when it ends). For live monitoring.",
     ),
     events: Path | None = typer.Option(
         None, "--events",
+        readable=False,
         help="Write a JSONL stream of effect starts and ends to this file as the run "
         "goes (created or truncated up front). Shows what --live-state cannot: a "
         "running tree branch, use child, or chain leaf.",
@@ -1560,6 +1565,7 @@ def run_cmd(
     ),
     decompose_out: Path | None = typer.Option(
         None, "--decompose-out",
+        readable=False,
         help=(
             "Write every triggered decomposition's generated orchestration to "
             "this directory, one file per effect (failed plans included, "
@@ -2252,6 +2258,7 @@ def fetch_cmd(
         ...,
         "--out",
         "-o",
+        readable=False,
         help="Output path for fetched orchestration.",
     ),
     config: Path | None = typer.Option(
@@ -2317,7 +2324,8 @@ def run_library_cmd(
         None, "--state", "-s", help="Optional input state JSON."
     ),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Write resulting state JSON to this path."
+        None, "--out", "-o", help="Write resulting state JSON to this path.",
+        readable=False,
     ),
     pretty: bool = typer.Option(
         False, "--pretty", help="Pretty-print JSON when writing/printing."
@@ -2345,11 +2353,13 @@ def run_library_cmd(
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
+        readable=False,
         help="Mirror state atomically to this file while the run goes (at most every "
         "0.5 s, and once more when it ends). For live monitoring.",
     ),
     events: Path | None = typer.Option(
         None, "--events",
+        readable=False,
         help="Write a JSONL stream of effect starts and ends to this file as the run "
         "goes (created or truncated up front). Shows what --live-state cannot: a "
         "running tree branch, use child, or chain leaf.",
@@ -3344,7 +3354,7 @@ def info_cmd(
 def eject_cmd(
     name: str = typer.Argument(..., help="Name of the orchestration to eject."),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Output path. Defaults to ./<name>.yml, in the category's folder "
+        None, "--out", "-o", readable=False, help="Output path. Defaults to ./<name>.yml, in the category's folder "
         "for one that ships with Circuitry."
     ),
     config: Path | None = typer.Option(
@@ -3557,10 +3567,12 @@ def gen_cmd(
     ),
     out: Path | None = typer.Option(
         None, "--out", "-o",
+        readable=False,
         help="Write the generated orchestration here (default: ./<name>.<ext>).",
     ),
     live_state: Path | None = typer.Option(
         None, "--live-state",
+        readable=False,
         help="Mirror the generation run's state JSON to this file while it goes. "
         "For live monitoring — not the generated orchestration.",
     ),
@@ -3737,7 +3749,8 @@ def wizard_cmd(
         help="File of scripted replies, one per line, used instead of stdin.",
     ),
     out: Path | None = typer.Option(
-        None, "--out", "-o", help="Write the final YAML here (default: stdout)."
+        None, "--out", "-o", help="Write the final YAML here (default: stdout).",
+        readable=False,
     ),
     library: bool = typer.Option(
         False, "--library", help="Also save into the local library, indexed like a bundled entry."

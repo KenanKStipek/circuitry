@@ -151,6 +151,7 @@ A program should treat a code it doesn't know like `other`: later versions may h
 | `generic-name` | a step is named after a kind of step |
 | `loop-reference` | a path into a loop that doesn't mean what it looks like |
 | `sibling-reference` | a step reads another that runs at the same time |
+| `whole-step` | a text takes a whole step, not its value |
 | `no-effect` | the setting does nothing here |
 | `not-a-string` | YAML reads an argument as something other than text |
 | `missing-merge-template` | a prompt that may be split can't be merged |
@@ -3208,6 +3209,7 @@ Templates use Mustache syntax (`{{...}}`). Two kinds of references:
 **Rules:**
 - Never use `{{<name>.value}}` or `{{<name>}}` alone for effect outputs — always include the `prime.` prefix
 - Never use a bare `{{<name>}}` for caller-supplied input — always include the `input.` prefix; a bare reference matching a declared `interface.inputs` name is a hard error from `cof check`, unless an effect in scope also has that name, in which case the effect wins and the input is unreachable bare (see [Bare sibling references everywhere](#bare-sibling-references-everywhere-not-just-inside-a-loopif))
+- `{{prime.<name>}}` without `.value` is the whole step as JSON, with its times and its cost, and not its text. `cof check` warns: `` `{{prime.draft}}` is the whole step, with its times and cost. Its text is `{{prime.draft.value}}`. `` It doesn't where the name can mean something else (an input, the item of a loop, a key of the section around it; in a declared prompt every `{{<name>}}` can, so only `{{prime.<name>}}` has the warning there), nor for a group, a loop, a reflector or a `use` without `outputs`, which have their steps and no such value. Where a text builds JSON, the whole step is right as a value, outside of quotes, and has no warning: `{"draft": {{{prime.draft}}}, "n": 1}`. To hand on a whole step, use `{from: prime.<name>}`
 - Nested effects always include their parent dynamic name in the path
 - A malformed tag (`{{input.topic}`, a section closed under the wrong name) is an error from `cof check` and `cof run`, never text sent on as written
 - **A whole list or dict renders as JSON.** `{{x}}`/`{{{x}}}` against a value that is a whole list or dict (not a scalar) renders the JSON text `json.dumps` would produce (`["a", "b"]`, `{"k": 1}`), not Python's `repr()` (`['a', 'b']`, `{'k': 1}`) — nested booleans/`null`/dates included, and an empty list or dict still renders (`"[]"`/`"{}"`), never collapsed to an empty string. A section (`{{#x}}...{{/x}}`) over a list or dict is unaffected: it still iterates or scopes, and an empty one is still falsy there. Scalars (a string, number, boolean, `null`) render exactly as before.
@@ -4232,6 +4234,18 @@ by default when neither `--out` nor a profile's `out:` says otherwise —
 so `--state run.json --resume x` (with no `--out` of its own) still saves
 progress back to `run.json`, rather than risking losing it all again on a
 second interruption.
+
+The file that `--out` names is whole at any time. The state is written to a new
+file beside it, `.run.json.<letters and digits>.tmp`, which then takes its
+name. So a run that is killed at that moment, or finds the disk full, leaves
+what an earlier run had saved there, and of several runs that save to the same
+file the last one wins. (After a kill, the unfinished file can be left. Remove
+it.) The file keeps its owner and its permissions, and a symbolic link stays a
+link. What can't be replaced like this is written in place, so a kill at that
+moment can cut it off: `/dev/stdout`, a named pipe, a file in a folder in which
+`cof` may not create one, a file of another user, a file that is mounted by
+itself (into a container, say), and, on Linux, a file with an access control
+list.
 
 **Safety.** `--resume` refuses to continue against a document that changed
 since the saved run — it compares content hashes (`document_content_digest`),
