@@ -572,9 +572,7 @@ pub fn rewrite(node: &mut IdedExpr) {
 /// this same subtree), or stop if it's anything else (a shorter,
 /// unguarded path already placed a *leaf* there, matching Python's own
 /// `if placed is value: break`, which this reaches the same outcome as
-/// without needing identity comparison — `Value` has none cheap). A value
-/// that isn't a `Dict` and that the path goes on after has a [`stand_in`],
-/// because [`is_not_there`] tells it from one that is missing. The
+/// without needing identity comparison — `Value` has none cheap). The
 /// terminal segment always just (re-)inserts the freshly read *value*,
 /// unconditionally: it's read straight from *state* every time, so it's
 /// always the correct thing to place, whether or not something was there
@@ -613,28 +611,17 @@ pub fn project(state: &Value, paths: &[StatePath]) -> Value {
                 Some(Value::Dict(_)) => {}
                 Some(_) => break,
                 None => {
-                    target.insert(key.clone(), stand_in(value));
+                    target.insert(key.clone(), Value::Dict(Dict::new()));
                 }
             }
             let Some(Value::Dict(next_target)) = target.get_mut(&key) else {
-                break;
+                unreachable!("just inserted or confirmed to be a dict")
             };
             target = next_target;
             source = value;
         }
     }
     Value::Dict(root)
-}
-
-/// What a projected state has in place of *value*, where a path goes on after it
-/// and no other one takes it whole: an empty map to put the next part into, or a
-/// value that has no parts, for one that has none. Never *value* itself: one
-/// that CEL has no room for is an error only where it is read.
-pub fn stand_in(value: &Value) -> Value {
-    match value {
-        Value::Dict(_) | Value::List(_) | Value::None => Value::Dict(Dict::new()),
-        _ => Value::Bool(false),
-    }
 }
 
 /// Whether *path* (a dotted `state.`-rooted chain) resolves against

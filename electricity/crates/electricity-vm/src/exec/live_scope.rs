@@ -363,6 +363,18 @@ fn python_list_index(len: usize, index: i64) -> Option<usize> {
     }
 }
 
+/// What a projected state has in place of *value*, where a path goes on after it
+/// and no other one takes it whole: an empty map to put the next part into, or a
+/// value that has no parts, for one that has none. A comparison with `null` tells
+/// a path that goes on after a text or a number from one that is missing. Never
+/// *value* itself: one that CEL has no room for is an error only where it is read.
+fn stand_in(value: &Value) -> Value {
+    match value {
+        Value::Dict(_) | Value::List(_) | Value::None => Value::Dict(IndexMap::new()),
+        _ => Value::Bool(false),
+    }
+}
+
 /// A minimal `Value::Dict` carrying only *paths*' own subtrees, walked
 /// live against *chain*/*store* instead of from an already-materialized
 /// `Value` -- the store-backed counterpart of `electricity_cel::paths::
@@ -411,7 +423,7 @@ pub(crate) fn project_live(store: &Store, chain: &CtxChain, paths: &[String]) ->
                 None => {
                     let placed = match &current {
                         LiveStep::Node(_) => Value::Dict(IndexMap::new()),
-                        LiveStep::Value(value) => electricity_cel::stand_in(value),
+                        LiveStep::Value(value) => stand_in(value),
                     };
                     target.insert(key.clone(), placed);
                 }

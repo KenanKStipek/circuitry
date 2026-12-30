@@ -173,7 +173,6 @@ use cel::{Context, Env};
 use electricity_value::Value;
 
 pub use nesting::{MAX_CEL_NESTING_DEPTH, MAX_SAFETY_CHAIN_DEPTH};
-pub use paths::stand_in;
 
 /// Python's `repr()` of a `str`, used to match `core/cel_eval.py`'s own
 /// `{expr!r}`/`{unresolved!r}` messages word for word: a message
