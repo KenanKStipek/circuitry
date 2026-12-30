@@ -789,6 +789,8 @@ effects:
     )
     .await;
     result.expect("a child with several ordinary steps must succeed");
+    // The step itself, and those of its child: whoever saves the state hears of each.
+    assert_eq!(observer.steps_begun.get(), 4);
 
     let events = observer.events();
     let grafts = events

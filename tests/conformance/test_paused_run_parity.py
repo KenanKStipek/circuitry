@@ -390,7 +390,7 @@ def test_a_list_of_answers_goes_on_where_it_was(runs: _Runs, first: str, second:
         _PASSES.replace(f"- {_ASKS}\n", f"- {named}\n      - {_ASKS}\n", 1)
         .replace("publish-{{page}}", "publish-{{page}}-{{prime.tone.value}}")
     )
-    (runs.work / "answers.yml").write_text("prime.pages.tone: [go, stop, go, stop]\n")
+    (runs.work / "answers.yml").write_text("prime.pages.tone: [go, stop, stop, go]\n")
     run = runs.start(first, "doc.yml", "--answers", "answers.yml")
     runs.answer()
     runs.wait_for("draft-b")
@@ -404,7 +404,7 @@ def test_a_list_of_answers_goes_on_where_it_was(runs: _Runs, first: str, second:
     code, said = runs.end(run)
     assert code == 0, said
     assert [each for each in runs.log() if each.startswith("publish")] == [
-        "publish-a-go", "publish-b-stop", "publish-c-go", "publish-d-stop",
+        "publish-a-go", "publish-b-stop", "publish-c-stop", "publish-d-go",
     ]  # fmt: skip
 
 
@@ -462,3 +462,44 @@ def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs
     assert runs.log() == ["last"]
     # The first run went into a pipe, and this one doesn't.
     assert '"last_run"' not in terminal.written or engine == "electricity"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_what_a_branch_did_last_is_saved_although_nothing_follows(runs: _Runs, engine: str) -> None:
+    branch = f"{{type: dynamic, name: b, effects: [{_writes('one', 'one')}]}}"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n      - {_ASKS}\n      - {branch}\n"
+    )
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.wait_for("one")
+    state = runs.folder() / "state.json"
+    until = time.monotonic() + _DEADLINE_S
+    while '"completed_at": "' not in json.dumps(json.loads(state.read_text())["prime"].get("both", {}).get("b", {})):
+        assert time.monotonic() < until, "it isn't saved that the branch has finished"
+        time.sleep(0.02)
+    runs.dies(run)
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert (code, runs.log()) == (0, ["one"]), said
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_step_is_saved_before_the_next_one_begins_also_in_a_document_that_is_used(runs: _Runs, engine: str) -> None:
+    looks = _writes("looks", "looks", then='; cat "$CIRCUITRY_QUESTIONS_DIR"/*/state.json > seen-in-{{input.at}}')
+    steps = f"      - {_writes('one', 'one')}\n      - {looks}\n"
+    child = "interface: {inputs: {at: {type: string}}}\neffects:\n" + steps
+    (runs.work / "child.yml").write_text(child)
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {_ASKS}\n  - {{type: use, name: used, path: child.yml, inputs: {{at: child}}}}\n"
+        f"  - type: dynamic\n    name: own\n    effects:\n{steps.replace('{{input.at}}', 'own')}"
+    )
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    for name, place in (("child", "used"), ("own", "own")):
+        seen = json.loads((runs.work / f"seen-in-{name}").read_text())
+        assert seen["prime"][place]["one"]["meta"]["completed_at"], (engine, place)
