@@ -415,9 +415,9 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
 - **It goes on** by the rules of [`--resume`](../orchestration-reference.md#resuming-a-run-cof-run---resume):
   in the pass of a loop and in the branch in which it was. A step that was cut off
   begins again, and so does a `flow: tree` loop that wasn't finished, with what its
-  finished passes did. The document of a `use` begins again, too, unless
-  [`runtime.state.record_children`](../orchestration-reference.md#complete-record-opt-in)
-  is on. If the run dies once more, it can go on once more, also if no
+  finished passes did. In the document of a `use`, and in the plan of a `reflector`, it goes
+  on after the last finished step, too, and the plan isn't made again. Only a question among a
+  reflector's own steps, before there is a plan, lets the reflector begin again. If the run dies once more, it can go on once more, also if no
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.

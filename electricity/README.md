@@ -81,9 +81,10 @@ subset of the language:
   saved node already finished without error is skipped and reused -- a
   named loop resumes at its first unfinished pass, a named `if` continues
   inside the branch its saved node took when its condition selects that
-  branch again, a `use` with `runtime.state.record_children` continues
-  inside its child when the saved record's own digest and inputs still
-  match, and `finally:` always reruns. A document that changed since the
+  branch again, a `use` continues inside its child when the saved state has
+  the child's steps (it was still running, or `runtime.state.record_children`
+  is on) and its digest and inputs still match, a `reflector` goes on in the
+  plan that it was in, and `finally:` always reruns. A document that changed since the
   saved run is refused unless `--force`. A state file either engine wrote
   resumes on the other.
 - **`--resume last`** resolves through the same `--last` stash both
