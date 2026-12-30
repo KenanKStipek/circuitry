@@ -491,8 +491,8 @@ pub fn failed_steps(
 pub struct Place {
     pub at: usize,
     pub of: usize,
-    /// None once every phase is over.
-    pub phase: Option<(String, String)>,
+    /// Its name, time and status. None once every phase is over.
+    pub phase: Option<(String, String, StatusKind)>,
 }
 
 pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
@@ -525,7 +525,7 @@ pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
     Place {
         at: index + 1,
         of,
-        phase: Some((phase.name.clone(), time)),
+        phase: Some((phase.name.clone(), time, phase.status)),
     }
 }
 

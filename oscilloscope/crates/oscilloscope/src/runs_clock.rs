@@ -398,9 +398,10 @@ impl Clock<'_> {
             let mut at: Spans = Vec::new();
             match run.state {
                 RunState::Running | RunState::Waits => {
-                    if let Some((name, time)) = place(&run.track, &run.header.history_phases).phase
+                    if let Some((name, time, status)) =
+                        place(&run.track, &run.header.history_phases).phase
                     {
-                        at.push((format!("{name} "), styles.accent));
+                        at.push((format!("{name} "), styles.live(status)));
                         at.push((time, styles.text));
                     }
                 }

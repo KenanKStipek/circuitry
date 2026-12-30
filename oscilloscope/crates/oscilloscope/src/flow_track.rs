@@ -179,9 +179,9 @@ fn track_rows(
                     ..base
                 },
                 EdgeStyle::Live => Stop {
-                    join: styles.accent,
-                    glyph_style: styles.accent,
-                    name_style: styles.accent,
+                    join: styles.live(phase.status),
+                    glyph_style: styles.live(phase.status),
+                    name_style: styles.live(phase.status),
                     line_style: styles.text,
                     running: true,
                     ..base
@@ -405,7 +405,14 @@ pub fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
     window(spans, 0, width).style(style)
 }
 
-fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) -> Spans {
+/// *live* is the style of its phase on the track.
+fn opened_rule(
+    opened: &Opened,
+    live: Style,
+    notch: Option<usize>,
+    width: usize,
+    styles: &Styles,
+) -> Spans {
     let mut text = String::new();
     if let Some((kind, section)) = &opened.section {
         if *kind == RowKind::Loop {
@@ -416,7 +423,7 @@ fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Sty
     }
     let going = going_text(opened.running_calls, opened.asking_calls);
     text.push_str(&format!("{going} "));
-    rule((&opened.name, styles.accent), text, notch, width, styles)
+    rule((&opened.name, live), text, notch, width, styles)
 }
 
 fn rule(
@@ -436,7 +443,7 @@ fn rule(
     match notch.filter(|&x| x >= used && x < end) {
         Some(x) => {
             out.push(("─".repeat(x - used), styles.border));
-            out.push(("┴".to_string(), styles.accent));
+            out.push(("┴".to_string(), name_style));
             out.push(("─".repeat(end - x - 1), styles.border));
         }
         None => out.push(("─".repeat(end.saturating_sub(used)), styles.border)),
@@ -811,7 +818,7 @@ pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans 
     }
     let bold = styles.text.add_modifier(Modifier::BOLD);
     let glyph_style = |status| match edge_style(status) {
-        EdgeStyle::Live => styles.accent,
+        EdgeStyle::Live => styles.live(status),
         EdgeStyle::Ahead => styles.dim,
         EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, status, theme),
     };
@@ -909,7 +916,11 @@ fn opened_rows(
         if left == 0 {
             break;
         }
-        below.push(Below::Fixed(opened_rule(opened, notch, width, styles)));
+        let phase = track.phases.iter().find(|phase| phase.path == opened.phase);
+        let live = phase.map_or(styles.accent, |phase| styles.live(phase.status));
+        below.push(Below::Fixed(opened_rule(
+            opened, live, notch, width, styles,
+        )));
         let shown = fit_rows(&opened.rows, room - 1);
         left = left.saturating_sub(1 + shown.len());
         let columns = if shown.len() == 1 && phases == 1 && lone_agent.is_some() {

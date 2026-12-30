@@ -682,11 +682,9 @@ impl Differ {
         }
         self.questions.look();
         let run_id = self.run_id.as_deref();
-        let asking = run_id.and_then(|run_id| self.questions.of_run(run_id));
         let mut lines = Vec::new();
         for question in pending {
-            let mut in_folder = asking.iter().flat_map(|run| &run.questions);
-            let in_folder = in_folder.rfind(|asked| asked.step == question.path);
+            let in_folder = self.questions.of_step(run_id, &question.path);
             let nodes = [
                 self.preview.get(&question.path),
                 self.last.get(&question.path),
@@ -1391,8 +1389,11 @@ impl Differ {
                 let before = self.last.get(path).and_then(waits);
                 if let Some(since) = waits(seen_node).filter(|since| before.as_ref() != Some(since))
                 {
-                    let form = seen_node.question.as_ref().and_then(|q| q.form.as_ref());
                     let run_id = crate::model::run_id(state);
+                    self.questions.look();
+                    let in_folder = self.questions.of_step(run_id, path);
+                    let in_state = || seen_node.question.as_ref()?.form.as_ref();
+                    let form = in_folder.or_else(in_state);
                     lines.push(question_line(since, path, form, run_id));
                 }
             }
@@ -3903,6 +3904,28 @@ mod tests {
         let lines = texts(Differ::new().diff(&asking_state(Some("countdown")), &plan));
         let over = "✓ prime.go  answered by its defaults, when the time was over after 3m12s";
         assert_eq!(lines, ["▶ prime.go  ask tool", over]);
+    }
+
+    /// The state doesn't say it, and without events nothing else asks the folder.
+    #[test]
+    fn a_question_of_a_model_says_so_without_events_too() {
+        use electricity_ask::folder::QuestionsOfRun;
+        let dict = |json: &str| {
+            let value = electricity_json::loads(json).unwrap();
+            value.as_dict().unwrap().clone()
+        };
+        let around = tempfile::tempdir().unwrap();
+        let place = around.path().join("questions");
+        let mut run = QuestionsOfRun::new("1a2b3c4d-5e6f", dict("{}")).within(place.clone());
+        let question = r#"{"path": "prime.go", "by_model": true, "document": "plan.yml",
+            "form": {"fields": [{"question": "Publish this?"}]}}"#;
+        let _open = run.ask(dict(question)).unwrap();
+        let mut differ = Differ::new();
+        differ.set_questions(QuestionsFolder::at(place));
+        let lines = differ.diff(&asking_state(None), &PlanTree::empty());
+        let asks = "? prime.go asks: Publish this? (a model wrote this question, in plan.yml)  \
+                    ·  cof answer 1a2b3c4d";
+        assert_eq!(lines.last().unwrap().text, asks);
     }
 
     #[test]

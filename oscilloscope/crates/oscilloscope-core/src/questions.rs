@@ -2,7 +2,7 @@
 //! an answer, who gave the others, and how much of the time was only waiting. osi and Circuitry
 //! Studio say the same because both ask here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -253,6 +253,19 @@ impl AskedAndWorked {
     /// The same for the step *path* and what is in it, whatever ran beside it.
     pub fn paused_in(&self, path: &str) -> Paused {
         self.paused_where(|other| is_in(other, path))
+    }
+
+    /// How long each phase in which somebody was asked has only waited for a person, as far as that
+    /// is over.
+    pub fn phases_waited_ms(&self) -> BTreeMap<&str, u64> {
+        let phases = self.asked.iter().map(|(path, _)| {
+            let end = path.match_indices('.').nth(1);
+            end.map_or(path.as_str(), |(end, _)| &path[..end])
+        });
+        let phases: BTreeSet<&str> = phases.collect();
+        let waited = phases.into_iter();
+        let waited = waited.map(|phase| (phase, self.paused_in(phase).before_ms()));
+        waited.collect()
     }
 
     /// The seconds from *from* to *to* in which the step *path* did something: without the time in
@@ -571,13 +584,21 @@ mod tests {
         ];
         assert_eq!(asks.sentences(), wanted);
         assert_eq!(asks.fields()[1], ("Author", author.to_string()));
-        let answered = SelectedQuestion {
-            waits_s: None,
-            command: None,
-            answered: Some("with cof answer after 3m20s".to_string()),
-            ..asks
-        };
-        let wanted = ["Delete it?", author, "answered with cof answer after 3m20s"];
+    }
+
+    #[test]
+    fn an_answered_question_has_where_its_answer_came_from() {
+        let meta = json!({
+            "params_rendered": {"question": "Delete it?", "options": ["yes", "no"]},
+            "question": {"id": "1a2b3c4d-5e6f/1", "asked_at": "t", "answered_at": "t",
+                "from": "cof answer", "waited_ms": 200_000}
+        });
+        let waits = Waits::default();
+        let answered = SelectedQuestion::new("prime.go", &meta, &waits, Some("1a2b3c4d-5e6f"));
+        let answered = answered.unwrap();
+        let wanted = ["Delete it?", "answered with cof answer after 3m20s"];
         assert_eq!(answered.sentences(), wanted);
+        let names = answered.fields().into_iter().map(|(name, _)| name);
+        assert_eq!(Vec::from_iter(names), ["Asked", "Answered"]);
     }
 }

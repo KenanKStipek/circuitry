@@ -132,13 +132,33 @@ impl AskingRun {
     }
 }
 
+/// Whether *found* has *run*. One that is known only by its process gets what the folder says:
+/// a process tells no run id, and off Linux not where a relative path of its arguments starts.
+pub fn complete_found(found: &mut Vec<DiscoveredRun>, run: &AskingRun) -> bool {
+    let Some(first) = found.iter().position(|found| run.is_found(found)) else {
+        return false;
+    };
+    if found[first].run_id.is_none() {
+        let config = found[first].config.take();
+        let config = config.map(|config| run.works_in.join(config));
+        found[first] = DiscoveredRun {
+            config: config.map(|config| config.to_string_lossy().into_owned()),
+            ..run.as_found()
+        };
+    }
+    // The current directory can have shown the same run by its absolute path.
+    let mut at = 0..;
+    found.retain(|found| at.next() == Some(first) || !run.is_found(found));
+    true
+}
+
 /// Adds those of *asking* that *found* doesn't have.
 pub fn add_asking<'a>(
     found: &mut Vec<DiscoveredRun>,
     asking: impl IntoIterator<Item = &'a AskingRun>,
 ) {
     for run in asking {
-        if !found.iter().any(|found| run.is_found(found)) {
+        if !complete_found(found, run) {
             found.push(run.as_found());
         }
     }
@@ -191,6 +211,12 @@ impl QuestionsFolder {
 
     pub fn of_run(&self, run_id: &str) -> Option<&AskingRun> {
         self.runs.iter().find(|run| run.run_id == run_id)
+    }
+
+    /// What the step *path* of a run asks, the latest if there are several.
+    pub fn of_step(&self, run_id: Option<&str>, path: &str) -> Option<&OpenQuestion> {
+        let asked = &self.of_run(run_id?)?.questions;
+        asked.iter().rfind(|asked| asked.step == path)
     }
 
     /// Adds what the folder says of the open questions of a run to *header*: it isn't

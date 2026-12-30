@@ -1083,17 +1083,21 @@ still reads from glyphs and modifiers, never colour alone.
   folder, the text comes from `meta.params_rendered`. All of it goes through
   `electricity_ask::one_line`, since a model can have written it.
 - **Runs** matches these runs with those it knows by run id, or by pid as long as the id isn't known.
-  One that writes files is watched like any other. For one without, `runs::asking_block` makes the
+  A run that is known only by its process gets its id and its files from the folder
+  (`complete_found`), after the answer too: off Linux, a process doesn't tell where the relative path
+  of its `--live-state` starts. One that writes files is watched like any other. For one without, `runs::asking_block` makes the
   block.
 - **Time.** `questions::OwnTime` is a clock that stands while the run is paused. The history record,
   the Flow's timeline and the Signal's chart are in that time; `Wait`s say where it stood, and
   `by_the_clock` leads back to the time of day. A phase's own time leaves out only what was paused in
   the phase. A history line has no new field: `wall_s`, `busy_s` and the offsets just are without the
-  wait, so an older osi reads it too. There is no ETA while a question is open.
+  wait, so an older osi reads it too. There is no ETA while a question is open. After the answer it is worked
+  out again, with what the running phases have waited: `RunModel::revision` changes with that.
 - **The bell.** `asking_runs::Called` knows which questions have rung it, and since when somebody
   looks: one that was asked before doesn't ring.
 - **`--log`.** An `ask` event has no text. `Differ` holds its line until the folder or the state has
-  the question, for at most as long as it holds an `end`. The line of the step's end says how it was
+  the question, for at most as long as it holds an `end`. Without events, the state has the question at
+  once, but not that a model wrote it: the folder is asked first there, too. The line of the step's end says how it was
   answered, and never the answer.
 
 ### 6.3a Screens and `--glance` (issue #626)

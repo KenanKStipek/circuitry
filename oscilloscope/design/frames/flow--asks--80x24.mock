@@ -7,9 +7,9 @@
 #! note: osi's own screen of that moment, cell for cell; OSI_UPDATE_FRAMES=1 cargo test -p oscilloscope asks writes it
 {accent.primary bold on:statusbar.bg} osi  {/}{fg.default on:statusbar.bg}change {/}{fg.faint on:statusbar.bg}· {/}{fg.default on:statusbar.bg}verdant-warbler {/}{fg.faint on:statusbar.bg}· {/}{accent.secondary bold on:statusbar.bg}? Waits for You {/}{fg.default on:statusbar.bg}3m12s       {/}{fg.on-accent on:accent.secondary}  FLOW  {/}{statusbar.fg on:statusbar.bg}  17:52:56 {/}
 {border.focus}╭─ {/}{fg.default bold}Flow · 94/99 · ▰ = 500 t {/}{border.focus}───────────────────────────────────────────────────╮{/}
-{border.focus}│ {/}{fg.muted}run  {/}{status.success}✓✓✓✓✓✓✓{/}{accent.primary bold}?{/}{fg.faint}·· {/}{fg.default bold}8/10 {/}{accent.primary bold}ship {/}{fg.default}waits                                              {/}{border.focus}│{/}
+{border.focus}│ {/}{fg.muted}run  {/}{status.success}✓✓✓✓✓✓✓{/}{accent.secondary bold}?{/}{fg.faint}·· {/}{fg.default bold}8/10 {/}{accent.secondary bold}ship {/}{fg.default}waits                                              {/}{border.focus}│{/}
 {border.focus}│ {/}{fg.muted}ahead  release {/}{fg.default}<1s {/}{fg.faint}· {/}{fg.muted}report {/}{fg.default}<1s                                              {/}{border.focus}│{/}
-{border.focus}│ ╶─ {/}{accent.primary bold}ship  {/}{fg.muted}1 asks {/}{border.focus}───────────────────────────────────────────────────────────╴ │{/}
+{border.focus}│ ╶─ {/}{accent.secondary bold}ship  {/}{fg.muted}1 asks {/}{border.focus}───────────────────────────────────────────────────────────╴ │{/}
 {border.focus}│ ╠═ {/}{accent.secondary bold}? {/}{fg.default}open_pr                               3m12s  {/}{accent.secondary bold}asks {/}{fg.faint}· {/}{fg.default}Open a pull reques⋯ {/}{border.focus}│{/}
 {border.focus}│ ╠═ {/}{status.success}✓ {/}{fg.default}note                                   {/}{fg.muted}0.0s  prompt {/}{fg.faint}· {/}{fg.muted}133 t             {/}{border.focus}│{/}
 {border.focus}│ ╚═ {/}{fg.faint}· {/}{fg.muted}tag                                          tool · task tag            {/}{border.focus}│{/}

@@ -496,10 +496,10 @@ impl View<'_> {
         let mut out = self.track_glyphs(track);
         let place = place(track, &run.header.history_phases);
         out.push((format!(" {}/{} ", place.at, place.of), bold(styles.text)));
-        if let Some((name, time)) = place.phase {
+        if let Some((name, time, status)) = place.phase {
             let style = match run.state {
                 RunState::Failed => bold(self.state_style(run.state).1),
-                _ => styles.accent,
+                _ => styles.live(status),
             };
             out.push((name, style));
             out.push((format!(" {time}"), styles.text));

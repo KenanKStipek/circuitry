@@ -2,7 +2,9 @@
 //! chosen one (`design/tui-design.md` §2.5).
 
 use super::*;
-use oscilloscope_core::asking_runs::{AskingRun, Called, QuestionsFolder, add_asking};
+use oscilloscope_core::asking_runs::{
+    AskingRun, Called, QuestionsFolder, add_asking, complete_found,
+};
 use oscilloscope_core::discovery::DiscoveredRun;
 use oscilloscope_core::history::HistoryRecord;
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
@@ -412,6 +414,9 @@ struct Runs {
     screen: RunsScreen,
     built: Instant,
     asking: QuestionsFolder,
+    /// Those that write files and have asked, as long as they are found: what the folder said of
+    /// one counts after its answer, too.
+    asked: Vec<AskingRun>,
     called: Called,
 }
 
@@ -428,6 +433,7 @@ impl Runs {
             screen: RunsScreen::default(),
             built: Instant::now(),
             asking: QuestionsFolder::of_the_user(),
+            asked: Vec::new(),
             called: Called::new(&now_rfc3339()),
         }
     }
@@ -451,7 +457,13 @@ impl Runs {
         self.asking.look();
         let asking = self.asking.runs.iter();
         let writes = |run: &&AskingRun| run.live_state.is_some() || run.events.is_some();
-        add_asking(&mut running, asking.filter(writes));
+        let asking: Vec<&AskingRun> = asking.filter(writes).collect();
+        self.asked.retain(|run| {
+            let asks = asking.iter().any(|asking| asking.run_id == run.run_id);
+            !asks && complete_found(&mut running, run)
+        });
+        add_asking(&mut running, asking.iter().copied());
+        self.asked.extend(asking.into_iter().cloned());
         let finished = self
             .runs_dir
             .as_deref()
@@ -1102,20 +1114,13 @@ mod tests {
         assert_eq!(visited, ["r1", "r2", "r3"]);
     }
 
-    /// Two runs of other programs wait for an answer: one writes its live state, and
-    /// one nothing.
-    #[test]
-    fn a_run_that_asks_is_there_whoever_started_it() {
-        use electricity_ask::folder::QuestionsOfRun;
-        use electricity_value::{Dict, Value};
-        let dict = |entries: &[(&str, Value)]| {
-            let entries = entries.iter();
-            Dict::from_iter(entries.map(|(key, value)| (Value::from(*key), value.clone())))
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let live_state = dir.path().join("watched/state.live.json");
-        std::fs::create_dir(dir.path().join("watched")).unwrap();
-        let asked_at = "2026-01-01T00:58:00.000000+00:00";
+    const ASKED_AT: &str = "2026-01-01T00:58:00.000000+00:00";
+
+    /// The state of the run `watched-1`, which asks, in a directory of its own.
+    fn write_asking_state(dir: &Path) -> PathBuf {
+        let live_state = dir.join("watched/state.live.json");
+        std::fs::create_dir(dir.join("watched")).unwrap();
+        let asked_at = ASKED_AT;
         let state = serde_json::json!({
             "runtime": {"last_run": {"run_id": "watched-1", "started_at": asked_at}},
             "prime": {"value": null, "meta": {"created_at": asked_at, "completed_at": null},
@@ -1123,28 +1128,92 @@ mod tests {
                     "provider": "ask", "question": {"id": "watched-1/1", "asked_at": asked_at}}}},
         });
         std::fs::write(&live_state, state.to_string()).unwrap();
-        let ask = |run_id: &str, live_state: Value| {
-            let about = dict(&[
-                ("started_at", Value::from(asked_at)),
-                ("cwd", Value::from(dir.path().to_str().unwrap())),
-                (
-                    "arguments",
-                    Value::Dict(dict(&[("live_state", live_state)])),
-                ),
-            ]);
-            let mut run = QuestionsOfRun::new(run_id, about).within(dir.path().join("questions"));
-            let field = Value::Dict(dict(&[("question", Value::from("Ship it?"))]));
-            let form = Value::Dict(dict(&[("fields", Value::List(vec![field]))]));
-            let question = run.ask(dict(&[
-                ("path", Value::from("prime.go")),
-                ("asked_at", Value::from(asked_at)),
-                ("by_model", Value::Bool(true)),
-                ("form", form),
-            ]));
-            (question.unwrap(), run)
+        live_state
+    }
+
+    /// A run of this process that works in *dir* and asks, as long as this is kept.
+    fn ask(
+        dir: &Path,
+        run_id: &str,
+        live_state: Option<&str>,
+    ) -> (
+        electricity_ask::folder::OpenQuestion,
+        electricity_ask::folder::QuestionsOfRun,
+    ) {
+        use electricity_value::{Dict, Value};
+        let dict = |entries: &[(&str, Value)]| {
+            let entries = entries.iter();
+            Dict::from_iter(entries.map(|(key, value)| (Value::from(*key), value.clone())))
         };
-        let watched = ask("watched-1", Value::from("watched/state.live.json"));
-        let unwatched = ask("alone-567890", Value::None);
+        let live_state = live_state.map_or(Value::None, Value::from);
+        let arguments = Value::Dict(dict(&[("live_state", live_state)]));
+        let about = dict(&[
+            ("started_at", Value::from(ASKED_AT)),
+            ("cwd", Value::from(dir.to_str().unwrap())),
+            ("arguments", arguments),
+        ]);
+        let run = electricity_ask::folder::QuestionsOfRun::new(run_id, about);
+        let mut run = run.within(dir.join("questions"));
+        let field = Value::Dict(dict(&[("question", Value::from("Ship it?"))]));
+        let form = Value::Dict(dict(&[("fields", Value::List(vec![field]))]));
+        let question = run.ask(dict(&[
+            ("path", Value::from("prime.go")),
+            ("asked_at", Value::from(ASKED_AT)),
+            ("by_model", Value::Bool(true)),
+            ("form", form),
+        ]));
+        (question.unwrap(), run)
+    }
+
+    /// Another terminal's `cof run ship.yml --live-state watched/state.live.json`, where the
+    /// system doesn't tell the directory of a process: nothing can be read from what is found.
+    #[test]
+    fn a_run_that_asks_is_read_where_it_works_whatever_its_process_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let live_state = write_asking_state(dir.path());
+        let command = "cof run ship.yml --live-state watched/state.live.json -c config.json";
+        let pid = std::process::id();
+        let scanned = oscilloscope_core::discovery::match_scanned_process(pid, command, None);
+        let scanned = scanned.unwrap();
+        let mut runs = runs_in(dir.path());
+        runs.list(vec![scanned.clone()], NOW);
+        assert_eq!(runs.screen.running[0].state, runs::RunState::Running);
+
+        // The current directory shows the same run by its absolute path.
+        let beside = running(Some("watched-1"), &live_state.to_string_lossy());
+        let question = ask(dir.path(), "watched-1", Some("watched/state.live.json"));
+        for found in [vec![scanned.clone()], vec![scanned.clone(), beside.clone()]] {
+            runs.list(found, NOW);
+            assert_eq!(runs.screen.keys(), ["watched-1"]);
+            let run = &runs.screen.running[0];
+            assert_eq!(run.state, runs::RunState::Waits);
+            let form = run.header.waits.open[0].form.as_ref().unwrap();
+            assert_eq!((form.says().as_str(), form.by_model), ("Ship it?", true));
+            let Ok(OpenRun::Current(run)) = runs.at(0) else {
+                panic!("it can be opened");
+            };
+            assert_eq!(run.live_state.as_ref(), Some(&live_state));
+            let config = dir.path().join("config.json");
+            assert_eq!(run.config.as_deref(), config.to_str());
+        }
+
+        // Its files are still known once it has its answer, until it is gone.
+        drop(question);
+        runs.list(vec![scanned, beside], NOW);
+        assert_eq!(runs.screen.keys(), ["watched-1"]);
+        assert_eq!(runs.slots[0].run.live_state.as_ref(), Some(&live_state));
+        runs.list(Vec::new(), NOW);
+        assert!(runs.screen.keys().is_empty() && runs.asked.is_empty());
+    }
+
+    /// Two runs of other programs wait for an answer: one writes its live state, and
+    /// one nothing.
+    #[test]
+    fn a_run_that_asks_is_there_whoever_started_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let live_state = write_asking_state(dir.path());
+        let watched = ask(dir.path(), "watched-1", Some("watched/state.live.json"));
+        let unwatched = ask(dir.path(), "alone-567890", None);
         let mut runs = runs_in(dir.path());
         runs.list(Vec::new(), NOW);
         runs.list(Vec::new(), NOW);

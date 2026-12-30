@@ -190,9 +190,9 @@ fn a_question_of_an_earlier_run_is_not_this_ones() {
 }
 
 /// A run that works for 30 s, waits for ten minutes and works for 30 s
-/// more, as its files are *at* seconds after its start. The answer comes
-/// `at` 630 s.
-fn waited_ten_minutes(at: u64) -> (RunModel, Value) {
+/// more, as its events and its state are *at* seconds after its start. The
+/// answer comes `at` 630 s.
+fn files_of_ten_minutes(at: u64) -> (Vec<Value>, Value) {
     let ts = |s: u64| format!("2026-12-29T10:{:02}:{:02}.000000+00:00", s / 60, s % 60);
     let ended = |s: u64| (s <= at).then(|| ts(s));
     let mut state = json!({
@@ -246,11 +246,14 @@ fn waited_ten_minutes(at: u64) -> (RunModel, Value) {
             json!({"ts": ts(660), "ev": "run_end", "ok": true}),
         ]);
     }
+    (events, state)
+}
+
+fn waited_ten_minutes(at: u64) -> (RunModel, Value) {
+    let (events, state) = files_of_ten_minutes(at);
     let mut model = RunModel::new();
     for event in &events {
-        let mut event = event.clone();
-        event["v"] = json!(1);
-        model.observe_event(&parse_event(&event).unwrap());
+        model.observe_event(&parse_event(event).unwrap());
     }
     (model, state)
 }
@@ -292,6 +295,12 @@ fn a_run_that_waited_ten_minutes_and_worked_for_one_usually_takes_one_minute() {
     let phase = &record.phases["ship"];
     assert_eq!((phase.start_s, phase.end_s), (30.0, 60.0));
 
+    // `--log` draws nothing, and has read the last state only when the run is over.
+    let (mut unseen, _) = waited_ten_minutes(660);
+    unseen.backfill_from_final_state(Some(&state), &plan);
+    let logged = history::build_record("doc.yml", None, None, None, &state, &unseen, &plan);
+    assert_eq!(logged.as_ref(), Some(&record));
+
     // An osi from before this reads the line, and this one reads its lines.
     let line = serde_json::to_value(&record).unwrap();
     assert_eq!(line["v"], 1);
@@ -310,6 +319,41 @@ fn a_run_that_waited_ten_minutes_and_worked_for_one_usually_takes_one_minute() {
     assert_eq!(eta(30, "2026-12-29T10:05:00Z"), None);
     let after = eta(630, "2026-12-29T10:10:40Z");
     assert_eq!(after.as_deref(), Some("2026-12-29T10:11:00+00:00"));
+}
+
+/// The same model and the same history from before the question to after its answer, as on a
+/// screen: in both `ship` is still at work, and nothing says that a phase has started or ended.
+#[test]
+fn a_screen_that_was_open_while_the_run_waited_has_the_right_eta_after_the_answer() {
+    let plan = plan_of_ten_minutes();
+    let (mut model, state) = waited_ten_minutes(660);
+    model.backfill_from_final_state(Some(&state), &plan);
+    let record = history::build_record("doc.yml", None, None, None, &state, &model, &plan);
+    let stats = history::compute_stats(&vec![record.unwrap(); 3], Some("h"), &plan);
+    for (has_events, has_state) in [(true, true), (true, false), (false, true)] {
+        let mut model = RunModel::new();
+        let mut heard = 0;
+        let mut eta = |at: u64, now: &str| {
+            let (events, state) = files_of_ten_minutes(at);
+            for event in events.iter().skip(heard).filter(|_| has_events) {
+                model.observe_event(&parse_event(event).unwrap());
+            }
+            heard = events.len();
+            model.state_changed();
+            let state = has_state.then_some(&state);
+            let mut header = shown(&mut model, state, now).header;
+            history::apply_history_to_header(&mut header, &stats, state, &model, &plan, now);
+            header.history_eta_ts
+        };
+        let files = format!("events: {has_events}, state: {has_state}");
+        let before = eta(0, "2026-12-29T10:00:10Z");
+        let expected = Some("2026-12-29T10:01:00+00:00");
+        assert_eq!(before.as_deref(), expected, "{files}");
+        assert_eq!(eta(30, "2026-12-29T10:05:00Z"), None, "{files}");
+        let after = eta(630, "2026-12-29T10:10:40Z");
+        let expected = Some("2026-12-29T10:11:00+00:00");
+        assert_eq!(after.as_deref(), expected, "{files}");
+    }
 }
 
 #[test]

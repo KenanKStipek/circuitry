@@ -6857,12 +6857,12 @@ fn draw_store(
     let wide = full_area.width >= 100;
     draw_tape_header_band(frame, sections[0], header, "STORE", now, icon_frame, ctx);
     draw_store_status_line(frame, sections[2], screen, header, app, ctx, now);
-    let running = header.status == oscilloscope_core::model::RunStatus::Running;
+    let is_going = header.status.is_going();
     let step_open = app.tape_fullscreen_step && screen.step.is_some();
     let key_bar_items = if step_open {
         fullscreen_step_key_bar_items(true)
     } else {
-        store_key_bar_items(wide, running, app.store_value_scroll.is_some())
+        store_key_bar_items(wide, is_going, app.store_value_scroll.is_some())
     };
     draw_key_bar(frame, sections[3], &key_bar_items, ctx);
 
@@ -14884,6 +14884,15 @@ mod tape_frame_goldens {
         width: u16,
         height: u16,
     ) -> String {
+        draw_runs_on(screen, state, scan_enabled, (width, height)).to_string()
+    }
+
+    fn draw_runs_on(
+        screen: &RunsScreen,
+        state: &RunsState,
+        scan_enabled: bool,
+        (width, height): (u16, u16),
+    ) -> TestBackend {
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
@@ -14896,7 +14905,7 @@ mod tape_frame_goldens {
         terminal
             .draw(|f| crate::runs_screen::draw_runs(f, screen, state, scan_enabled, RUNS_NOW, &ctx))
             .unwrap();
-        terminal.backend().to_string()
+        terminal.backend().clone()
     }
 
     #[test]
@@ -15163,6 +15172,24 @@ mod tape_frame_goldens {
         for size in ["187x61", "120x30", "80x24"] {
             assert_runs_frame(&format!("runs--asks--{size}"), &runs_that_ask());
         }
+    }
+
+    /// Another branch works, so the run does too, but the phase named beside its track asks.
+    #[test]
+    fn a_phase_that_asks_has_its_own_colour_in_a_run_that_works() {
+        let mut run = build_lanes_run(lanes_run_that_asks(), "Delivery windows", 0.0);
+        run.state = oscilloscope_core::runs::RunState::Running;
+        let screen = RunsScreen::new(vec![run], Vec::new());
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let backend = draw_runs_on(&screen, &RunsState::default(), true, (120, 30));
+        let buffer = backend.buffer();
+        let row_of = |y| -> Vec<&str> { (0..120).map(|x| buffer[(x, y)].symbol()).collect() };
+        let at = (0..30).find_map(|y| {
+            let row = row_of(y).concat();
+            let before = row.split_once("8/10 ship")?.0.chars().count();
+            Some((before as u16 + 5, y))
+        });
+        assert_eq!(buffer[at.unwrap()].fg, theme.accent_secondary);
     }
 
     #[test]
@@ -17664,9 +17691,22 @@ effects:
     /// The Store at a moment of the lanes fixture, whole, against its
     /// frame, the status line with it.
     fn assert_store_frame(name: &str, which: &str, selected: Option<&str>, opened: &[&str]) {
-        let moment = lanes_moment(which);
         let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let mock = parse_mock(name, &theme);
+        let buffer = draw_lanes_store(which, selected, opened, (mock.width, mock.height));
+        // The frames leave the last cell of both bars unpainted.
+        let allowed = [(mock.width - 1, 0), (mock.width - 1, mock.height - 1)];
+        assert_matches_mock(&buffer, &mock, name, &allowed);
+    }
+
+    fn draw_lanes_store(
+        which: &str,
+        selected: Option<&str>,
+        opened: &[&str],
+        (width, height): (u16, u16),
+    ) -> ratatui::buffer::Buffer {
+        let moment = lanes_moment(which);
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
         let zone = frame_zone();
         let ctx = DrawCtx {
             theme: &theme,
@@ -17682,7 +17722,7 @@ effects:
         let flat = oscilloscope_core::model::flatten_state(&moment.state);
         // The fixture's state has its transcripts' paths without the
         // directory they were in.
-        let dir = lanes_fixture_dir().join("cof").join(which);
+        let dir = &moment.dir;
         let mut transcripts = crate::transcript_files::TranscriptFiles::default();
         let file_calls = oscilloscope_core::data_store::agent_transcripts(&flat)
             .into_iter()
@@ -17703,7 +17743,7 @@ effects:
             &file_calls,
             app.store_view(),
         );
-        let mut terminal = Terminal::new(TestBackend::new(mock.width, mock.height)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|f| {
                 draw(
@@ -17724,9 +17764,19 @@ effects:
                 )
             })
             .unwrap();
-        // The frames leave the last cell of both bars unpainted.
-        let allowed = [(mock.width - 1, 0), (mock.width - 1, mock.height - 1)];
-        assert_matches_mock(terminal.backend().buffer(), &mock, name, &allowed);
+        terminal.backend().buffer().clone()
+    }
+
+    /// Only an ended run has nothing to follow.
+    #[test]
+    fn the_store_of_a_run_that_waits_can_follow_it() {
+        let keys = |which: &str| {
+            let buffer = draw_lanes_store(which, None, &[], (120, 30));
+            let row = (0..120).map(|x| buffer[(x, 29)].symbol());
+            row.collect::<String>()
+        };
+        assert!(keys("asks").contains("f Follow"), "{}", keys("asks"));
+        assert!(!keys("ended").contains("f Follow"));
     }
 
     #[test]

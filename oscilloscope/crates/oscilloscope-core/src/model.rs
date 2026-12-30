@@ -2018,8 +2018,9 @@ impl RunModel {
         self.id
     }
 
-    /// Changes when one of the run's phases may have started or ended,
-    /// or the run has: what the ETA is worked out from.
+    /// Changes when one of the run's phases may have started or ended, or
+    /// has waited for a person, or the run has ended: what the ETA is
+    /// worked out from.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -3313,6 +3314,11 @@ impl RunModel {
                 self.push_state_interval(path, created_at, completed_at, node, plan, &flat);
             }
         }
+        // `--log` never calls `observe`, and what a run waited is no work there either.
+        self.note_questions(state, &flat);
+        let ended = |path: &String| (path.clone(), RowStatus::new(StatusKind::Done));
+        let mut rows = flat.keys().map(ended).collect();
+        self.asked_and_worked = self.work_out_questions(&flat, &mut rows, false);
     }
 
     /// The run's own start as the instant a node's `created_at` is
@@ -3804,7 +3810,13 @@ impl RunModel {
 
         self.note_questions(state, &flat);
         let is_going = matches!(process, ProcessState::Running);
-        self.asked_and_worked = self.work_out_questions(&flat, &mut rows, is_going);
+        let asked_and_worked = self.work_out_questions(&flat, &mut rows, is_going);
+        if asked_and_worked != self.asked_and_worked {
+            if asked_and_worked.phases_waited_ms() != self.asked_and_worked.phases_waited_ms() {
+                self.revision = next_id();
+            }
+            self.asked_and_worked = asked_and_worked;
+        }
         rows
     }
 
