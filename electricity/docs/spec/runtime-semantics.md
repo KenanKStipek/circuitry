@@ -2059,6 +2059,9 @@ what the branches did. If two branches have a step of one name (in an unnamed `i
 and whether or not it ran), the group has only one of the two nodes. Then nothing of its branches
 is kept, nor what `meta.unnamed` and `meta.writes` have of them, and the group begins again as a
 whole (`_forget_shared_names`, `share_a_name`). So it is, too, if the signal comes in its `finally:`.
+If only the `finally:` has a step of the name of one in a branch, the branches are kept. But each
+`finally:` writes over that node once more, and `before` keeps the branch's version only for the
+first two times (the rule for `before`, below). After that the branch's step runs again.
 
 A named `each` with **`flow: tree`** (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221)
 keeps two lists in its `meta`, in the live state too. `item_digests[N]` is written when pass

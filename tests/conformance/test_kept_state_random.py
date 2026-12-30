@@ -18,7 +18,8 @@ it has written with ``--out``. Everything in it is in a group with ``flow: tree`
 
 In some of those, branches of a group have a step of one name (``_Case._shared``). A stop leaves
 nothing of the branches of such a group, and all of it begins again. A `finally:` always does,
-unless its group is over, also if it has a step of the name of one in a branch.
+unless its group is over. If only it has a step of the name of one in a branch, what that branch
+did can be done again after some more stops.
 
 ``python -m tests.conformance.test_kept_state_random <electricity> <first seed> <how many>
 <engine that is killed> <engine that goes on>`` runs more of them, and with ``stopped`` after
@@ -93,7 +94,7 @@ class _Case:
             form = pick.choice(forms)
             if form == "step":  # Two in one list can't have the same name.
                 forms.remove("step")
-            found["in"].append(self._with(same, f"{same}_{i}", form))
+            found["in"].append({**self._with(same, f"{same}_{i}", form), "written_over": has_it == 1})
         found["in"] += self._nodes(pick.randint(0, 1), depth + 1, in_while and found["is"] != "use")
         pick.shuffle(found["in"])
         found["shared"] = has_it > 1
@@ -266,6 +267,8 @@ class _Run:
     #: Two branches of the group have a step of one name.
     is_shared: bool = False
     is_finally: bool = False
+    #: A branch with a step whose node the `finally:` of the group writes, too.
+    is_written_over: bool = False
     parts: list[_Run] = field(default_factory=list)
     place: tuple[tuple[bool, int], ...] = ()
 
@@ -315,6 +318,7 @@ class _InOneGo:
             last.is_finally = True
             run = _Run(parts=[run, last])
         run.is_shared = node.get("shared", False)
+        run.is_written_over = node.get("written_over", False)
         return run, failed
 
     def _run_of(self, node: Node, of: str) -> tuple[_Run, bool]:
@@ -418,6 +422,10 @@ class _Expected:
         if run.is_finally:
             self.must += steps
             return
+        if run.is_written_over:
+            for step in steps:
+                (self.may if id(step) in self.done else self.must).append(step)
+            return
         if in_try and self._failed(run):
             if any(step.fails and id(step) in self.done - self.known for step in steps):
                 raise _Unsure
@@ -429,7 +437,7 @@ class _Expected:
                 self.must += steps
                 self.fails_again += [step.step or "" for step in steps if step.fails]
                 return
-        elif self._is_over(run):
+        elif self._is_over(run) and not any(part.is_written_over for part in run.parts):
             return
         if run.begins_again and any(id(step) in self.done for step in steps):
             again = [step.step or "" for step in steps if step.fails and id(step) in self.done]
@@ -608,7 +616,9 @@ class _Player:
                 self.seen["ended before"] += expected is None
                 break
             self.seen[f"stopped by {ends.name}"] += 1
-            log = self._log()
+            # What was done, and was cut off when it was done again, isn't done.
+            cut_off = _counted(lines, "B") - _counted(lines, "EF")
+            log, log_then = ([line for line in each if line[2:] not in cut_off] for each in (self._log(), log_then))
             state = (work / "out.json").read_text()
             self._keeps_nothing_of_shared_names(json.loads(state)["prime"])
             try:

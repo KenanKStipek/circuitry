@@ -4250,7 +4250,9 @@ that never started isn't there. The `dynamic` itself has the stop as its
 If two of its branches have a step of the same name, it keeps nothing of its
 branches and begins again as a whole, because the state has only one of the
 two. That counts for steps in an `if` or a loop without a name, too, also in
-the part of an `if` that didn't run.
+the part of an `if` that didn't run. If only its `finally:` has a step of the
+same name as one in a branch, what that branch did is kept, but after several
+stops in a row it can run again.
 A **named** `loop` with `flow: tree` keeps what its passes did in the same
 way. One without a name begins again as a whole. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
