@@ -757,16 +757,15 @@ mod tests {
             file
         };
         let (slow, fast) = (writes("run-2", None), writes("run-3", None));
-        let wait = |file: &Path, has_ended: &mut dyn FnMut() -> bool| {
-            takes_over(
-                Some(&place),
-                "run-1",
-                file,
-                Duration::from_millis(120),
-                has_ended,
-            )
+        let wait_for = |within: Duration, file: &Path, has_ended: &mut dyn FnMut() -> bool| {
+            takes_over(Some(&place), "run-1", file, within, has_ended)
         };
-        assert_eq!(wait(&slow, &mut || false), TakesOver::NotYet);
+        let not_long = Duration::from_millis(120);
+        assert_eq!(wait_for(not_long, &slow, &mut || false), TakesOver::NotYet);
+        // All the others end by themselves, however slow the computer is.
+        let wait = |file: &Path, has_ended: &mut dyn FnMut() -> bool| {
+            wait_for(Duration::from_secs(60), file, has_ended)
+        };
         let about = serde_json::json!({"cwd": around.path(),
             "arguments": {"live_state": "run-3.json"}});
         let mut next = QuestionsOfRun::new("run-3", dict(&about.to_string())).within(place.clone());
