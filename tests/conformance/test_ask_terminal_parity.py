@@ -137,10 +137,11 @@ def test_what_a_when_holds_does_nothing_to_the_terminal(start: Start) -> None:
     screens = []
     for run in start({"doc.yml": document(ask(fields=fields))}):
         run.answer("A?\nText: ", "y")
-        run.answer("its 'when' gives neither true nor false here: a == 'x' || a + ']0;title2J'\n", "1")
+        run.see("its 'when' gives neither true nor false here: a == 'x' || a + ']0;title2J'\n")
+        run.answer("a number changes that one: ", "1")
         run.answer("Text (Enter: y): ", "x")
         run.answer("B?\nText: ", "z")
-        run.answer("a number changes that one: ", "")
+        run.answer("a number changes that one: ", "", count=2)
         assert run.ends()["code"] == 0
         screens.append(run.screen)
     assert screens[0] == screens[1]
