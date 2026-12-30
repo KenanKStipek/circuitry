@@ -186,7 +186,7 @@ test("a question is there also without any run in the list", async () => {
 
 test("Runs says why the questions can’t be read", async () => {
   const trouble = "~/.local/state/circuitry/questions can be read by others";
-  await open("", { questions: async () => ({ questions: [], trouble }), showRuns: noRuns });
+  await open("", { questions: async () => ({ questions: [], answered: [], trouble }), showRuns: noRuns });
   await settle();
   expect(screen.getByText(/The questions of the runs can’t be read/).textContent).toContain(trouble);
 });
@@ -216,3 +216,94 @@ test("the form of the step that is written can be tried, and nothing is sent", a
   await settle();
   expect(screen.queryByRole("region", { name: "Its Form" })).toBeNull();
 }, 20_000);
+
+/** The Runs screen with three paused runs: `release.yml` of the Studio itself, and two of a terminal. */
+async function pausedRuns(core: Partial<Core> = {}) {
+  const page = await asked(core, "paused");
+  await page.press("Run");
+  await vi.waitFor(() => expect(page.studio.watching.run()?.run.status).toBe("paused"));
+  await settle();
+  return page;
+}
+
+test("the answer to a paused run starts it again, and its Flow comes up", async () => {
+  const { studio, key } = await pausedRuns();
+  expect(document.querySelector(".top .run-state")!.textContent).toMatch(/^\? Paused \d+s$/);
+  expect(pane().textContent).toContain("It isn’t running: your answer starts it again.");
+  expect(screen.queryByRole("button", { name: /Stop$|Run Again$/ })).toBeNull();
+  await key("1");
+  await key("Enter", { ctrlKey: true });
+  await waitFor(() => expect(studio.watching.run()!.run.id).toBe("release-goes-on"));
+  expect(document.querySelector(".top .run-from")!.textContent).toBe("goes on with misty-spruce");
+  studio.show("runs");
+  await settle();
+  const finished = within(screen.getByRole("group", { name: "Finished" }));
+  expect(finished.getByText("went on in amber-falcon")).toBeTruthy();
+});
+
+test("a paused run is in the list as paused, and one that can’t go on says why before anybody types", async () => {
+  const { studio } = await pausedRuns();
+  studio.show("runs");
+  await settle();
+  const waiting = within(screen.getByRole("group", { name: "Waiting for You" })).getAllByRole("option");
+  const ends = waiting.map((line) => line.querySelector(".run-end")!.textContent);
+  expect(ends).toEqual(["paused, not running", "can’t go on", "paused, not running"]);
+  const paused = within(screen.getByRole("group", { name: "Paused" })).getAllByRole("option");
+  expect(paused).toHaveLength(3);
+  expect(document.querySelector(".top")!.textContent).toContain("? 3 Paused");
+  studio.goToQuestion("elsewhere-2/1");
+  await settle();
+  expect(pane().textContent).toContain("This run can't go on: ~/issue.yml has changed since.");
+  expect(pane().querySelector(".form")).toBeNull();
+});
+
+test("a paused run is forgotten only after a question", async () => {
+  const forgetRun = vi.fn<Core["forgetRun"]>(async () => {});
+  const { studio, key, press } = await pausedRuns({ forgetRun });
+  studio.show("runs");
+  await settle();
+  studio.watching.selectLine("elsewhere-1/1");
+  await settle();
+  await key("x");
+  expect(screen.getByRole("dialog").textContent).toContain("What it would have tidied up at its end isn’t done then.");
+  await press("Cancel");
+  expect(forgetRun).not.toHaveBeenCalled();
+  await key("x");
+  await press("Forget It");
+  expect(forgetRun.mock.calls).toEqual([["elsewhere-1"]]);
+});
+
+test("an answer whose run doesn’t start is kept, and the run only has to go on", async () => {
+  let isAnswered = false;
+  const paused = { run_id: "elsewhere-2", cannot_go_on: null };
+  const [, patch] = await askedElsewhere(true);
+  const answered = [{ run: null, run_name: "amber-finch", document: "issue.yml", paused }];
+  const goOnWith = vi.fn<Core["goOnWith"]>(async () => "failed");
+  let hear: Parameters<Core["onRunNews"]>[0] = () => {};
+  const { studio, key } = await open("", {
+    ...standInQuestions(
+      () => (isAnswered ? [] : [{ ...patch!, line: { ...patch!.line, paused } }]),
+      () => {},
+    ),
+    answer: async () => {
+      isAnswered = true;
+      hear({ questions: { questions: [], answered, trouble: null } });
+      return { not_started: "OPENAI_API_KEY isn't set" };
+    },
+    onRunNews: async (listener) => void (hear = listener),
+    goOnWith,
+    showRuns: noRuns,
+  });
+  await settle();
+  studio.goToQuestion("elsewhere-2/1");
+  await settle();
+  await key("1");
+  await key("Enter", { ctrlKey: true });
+  await settle();
+  expect(screen.getByText(/Your answer is kept, but the run hasn’t started: OPENAI_API_KEY isn't set/)).toBeTruthy();
+  const waiting = within(screen.getByRole("group", { name: "Waiting for You" })).getAllByRole("option");
+  expect(waiting.map((line) => line.textContent)).toEqual([expect.stringContaining("amber-finch")]);
+  expect(goOnWith).not.toHaveBeenCalled();
+  await key("g");
+  expect(goOnWith.mock.calls).toEqual([["elsewhere-2"]]);
+});

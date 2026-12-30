@@ -198,7 +198,9 @@ def test_what_two_branches_have_done_is_not_done_again(
     # Only `two` was cut off.
     assert sorted(runs.log()) == sorted(["first", "draft", "one", "two", "two", "publish", "last", "cleanup"])
     assert not list(runs.questions.iterdir())
-    record = json.loads(out.read_text())["prime"]["both"]["a"]["go"]["meta"]["question"]
+    state = json.loads(out.read_text())
+    assert state["runtime"]["last_run"]["continues"] == question.parent.name
+    record = state["prime"]["both"]["a"]["go"]["meta"]["question"]
     assert record["from"] == "cof answer"
     assert record["answered_at"] == "2099-01-01T00:00:00+00:00"
     assert record["waited_ms"] > 1_000_000
@@ -220,6 +222,44 @@ def test_a_loop_goes_on_in_its_pass_however_often_it_is_killed(runs: _Runs, firs
     code, said = runs.end(run)
     assert code == 0, said
     assert runs.log() == [f"{step}-{page}" for page in "abcd" for step in ("draft", "publish")]
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_run_says_which_one_it_goes_on_with(runs: _Runs, first: str, second: str) -> None:
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {_fails_until('fixed', 'ok')}\n")
+    saved = ("--out", "out.json")
+    live = ("--live-state", "live.json")
+
+    def asks_and_continues(earlier: str | None) -> str:
+        """The id of the run that asks now, once its state says which one it goes on with."""
+        until = time.monotonic() + _DEADLINE_S
+        told: Any = None
+        while time.monotonic() < until:
+            asks = runs.asked().parent.name
+            if asks != earlier and (runs.work / "live.json").exists():
+                told = json.loads((runs.work / "live.json").read_text())["runtime"]["last_run"]
+                if (told["run_id"], told.get("continues")) == (asks, earlier):
+                    return asks
+            time.sleep(0.02)
+        raise AssertionError(f"no run said that it goes on with {earlier}, only {told}")
+
+    run = runs.start(first, "doc.yml", *saved, *live)
+    earlier = asks_and_continues(None)
+    for engine in (second, first):
+        runs.dies(run)
+        run = runs.start(engine, "--resume", earlier, *saved, *live)
+        # A run that went on twice names the one just before it.
+        before, earlier = earlier, asks_and_continues(earlier)
+    runs.answer()
+    code, _said = runs.end(run)
+    assert code == 1
+    last_run = json.loads((runs.work / "out.json").read_text())["runtime"]["last_run"]
+    assert (last_run["run_id"], last_run["continues"]) == (earlier, before)
+    # What goes on with a file goes on with no run that waited.
+    (runs.work / "fixed").touch()
+    code, said = runs.end(runs.start(first, "doc.yml", "--state", "out.json", "--resume", "it", *saved))
+    assert code == 0, said
+    assert "continues" not in json.loads((runs.work / "out.json").read_text())["runtime"]["last_run"]
 
 
 def _older_state(runs: _Runs, engine: str, document: str, *args: str, **answers: str) -> str:

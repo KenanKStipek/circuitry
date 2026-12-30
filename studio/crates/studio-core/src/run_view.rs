@@ -71,6 +71,10 @@ pub struct RunHead {
     pub totals: Totals,
     /// The earlier run that it goes on in.
     pub from: Option<CameFrom>,
+    /// `misty-spruce`: the run that was put aside while it waited, and that this one goes on with.
+    pub goes_on_with: Option<String>,
+    /// The run that has gone on with this one.
+    pub went_on_in: Option<String>,
     /// How many questions to a person are open.
     pub questions: u32,
     pub paused: Option<Paused>,
@@ -100,6 +104,8 @@ pub enum RunStatus {
     Running,
     /// A question to a person is open, and nothing else runs.
     Waits,
+    /// It isn't there any more, and goes on with an answer.
+    Paused,
     /// Asked to stop: `finally:` runs.
     Stopping,
     Ended,
@@ -107,13 +113,21 @@ pub enum RunStatus {
     Stopped,
     /// The engine is gone, and nobody asked it to stop.
     Lost,
+    /// It was paused, and another run has gone on with it.
+    #[serde(rename = "went_on")]
+    WentOn,
 }
 
 impl RunStatus {
+    /// It isn't over. An engine makes it, unless it is paused.
     pub fn is_going(self) -> bool {
         matches!(
             self,
-            RunStatus::Starting | RunStatus::Running | RunStatus::Waits | RunStatus::Stopping
+            RunStatus::Starting
+                | RunStatus::Running
+                | RunStatus::Waits
+                | RunStatus::Paused
+                | RunStatus::Stopping
         )
     }
 }
@@ -469,6 +483,8 @@ pub struct Known {
     pub started: Option<String>,
     /// For a run without an end of its own.
     pub ended: Option<String>,
+    /// The engine's id of the run that has gone on with this one.
+    pub went_on_in: Option<String>,
 }
 
 /// This computer's own clock.
@@ -510,9 +526,10 @@ impl<'a> Moment<'a> {
         let engine = engine.or(reader.files.engine.as_deref()).unwrap_or("");
         // `cof 0.1.0` in the events is the name with the version.
         let engine = engine.split_whitespace().next().unwrap_or("").to_string();
-        let process = match known.status.is_going() && !reader.has_ended() {
-            true => ProcessState::Running,
-            false => ProcessState::Exited {
+        let process = match known.status {
+            RunStatus::Paused => ProcessState::Paused,
+            status if status.is_going() && !reader.has_ended() => ProcessState::Running,
+            _ => ProcessState::Exited {
                 interrupted: matches!(known.status, RunStatus::Stopped | RunStatus::Stopping),
                 likely_failed: known.status == RunStatus::Failed,
                 has_failure_reason: true,
@@ -705,6 +722,8 @@ impl<'a> Moment<'a> {
             error: error.or_else(|| self.known.error.clone()),
             totals: self.totals(),
             from: self.came_from(),
+            goes_on_with: self.goes_on_with().map(names::run_name),
+            went_on_in: self.known.went_on_in.as_deref().map(names::run_name),
         }
     }
 
@@ -732,6 +751,12 @@ impl<'a> Moment<'a> {
             }
             many => Some(format!("{many} models")),
         }
+    }
+
+    /// The engine's id of the run that was put aside and that this one goes on with.
+    pub fn goes_on_with(&self) -> Option<&'a str> {
+        let continues = self.state().pointer("/runtime/last_run/continues");
+        continues?.as_str()
     }
 
     fn came_from(&self) -> Option<CameFrom> {
@@ -768,9 +793,14 @@ impl<'a> Moment<'a> {
         self.state().pointer("/runtime/last_run/from").is_some()
     }
 
+    /// Some of its steps can have ended before it began.
+    fn has_an_earlier_part(&self) -> bool {
+        self.goes_on() || self.goes_on_with().is_some()
+    }
+
     /// Whether the step at *path* ran before this run began, or every step in it, for a pass.
     fn is_reused(&self, path: &str) -> bool {
-        if !self.goes_on() {
+        if !self.has_an_earlier_part() {
             return false;
         }
         match self.flat.get(path) {
@@ -1703,6 +1733,10 @@ impl<'a> Moment<'a> {
                 RunStatus::Failed => "run failed".to_string(),
                 RunStatus::Stopped => "run stopped".to_string(),
                 RunStatus::Lost => "the engine is gone".to_string(),
+                RunStatus::WentOn => {
+                    let other = head.went_on_in.unwrap_or_default();
+                    format!("went on in {other}")
+                }
                 _ => format!("run ended · {} effects", head.totals.effects),
             };
             tell("end".into(), StorySign::End, end, None, text);
@@ -1745,7 +1779,7 @@ impl<'a> Moment<'a> {
             end,
             status,
         };
-        let goes_on = self.goes_on();
+        let goes_on = self.has_an_earlier_part();
         let mut bars = Vec::new();
         for call in self.reader.model.step_intervals() {
             let path = call.path.as_str();

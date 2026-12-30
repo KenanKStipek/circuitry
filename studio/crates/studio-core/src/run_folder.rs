@@ -43,6 +43,12 @@ pub struct Note {
     /// It is a try of one step, not a run of its own.
     #[serde(default)]
     pub tried: Option<Tried>,
+    /// What the engine had in its environment besides the person's own: the Studio's own model.
+    #[serde(default)]
+    pub variables: Vec<(String, String)>,
+    /// The engine's id of the run that has gone on with this one, which was put aside.
+    #[serde(default)]
+    pub went_on_in: Option<String>,
 }
 
 /// What a try is of.
@@ -91,7 +97,10 @@ pub struct Launch<'a> {
     /// The adapter and the model that were chosen for it.
     pub model: Option<&'a NamedModel>,
     /// What the engine has in its environment besides the person's own.
-    pub variables: &'a [(&'static str, String)],
+    pub variables: Vec<(String, String)>,
+    /// The engine's id of the run that was put aside and that this one goes on with. That run has the
+    /// document's name, the inputs, the label and the model.
+    pub goes_on_with: Option<&'a str>,
     /// It is a try: only the step runs that it starts from, and the question after it. Its text
     /// stands for the document's, and its folder is with the run's.
     pub tried: Option<&'a Tried>,
@@ -193,7 +202,7 @@ impl RunFolder {
             .args(arguments(folder.path(), launch))
             .env_clear()
             .envs(&environment.0)
-            .envs(launch.variables.iter().map(|(name, value)| (name, value)))
+            .envs(launch.variables.iter().cloned())
             .current_dir(launch.started_in)
             .stdin(Stdio::null())
             .stdout(output(STDOUT)?)
@@ -213,6 +222,8 @@ impl RunFolder {
                 stop_failed: false,
                 ended_at: None,
                 tried: launch.tried.cloned(),
+                variables: launch.variables.clone(),
+                went_on_in: None,
             },
         };
         // Without its note nobody could stop it after the next start.
@@ -372,13 +383,16 @@ fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
                 launch.document.into(),
             ]
         }
-        None => vec!["run".into(), launch.document.into()],
+        None => match launch.goes_on_with {
+            Some(run_id) => vec!["run".into(), "--resume".into(), run_id.into()],
+            None => vec!["run".into(), launch.document.into()],
+        },
     };
     let mut add = |name: &str, value: OsString| arguments.extend([name.into(), value]);
     add("--live-state", files.live_state.into());
     add("--events", files.events.into());
     add("--out", files.state.into());
-    if let Some(label) = launch.label {
+    if let Some(label) = launch.label.filter(|_| launch.goes_on_with.is_none()) {
         add("--label", label.into());
     }
     if let Some(NamedModel { provider, model }) = launch.model {
@@ -415,9 +429,18 @@ fn arguments(folder: &Path, launch: &Launch<'_>) -> Vec<OsString> {
 
 /// Which run wrote *events*: their first line says it.
 pub fn run_id_in(events: &Path) -> Option<String> {
+    let event = first_event(events)?;
+    Some(event.get("run_id")?.as_str()?.to_string())
+}
+
+/// The process that wrote *events*.
+pub fn pid_in(events: &Path) -> Option<u32> {
+    first_event(events)?.get("pid")?.as_u64()?.try_into().ok()
+}
+
+fn first_event(events: &Path) -> Option<Value> {
     let mut line = String::new();
     let file = std::fs::File::open(events).ok()?;
     std::io::BufReader::new(file).read_line(&mut line).ok()?;
-    let event: Value = serde_json::from_str(&line).ok()?;
-    Some(event.get("run_id")?.as_str()?.to_string())
+    serde_json::from_str(&line).ok()
 }

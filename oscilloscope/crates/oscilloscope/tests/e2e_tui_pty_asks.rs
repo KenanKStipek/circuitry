@@ -9,7 +9,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use electricity_ask::folder::{
-    OpenQuestion, Outcome, QuestionsOfRun, Sent, look_at_runs_in, send, timestamp,
+    OpenQuestion, Outcome, QuestionsOfRun, Sent, goes_on_already, look_at_all_runs_in,
+    look_at_runs_in, send, timestamp,
 };
 use electricity_value::{Dict, Value};
 use support::{
@@ -666,4 +667,191 @@ fn ctrl_c_stops_the_run_and_closes_the_form_on_electricity() {
         return;
     }
     ctrl_c_stops_the_run_and_closes_the_form("electricity");
+}
+
+/// Leaves a run of `cof` behind that was killed while it asked *question*.
+fn put_aside(home: &TestHome, run_id: &str, work: &Path, question: &str) {
+    write_doc(work, "ship.yml", "effects: []");
+    let mut about = dict(&[("document", "ship.yml"), ("engine", "cof")]);
+    about.insert(Value::from("cwd"), Value::from(work.to_str().unwrap()));
+    let arguments = dict(&[("orchestration", "ship.yml")]);
+    about.insert(Value::from("arguments"), Value::Dict(arguments));
+    let questions = home.path().join("questions");
+    let mut run = QuestionsOfRun::new(run_id, about).within(questions.clone());
+    let field = serde_json::json!({"name": "value", "question": question, "type": "string"});
+    let form = serde_json::json!({"single": true, "fields": [field]});
+    // Neither tidies up.
+    std::mem::forget(ask_form(&mut run, "prime.ship.go", &form));
+    std::mem::forget(run);
+    std::fs::write(questions.join(run_id).join("state.json"), "{}").unwrap();
+    // Nobody holds the lock of one that is gone.
+    std::fs::remove_file(questions.join(run_id).join("lock")).unwrap();
+}
+
+#[test]
+fn that_no_engine_is_installed_is_said_before_anybody_types() {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    put_aside(&home, "b0a70000-run", work.path(), "Ship it?");
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let nothing = work.path().join("bin");
+    let path = [("PATH", nothing.as_os_str())];
+    let osi = AutoKill::new(spawn_osi_on_pty_with_env(&home, &slave, &[], &path));
+    wait_for(&captured, &["paused, not running", "Ship it?"]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["this run can't go on: cof isn't installed"]);
+    // No form has it.
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+}
+
+/// An engine that writes its files as every engine does, and then finds that somebody else has
+/// taken the paused run over: once there is a file `go` beside its `found`.
+const LATE_ENGINE: &str = r#"#!/bin/sh
+if [ "$1" != run ]; then echo "--events PATH --live-state PATH"; exit 0; fi
+while [ $# -gt 0 ]; do
+  case "$1" in --events) events=$2;; --live-state) state=$2;; esac
+  shift
+done
+echo '{"v":1,"seq":0,"ts":"2026-12-30T10:00:00Z","ev":"run_start","run_id":"1a7e0000-run"}' > "$events"
+echo '{"runtime":{"last_run":{"run_id":"1a7e0000-run"}}}' > "$state"
+echo > "$HOME/found"
+tries=0
+until [ -e "$HOME/go" ] || [ $tries -ge 300 ]; do sleep 0.1; tries=$((tries + 1)); done
+echo "$OSI_LATE_ENGINE_SAYS" >&2
+exit 1
+"#;
+
+/// osi stays on Runs, with the run of whoever was faster.
+#[test]
+fn whoever_is_second_to_go_on_with_a_run_is_shown_the_run_of_the_first() {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    put_aside(&home, "b0a70000-run", work.path(), "Ship it?");
+    let _other = ask(&home, "4ew00000-run", "Publish this?");
+    let bin = work.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // Another process writes it: a fork of another test can't hold it open then.
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+        .args([LATE_ENGINE.as_ref(), bin.join("cof").as_os_str()])
+        .status();
+    assert!(written.unwrap().success());
+    let paths = [bin, "/usr/bin".into(), "/bin".into()];
+    let path = std::env::join_paths(paths).unwrap();
+    let says = goes_on_already().to_string();
+    let env = [
+        ("PATH", path.as_os_str()),
+        ("OSI_LATE_ENGINE_SAYS", says.as_ref()),
+    ];
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty_with_env(&home, &slave, &[], &env));
+    wait_for(&captured, &["paused, not running", "Publish this?"]);
+    send_bytes(&mut master, b"\x1b[B");
+    wait_for(&captured, &["x Forget"]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["Your answer starts the run again"]);
+    send_bytes(&mut master, b"yes");
+    wait_for(&captured, &["yes"]);
+    send_bytes(&mut master, b"\r");
+    wait_for(&captured, &["starting the run again"]);
+    let deadline = Instant::now() + WAIT;
+    while !home.path().join("found").exists() {
+        assert!(Instant::now() < deadline, "osi started no engine");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let runs = look_at_all_runs_in(&home.path().join("questions")).unwrap();
+    let paused = runs.iter().find(|run| run.is_paused).unwrap();
+    let mut first = run_of(&home, "0f1a5700-run", &dict(&[]));
+    first.take_over(paused).unwrap();
+    let form = serde_json::json!({"single": true, "fields": [
+        {"name": "value", "question": "Tell the others?", "type": "string"}]});
+    let _asked = ask_form(&mut first, "prime.ship.go", &form);
+    std::fs::write(home.path().join("go"), "").unwrap();
+
+    wait_for(&captured, &["the run didn't start", says.as_str()]);
+    // It is the first in the list, and the cursor was on the second.
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["❯ Tell the others?"]);
+    send_bytes(&mut master, b"\x1b");
+    wait_for_screen_text_gone(&captured, "❯ Tell the others?", WAIT);
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+}
+
+/// The engine of a run that osi has started goes while a question is open. The answer in another
+/// osi starts it again, and what was done isn't done again.
+fn an_answer_lets_a_run_go_on_whose_engine_has_gone(engine: &str, signal: i32) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let note = |name: &str, text: &str| {
+        let command = format!("echo {text} >> '{}/steps.txt'", work.path().display());
+        serde_json::json!({"name": name, "type": "tool", "provider": "shell",
+            "params": {"command": "sh", "allowed_commands": ["sh"], "args": ["-c", command]}})
+    };
+    let go = serde_json::json!({"name": "go", "type": "tool", "provider": "ask",
+        "params": {"question": "Ship it?", "options": ["now", "later"]}});
+    let effects = [note("first", "one"), go, note("last", "{{prime.go.value}}")];
+    let text = &serde_json::json!({ "effects": effects }).to_string();
+    let document = write_doc(work.path(), "ship.yml", text);
+    let config = write_doc(work.path(), "config.json", "{}");
+    let out = work.path().join("out");
+    let steps = || std::fs::read_to_string(work.path().join("steps.txt")).unwrap();
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let options = ["--engine".as_ref(), engine.as_ref(), "--out-dir".as_ref()];
+    let args = [&[document.as_os_str(), config.as_os_str()], &options[..]].concat();
+    let args = [&args[..], &[out.as_os_str()]].concat();
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &args));
+    wait_for(&captured, &["? Waits for You", "a Answer"]);
+    let runs = look_at_runs_in(&home.path().join("questions")).unwrap();
+    let pid = runs[0].data.get(&Value::from("pid")).unwrap();
+    let pid: i32 = pid.as_int().unwrap().to_string().parse().unwrap();
+    // SAFETY: it takes no pointer, and the engine is one that this test has started.
+    assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    wait_for(&captured, &["? Paused, Not Running"]);
+    send_bytes(&mut master, b"q");
+    wait_with_timeout(osi.into_inner(), WAIT);
+    assert_eq!(steps(), "one\n");
+
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &[]));
+    wait_for(&captured, &["1 Waits for You", "paused, not running"]);
+    send_bytes(&mut master, b"a");
+    wait_for(&captured, &["Your answer starts the run again"]);
+    send_bytes(&mut master, b"2");
+    send_bytes(&mut master, b"\r");
+    wait_for(&captured, &["✓ Ended"]);
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+    assert_eq!(steps(), "one\nlater\n");
+    assert_eq!(names_in(&home.path().join("questions")), [""; 0]);
+}
+
+#[test]
+fn an_answer_lets_a_run_go_on_whose_engine_has_gone_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set");
+        return;
+    }
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("cof", libc::SIGKILL);
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("cof", libc::SIGTERM);
+}
+
+#[test]
+fn an_answer_lets_a_run_go_on_whose_engine_has_gone_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set");
+        return;
+    }
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("electricity", libc::SIGKILL);
+    an_answer_lets_a_run_go_on_whose_engine_has_gone("electricity", libc::SIGTERM);
 }

@@ -8,6 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+pub(crate) use oscilloscope_core::engine::is_program;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -118,17 +119,6 @@ pub(crate) fn own_folder(home: &Path, environment: &Environment) -> PathBuf {
         return local.join("Programs").join("Circuitry").join("bin");
     }
     home.join(".local").join("bin")
-}
-
-pub(crate) fn is_program(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    let can_run = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0;
-    #[cfg(windows)]
-    let can_run = true;
-    metadata.is_file() && can_run
 }
 
 /// The version that a program says it has: `electricity 0.2.2 (preview)` is `0.2.2`.

@@ -4033,7 +4033,7 @@ wrote:
 |---|---|
 | `--state <file> --resume <anything>` | that file, read directly — the value after `--resume` is ignored |
 | `--resume last` | the most recent run's own `--out` file, found through the `--last` stash (`~/.config/circuitry/last-run.json`), shared by cof and electricity; that file already carries its own resolved `input.*`, so nothing from the stash's `-e` args is replayed on top of it |
-| `--resume <run-id>`, of a run that waits for an answer | what the run has left beside its question when it was [put aside](./plugins/ask.md#after-a-restart). The beginning of the id is enough, and the document needn't be named. This is looked for first |
+| `--resume <run-id>`, of a run that waits for an answer | what the run has left beside its question when it was [put aside](./plugins/ask.md#after-a-restart). The beginning of the id is enough, and the document needn't be named. This is looked for first. The new run names the earlier one in `runtime.last_run.continues` |
 | `--resume <run-id>`, of any other run | looked up in the orchestration's configured `runtime.persistence` backend, scoped to that same orchestration path — a run that *failed* is looked up and found here too, not only one that succeeded |
 
 A run interrupted by Ctrl-C/SIGINT, killed by SIGTERM (`kill <pid>`, a

@@ -105,6 +105,8 @@ function EveryCall(props: { onBeside?: (() => void) | undefined }) {
   );
 
   const mark = () => {
+    // How long the person takes says nothing of the work.
+    if (head().status === "paused") return RUN_STATUS.paused.word;
     const at = goes() ? watching.clock() : head().ended ? Date.parse(head().ended!) : null;
     return [
       `${goes() ? "Now" : RUN_STATUS[head().status].word} ${at === null ? "" : clockText(at)}`.trim(),

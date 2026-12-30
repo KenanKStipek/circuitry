@@ -1,7 +1,7 @@
 import { createEffect, onSettled, Show, untrack } from "solid-js";
 import { matchesKeys, showKeys } from "../commands/keys";
 import { Pane } from "../frame/Pane";
-import { Quoted } from "../kit/quoted";
+import { Quoted, visible } from "../kit/quoted";
 import { clockText } from "../runs/clock";
 import { useStudio } from "../studio";
 import { goneText, unsentText, type Answering } from "./answering";
@@ -22,9 +22,12 @@ export function QuestionPane(props: { id: string }) {
         fallback={
           <Show when={answering.refused()}>
             {(refused) => (
-              <p class="form-error" role="alert">
-                {refused().words}
-              </p>
+              <>
+                <p class="form-error" role="alert">
+                  {visible(refused().words)}
+                </p>
+                <Forget id={props.id} />
+              </>
             )}
           </Show>
         }
@@ -32,6 +35,21 @@ export function QuestionPane(props: { id: string }) {
         {(one) => <Opened one={one} />}
       </Show>
     </Pane>
+  );
+}
+
+/** The way to be rid of a question whose run isn't there any more. */
+function Forget(props: { id: string }) {
+  const { answering } = useStudio();
+  const line = () => answering.questions().find(({ id }) => id === props.id);
+  return (
+    <Show when={line()?.paused}>
+      {(paused) => (
+        <FormButton class="btn btn-ghost" onClick={() => answering.askToForget(paused().run_id, line()!.run_name)}>
+          Forget This Run…
+        </FormButton>
+      )}
+    </Show>
   );
 }
 
@@ -109,6 +127,11 @@ function Opened(props: { one: Answering }) {
         when={one.gone()}
         fallback={
           <footer class="question-foot">
+            <Show when={one.line().paused}>
+              <p>
+                <b>It isn’t running:</b> your answer starts it again.
+              </p>
+            </Show>
             <Countdown one={one} now={watching.clock()} />
             <Show when={one.sent() === "waits"}>
               <p role="status">Your answer is sent. The run hasn’t looked at it yet.</p>
@@ -134,6 +157,7 @@ function Opened(props: { one: Answering }) {
               <FormButton class="btn btn-outline" aria-keyshortcuts="Escape" onClick={later}>
                 Later <kbd aria-hidden="true">esc</kbd>
               </FormButton>
+              <Forget id={one.id} />
               <span class="muted question-asked">asked at {clockText(Date.parse(one.line().asked_at))}</span>
             </div>
           </footer>
@@ -167,8 +191,10 @@ function Countdown(props: { one: Answering; now: number }) {
             when={countdown().ends_at}
             fallback={
               <>
-                <span class="muted">The countdown stands while you write:</span> {waitText(countdown().left * 1000)}{" "}
-                <span class="muted">left</span>
+                <span class="muted">
+                  The countdown stands {props.one.line().paused ? "until the run goes on" : "while you write"}:
+                </span>{" "}
+                {waitText(countdown().left * 1000)} <span class="muted">left</span>
               </>
             }
           >

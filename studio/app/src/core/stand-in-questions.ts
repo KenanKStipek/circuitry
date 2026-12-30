@@ -72,9 +72,21 @@ export function lookLikeTheCore({ name, form, when }: RecordedForm, draft: Field
   return { asked, problems };
 }
 
+/** The run that goes on with a paused one. */
+export const nextOf = (runId: string) => `${runId}-goes-on`;
+
 type Asks = Pick<
   Core,
-  "questions" | "question" | "writeAnswer" | "putOff" | "answer" | "whatBecameOf" | "choosePath" | "previewForm"
+  | "questions"
+  | "question"
+  | "writeAnswer"
+  | "putOff"
+  | "answer"
+  | "goOnWith"
+  | "forgetRun"
+  | "whatBecameOf"
+  | "choosePath"
+  | "previewForm"
 >;
 
 /** A question that waits in the stand-in, and what is done with its answer. */
@@ -83,15 +95,26 @@ export interface StandInQuestion {
   form: RecordedForm;
 }
 
-/** For `?asks=all`: runs of a terminal that nothing but their question is known of. */
-export async function askedElsewhere(): Promise<StandInQuestion[]> {
+/** The document of a run that was put aside is another one by now. */
+const CHANGED = "~/issue.yml has changed since. To go on all the same: cof run --resume elsewher --force";
+
+/**
+ * For `?asks=all`: runs of a terminal that nothing but their question is known of. With `isPaused` they aren't there
+ * any more, and the second can't go on.
+ */
+export async function askedElsewhere(isPaused = false): Promise<StandInQuestion[]> {
   const forms = await recordedForms();
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const line = (at: number, document: string, step: string, form: string): StandInQuestion => {
     const recorded = forms.find(({ name }) => name === form)!;
     const other = { run: null, run_name: ["quiet-heron", "amber-finch"][at - 1]!, document, step, title: recorded.form.title };
-    const countdown = at === 1 ? { ends_at: ago(-20), left: 1200, fails: recorded.looked.problems.length > 0 } : null;
-    return { line: { ...other, id: `elsewhere-${at}/1`, asked_at: ago(12 / at), by_model: at === 2, countdown }, form: recorded };
+    const fails = recorded.looked.problems.length > 0;
+    const countdown = at === 1 ? { ends_at: isPaused ? null : ago(-20), left: 1200, fails } : null;
+    const paused = isPaused ? { run_id: `elsewhere-${at}`, cannot_go_on: at === 2 ? CHANGED : null } : null;
+    return {
+      line: { ...other, id: `elsewhere-${at}/1`, asked_at: ago(12 / at), by_model: at === 2, countdown, paused },
+      form: recorded,
+    };
   };
   return [line(1, "trip.yml", "prime.plan", "pages"), line(2, "issue.yml", "prime.open_pr", "pull_request")];
 }
@@ -109,9 +132,10 @@ export function standInQuestions(open: () => StandInQuestion[], onAnswer: (id: s
     return found;
   };
   return {
-    questions: async () => ({ questions: open().map(({ line }) => line), trouble: null }),
+    questions: async () => ({ questions: open().map(({ line }) => line), answered: [], trouble: null }),
     async question(id): Promise<OpenedQuestion> {
-      const { form } = find(id);
+      const { form, line } = find(id);
+      if (line.paused?.cannot_go_on) throw new Error(`This run can't go on: ${line.paused.cannot_go_on}`);
       const kept = drafts.get(id);
       const draft = kept ?? form.draft;
       return { id, form: form.form, draft, is_begun: !!kept, looked: lookLikeTheCore(form, draft) };
@@ -124,10 +148,13 @@ export function standInQuestions(open: () => StandInQuestion[], onAnswer: (id: s
     async answer(id, draft) {
       const looked = lookLikeTheCore(find(id).form, draft);
       if (looked.problems.length > 0) return { wrong: looked };
+      const { paused } = find(id).line;
       answered.add(id);
       onAnswer(id);
-      return "taken";
+      return paused ? { goes_on: nextOf(paused.run_id) } : "taken";
     },
+    goOnWith: async (runId) => nextOf(runId),
+    forgetRun: async () => {},
     whatBecameOf: async (id) => (answered.has(id) ? { answered: "in the Studio" } : "closed"),
     choosePath: async (_question, folder) => (folder ? "notes" : "notes/plan.md"),
     // The tool of the stand-in's `release.yml` asks as the recorded form does.

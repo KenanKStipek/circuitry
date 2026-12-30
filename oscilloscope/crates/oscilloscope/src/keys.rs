@@ -1899,9 +1899,11 @@ pub struct RunsState {
     pub help_open: bool,
     /// Why the last key did nothing, on the status line until the next.
     pub note: Option<String>,
+    /// The paused run that `x` is asked about.
+    pub forgets: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunsKeyOutcome {
     None,
     Quit(u8),
@@ -1913,6 +1915,8 @@ pub enum RunsKeyOutcome {
     CycleTheme,
     /// `a`: the form of the selected run's oldest question.
     Answer,
+    /// The paused run with this key goes, with its questions.
+    Forget(String),
 }
 
 impl RunsState {
@@ -1944,6 +1948,12 @@ impl RunsState {
             return RunsKeyOutcome::CycleTheme;
         }
         self.note = None;
+        if let Some(run) = self.forgets.take() {
+            return match code {
+                KeyCode::Char('y') => RunsKeyOutcome::Forget(run),
+                _ => RunsKeyOutcome::None,
+            };
+        }
         if self.help_open {
             self.help_open = false;
             return RunsKeyOutcome::None;

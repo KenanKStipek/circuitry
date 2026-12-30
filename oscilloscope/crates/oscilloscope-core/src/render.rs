@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::asking_runs::OpenQuestion;
+use crate::asking_runs::{AskingRun, OpenQuestion};
 use crate::diff::LogLine;
 use crate::model::{
     NodeMeta, ProcessState, RowStatus, RunModel, RunStatus, StatusKind, estimated_prompt_tokens,
@@ -239,6 +239,10 @@ pub struct Header {
     /// That the document has changed since the run began, or one that it
     /// uses ([`PlanTree::change_notice`]): the run's own pane says so.
     pub change_notice: Option<String>,
+    /// `misty-spruce`: the run that was put aside while it waited, and that this one goes on with.
+    pub goes_on_with: Option<String>,
+    /// The run that has gone on with this one, which was put aside.
+    pub went_on_in: Option<String>,
     pub status: RunStatus,
     pub elapsed_s: f64,
     /// The run's own start (issue #613's "one clock"/"run start and
@@ -367,6 +371,8 @@ pub struct Waits {
     pub paused_s: f64,
     /// How long it is paused now, if it is.
     pub paused_now_s: Option<f64>,
+    /// Why a run that isn't there can't go on, whoever answers.
+    pub cannot_go_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -390,14 +396,28 @@ impl Waits {
         self.open.first().map(|open| open.path.as_str())
     }
 
-    /// What the folder of questions says of them: more than the state does.
-    pub fn read_from(&mut self, asked: &[OpenQuestion]) {
+    /// What the folder of questions says of *run*: more than its state does.
+    pub fn read_from(&mut self, run: &AskingRun) {
+        let asked = &run.questions;
+        if run.is_paused {
+            // The state can't say that somebody has answered since.
+            self.open
+                .retain(|open| asked.iter().any(|asked| asked.step == open.path));
+            self.cannot_go_on.clone_from(&run.cannot_go_on);
+        }
         for open in &mut self.open {
             let found = asked.iter().find(|asked| asked.step == open.path);
             if let Some(found) = found.filter(|found| !found.is_of_a_newer_version) {
                 open.form = Some(found.clone());
             }
         }
+    }
+}
+
+impl Header {
+    /// Whether it waits for a person: for an answer, or to go on with those it has.
+    pub fn is_for_a_person(&self) -> bool {
+        !self.waits.open.is_empty() || self.status == RunStatus::Paused
     }
 }
 
@@ -1630,7 +1650,7 @@ fn build_header(
         (Some(start), None) => duration_seconds(start, now).unwrap_or(fallback_elapsed_s),
         (None, _) => fallback_elapsed_s,
     };
-    let is_going = status == RunStatus::Running;
+    let is_going = status.is_going();
     let end = run_end_ts.as_deref().unwrap_or(now);
     let mut waits = waits(model, flat, is_going, now, end);
     // What the engine itself says at the end of the run.
@@ -2030,13 +2050,17 @@ fn build_header(
     });
 
     let status = match waits.paused_now_s {
-        Some(_) => RunStatus::Waits,
-        None => status,
+        Some(_) if status == RunStatus::Running => RunStatus::Waits,
+        _ => status,
     };
     Header {
         document: document_file_name(document),
         description: plan.document_description().map(str::to_string),
         change_notice: plan.change_notice(),
+        goes_on_with: state
+            .and_then(crate::asking_runs::goes_on_with)
+            .map(crate::names::run_name),
+        went_on_in: None,
         engine: engine.to_string(),
         run_id,
         label,
@@ -2102,6 +2126,7 @@ fn waits(
         open,
         paused_s: seconds(paused.between(0, end)),
         paused_now_s: since.map(|since| seconds(end.saturating_sub(since))),
+        cannot_go_on: None,
         paused,
     }
 }
@@ -2530,7 +2555,7 @@ fn resolve_run_end_ts(
     status: RunStatus,
     now: &str,
 ) -> Option<String> {
-    if status == RunStatus::Running {
+    if status.is_going() {
         return None;
     }
     let known = model

@@ -11,7 +11,9 @@ use crate::theme::Theme;
 
 pub fn trace_color(status: RunStatus, theme: &Theme) -> Color {
     match status {
-        RunStatus::Running | RunStatus::Waits | RunStatus::Ok => theme.icon_trace_ok,
+        RunStatus::Running | RunStatus::Waits | RunStatus::Paused | RunStatus::Ok => {
+            theme.icon_trace_ok
+        }
         RunStatus::Failed => theme.icon_trace_failed,
         RunStatus::Cancelled | RunStatus::Aborted => theme.icon_trace_cancelled,
     }

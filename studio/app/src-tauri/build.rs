@@ -70,6 +70,8 @@ const COMMANDS: &[&str] = &[
     "put_off",
     "answer",
     "what_became_of",
+    "go_on_with",
+    "forget_run",
     "choose_path",
     "preview_form",
 ];
