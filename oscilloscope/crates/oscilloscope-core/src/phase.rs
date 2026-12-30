@@ -2,7 +2,8 @@
 //! keeps of each, its usual time and how often it did work over the
 //! document's past runs, and the run's ETA from those
 //! (`design/tui-design.md` §2.3 and §3.5). A phase's time is its wall
-//! time, start to end, never the time its calls were busy.
+//! time, start to end, never the time its calls were busy. Only the time
+//! in which it did nothing but wait for a person isn't in it.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -17,6 +18,7 @@ use crate::history::{
 use crate::model::{NodeMeta, RunModel, flatten_state};
 use crate::observe::duration_seconds;
 use crate::plan::{PlanEntryKind, PlanTree};
+use crate::questions::OwnTime;
 use crate::render::{RowKind, row_kind_for};
 
 /// One phase of one recorded run, in seconds from the run's start.
@@ -79,7 +81,8 @@ pub struct RarerPhase {
 /// What is left of a running run, as of what osi last observed of it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunEta {
-    /// When each running phase started, and its usual time.
+    /// When each running phase started, and its usual time with the
+    /// time it has waited for a person.
     running: Vec<(String, f64)>,
     /// The usual time of the phases still ahead. `None` when no phase
     /// has a usual time, or the run has ended.
@@ -275,9 +278,16 @@ pub(crate) fn record_phases(
             .insert(path.to_string());
     }
     let sums = phase_sums(model, plan, run_start_ts);
+    let asked = model.asked_and_worked();
+    let runs_own = OwnTime::new(&asked.paused(), run_start_ts);
     spans
         .into_iter()
         .map(|(name, (start_s, end_s))| {
+            // Another phase can have worked while this one waited.
+            let own = OwnTime::new(&asked.paused_in(&format!("prime.{name}")), run_start_ts);
+            let took_s = own.at(end_s) - own.at(start_s);
+            let start_s = runs_own.at(start_s);
+            let end_s = start_s + took_s;
             let did_work = did_work(&ran[&name], plan, &flat);
             let sum = sums
                 .as_ref()
@@ -485,7 +495,12 @@ pub fn run_eta(phases: &[PhaseUsual], model: &RunModel, plan: &PlanTree) -> RunE
         };
         match stage {
             PhaseStage::Ended | PhaseStage::Passed => {}
-            PhaseStage::Running(start_ts) => running.push((start_ts.to_string(), usual_s)),
+            PhaseStage::Running(start_ts) => {
+                let path = format!("prime.{}", phase.name);
+                let paused = model.asked_and_worked().paused_in(&path);
+                let waited_s = paused.before_ms() as f64 / 1000.0;
+                running.push((start_ts.to_string(), usual_s + waited_s));
+            }
             PhaseStage::Waiting if phase.usually_works() => waiting_s += usual_s,
             PhaseStage::Waiting => rarer.push(RarerPhase {
                 name: phase.name.clone(),

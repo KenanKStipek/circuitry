@@ -17,13 +17,18 @@ import select
 import sys
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any, Protocol, TextIO
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol, TextIO
 
 from .. import output
 from ..core.cancellation import deferred_signal_region
-from .plain import PlainForm
+from .drawn import Clock
+from .form import Places
+from .plain import PlainForm, has_its_answer
+
+if TYPE_CHECKING:
+    from .drawn_terminal import DrawnTerminal
 
 #: The key that ends the input, and with it puts a question off.
 LATER_KEY = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
@@ -63,6 +68,12 @@ class Asked:
     elsewhere: str | None
     is_put_off: bool = False
     was_announced: bool = False
+    #: The question as ``question.json`` has it, the files that its answer can name,
+    #: the time, and the command that answers it elsewhere: for the form that is drawn.
+    question: Mapping[str, Any] = field(default_factory=dict)
+    places: Places | None = None
+    clock: Callable[[], Clock] = lambda: Clock(0)
+    command: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +126,14 @@ class Terminal:
                 self._has_gone = True
                 self._leave()
                 return None
+
+    def wait(self, asked: Asked, seconds: float) -> None:
+        """Until the next turn of *asked*."""
+        time.sleep(seconds)
+
+    def came_to(self, asked: Asked, value: Any, *, source: str | None) -> str:
+        """The line that stays of *asked*."""
+        return has_its_answer(asked.path, asked.question["form"], value, source=source)
 
     def refused(self, asked: Asked, why: str) -> None:
         """The run hasn't taken the answer that was typed."""
@@ -304,9 +323,10 @@ class _WindowsInput:
             self._lines.get()
 
 
-def own_terminal() -> Terminal | None:
+def own_terminal() -> Terminal | DrawnTerminal | None:
     """The terminal that this program was started in, or None if its stdin or its
-    stderr isn't one."""
+    stderr isn't one. On one that can't draw a form, or for somebody who wants none,
+    the questions are plain text."""
     # A spinner that is shown stands in for it.
     stderr = getattr(sys.stderr, "rich_proxied_file", sys.stderr)
     try:
@@ -315,6 +335,14 @@ def own_terminal() -> Terminal | None:
             return None
     except (AttributeError, OSError, ValueError):
         return None
+
+    from .screen import is_drawable
+
+    if is_drawable(stderr.fileno()):
+        from .drawn_terminal import DrawnTerminal
+
+        stderr.flush()
+        return DrawnTerminal(fd, stderr.fileno())
 
     def write(text: str) -> None:
         bell = "\a" if text.startswith("\a") else ""

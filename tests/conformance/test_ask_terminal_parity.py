@@ -43,13 +43,27 @@ PROMPT = "Number or name: "
 class Typing:
     """A run in a terminal, and somebody in front of it."""
 
-    def __init__(self, engines: Engines, engine: str, *options: str, all_of_it: bool) -> None:
+    def __init__(
+        self,
+        engines: Engines,
+        engine: str,
+        *options: str,
+        all_of_it: bool,
+        size: tuple[int, int] | None = None,
+        has_shell: bool = False,
+        **environ: str,
+    ) -> None:
         self.engine = engine
         self._engines = engines
         program, env = engines.program(engine, *engines.of_document(*options))
         self._said = engines.folder / "said"
         self.terminal = OnTerminal(
-            program, cwd=engines.folder, env={**env, "TERM": "xterm"}, stdout=None if all_of_it else self._said
+            program,
+            cwd=engines.folder,
+            env={**env, "TERM": "xterm", **environ},
+            stdout=None if all_of_it else self._said,
+            size=size,
+            has_shell=has_shell,
         )
         self.answer, self.see, self.type = self.terminal.answer, self.terminal.see, self.terminal.type
 
@@ -82,10 +96,10 @@ def start(tmp_path: Path, electricity_binary: Path, questions: Path) -> Iterator
     """One run after the other, of both engines, that ends with the test."""
     started: list[Typing] = []
 
-    def runs(files: Files, *options: str, all_of_it: bool = False) -> Iterator[Typing]:
+    def runs(files: Files, *options: str, all_of_it: bool = False, **terminal: Any) -> Iterator[Typing]:
         engines = Engines(tmp_path, electricity_binary, files)
         for engine in ENGINES:
-            started.append(Typing(engines, engine, *options, all_of_it=all_of_it))
+            started.append(Typing(engines, engine, *options, all_of_it=all_of_it, **terminal))
             yield started[-1]
             assert started[-1].terminal.process.poll() is not None
             assert not questions.exists() or list(questions.iterdir()) == [], engine

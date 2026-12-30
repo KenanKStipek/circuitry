@@ -45,6 +45,7 @@ mod tui;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use crossterm::event::{self, Event as CEvent, KeyEventKind};
+use oscilloscope_core::asking_runs::{Called, QuestionsFolder, add_asking};
 use oscilloscope_core::diff::Differ;
 use oscilloscope_core::engine::{CofEngine, ElectricityEngine, Engine, EngineCaps, RunSpec};
 use oscilloscope_core::format::without_controls;
@@ -363,7 +364,7 @@ fn process_scan_enabled() -> bool {
 fn print_discovered_runs() -> ExitCode {
     let scan_enabled = process_scan_enabled();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let runs = oscilloscope_core::discovery::discover_runs(
+    let mut runs = oscilloscope_core::discovery::discover_runs(
         registry_io::resolve_runs_dir().as_deref(),
         &oscilloscope_core::registry::RealLiveness,
         if scan_enabled {
@@ -375,13 +376,23 @@ fn print_discovered_runs() -> ExitCode {
         scan_enabled.then_some(cwd.as_path()),
         std::time::SystemTime::now(),
     );
+    let mut asking = QuestionsFolder::of_the_user();
+    asking.look();
+    if let Some(trouble) = &asking.trouble {
+        eprintln!("osi: the open questions can't be read: {trouble}");
+    }
+    add_asking(&mut runs, &asking.runs);
     let labelled_ids: Vec<(Option<&str>, Option<&str>)> = runs
         .iter()
         .map(|r| (r.label.as_deref(), r.run_id.as_deref()))
         .collect();
     let names = oscilloscope_core::names::disambiguated_names(&labelled_ids);
     for (run, name) in runs.iter().zip(names.iter()) {
-        let line = oscilloscope_core::discovery::format_plain_line(run, name.as_deref());
+        let mut line = oscilloscope_core::discovery::format_plain_line(run, name.as_deref());
+        if let Some(asks) = asking.runs.iter().find(|asks| asks.is_found(run)) {
+            line += "  waits  ";
+            line += &oscilloscope_core::questions::answer_command(&asks.run_id);
+        }
         println!("{}", without_controls(&line));
     }
     ExitCode::from(0)
@@ -1779,7 +1790,7 @@ fn do_run(args: RunArgs) -> ExitCode {
 
     let mut live_poller = LiveStatePoller::new(spec.live_state_path());
     let mut events_tailer = EventsTailer::new(spec.events_path());
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     let label_hint = spec
         .label
@@ -1952,6 +1963,12 @@ fn finish_run(
     code
 }
 
+fn new_differ() -> Differ {
+    let mut differ = Differ::new();
+    differ.set_questions(QuestionsFolder::of_the_user());
+    differ
+}
+
 /// How often the TUI redraws at most (DESIGN.md §6.3: "Redraws are
 /// capped (for example 10 per second) and happen only when something
 /// changed").
@@ -2022,6 +2039,8 @@ fn push_story_line(
             | LogKind::Decision
             | LogKind::Report
             | LogKind::Failure
+            | LogKind::Question
+            | LogKind::Answer
     ) {
         return;
     }
@@ -2474,6 +2493,15 @@ fn build_store_screen_if_active(
     ))
 }
 
+/// Notes what following selects now, and selects it while osi follows.
+fn follow_the_run(app: &mut App, render_state: &oscilloscope_core::render::RenderState) {
+    let waits = &render_state.header.waits;
+    app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, waits, app);
+    if app.follow && app.tape_followed_row.is_some() {
+        app.select_tree_path_keeping_details(app.tape_followed_row.clone());
+    }
+}
+
 /// Screen 2's own model (issue #635), built only while it's actually
 /// on display -- the same performance rule `build_tape_if_active`/
 /// `build_store_screen_if_active` already follow.
@@ -2509,7 +2537,7 @@ fn build_flow_screen_if_active(
     // returns `None` -- the Flow must show whatever the selection
     // actually is then, the same as every other screen already does
     // post-run.
-    let still_running = render_state.header.status == RunStatus::Running;
+    let still_running = render_state.header.status.is_going();
     let nothing_selected = selected_path.as_deref() == root_path;
     // While following, the Flow keeps the run's own level, however
     // deep the work is. With follow off the level stays where
@@ -2549,9 +2577,12 @@ fn build_flow_screen_if_active(
             // step that happens to be running in some other pass.
             None
         } else {
-            // Following selects the first running pass or call below
-            // the rule, else whichever step is running.
-            oscilloscope_core::track::followed_row(&track)
+            // Following selects the step that waits for a person, else
+            // the first running pass or call below the rule, else
+            // whichever step is running.
+            let asks = render_state.header.waits.oldest();
+            asks.filter(|_| following_live)
+                .or_else(|| oscilloscope_core::track::followed_row(&track, None))
                 .or_else(|| {
                     oscilloscope_core::screens::default_follow_path(&render_state.unfolded_rows)
                 })
@@ -2595,7 +2626,8 @@ fn build_flow_screen_if_active(
     );
     screen.timeline = timeline;
     app.flow_followed_row = if still_running && level == root_path {
-        oscilloscope_core::track::followed_row(&screen.track).map(str::to_string)
+        let asks = render_state.header.waits.oldest();
+        oscilloscope_core::track::followed_row(&screen.track, asks).map(str::to_string)
     } else {
         None
     };
@@ -2880,7 +2912,7 @@ fn run_tui(
 ) -> ExitCode {
     let mut live_poller = LiveStatePoller::new(spec.live_state_path());
     let mut events_tailer = EventsTailer::new(spec.events_path());
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     // Issue #752: `--label`'s own cleaned value shows from this
     // run's very first frame, as a fallback below `run_start` and
@@ -2907,6 +2939,8 @@ fn run_tui(
     let mut current_state: Option<serde_json::Value> = None;
     let start = Instant::now();
 
+    let mut asking = QuestionsFolder::of_the_user();
+    let mut called = Called::new(&now_rfc3339());
     let mut app = App::new(false);
     app.plan_notice = plan_notice.clone();
     let mut signal_count: u32 = 0;
@@ -3073,6 +3107,7 @@ fn run_tui(
         &plan,
         &now_str,
     );
+    asking.complete(&mut render_state.header);
     let mut tape_screen = build_tape_if_active(
         &mut app,
         &render_state,
@@ -3296,6 +3331,7 @@ fn run_tui(
                 &plan,
                 &now_str,
             );
+            asking.complete(&mut render_state.header);
             let baseline_exists = prev_render_state.is_some();
             mark_highlights(
                 &mut highlights,
@@ -3321,12 +3357,7 @@ fn run_tui(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
-            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
-            if app.follow {
-                if let Some(target) = app.tape_followed_row.clone() {
-                    app.select_tree_path_keeping_details(Some(target));
-                }
-            }
+            follow_the_run(&mut app, &render_state);
             app.reconcile_folding(&render_state.rows);
             app.flow_rows = render_state.unfolded_rows.clone();
             // Issue #704 rule 1: moves the Tape's own selection to
@@ -3335,7 +3366,7 @@ fn run_tui(
             // first row instead on an attach to an already-ended run
             // that never had a selection of its own yet.
             app.tape_select_run_end_once(
-                render_state.header.status == RunStatus::Running,
+                render_state.header.status.is_going(),
                 tape_run_end_default_target(&render_state.rows),
             );
             if app.selected_path.is_none() {
@@ -3679,6 +3710,9 @@ fn run_tui(
                 zone: &LocalZone,
                 no_animation,
             };
+            if called.has_new_of(&render_state.header) {
+                let _ = terminal.ring();
+            }
             let drew = terminal.draw(|f| {
                 tui::draw(
                     f,
@@ -4232,7 +4266,7 @@ fn observe_tick_watch(
         history.write(model.run_start_engine(), backfill_source, model, &plan.tree);
         history.start_new_run();
         *model = RunModel::new();
-        *differ = Differ::new();
+        *differ = new_differ();
     }
     if switched || plan.is_of_another_run(current_run_id.as_deref()) {
         plan.start_over(current_run_id.as_deref());
@@ -4734,7 +4768,7 @@ fn do_watch(args: WatchArgs) -> ExitCode {
 
     let mut live_poller = LiveStatePoller::new(&live_state_path);
     let mut events_tailer = EventsTailer::new(run_dir.join("events.jsonl"));
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     let mut signals = SignalWatcher::new().ok();
     let mut watch_plan = watch_plan;
@@ -4843,7 +4877,7 @@ fn run_tui_watch(
 ) -> WatchOutcome {
     let mut live_poller = LiveStatePoller::new(&live_state_path);
     let mut events_tailer = EventsTailer::new(run_dir.join("events.jsonl"));
-    let mut differ = Differ::new();
+    let mut differ = new_differ();
     let mut model = RunModel::new();
     let mut clock = Clock::new();
     let mut log_lines: Vec<String> = Vec::new();
@@ -4872,6 +4906,8 @@ fn run_tui_watch(
     let mut last_run_start_id: Option<String> = None;
     let mut superseded_run_ids: HashSet<String> = HashSet::new();
 
+    let mut asking = QuestionsFolder::of_the_user();
+    let mut called = Called::new(&now_rfc3339());
     let mut app = App::new(true);
     app.opened_from_runs = opened_from_runs;
     app.screen = starting_screen;
@@ -5035,6 +5071,7 @@ fn run_tui_watch(
         &watch_plan.tree,
         &now_str,
     );
+    asking.complete(&mut render_state.header);
     let mut tape_screen = build_tape_if_active(
         &mut app,
         &render_state,
@@ -5382,6 +5419,7 @@ fn run_tui_watch(
                 &watch_plan.tree,
                 &now_str,
             );
+            asking.complete(&mut render_state.header);
             let baseline_exists = prev_render_state.is_some();
             mark_highlights(
                 &mut highlights,
@@ -5407,16 +5445,11 @@ fn run_tui_watch(
             );
             last_rebuild = Instant::now();
             needs_rebuild = false;
-            app.tape_followed_row = App::follow_target_or_nearest_visible(&render_state.rows, &app);
-            if app.follow {
-                if let Some(target) = app.tape_followed_row.clone() {
-                    app.select_tree_path_keeping_details(Some(target));
-                }
-            }
+            follow_the_run(&mut app, &render_state);
             app.reconcile_folding(&render_state.rows);
             app.flow_rows = render_state.unfolded_rows.clone();
             app.tape_select_run_end_once(
-                render_state.header.status == RunStatus::Running,
+                render_state.header.status.is_going(),
                 tape_run_end_default_target(&render_state.rows),
             );
             if app.selected_path.is_none() {
@@ -5704,6 +5737,9 @@ fn run_tui_watch(
                 zone: &LocalZone,
                 no_animation,
             };
+            if called.has_new_of(&render_state.header) {
+                let _ = terminal.ring();
+            }
             let drew = terminal.draw(|f| {
                 tui::draw(
                     f,

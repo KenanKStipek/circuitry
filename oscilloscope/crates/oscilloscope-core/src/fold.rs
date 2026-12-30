@@ -153,6 +153,8 @@ pub fn is_quick_step(row: &Row) -> bool {
         && row.kind == RowKind::Tool
         && row.status.kind == StatusKind::Done
         && row.duration_s.is_some_and(|secs| secs < 1.0)
+        // What a person has answered is never beside the point.
+        && row.dim.as_deref() != Some("ask")
         // A pass is never a quick step (DESIGN.md's Flow section: a
         // loop's single pass merges into one row of its own, never a
         // quick-steps one), even though this row's own `kind` can
@@ -270,6 +272,14 @@ mod tests {
         let mut r = row(path, depth, kind, status, None);
         r.has_children = true;
         r
+    }
+
+    #[test]
+    fn a_step_that_a_person_answered_is_no_quick_step() {
+        let mut step = row("prime.go", 1, RowKind::Tool, StatusKind::Done, Some(0.0));
+        assert!(is_quick_step(&step));
+        step.dim = Some("ask".to_string());
+        assert!(!is_quick_step(&step));
     }
 
     /// A loop container with exactly one pass never folds away into

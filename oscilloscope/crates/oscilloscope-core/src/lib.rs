@@ -8,6 +8,7 @@
 //! diffing, engine commands and process supervision. The terminal UI
 //! (`ratatui`) lands in O-2, in the `oscilloscope` binary crate only.
 
+pub mod asking_runs;
 pub mod biggest_calls;
 pub mod changes;
 pub mod clock;
@@ -32,6 +33,7 @@ pub mod observe;
 mod pass_name;
 pub mod phase;
 pub mod plan;
+pub mod questions;
 pub mod rail;
 pub mod record;
 pub mod registry;

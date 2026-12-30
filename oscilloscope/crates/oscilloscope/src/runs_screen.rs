@@ -10,11 +10,13 @@ use crate::tui::{
     draw_finished_step_line, draw_key_bar, draw_too_small, fill_border_rows, help_cell, help_row,
     tape_block_title, tape_deviation_style, tape_glyph, tape_glyph_style, tape_help_row,
 };
+use oscilloscope_core::asking_runs::OpenQuestion;
 use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format;
 use oscilloscope_core::history::Outcome;
 use oscilloscope_core::model::StatusKind;
 use oscilloscope_core::names::{display_width, pad_display_width, truncate_display_width};
+use oscilloscope_core::questions;
 use oscilloscope_core::rail::{EdgeStyle, edge_style};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::runs::{
@@ -193,6 +195,7 @@ impl View<'_> {
         let fg = |color| Style::default().fg(color);
         match state {
             RunState::Running => ('●', self.styles.accent),
+            RunState::Waits => ('?', self.styles.secondary),
             RunState::Ended => ('✓', fg(self.theme().status_done)),
             RunState::Failed => ('✗', fg(self.theme().status_failed)),
         }
@@ -251,6 +254,12 @@ impl View<'_> {
         if let Some((start, width)) = self.columns.document {
             row.at(start, &cut(&run.document, width), styles.muted);
         }
+        if run.is_only_asking {
+            row.right(self.columns.time, "—", styles.dim);
+            row.at(self.columns.ends, "", styles.text);
+            self.push_waits(&mut row, run);
+            return self.head_line(row, selected);
+        }
         let time = format::format_duration(header.elapsed_s);
         row.right(self.columns.time, &time, styles.text);
         if let Some(end) = self.columns.tokens {
@@ -282,7 +291,8 @@ impl View<'_> {
         }
         row.at(self.columns.ends, "", styles.text);
         match run.state {
-            RunState::Running => self.push_eta(&mut row, run),
+            _ if run.asks() => self.push_waits(&mut row, run),
+            RunState::Running | RunState::Waits => self.push_eta(&mut row, run),
             _ => {
                 let failed = match run.state {
                     RunState::Failed => run.failed.iter().find(|step| !step.handled),
@@ -293,6 +303,58 @@ impl View<'_> {
             }
         }
         self.head_line(row, selected)
+    }
+
+    /// Nobody knows when a person answers: how long it waits stands in the place of the ETA.
+    fn push_waits(&self, row: &mut Cells, run: &RunBlock) {
+        row.push("waits for you", self.styles.secondary);
+        if let Some(oldest) = run.header.waits.open.first() {
+            let waited = format::format_duration(oldest.waited_s);
+            row.push(&format!(" · {waited}"), self.styles.text);
+        }
+    }
+
+    /// `lead` (`? `, or how far the run is), the step that asks and its question; then
+    /// who wrote it, if a model did, its options and how to answer.
+    fn question_rows(&self, run: &RunBlock, lead: Option<Spans>) -> Vec<Line<'static>> {
+        const MOST: usize = 3;
+        let styles = &self.styles;
+        let open = &run.header.waits.open;
+        let mut lead = lead;
+        let mut out = Vec::new();
+        for asked in open.iter().take(MOST) {
+            let own = vec![("? ".to_string(), styles.secondary)];
+            let mut row = lead.take().unwrap_or(own);
+            let place = questions::place(&asked.path);
+            match place.split_once(" › ") {
+                Some((phase, step)) => {
+                    row.push((phase.to_string(), styles.secondary));
+                    row.push((format!(" › {step}"), styles.text));
+                }
+                None => row.push((place, styles.secondary)),
+            }
+            let form = asked.form.as_ref();
+            let says = form.map(OpenQuestion::says).unwrap_or_default();
+            row.push((format!("   {says}"), bold(styles.text)));
+            out.push(self.below(row));
+            if let Some(author) = form.and_then(OpenQuestion::author) {
+                out.push(self.below(vec![(format!("   {author}"), styles.muted)]));
+            }
+            let run_id = run.header.run_id.as_deref();
+            let command = questions::answer_command(run_id.unwrap_or(&run.key));
+            let mut row: Spans = vec![("╚═ ".to_string(), styles.border)];
+            if let Some(choices) = form.and_then(OpenQuestion::choices) {
+                let room = self.room().saturating_sub(display_width(&command) + 6);
+                row.push((format!("{}   ", cut(&choices, room)), styles.text));
+            }
+            row.push((command, styles.muted));
+            out.push(self.below(row));
+        }
+        if open.len() > MOST {
+            let more = format!("+ {} more questions", open.len() - MOST);
+            out.push(self.below(vec![(more, styles.muted)]));
+        }
+        out
     }
 
     fn push_eta(&self, row: &mut Cells, run: &RunBlock) {
@@ -411,26 +473,33 @@ impl View<'_> {
         self.width.saturating_sub(INDENT + 1)
     }
 
-    /// `✓✓✓✓●····· 5/10 check 3.7s of ~24s`
-    fn place_spans(&self, track: &Track, run: &RunBlock) -> Spans {
+    /// `✓✓✓✓●·····`
+    fn track_glyphs(&self, track: &Track) -> Spans {
         let styles = &self.styles;
         let mut out = Spans::new();
         for phase in &track.phases {
             let glyph = tape_glyph(RowKind::Unknown, phase.status);
             let style = match edge_style(phase.status) {
-                EdgeStyle::Live => styles.accent,
+                EdgeStyle::Live => styles.live(phase.status),
                 EdgeStyle::Ahead => styles.dim,
                 EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, phase.status, self.theme())
                     .remove_modifier(Modifier::BOLD),
             };
             out.push((glyph.to_string(), style));
         }
+        out
+    }
+
+    /// `✓✓✓✓●····· 5/10 check 3.7s of ~24s`
+    fn place_spans(&self, track: &Track, run: &RunBlock) -> Spans {
+        let styles = &self.styles;
+        let mut out = self.track_glyphs(track);
         let place = place(track, &run.header.history_phases);
         out.push((format!(" {}/{} ", place.at, place.of), bold(styles.text)));
-        if let Some((name, time)) = place.phase {
+        if let Some((name, time, status)) = place.phase {
             let style = match run.state {
                 RunState::Failed => bold(self.state_style(run.state).1),
-                _ => styles.accent,
+                _ => styles.live(status),
             };
             out.push((name, style));
             out.push((format!(" {time}"), styles.text));
@@ -584,7 +653,17 @@ impl View<'_> {
     /// The rows under a running run. `opened` is how many rows its
     /// lanes and calls may take when it is the only one going.
     fn running_rows(&self, run: &RunBlock, opened: Option<usize>) -> Vec<Line<'static>> {
+        if run.is_only_asking {
+            return self.question_rows(run, None);
+        }
         let mut out = Vec::new();
+        if self.size != Size::Wide && run.state == RunState::Waits && run.asks() {
+            let place = place(&run.track, &run.header.history_phases);
+            let mut lead = self.track_glyphs(&run.track);
+            let at = format!(" {}/{} ", place.at, place.of);
+            lead.push((at, bold(self.styles.text)));
+            return self.question_rows(run, Some(lead));
+        }
         if self.size == Size::Wide {
             let rows = opened.unwrap_or(0);
             let name_end = 44;
@@ -602,6 +681,7 @@ impl View<'_> {
                 Line::from(spans)
             }));
             if opened.is_some() {
+                out.extend(self.question_rows(run, None));
                 return out;
             }
         } else {
@@ -617,6 +697,7 @@ impl View<'_> {
             }
             _ => out.extend(self.lanes_in_one(&lanes)),
         }
+        out.extend(self.question_rows(run, None));
         out
     }
 
@@ -668,6 +749,19 @@ impl View<'_> {
     }
 }
 
+/// Why no question of another program can be shown, in the place of the questions.
+fn trouble_lines(screen: &RunsScreen, width: usize, ctx: &DrawCtx) -> Vec<Line<'static>> {
+    let Some(trouble) = &screen.trouble else {
+        return Vec::new();
+    };
+    let style = Style::default().fg(ctx.theme.warning);
+    let lines = crate::tui::wrap_each_line(trouble, width.saturating_sub(4));
+    let lines = lines
+        .into_iter()
+        .map(|line| Line::styled(format!("   {line}"), style));
+    lines.chain([Line::default()]).collect()
+}
+
 /// The list's rows, and the first and last of the selected run's.
 fn list_rows(
     view: &View,
@@ -681,6 +775,7 @@ fn list_rows(
     let finished_rows = screen.finished.len() * 2;
     let earlier_shown = wide || screen.running.is_empty() && screen.finished.is_empty();
     let blank = Line::default;
+    out.extend(trouble_lines(screen, view.width, view.ctx));
     for (i, run) in screen.running.iter().enumerate() {
         if i > 0 {
             out.push(blank());
@@ -784,7 +879,9 @@ pub fn draw_runs(
     let inner = block.inner(pane);
     frame.render_widget(block, pane);
     if screen.keys().is_empty() {
-        frame.render_widget(Paragraph::new(no_runs_lines(scan_enabled, ctx)), inner);
+        let mut lines = trouble_lines(screen, inner.width as usize, ctx);
+        lines.extend(no_runs_lines(scan_enabled, ctx));
+        frame.render_widget(Paragraph::new(lines), inner);
     } else {
         draw_runs_list(frame, inner, screen, state, now, ctx);
     }
@@ -792,6 +889,10 @@ pub fn draw_runs(
     let says = |text: &str| Line::styled(format!(" {text}"), Style::default().fg(ctx.theme.text));
     if let Some(note) = &state.note {
         frame.render_widget(Paragraph::new(says(note)), status);
+    } else if let Some(run) = asking_run(screen, state.cursor) {
+        let spans = crate::tui::question_spans(&run.header, Some(&run.name), area.width, ctx);
+        let line = Line::from(spans.unwrap_or_default());
+        frame.render_widget(Paragraph::new(line), status);
     } else if screen.newest_finished().is_some() {
         draw_runs_status_line(frame, status, screen, now, ctx);
     } else if screen.running.is_empty() {
@@ -829,10 +930,17 @@ pub fn draw_runs(
     }
 }
 
+/// The run whose question the status line names: the selected one, or the first that asks.
+fn asking_run(screen: &RunsScreen, cursor: usize) -> Option<&RunBlock> {
+    let selected = screen.running.get(cursor).filter(|run| run.asks());
+    selected.or_else(|| screen.asking().next())
+}
+
 fn status_style(kind: StatusKind, theme: &Theme) -> Style {
     let fg = |color| Style::default().fg(color);
     match kind {
         StatusKind::Running => bold(fg(theme.accent_primary)),
+        StatusKind::Asks => crate::tui::asks_style(theme),
         StatusKind::Failed => fg(theme.status_failed),
         _ => fg(theme.status_done),
     }
@@ -1015,7 +1123,14 @@ fn blocks_help_key_rows(theme: &Theme, width: u16) -> Vec<Vec<Line<'static>>> {
             muted,
             "path separator",
         ),
-        ("⋯", muted, "a name cut short", "", muted, ""),
+        (
+            "⋯",
+            muted,
+            "a name cut short",
+            "?",
+            status_style(StatusKind::Asks, theme),
+            "waits for your answer",
+        ),
     ]
     .into_iter()
     .map(|(symbol, style, means, symbol2, style2, means2)| {
@@ -1061,14 +1176,20 @@ fn clock_help_key_rows(theme: &Theme, width: u16) -> Vec<Vec<Line<'static>>> {
         (
             cell("┃", accent),
             "now",
-            cell("┬", dim),
-            "a tick of the time axis",
+            cell("? ····", styles.secondary),
+            "waits for you · waited",
         ),
         (
             cell("▁▂▃▄▅▆▇█", accent),
             "new input per minute",
+            Vec::new(),
+            "",
+        ),
+        (
             cell("░", muted),
-            "input read again from cache",
+            "read again from cache",
+            cell("┬", dim),
+            "a tick of the time axis",
         ),
         (
             cell("↑ ↓", text),
@@ -1220,6 +1341,15 @@ fn totals_spans(view: &View, screen: &RunsScreen) -> Spans {
         }
         [first, ..] => end("first ends", first),
     }
+    let waited = blocks().map(|run| match run.header.waits.open.first() {
+        Some(oldest) if run.is_only_asking => oldest.waited_s,
+        _ => run.header.waits.paused_s,
+    });
+    let waited: f64 = waited.sum();
+    if waited >= 1.0 && !compact {
+        out.push(("  waited ".to_string(), styles.muted));
+        out.push((format::format_duration(waited), styles.text));
+    }
     let costs: Vec<_> = blocks().filter_map(|run| run.header.cost).collect();
     out.push(("  Cost ".to_string(), styles.muted));
     if costs.is_empty() {
@@ -1256,9 +1386,15 @@ fn draw_runs_status_line(
 }
 
 /// The header band's counts of the running and the undismissed runs.
-fn header_counts(screen: &RunsScreen) -> [(char, usize, &'static str, StatusKind); 3] {
+fn header_counts(screen: &RunsScreen) -> [(char, usize, &'static str, StatusKind); 4] {
     let count = |state| screen.count(state);
+    let asking = screen.asking().count();
+    let waits = match asking {
+        1 => "Waits for You",
+        _ => "Wait for You",
+    };
     [
+        ('?', asking, waits, StatusKind::Asks),
         (
             '●',
             count(RunState::Running),

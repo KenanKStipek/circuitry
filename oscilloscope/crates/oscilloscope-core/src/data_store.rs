@@ -6,6 +6,7 @@ use crate::diff::parse_instant;
 use crate::format::{format_bytes, format_tokens};
 use crate::model::{NodeMeta, StatusKind};
 use crate::plan::normalize_pass_segments;
+use crate::questions::SelectedQuestion;
 use crate::rail::Ctx;
 use crate::render::{Row, RowKind};
 use crate::track::{Doing, TrackCtx, is_live, pass_index};
@@ -29,6 +30,8 @@ pub enum Mark {
     /// A stored value: it finished, so it needs none.
     Stored,
     Running,
+    /// It waits for a person.
+    Asks,
     Failed {
         handled: bool,
     },
@@ -123,8 +126,8 @@ pub type FileCalls = BTreeMap<String, Vec<FileCall>>;
 /// What the user has chosen on the Store.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StoreView<'a> {
-    /// The entry the cursor is on, unless `follow` keeps it on the
-    /// newest value.
+    /// The entry the cursor is on, unless `follow` keeps it on the step
+    /// that waits for a person, or else on the newest value.
     pub selected: Option<&'a str>,
     pub follow: bool,
     pub by_hand: Option<&'a GroupsByHand>,
@@ -209,6 +212,8 @@ struct Entry {
     name: String,
     kind: EntryKind,
     running: bool,
+    /// It waits for a person, or what is in it does and nothing works.
+    asks: bool,
     written: Option<String>,
     /// A value's own size; a group's is its entries'.
     size: u64,
@@ -294,6 +299,7 @@ impl Entry {
             name,
             kind: EntryKind::Group,
             running: false,
+            asks: false,
             written: None,
             size: 0,
             line: String::new(),
@@ -536,6 +542,7 @@ impl<'a> Builder<'a> {
             name: path.rsplit('.').next().unwrap_or(path).to_string(),
             kind: EntryKind::Value,
             running: false,
+            asks: false,
             written: node.and_then(|n| n.completed_at.clone()),
             size: value_size(value),
             line: value_line(value, false),
@@ -596,6 +603,7 @@ impl<'a> Builder<'a> {
             name: row.label.clone(),
             kind,
             running,
+            asks: row.status.kind == StatusKind::Asks,
             written: node.completed_at.clone().filter(|_| !running),
             size,
             line,
@@ -626,6 +634,7 @@ impl<'a> Builder<'a> {
                 false => EntryKind::Decision,
             },
             running,
+            asks: row.status.kind == StatusKind::Asks,
             written: node.completed_at.clone().filter(|_| !running),
             size: value.map_or(0, value_size),
             line: match (error, node.branch.as_deref()) {
@@ -659,6 +668,7 @@ impl<'a> Builder<'a> {
             name: row.label.clone(),
             kind: EntryKind::Group,
             running,
+            asks: row.status.kind == StatusKind::Asks,
             written: None,
             size: 0,
             line: String::new(),
@@ -684,6 +694,7 @@ impl<'a> Builder<'a> {
                         name: name.clone(),
                         kind: EntryKind::Value,
                         running: false,
+                        asks: false,
                         written: node.completed_at.clone(),
                         size: value_size(value),
                         line: value_line(value, false),
@@ -749,6 +760,7 @@ impl<'a> Builder<'a> {
         }
         let mut only = group.children.remove(0);
         only.running |= group.running;
+        only.asks |= group.asks;
         if step.row.kind != RowKind::Pass {
             only.name = format!("{} › {}", group.name, only.name);
         } else if !matches!(
@@ -771,6 +783,7 @@ impl<'a> Builder<'a> {
             name: crate::rail::pass_display_name(loop_path, index, &self.ctx),
             kind: EntryKind::Group,
             running: is_live(row.status.kind),
+            asks: row.status.kind == StatusKind::Asks,
             written: None,
             size: 0,
             line: String::new(),
@@ -841,6 +854,7 @@ fn input_entry(state: Option<&Value>) -> Option<Entry> {
             name: name.clone(),
             kind: EntryKind::Value,
             running: false,
+            asks: false,
             written: None,
             size: value_size(value),
             line: value_line(value, false),
@@ -857,6 +871,7 @@ fn input_entry(state: Option<&Value>) -> Option<Entry> {
         name: "input".to_string(),
         kind: EntryKind::Group,
         running: false,
+        asks: false,
         written: None,
         size: 0,
         line: String::new(),
@@ -875,6 +890,7 @@ fn row_of(entry: &Entry, depth: usize, by_hand: &GroupsByHand) -> StoreRow {
     let sum = entry.sum();
     let mark = match entry.kind {
         EntryKind::Failed { handled, .. } => Mark::Failed { handled },
+        _ if entry.asks => Mark::Asks,
         _ if entry.running => Mark::Running,
         EntryKind::Decision => Mark::Decision,
         EntryKind::Group if open => Mark::Opened,
@@ -1196,7 +1212,21 @@ fn select(entry: &Entry, ctx: &TrackCtx<'_>) -> SelectedEntry {
             out.body = Body::Text(error_text(error));
             out.reference = Some(format!("{{{{{path}.meta.error}}}}"));
         }
-        EntryKind::Running => out.holds = "nothing yet: the step is running".to_string(),
+        EntryKind::Running => {
+            let what = if entry.asks {
+                "waits for you"
+            } else {
+                "is running"
+            };
+            out.holds = format!("nothing yet: the step {what}");
+            let header = ctx.header;
+            let question = node.and_then(|node| {
+                SelectedQuestion::new(path, node.meta, &header.waits, header.run_id.as_deref())
+            });
+            if let Some(question) = question {
+                out.body = Body::Text(question.sentences().join("\n"));
+            }
+        }
         EntryKind::Group => {
             out.written = sum.written;
             out.holds = counted;
@@ -1651,7 +1681,7 @@ pub fn build_data_store(
         entry.is_phase = true;
     }
     let ctx = &builder.ctx;
-    let running = header.status == crate::model::RunStatus::Running;
+    let running = header.status.is_going();
     let sums: Vec<Sum> = entries.iter().map(Entry::sum).collect();
     let needle = view.search.map(str::to_lowercase).filter(|s| !s.is_empty());
     let mut files = written_files(file_calls, flat);
@@ -1707,7 +1737,11 @@ pub fn build_data_store(
             None => nearest_outward(path, |p| find(&entries, p).is_some()),
         }
     });
-    let chosen = chosen.map(str::to_string).or_else(newest);
+    let asks = || {
+        let asks = header.waits.oldest()?;
+        nearest_outward(asks, |p| find(&entries, p).is_some())
+    };
+    let chosen = chosen.or_else(asks).map(str::to_string).or_else(newest);
     let nothing_by_hand = GroupsByHand::new();
     let by_hand = view.by_hand.unwrap_or(&nothing_by_hand);
     // The row of a merged group, when it is the one selected.
@@ -2063,6 +2097,7 @@ mod tests {
             let mark = match r.mark {
                 Mark::Stored | Mark::File => ' ',
                 Mark::Running => '●',
+                Mark::Asks => '?',
                 Mark::Failed { .. } => '✗',
                 Mark::Decision => '◆',
                 Mark::Folded => '▹',

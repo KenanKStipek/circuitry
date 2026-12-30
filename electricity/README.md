@@ -113,7 +113,8 @@ subset of the language:
   text itself, `RunRequest::text`, which needn't be in a file.
 - **Questions.** `electricity run` takes `--answers <file>` and `--no-ask` for a document's
   [`ask`](../docs/plugins/ask.md) steps, and else a line of stdin for each. After that it asks
-  in its terminal and waits, as `cof run` does. `cof answer` answers its questions, too.
+  in its terminal and waits, with the same form as `cof run` (and in plain text with
+  `CIRCUITRY_FORMS=plain`). `cof answer` answers its questions, too.
   `electricity <config> <document>` has none of it and takes the defaults. For the library
   they are `RunRequest::answers` and `RunRequest::no_ask`: without the second it reads the
   stdin of its process, and shows its questions on that process's terminal.

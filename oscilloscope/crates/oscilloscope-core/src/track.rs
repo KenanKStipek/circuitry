@@ -2,13 +2,15 @@
 //! phases of the level shown, and the running phase opened into one
 //! row per lane and one per call.
 
+use crate::asking_runs::OpenQuestion;
 use crate::hangers::Hanger;
 use crate::level::is_under;
 use crate::model::{
     AgentLive, AgentLiveCurrentTool, NodeMeta, StatusKind, agent_quiet_text, prompt_live_figures,
-    subtree_span_s,
+    subtree_span,
 };
 use crate::phase::PhaseUsual;
+use crate::questions::is_in;
 use crate::rail::{Ctx, EdgeStyle, Station, edge_style};
 use crate::render::{Row, RowKind};
 use crate::silence::ModelWait;
@@ -160,7 +162,10 @@ pub struct Opened {
     /// The one loop or `dynamic` the phase is, named on the rule:
     /// `⟳ repos · 2 at once`, `sweep · 3 at once`.
     pub section: Option<(RowKind, String)>,
+    /// With those that ask.
     pub running_calls: usize,
+    /// Those that wait for a person.
+    pub asking_calls: usize,
     pub rows: Vec<OpenRow>,
 }
 
@@ -282,10 +287,13 @@ pub(crate) fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
     if is_ahead(row.status.kind) {
         return None;
     }
+    let worked = ctx.model.asked_and_worked();
     if row.duration_s.is_some() || !is_live(row.status.kind) {
-        return row
-            .duration_s
-            .or_else(|| subtree_span_s(&row.path, ctx.flat));
+        let of_its_steps = || {
+            let (from, to) = subtree_span(&row.path, ctx.flat)?;
+            worked.worked_s(&row.path, from, to)
+        };
+        return row.duration_s.or_else(of_its_steps);
     }
     // A pass has no node of its own: it started with its first step.
     let under = format!("{}.", row.path);
@@ -295,7 +303,7 @@ pub(crate) fn time_of(row: &Row, ctx: &TrackCtx<'_>) -> Option<f64> {
         .take_while(|(path, _)| path.starts_with(&under))
         .filter_map(|(_, node)| node.created_at.as_deref())
         .min()?;
-    crate::observe::duration_seconds(first, ctx.now)
+    worked.worked_s(&row.path, first, ctx.now)
 }
 
 pub(crate) fn is_leaf(row: &Row) -> bool {
@@ -463,7 +471,7 @@ pub(crate) fn build_track(edges: Option<(Station, Station)>, ctx: &TrackCtx<'_>)
     if !ctx.positions.contains_key(ctx.host) {
         return Track::default();
     }
-    let run_ended = ctx.header.status != crate::model::RunStatus::Running;
+    let run_ended = !ctx.header.status.is_going();
     let (all_steps, steps) = level_steps(ctx);
     let usual_of = |path: &str| {
         let name = path.strip_prefix("prime.").filter(|_| edges.is_some())?;
@@ -620,7 +628,8 @@ fn open_phase(phase: &Row, ctx: &TrackCtx<'_>) -> Opened {
         phase: phase.path.clone(),
         name: phase.label.clone(),
         section,
-        running_calls: running_calls(&rows),
+        running_calls: calls_that(&rows, &is_live),
+        asking_calls: calls_that(&rows, &|status| status == StatusKind::Asks),
         rows,
     }
 }
@@ -642,14 +651,24 @@ fn pass_text(row: &Row, ctx: &TrackCtx<'_>) -> String {
     )
 }
 
-/// The calls running anywhere in `rows`.
-fn running_calls(rows: &[OpenRow]) -> usize {
+/// How many calls anywhere in `rows` have a status that *counts*.
+fn calls_that(rows: &[OpenRow], counts: &impl Fn(StatusKind) -> bool) -> usize {
     rows.iter()
         .map(|r| match r.doing {
-            Doing::Call(..) => usize::from(is_live(r.status)),
-            _ => running_calls(&r.children),
+            Doing::Call(..) => usize::from(counts(r.status)),
+            _ => calls_that(&r.children, counts),
         })
         .sum()
+}
+
+/// `3 running · 1 asks`: *going* calls, *asking* of which wait for a person.
+pub fn going_text(going: usize, asking: usize) -> String {
+    let asks = format!("{asking} {}", if asking == 1 { "asks" } else { "ask" });
+    match going.saturating_sub(asking) {
+        0 if asking > 0 => asks,
+        running if asking > 0 => format!("{running} running · {asks}"),
+        running => format!("{running} running"),
+    }
 }
 
 /// The steps of `path`, one after the other: a row per call, and one
@@ -970,6 +989,13 @@ pub(crate) fn call(row: &Row, name: String, ctx: &TrackCtx<'_>) -> OpenRow {
         waiting_call(&row.path, row.kind, ctx)
     } else if row.kind == RowKind::Tool && crate::screens::is_agent_row(row, ctx.flat, ctx.plan) {
         Doing::Call("agent", agent_doing(row, node, ctx))
+    } else if row.status.kind == StatusKind::Asks {
+        let asked = ctx.header.waits.of(&row.path);
+        let question = asked.and_then(|asked| asked.form.as_ref());
+        Doing::Call(
+            "asks",
+            question.map(OpenQuestion::says).into_iter().collect(),
+        )
     } else if row.kind == RowKind::Tool {
         Doing::Call("tool", tool_doing(row, node).into_iter().collect())
     } else {
@@ -1177,9 +1203,14 @@ fn agent_doing(row: &Row, node: Option<&NodeMeta>, ctx: &TrackCtx<'_>) -> Vec<St
     out
 }
 
-/// What following selects: the first running pass or call below the
+/// The row following is on: the one that is or holds the step *asks*,
+/// which waits for a person, else the first running pass or call below the
 /// rule, however deep it lies, else the first running row.
-pub fn followed_row(track: &Track) -> Option<&str> {
+pub fn followed_row<'a>(track: &'a Track, asks: Option<&str>) -> Option<&'a str> {
+    fn holding<'a>(rows: &'a [OpenRow], path: &str) -> Option<&'a OpenRow> {
+        let row = rows.iter().find(|r| is_in(path, &r.path))?;
+        holding(&row.children, path).or(Some(row))
+    }
     fn work(rows: &[OpenRow]) -> Option<&OpenRow> {
         rows.iter().filter(|r| is_live(r.status)).find_map(|r| {
             if r.kind == RowKind::Pass || matches!(r.doing, Doing::Call(..)) {
@@ -1190,8 +1221,8 @@ pub fn followed_row(track: &Track) -> Option<&str> {
         })
     }
     let rows = || track.opened.iter().map(|o| o.rows.as_slice());
-    rows()
-        .find_map(work)
+    asks.and_then(|asks| rows().find_map(|rows| holding(rows, asks)))
+        .or_else(|| rows().find_map(work))
         .or_else(|| rows().flatten().find(|r| is_live(r.status)))
         .map(|r| r.path.as_str())
 }
@@ -1599,6 +1630,14 @@ pub(crate) mod tests {
     /// the open call's in the transcript, and the tool's name stands
     /// alone when that can't be read.
     #[test]
+    fn a_call_that_asks_does_not_count_as_running() {
+        assert_eq!(going_text(0, 0), "0 running");
+        assert_eq!(going_text(3, 0), "3 running");
+        assert_eq!(going_text(3, 1), "2 running · 1 asks");
+        assert_eq!(going_text(2, 2), "2 ask");
+    }
+
+    #[test]
     fn a_running_agents_text_names_its_tool_and_the_tools_target() {
         let live = json!({
             "engine": "pi", "model": "large",
@@ -1978,11 +2017,12 @@ effects:
                     name: "check".to_string(),
                     section: None,
                     running_calls: 0,
+                    asking_calls: 0,
                     rows,
                 }],
                 ..Track::default()
             };
-            followed_row(&track).map(str::to_string)
+            followed_row(&track, None).map(str::to_string)
         };
         let lane = |name: &str, kind: RowKind, status: StatusKind, children: Vec<OpenRow>| {
             let mut lane = row(name, status, Doing::Steps(Vec::new()), children);
@@ -2010,6 +2050,30 @@ effects:
             lane_of("x", 2, 1, 0).children,
         );
         assert_eq!(follow(vec![branch]).as_deref(), Some("r1"));
+        // A question goes first, in the row that holds it, and the oldest is given.
+        let track = Track {
+            opened: vec![Opened {
+                phase: "p".to_string(),
+                name: "p".to_string(),
+                section: None,
+                running_calls: 0,
+                asking_calls: 0,
+                rows: vec![lane(
+                    "p.x",
+                    RowKind::Loop,
+                    running,
+                    vec![
+                        lane("p.x.iter_0", RowKind::Pass, running, Vec::new()),
+                        lane("p.x.iter_1", RowKind::Pass, running, Vec::new()),
+                    ],
+                )],
+            }],
+            ..Track::default()
+        };
+        assert_eq!(followed_row(&track, None), Some("p.x.iter_0"));
+        let asks = Some("p.x.iter_1.go");
+        assert_eq!(followed_row(&track, asks), Some("p.x.iter_1"));
+        assert_eq!(followed_row(&track, Some("p.y")), Some("p.x.iter_0"));
         let empty = lane("setup", RowKind::Use, running, Vec::new());
         assert_eq!(follow(vec![empty]).as_deref(), Some("setup"));
     }
@@ -2188,7 +2252,7 @@ effects:
             assert_eq!(opened.running_calls, 1);
             let names: Vec<&str> = opened.rows.iter().map(|r| r.name.as_str()).collect();
             assert_eq!(names, calls);
-            assert_eq!(followed_row(&track), Some("prime.files.iter_1.save"));
+            assert_eq!(followed_row(&track, None), Some("prime.files.iter_1.save"));
         }
     }
 

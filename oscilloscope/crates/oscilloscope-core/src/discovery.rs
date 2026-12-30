@@ -506,12 +506,13 @@ pub fn discover_runs(
 
 /// A run counts as running only until its `run_end`: one the registry
 /// already has an outcome for isn't found again by the process that is
-/// still exiting or by its last state file.
+/// still exiting or by its last state file. A later run can write to the
+/// same file: only a run without an id is told by that.
 pub fn leave_out_finished(runs: &mut Vec<DiscoveredRun>, finished: &[RegistryEntry]) {
     runs.retain(|run| {
-        !finished.iter().any(|entry| {
-            run.run_id.as_deref() == Some(&entry.run_id)
-                || run.live_state.as_deref() == Some(Path::new(&entry.live_state))
+        !finished.iter().any(|entry| match run.run_id.as_deref() {
+            Some(run_id) => run_id == entry.run_id,
+            None => run.live_state.as_deref() == Some(Path::new(&entry.live_state)),
         })
     });
 }

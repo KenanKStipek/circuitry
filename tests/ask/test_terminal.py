@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import logging
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from rich.console import Console
+from rich.live import Live
 
 from circuitry import output
 from circuitry.ask.form import read_form
@@ -80,6 +82,20 @@ def nothing_stays_hidden() -> Iterator[None]:
     yield
     output.before_others_write = None
     output.show_live_regions()
+
+
+def test_a_spinner_that_comes_back_takes_no_line_away() -> None:
+    file = io.StringIO()
+    console = Console(file=file, force_terminal=True, width=40, height=10, color_system=None)
+    live = Live("one\ntwo", console=console, auto_refresh=False, transient=True)
+    with output.hidden_by_questions(live):
+        live.refresh()
+        output.hide_live_regions()
+        file.write("answered\n")
+        output.show_live_regions()
+        live.refresh()
+    goes_up = "\x1b[1A"
+    assert goes_up not in file.getvalue().partition("answered")[2].partition("two")[0]
 
 
 def test_one_question_at_a_time_the_oldest_first(desk: Desk) -> None:

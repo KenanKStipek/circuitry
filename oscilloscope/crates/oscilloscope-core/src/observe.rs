@@ -500,6 +500,21 @@ pub enum Event {
         path: String,
         took_else: bool,
     },
+    /// A step waits for a person.
+    Ask {
+        ts: String,
+        /// That of the step's `start`.
+        id: Option<i64>,
+        path: String,
+    },
+    /// The question of an `ask` line has its answer.
+    Answer {
+        ts: String,
+        id: Option<i64>,
+        path: String,
+        from: Option<String>,
+        waited_ms: Option<u64>,
+    },
     RunEnd {
         ts: String,
         ok: bool,
@@ -627,6 +642,21 @@ pub fn parse_event(value: &Value) -> Option<Event> {
                 },
             })
         }
+        "ask" => Some(Event::Ask {
+            ts,
+            id: value.get("id").and_then(Value::as_i64),
+            path: value.get("path")?.as_str()?.to_string(),
+        }),
+        "answer" => Some(Event::Answer {
+            ts,
+            id: value.get("id").and_then(Value::as_i64),
+            path: value.get("path")?.as_str()?.to_string(),
+            from: value
+                .get("from")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            waited_ms: value.get("waited_ms").and_then(Value::as_u64),
+        }),
         "run_end" => Some(Event::RunEnd {
             ts,
             ok: value.get("ok")?.as_bool()?,

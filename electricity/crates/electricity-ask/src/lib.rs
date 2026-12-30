@@ -12,8 +12,15 @@
 //! and [`Lines`] get their bytes from whoever starts the run.
 
 mod answers;
+mod cell_table;
+pub mod cells;
+mod colors;
+mod draft;
+mod drawn;
+pub mod drawn_terminal;
 pub mod folder;
 mod form;
+mod keys;
 mod lines;
 mod plain;
 mod sources;
@@ -23,7 +30,11 @@ mod texts;
 mod waiting;
 
 pub use answers::{Looked, check_answer, default_answer, look_at_answer};
+pub use colors::Colors;
+pub use draft::{Draft, as_typed, first_drafts, look_at_drafts};
+pub use drawn::{Clock, Did, DrawnForm, Key, Line, Style, answered, put_off};
 pub use form::{Form, ReadOptions, Reading, read_form};
+pub use keys::{Keys, Sent};
 pub use lines::{Lines, MAX_LINE_BYTES};
 pub use plain::{PlainForm, Reply, has_its_answer, introduction};
 pub use sources::{ANY_PASS, Answer, Answers, NOBODY_ANSWERS, parts_after, value_of};
@@ -31,6 +42,8 @@ pub use step::{REFUSED_STEP_KEYS, refused_step_keys};
 pub use texts::did_you_mean;
 pub use texts::{one_line, several_lines};
 pub use waiting::{Countdown, FOLDER_REMOVED, PausedTime, People, Question, Waited, say};
+
+use std::path::Path;
 
 /// A mistake in a form, or in an answer to one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,4 +111,21 @@ pub trait Places {
     /// What is at *path*, from the folder that the run works in.
     fn kind(&self, path: &str) -> Option<PlaceKind>;
     fn home(&self) -> Option<String>;
+    /// What is in *folder*. Without it, no path is completed.
+    fn inside(&self, _folder: &str) -> Vec<(String, PlaceKind)> {
+        Vec::new()
+    }
+}
+
+/// What a folder of this computer has in it, for [`Places::inside`].
+pub fn entries_of(folder: &Path) -> Vec<(String, PlaceKind)> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let entry = |entry: std::fs::DirEntry| {
+        let kind = match entry.path().is_dir() {
+            true => PlaceKind::Folder,
+            false => PlaceKind::File,
+        };
+        Some((entry.file_name().into_string().ok()?, kind))
+    };
+    entries.filter_map(entry).collect()
 }

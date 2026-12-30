@@ -194,6 +194,15 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
    - Rows follow the plan's order, not `created_at`, for as long as the state holds a saved node.
    - Without a plan there is no order to apply, and a saved node reads as it was saved until the events say this run started it. The Store shows what the state holds, a waiting step's saved value included.
 
+**A step that waits for a person.** The step of an `ask` tool asks while its `meta.question` has an
+`id` and no `answered_at`, or while there is an `ask` event without its `answer` or `end`: its status
+is `Asks`, not `Running`. So is that of a container when an open question is in it and nothing in it
+works: a container that is only around others doesn't count as working. The run is `Waits` when the
+same is true of the whole run. `questions::AskedAndWorked` has when questions were open and when
+steps worked, and `questions::Paused` the difference: the time in which a question was open and
+nothing else ran, which is what the engines count in `totals.paused_s`. Circuitry Studio takes
+both from here.
+
 ### 2.2 Why a node was skipped
 
 | Reason | How to tell |
@@ -222,6 +231,8 @@ Two inputs feed these rules: the plan (§5), and a sequence of observations. An 
 | a non-running, failed node restarts running with the same `created_at` | `↻ <path> retry` |
 | a complete node completes again with the same `created_at` | `↻ <path> retry` for the earlier failure, then its own `✓`/`✗` |
 | a complete unnamed-loop node's `created_at` moved | `▶`/`✓` lines for the new pass, numbered `#k` |
+| `meta.question` got an `id` and has no answer | `? <path> asks: <question>  ·  cof answer <run>` |
+| `completed_at` of a step that asked became set | `✓ <path>  answered <from where> after <how long>` |
 | `last_run.completed_at` set | `■ run ok / failed: <prime.meta.error>  <totals>` |
 
 A `report` effect (#605) fires none of the above — it has its own log
@@ -713,7 +724,8 @@ way, a loop pass that holds a named report alongside one real step
 still folds exactly as if the report weren't there at all.
 
 Follow is **on when the TUI starts**: the selection tracks the running
-effect (`App::follow_target`), and stays put when nothing is running. A
+effect (`App::follow_target`), or a step that waits for a person first
+(§6.3i), and stays put when there is neither. A
 move by hand turns follow off, and `f` toggles it.
 
 **What's in flight** (`render::TokenBar`, `build_token_bar`,
@@ -1063,6 +1075,37 @@ greyscale ramp, picking whichever is closer); 16 colours falls back to
 `terminal` with one log line saying so; `NO_COLOR` always wins, over any
 theme, resetting every role to the terminal's own default — structure
 still reads from glyphs and modifiers, never colour alone.
+
+### 6.3i A run that waits for a person (issue #1052)
+
+- **What a question says.** `asking_runs::QuestionsFolder` reads the folder that all runs share
+  (`electricity_ask::folder::look_at_runs_in`, which removes nothing). It is read every two seconds
+  for Runs, and for one open run only while the state or the events say that it asks. Without the
+  folder, the text comes from `meta.params_rendered`. All of it goes through
+  `electricity_ask::one_line`, since a model can have written it.
+- **Runs** matches these runs with those it knows by run id, or by pid and live-state path as long as
+  the id isn't known: an earlier run can have written to the same path.
+  A run that is known only by its process gets its id and its files from the folder
+  (`complete_found`), after the answer too: off Linux, a process doesn't tell where the relative path
+  of its `--live-state` starts. One that writes files is watched like any other. For one without, `runs::asking_block` makes the
+  block.
+- **Time.** `questions::OwnTime` is a clock that stands while the run is paused. The history record,
+  the Flow's timeline and the Signal's chart are in that time; `Wait`s say where it stood, and
+  `by_the_clock` leads back to the time of day. A phase's own time leaves out only what was paused in
+  the phase. A history line has no new field: `wall_s`, `busy_s` and the offsets just are without the
+  wait, so an older osi reads it too. There is no ETA while a question is open. After the answer it is worked
+  out again, with what the running phases have waited: `RunModel::revision` changes with that.
+- **Following.** What following selects is the step of the oldest open question (`Waits::oldest`), on
+  the Tape (`App::follow_target`), the Flow, the Signal and the Store alike, whatever works beside it;
+  without a question, what it always was. On the Flow the pane has the step itself, and the row that
+  is followed is the one that holds it (`track::followed_row`). The Signal has the question in
+  the step's row, or in one of its own below the phase, and the Store where the value will be.
+- **The bell.** `asking_runs::Called` knows which questions have rung it, and since when somebody
+  looks: one that was asked before doesn't ring.
+- **`--log`.** An `ask` event has no text. `Differ` holds its line until the folder or the state has
+  the question, for at most as long as it holds an `end`. Without events, the state has the question at
+  once, but not that a model wrote it: the folder is asked first there, too. The line of the step's end says how it was
+  answered, and never the answer.
 
 ### 6.3a Screens and `--glance` (issue #626)
 
@@ -1866,8 +1909,9 @@ agents among them share a row per step.
 
 **Keys.** `↑↓` and `j`/`k` select a row of the ledger and stop
 following; `f` follows again. While following, and until something is
-selected, the selection is the running phase, or, once the run has
-ended, the phase that used the most. It is the selection every screen
+selected, the selection is the row of a step that waits for a person
+(§6.3i), else the running phase, or, once the run has ended, the phase
+that used the most. It is the selection every screen
 shares (`App::selected_path`): a step selected elsewhere selects the
 innermost row over it. `enter` (`spending_view::Enter`) folds or opens
 a phase, from its own row or a lane's, and opens the step full-screen
@@ -2055,7 +2099,8 @@ breaks at a dot. A failed step's entry has its error, and refers to
 expression `state.input["a.b"]`, since a template splits a name at its
 dots; the line under it says so.
 
-**Keys.** While osi follows, the cursor is on the newest value, or on
+**Keys.** While osi follows, the cursor is on the newest value (or a
+step that waits for a person, §6.3i), or on
 the folded group that holds it; `f` turns following on and off. `↑↓`
 and their aliases move from where the cursor is, over every row but a
 loop's `+ 4 running` (`App::handle_store_key`), and turn it off.
@@ -3048,7 +3093,7 @@ rule points up at the phase when the phase is on the track's last row. Below the
 - a **call** is a row for each prompt, tool or agent: its kind and what it is at. Steps that run one
   after the other, in the phase itself or in a sequential loop's running pass, all have their row
   (`track::step_rows`); a lane names its own steps in its row, so only the running one has another.
-  A prompt reads `thinking 2.0s` or `writing · 210 t`, and `nothing for 2m 10s` alone, without the
+  A step that waits for a person reads `asks` and its question (§6.3i). A prompt reads `thinking 2.0s` or `writing · 210 t`, and `nothing for 2m 10s` alone, without the
   word `prompt`, when its model has been silent (issue #1183); a tool the last line of its output, or its
   command before it has written any; an agent its turn, its open tool with the tool's target, and
   its context size. The state has no target for an open tool, so
@@ -3153,8 +3198,9 @@ tokens, when it has any. A `use` whose own steps have already left the state (on
 never for a step still there.
 
 **A finished pass's time (issue #944).** A loop pass has no times of its own, so its lane reads the
-time from the first start to the last end of the steps under it (`model::subtree_span_s`). A pass
-whose steps give no such time shows none, never `0.0s`.
+time from the first start to the last end of the steps under it (`model::subtree_span`), without the
+time in which the run only waited for an answer (issue #1052). A pass whose steps give no such time
+shows none, never `0.0s`.
 
 **A count of passes (issue #938).** Every screen writes a number of passes with
 `format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.

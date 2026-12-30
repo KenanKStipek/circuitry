@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
+use crate::asking_runs::AskingRun;
 use crate::clock::{RunClock, epoch_s};
 use crate::format::{format_about_usual_time, format_duration};
 use crate::history::{HistoryRecord, Outcome};
@@ -13,7 +14,7 @@ use crate::model::{NodeMeta, RunModel, RunStatus, StatusKind};
 use crate::phase::PhaseUsual;
 use crate::plan::PlanTree;
 use crate::rail::{Ctx, pass_display_name};
-use crate::render::{Header, RenderState, Row, RowKind, row_kind_for};
+use crate::render::{Header, RenderState, Row, RowKind, Unanswered, row_kind_for};
 use crate::screens::SignalLastFinished;
 use crate::spending::SpendingSource;
 use crate::timeline::Timeline;
@@ -22,8 +23,16 @@ use crate::track::{Doing, OpenRow, Track, is_live};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
     Running,
+    /// A question to a person is open, and nothing else goes on.
+    Waits,
     Ended,
     Failed,
+}
+
+impl RunState {
+    pub fn is_going(self) -> bool {
+        matches!(self, RunState::Running | RunState::Waits)
+    }
 }
 
 /// A step that failed.
@@ -58,6 +67,67 @@ pub struct RunBlock {
     pub last_finished: Option<SignalLastFinished>,
     /// `None` for a run whose start isn't known.
     pub clock: Option<RunClock>,
+    /// It was started without files that say how it goes. That it asks is all that is known.
+    pub is_only_asking: bool,
+}
+
+impl RunBlock {
+    /// Whatever else goes on in it.
+    pub fn asks(&self) -> bool {
+        !self.header.waits.open.is_empty()
+    }
+}
+
+/// The block of a run that nothing but the folder of questions knows.
+pub fn asking_block(run: &AskingRun, name: String, now: &str) -> RunBlock {
+    let engine = run.engine.as_deref().unwrap_or_default();
+    let document = run.document.as_ref().map(|path| path.to_string_lossy());
+    let document = document.map_or_else(|| "—".to_string(), |path| file_name(&path));
+    let mut header = crate::render::build(
+        &document,
+        engine,
+        &PlanTree::empty(),
+        &mut RunModel::new(),
+        None,
+        crate::model::ProcessState::Running,
+        0.0,
+        now,
+        &[],
+    )
+    .header;
+    header.run_id = Some(run.run_id.clone());
+    header.status = RunStatus::Waits;
+    let open = run.questions.iter().map(|question| {
+        let asked_at = question.asked_at.clone().unwrap_or_default();
+        Unanswered {
+            path: question.step.clone(),
+            waited_s: seconds_between(&asked_at, now).unwrap_or(0.0).max(0.0),
+            asked_at,
+            form: Some(question.clone()),
+        }
+    });
+    header.waits.open = open.collect();
+    let asked = header.waits.open.iter();
+    let asked = asked.filter_map(|open| epoch_s(&open.asked_at));
+    let asked_s = asked.reduce(f64::min);
+    let clock = run.started_at.as_deref().and_then(epoch_s);
+    let clock = clock.zip(epoch_s(now));
+    let clock = clock.map(|(start_s, now_s)| RunClock::unknown(start_s, now_s, asked_s));
+    RunBlock {
+        key: run.run_id.clone(),
+        name,
+        document,
+        state: RunState::Waits,
+        header,
+        started_at: run.started_at.clone(),
+        ended_at: None,
+        track: Track::default(),
+        failed: Vec::new(),
+        said: None,
+        last_finished: None,
+        clock,
+        is_only_asking: true,
+    }
 }
 
 /// Which run a block is for.
@@ -83,7 +153,7 @@ pub fn build_block(
     now: &str,
 ) -> RunBlock {
     let RenderState {
-        header,
+        mut header,
         rows,
         unfolded_rows,
         ..
@@ -95,9 +165,13 @@ pub fn build_block(
     let state_of_run = match (header.status, &end) {
         (RunStatus::Ok, _) => RunState::Ended,
         (RunStatus::Running, None) => RunState::Running,
-        (RunStatus::Running, Some(end)) if end.ok => RunState::Ended,
+        (RunStatus::Waits, None) => RunState::Waits,
+        (RunStatus::Running | RunStatus::Waits, Some(end)) if end.ok => RunState::Ended,
         _ => RunState::Failed,
     };
+    if !state_of_run.is_going() {
+        header.waits.open.clear();
+    }
     // A failed run's row says what failed instead.
     let said = (state_of_run != RunState::Failed)
         .then(|| match model.latest_report() {
@@ -119,13 +193,14 @@ pub fn build_block(
     }
     .input();
     let ended_s = match state_of_run {
-        RunState::Running => None,
+        state if state.is_going() => None,
         _ => ended_at.as_deref().and_then(epoch_s),
     };
     let start_s = header.run_start_ts.as_deref().and_then(epoch_s);
     let clock = start_s.map(|start_s| {
         let usual = &header.history_phases;
-        RunClock::new(start_s, ended_s, &track, timeline, usual, input)
+        let paused = &header.waits.paused;
+        RunClock::new(start_s, ended_s, &track, timeline, usual, input, paused)
     });
     RunBlock {
         key: identity.key,
@@ -147,6 +222,7 @@ pub fn build_block(
         ),
         track,
         header,
+        is_only_asking: false,
     }
 }
 
@@ -183,26 +259,33 @@ pub struct RunsScreen {
     pub running: Vec<RunBlock>,
     pub finished: Vec<RunBlock>,
     pub earlier: Vec<EarlierRun>,
+    /// Why the folder of questions can't be read.
+    pub trouble: Option<String>,
 }
 
 impl RunsScreen {
     /// The three groups in their order: running runs first started
-    /// first, the others latest end first.
+    /// first, behind those that ask, the others latest end first.
     pub fn new(blocks: Vec<RunBlock>, earlier: Vec<EarlierRun>) -> Self {
         let instant = |ts: &Option<String>| ts.as_deref().and_then(crate::diff::parse_instant);
-        let (mut running, mut finished): (Vec<_>, Vec<_>) = blocks
-            .into_iter()
-            .partition(|block| block.state == RunState::Running);
+        let (mut running, mut finished): (Vec<_>, Vec<_>) =
+            blocks.into_iter().partition(|block| block.state.is_going());
         running.sort_by_key(|run| {
             let started = instant(&run.started_at);
-            (started.is_none(), started)
+            (!run.asks(), started.is_none(), started)
         });
         finished.sort_by_key(|run| std::cmp::Reverse(instant(&run.ended_at)));
         RunsScreen {
             running,
             finished,
             earlier,
+            trouble: None,
         }
+    }
+
+    /// The runs that ask, whatever else goes on in them: those on top.
+    pub fn asking(&self) -> impl Iterator<Item = &RunBlock> {
+        self.running.iter().filter(|run| run.asks())
     }
 
     pub fn count(&self, state: RunState) -> usize {
@@ -408,8 +491,8 @@ pub fn failed_steps(
 pub struct Place {
     pub at: usize,
     pub of: usize,
-    /// None once every phase is over.
-    pub phase: Option<(String, String)>,
+    /// Its name, time and status. None once every phase is over.
+    pub phase: Option<(String, String, StatusKind)>,
 }
 
 pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
@@ -432,7 +515,9 @@ pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
     };
     let phase = &track.phases[index];
     let mut time = phase.time_s.map(format_duration).unwrap_or_default();
-    if running.is_some() {
+    if phase.status == StatusKind::Asks {
+        time = "waits".to_string();
+    } else if running.is_some() {
         if let Some(usual_s) = usual_of(&phase.name, usual).and_then(|u| u.usual_s) {
             time.push_str(&format!(" of {}", format_about_usual_time(usual_s)));
         }
@@ -440,7 +525,7 @@ pub fn place(track: &Track, usual: &[PhaseUsual]) -> Place {
     Place {
         at: index + 1,
         of,
-        phase: Some((phase.name.clone(), time)),
+        phase: Some((phase.name.clone(), time, phase.status)),
     }
 }
 
@@ -507,7 +592,9 @@ pub fn lane_rows(track: &Track) -> Vec<LaneRow<'_>> {
 }
 
 fn push_lanes<'a>(rows: &'a [OpenRow], above: &str, out: &mut Vec<LaneRow<'a>>) {
-    for row in rows.iter().filter(|row| is_live(row.status)) {
+    // What asks has a row of its own.
+    let works = |row: &&OpenRow| is_live(row.status) && row.status != StatusKind::Asks;
+    for row in rows.iter().filter(works) {
         let name = if above.is_empty() {
             row.name.clone()
         } else {
@@ -577,6 +664,7 @@ mod tests {
             said: None,
             last_finished: None,
             clock: None,
+            is_only_asking: false,
         }
     }
 
@@ -606,6 +694,38 @@ mod tests {
         assert_eq!(screen.count(RunState::Running), 2);
         assert_eq!(screen.count(RunState::Ended), 1);
         assert_eq!(screen.count(RunState::Failed), 1);
+    }
+
+    #[test]
+    fn runs_that_ask_come_first_whatever_else_goes_on_in_them() {
+        let now = "2026-01-01T00:10:00Z";
+        let asking = AskingRun {
+            run_id: "asks".to_string(),
+            started_at: Some("2026-01-01T00:05:00Z".to_string()),
+            document: Some("flows/ship.yml".into()),
+            questions: vec![crate::asking_runs::OpenQuestion {
+                step: "prime.ship.go".to_string(),
+                question: "Ship it?".to_string(),
+                asked_at: Some("2026-01-01T00:06:48Z".to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let asks = asking_block(&asking, "Delivery".to_string(), now);
+        assert_eq!(
+            (asks.state, asks.document.as_str()),
+            (RunState::Waits, "ship.yml")
+        );
+        assert_eq!(asks.header.waits.open[0].waited_s, 192.0);
+        // One in which another branch works.
+        let mut works = block("works", RunState::Running, "2026-01-01T00:07:00Z", None);
+        works.header.waits = asks.header.waits.clone();
+        let early = block("early", RunState::Running, "2026-01-01T00:00:00Z", None);
+        let screen = RunsScreen::new(vec![early, works, asks], Vec::new());
+        assert_eq!(screen.keys(), ["asks", "works", "early"]);
+        assert_eq!(screen.asking().count(), 2);
+        assert_eq!(screen.count(RunState::Running), 2);
+        assert_eq!(screen.count(RunState::Waits), 1);
     }
 
     #[test]

@@ -8,12 +8,14 @@ use std::time::{Duration, Instant};
 use electricity_bytecode::OnError;
 use serde_json::Value;
 
+use crate::asking_runs::{OpenQuestion, QuestionsFolder};
 use crate::model::{
     EndedOutcome, NodeMeta, RunModel, ended_outcome, flatten_state, run_ended, run_error,
     run_totals,
 };
 use crate::observe::{Event, ReportLevel};
 use crate::plan::PlanTree;
+use crate::questions::{StepQuestion, answer_command, answered, answered_text};
 
 /// One line of the `--log` stream (DESIGN.md §2.4, §6.2). `ts` is the
 /// event's own timestamp (`meta.created_at`/`completed_at`, never when
@@ -47,6 +49,10 @@ pub enum LogKind {
     Progress,
     Retry,
     Report,
+    /// A step asks a person.
+    Question,
+    /// Its question has an answer.
+    Answer,
 }
 
 /// Parses an RFC-3339 timestamp from either source format this crate
@@ -222,6 +228,59 @@ fn meta_summary(meta: &Value) -> Option<String> {
     None
 }
 
+/// Between a question and what to type to answer it.
+pub const BEFORE_COMMAND: &str = "  ·  ";
+
+/// `? prime.approve asks: Open a pull request?  ·  cof answer 1a2b3c4d`
+fn question_line(
+    ts: String,
+    path: &str,
+    form: Option<&OpenQuestion>,
+    run: Option<&str>,
+) -> LogLine {
+    let mut text = format!("? {} asks", electricity_ask::one_line(path));
+    if let Some(form) = form {
+        text += &format!(": {}", form.says());
+        text += &form
+            .author()
+            .map(|who| format!(" ({who})"))
+            .unwrap_or_default();
+    }
+    if let Some(run) = run {
+        text += &format!("{BEFORE_COMMAND}{}", answer_command(run));
+    }
+    LogLine {
+        ts: Some(ts),
+        text,
+        kind: LogKind::Question,
+        path: Some(path.to_string()),
+    }
+}
+
+/// The time it waited is no time of work.
+fn answered_line(ts: String, path: &str, answered: &str) -> LogLine {
+    LogLine {
+        ts: Some(ts),
+        text: format!("✓ {path}  answered {answered}"),
+        kind: LogKind::Answer,
+        path: Some(path.to_string()),
+    }
+}
+
+fn ended_line(ts: String, path: &str, duration: &str, node: Option<&SeenNode>) -> LogLine {
+    let answered = node.and_then(|node| node.question.as_ref()?.answered.as_ref());
+    if let Some(answered) = answered {
+        return answered_line(ts, path, answered);
+    }
+    let result = node.map_or("ok", |node| &node.result_summary);
+    LogLine {
+        ts: Some(ts),
+        text: format!("✓ {path}  {duration}  {result}"),
+        kind: LogKind::End,
+        path: Some(path.to_string()),
+    }
+}
+
 fn result_summary(meta: &Value) -> String {
     if let Some(stdout) = meta.get("stdout").and_then(Value::as_str) {
         return truncate_chars(stdout.trim_end(), 60);
@@ -264,11 +323,36 @@ struct SeenNode {
     container: bool,
     start_summary: Option<String>,
     result_summary: String,
+    question: Option<SeenQuestion>,
+}
+
+/// What a step asked a person.
+#[derive(Debug, Clone)]
+struct SeenQuestion {
+    form: Option<OpenQuestion>,
+    /// When, as long as it has no answer.
+    waits_since: Option<String>,
+    /// `with cof answer after 3m12s`: never the answer itself.
+    answered: Option<String>,
+}
+
+impl SeenQuestion {
+    fn of(path: &str, node: &NodeMeta) -> Option<Self> {
+        let question = StepQuestion::of(node.meta)?;
+        let is_open = question.is_open() && node.completed_at.is_none();
+        let asked_at = question.asked_at().filter(|_| is_open);
+        Some(SeenQuestion {
+            form: OpenQuestion::in_state(path, node.meta),
+            waits_since: asked_at.map(str::to_string),
+            answered: answered_text(question),
+        })
+    }
 }
 
 impl SeenNode {
-    fn new(node: &NodeMeta) -> Self {
+    fn new(path: &str, node: &NodeMeta) -> Self {
         SeenNode {
+            question: SeenQuestion::of(path, node),
             created_at: node.created_at.clone(),
             completed_at: node.completed_at.clone(),
             error: node.error.clone(),
@@ -287,7 +371,7 @@ impl SeenNode {
 
 fn seen_nodes(flat: &BTreeMap<String, NodeMeta>) -> BTreeMap<String, SeenNode> {
     flat.iter()
-        .map(|(path, node)| (path.clone(), SeenNode::new(node)))
+        .map(|(path, node)| (path.clone(), SeenNode::new(path, node)))
         .collect()
 }
 
@@ -433,6 +517,20 @@ struct PendingEnd {
     held_at: Instant,
 }
 
+impl PendingEnd {
+    fn line(&self, node: Option<&SeenNode>) -> LogLine {
+        ended_line(self.ts.clone(), &self.path, &self.duration, node)
+    }
+}
+
+/// A question whose words aren't known yet.
+#[derive(Clone)]
+struct PendingQuestion {
+    ts: String,
+    path: String,
+    held_at: Instant,
+}
+
 /// Tracks each run's own progress across consecutive snapshots, so a
 /// transition (a node appearing, completing, or moving) can be told
 /// from the previous observation — DESIGN.md §2.4's diff table.
@@ -493,6 +591,12 @@ pub struct Differ {
     /// `End{ok: true}` lines still waiting on their node's own state
     /// (#545) — see [`PendingEnd`].
     pending_ends: Vec<PendingEnd>,
+    pending_questions: Vec<PendingQuestion>,
+    /// How the steps that asked were answered, until they end.
+    answered: BTreeMap<String, String>,
+    /// The words of a question before the state has them, or without
+    /// one.
+    questions: QuestionsFolder,
     /// Every path a `report` event has ever named (#610): `diff`'s own
     /// state walk has no engine/model to ask `PlanTree::is_report_path`
     /// couldn't already answer, so this stands in for it exactly where
@@ -545,6 +649,9 @@ impl Differ {
             path_failed_without_id: BTreeSet::new(),
             preview: BTreeMap::new(),
             pending_ends: Vec::new(),
+            pending_questions: Vec::new(),
+            answered: BTreeMap::new(),
+            questions: QuestionsFolder::default(),
             report_paths: BTreeSet::new(),
             held_once: BTreeSet::new(),
             run_id: None,
@@ -559,6 +666,39 @@ impl Differ {
     /// value. A no-op with `None` (no `--label` given).
     pub fn set_label_hint(&mut self, hint: Option<String>) {
         self.label_hint = hint;
+    }
+
+    /// Where the runs of this computer ask.
+    pub fn set_questions(&mut self, questions: QuestionsFolder) {
+        self.questions = questions;
+    }
+
+    /// The lines of the questions that are held, as soon as they have
+    /// their words, or have waited too long for them.
+    fn settle_questions(&mut self, is_last: impl Fn(&PendingQuestion) -> bool) -> Vec<LogLine> {
+        let pending = std::mem::take(&mut self.pending_questions);
+        if pending.is_empty() {
+            return Vec::new();
+        }
+        self.questions.look();
+        let run_id = self.run_id.as_deref();
+        let mut lines = Vec::new();
+        for question in pending {
+            let in_folder = self.questions.of_step(run_id, &question.path);
+            let nodes = [
+                self.preview.get(&question.path),
+                self.last.get(&question.path),
+            ];
+            let mut nodes = nodes.into_iter().flatten();
+            let in_state = || nodes.find_map(|node| node.question.as_ref()?.form.as_ref());
+            let form = in_folder.or_else(in_state);
+            if form.is_none() && !is_last(&question) {
+                self.pending_questions.push(question);
+                continue;
+            }
+            lines.push(question_line(question.ts, &question.path, form, run_id));
+        }
+        lines
     }
 
     /// Records the latest polled state for [`Differ::diff_event`]'s
@@ -611,28 +751,16 @@ impl Differ {
     /// `Instant::now()`, so a test can construct instants directly
     /// instead of actually waiting out the bound.
     pub fn settle_pending_ends(&mut self, now: Instant) -> Vec<LogLine> {
-        let mut resolved = Vec::new();
+        let is_old = |held_at| now.saturating_duration_since(held_at) >= END_SUMMARY_MAX_WAIT;
+        let mut resolved = self.settle_questions(|question| is_old(question.held_at));
         let pending = std::mem::take(&mut self.pending_ends);
         for pending_end in pending {
             if let Some(node) = self.known_node(&pending_end.path) {
-                resolved.push(LogLine {
-                    ts: Some(pending_end.ts),
-                    text: format!(
-                        "✓ {}  {}  {}",
-                        pending_end.path, pending_end.duration, node.result_summary
-                    ),
-                    kind: LogKind::End,
-                    path: Some(pending_end.path.clone()),
-                });
+                resolved.push(pending_end.line(Some(node)));
                 continue;
             }
-            if now.saturating_duration_since(pending_end.held_at) >= END_SUMMARY_MAX_WAIT {
-                resolved.push(LogLine {
-                    ts: Some(pending_end.ts),
-                    text: format!("✓ {}  {}  ok", pending_end.path, pending_end.duration),
-                    kind: LogKind::End,
-                    path: Some(pending_end.path.clone()),
-                });
+            if is_old(pending_end.held_at) {
+                resolved.push(pending_end.line(None));
                 continue;
             }
             self.pending_ends.push(pending_end);
@@ -652,21 +780,9 @@ impl Differ {
     /// though its real tokens are sitting right there in the state
     /// just diffed.
     pub fn flush_pending_ends(&mut self) -> Vec<LogLine> {
-        let mut resolved = Vec::new();
+        let mut resolved = self.settle_questions(|_| true);
         for pending_end in std::mem::take(&mut self.pending_ends) {
-            let text = match self.known_node(&pending_end.path) {
-                Some(node) => format!(
-                    "✓ {}  {}  {}",
-                    pending_end.path, pending_end.duration, node.result_summary
-                ),
-                None => format!("✓ {}  {}  ok", pending_end.path, pending_end.duration),
-            };
-            resolved.push(LogLine {
-                ts: Some(pending_end.ts),
-                text,
-                kind: LogKind::End,
-                path: Some(pending_end.path.clone()),
-            });
+            resolved.push(pending_end.line(self.known_node(&pending_end.path)));
         }
         resolved
     }
@@ -692,6 +808,16 @@ impl Differ {
     /// `use` child that never reaches state before it ends falls back
     /// to a generic line rather than one with nothing to show.
     pub fn diff_event(&mut self, event: &Event, plan: &PlanTree, model: &RunModel) -> Vec<LogLine> {
+        // What a step asked is said before its end is.
+        let mut lines = match event {
+            Event::End { path, .. } => self.settle_questions(|question| question.path == *path),
+            _ => Vec::new(),
+        };
+        lines.extend(self.lines_of_event(event, plan, model));
+        lines
+    }
+
+    fn lines_of_event(&mut self, event: &Event, plan: &PlanTree, model: &RunModel) -> Vec<LogLine> {
         match event {
             Event::Start { ts, path, .. } => {
                 self.event_sourced.insert(path.clone());
@@ -780,17 +906,16 @@ impl Differ {
                     }
                     return Vec::new();
                 }
+                let answered = self.answered.remove(path);
+                if let Some(answered) = answered.filter(|_| *ok) {
+                    return vec![answered_line(ts.clone(), path, &answered)];
+                }
                 if *ok {
                     let duration = ms
                         .map(|m| crate::format::format_duration(m as f64 / 1000.0))
                         .unwrap_or_else(|| "?".to_string());
                     if let Some(node) = self.known_node(path) {
-                        return vec![LogLine {
-                            ts: Some(ts.clone()),
-                            text: format!("✓ {path}  {duration}  {}", node.result_summary),
-                            kind: LogKind::End,
-                            path: Some(path.clone()),
-                        }];
+                        return vec![ended_line(ts.clone(), path, &duration, Some(node))];
                     }
                     // Neither `last` nor `preview` has this path's
                     // completed state yet (#545: a fast prompt's `end`
@@ -819,6 +944,24 @@ impl Differ {
                     kind: LogKind::Failure,
                     path: Some(path.clone()),
                 }]
+            }
+            Event::Ask { ts, path, .. } => {
+                self.pending_questions.push(PendingQuestion {
+                    ts: ts.clone(),
+                    path: path.clone(),
+                    held_at: Instant::now(),
+                });
+                self.settle_questions(|_| false)
+            }
+            Event::Answer {
+                path,
+                from: Some(from),
+                waited_ms,
+                ..
+            } => {
+                let answered = answered(from, *waited_ms);
+                self.answered.insert(path.clone(), answered);
+                Vec::new()
             }
             Event::Report {
                 ts,
@@ -900,7 +1043,14 @@ impl Differ {
             .as_ref()
             .and_then(|t| t.get("wall_time_s"))
             .and_then(Value::as_f64)
-            .map(|w| format!("  {}", crate::format::format_duration(w)))
+            .map(|w| {
+                let paused = totals.as_ref().and_then(|t| t.get("paused_s"));
+                let paused = paused.and_then(Value::as_f64).unwrap_or(0.0);
+                let worked = crate::format::format_duration((w - paused).max(0.0));
+                let waited = (paused >= 1.0).then(|| crate::format::format_duration(paused));
+                let waited = waited.map(|waited| format!(" · waited {waited} for you"));
+                format!("  {worked}{}", waited.unwrap_or_default())
+            })
             .unwrap_or_default();
         let status_text = match ended_outcome(state) {
             EndedOutcome::Ok => "ok".to_string(),
@@ -1234,6 +1384,19 @@ impl Differ {
                     }
                 }
             }
+            if !event_sourced {
+                let waits = |node: &SeenNode| node.question.as_ref()?.waits_since.clone();
+                let before = self.last.get(path).and_then(waits);
+                if let Some(since) = waits(seen_node).filter(|since| before.as_ref() != Some(since))
+                {
+                    let run_id = crate::model::run_id(state);
+                    self.questions.look();
+                    let in_folder = self.questions.of_step(run_id, path);
+                    let in_state = || seen_node.question.as_ref()?.form.as_ref();
+                    let form = in_folder.or_else(in_state);
+                    lines.push(question_line(since, path, form, run_id));
+                }
+            }
         }
 
         for path in &held_this_poll {
@@ -1262,6 +1425,13 @@ fn end_line_numbered(path: &str, node: &SeenNode, plan: &PlanTree, pass: u32) ->
 fn end_line_impl(path: &str, node: &SeenNode, plan: &PlanTree, pass: Option<u32>) -> LogLine {
     let suffix = pass.map(|p| format!(" #{p}")).unwrap_or_default();
     let failed = node.error.is_some();
+    let answered = node.question.as_ref().and_then(|q| q.answered.as_ref());
+    if let (Some(answered), Some(ts), false) = (answered, &node.completed_at, failed) {
+        return LogLine {
+            path: Some(path.to_string()),
+            ..answered_line(ts.clone(), &format!("{path}{suffix}"), answered)
+        };
+    }
     let text = if let Some(error) = &node.error {
         format!(
             "✗ {path}{suffix}  {}{}",
@@ -3693,5 +3863,123 @@ mod tests {
             !lines.iter().any(|l| l.text.contains("prime.fan.a")),
             "event-sourced path should not get a second line from diff: {lines:?}"
         );
+    }
+
+    const ASKED: &str = "2026-01-01T00:00:01.000Z";
+
+    /// `prime.go` that asks, and with `from` its answer.
+    fn asking_state(from: Option<&str>) -> Value {
+        let answered_at = from.map(|_| "2026-01-01T00:03:13.000Z");
+        let mut question = json!({"id": "1a2b3c4d-5e6f/1", "asked_at": ASKED});
+        if let Some(from) = from {
+            question["from"] = from.into();
+            question["answered_at"] = answered_at.into();
+            question["waited_ms"] = 192_000.into();
+        }
+        json!({
+            "runtime": {"last_run": {"run_id": "1a2b3c4d-5e6f"}},
+            "prime": {"value": null, "meta": {"completed_at": null, "flow": "chain"},
+                "go": {"value": from.map(|_| "the answer"), "meta": {
+                    "created_at": ASKED, "completed_at": answered_at, "provider": "ask",
+                    "params_rendered": {"question": "Publish\nthis?"}, "question": question
+                }}
+            }
+        })
+    }
+
+    #[test]
+    fn a_question_has_a_line_with_what_to_type_and_its_answer_is_not_told() {
+        let mut differ = Differ::new();
+        let plan = PlanTree::empty();
+        let texts = |lines: Vec<LogLine>| -> Vec<String> {
+            lines.into_iter().map(|line| line.text).collect()
+        };
+        let lines = texts(differ.diff(&asking_state(None), &plan));
+        let asks = "? prime.go asks: Publish this?  ·  cof answer 1a2b3c4d";
+        assert_eq!(lines, ["▶ prime.go  ask tool", asks]);
+        assert!(differ.diff(&asking_state(None), &plan).is_empty());
+        let lines = texts(differ.diff(&asking_state(Some("cof answer")), &plan));
+        assert_eq!(lines, ["✓ prime.go  answered with cof answer after 3m12s"]);
+        // Both at once, for whoever comes late: only what counts now.
+        let lines = texts(Differ::new().diff(&asking_state(Some("countdown")), &plan));
+        let over = "✓ prime.go  answered by its defaults, when the time was over after 3m12s";
+        assert_eq!(lines, ["▶ prime.go  ask tool", over]);
+    }
+
+    /// The state doesn't say it, and without events nothing else asks the folder.
+    #[test]
+    fn a_question_of_a_model_says_so_without_events_too() {
+        use electricity_ask::folder::QuestionsOfRun;
+        let dict = |json: &str| {
+            let value = electricity_json::loads(json).unwrap();
+            value.as_dict().unwrap().clone()
+        };
+        let around = tempfile::tempdir().unwrap();
+        let place = around.path().join("questions");
+        let mut run = QuestionsOfRun::new("1a2b3c4d-5e6f", dict("{}")).within(place.clone());
+        let question = r#"{"path": "prime.go", "by_model": true, "document": "plan.yml",
+            "form": {"fields": [{"question": "Publish this?"}]}}"#;
+        let _open = run.ask(dict(question)).unwrap();
+        let mut differ = Differ::new();
+        differ.set_questions(QuestionsFolder::at(place));
+        let lines = differ.diff(&asking_state(None), &PlanTree::empty());
+        let asks = "? prime.go asks: Publish this? (a model wrote this question, in plan.yml)  \
+                    ·  cof answer 1a2b3c4d";
+        assert_eq!(lines.last().unwrap().text, asks);
+    }
+
+    #[test]
+    fn the_event_of_a_question_waits_for_its_words() {
+        let mut differ = Differ::new();
+        let (plan, model) = (PlanTree::empty(), RunModel::new());
+        let event = |differ: &mut Differ, event: Value| {
+            let event = crate::observe::parse_event(&event).unwrap();
+            let lines = differ.diff_event(&event, &plan, &model);
+            Vec::from_iter(lines.into_iter().map(|line| line.text))
+        };
+        let of = |ev: &str| json!({"v": 1, "ts": ASKED, "ev": ev, "id": 3, "path": "prime.go"});
+        let mut start = of("run_start");
+        start["run_id"] = "1a2b3c4d-5e6f".into();
+        event(&mut differ, start);
+        event(&mut differ, of("start"));
+        assert!(event(&mut differ, of("ask")).is_empty());
+        assert!(differ.settle_pending_ends(Instant::now()).is_empty());
+
+        // The state has them. A moment later, without a state, it is said without.
+        let mut late = differ.clone();
+        differ.note_preview(&asking_state(None));
+        let lines = differ.settle_pending_ends(Instant::now());
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].kind, LogKind::Question);
+        let asks = "? prime.go asks: Publish this?  ·  cof answer 1a2b3c4d";
+        assert_eq!(lines[0].text, asks);
+        let after = Instant::now() + END_SUMMARY_MAX_WAIT;
+        let lines = late.settle_pending_ends(after);
+        assert_eq!(lines[0].text, "? prime.go asks  ·  cof answer 1a2b3c4d");
+        assert!(late.settle_pending_ends(after).is_empty());
+
+        // The events say how it was answered, whatever the state has.
+        let mut answer = of("answer");
+        answer["from"] = "terminal".into();
+        answer["waited_ms"] = 192_000.into();
+        assert!(event(&mut differ, answer).is_empty());
+        let mut end = of("end");
+        end["ok"] = true.into();
+        let answered = "✓ prime.go  answered in the terminal after 3m12s";
+        assert_eq!(event(&mut differ, end), [answered]);
+    }
+
+    #[test]
+    fn the_last_line_has_the_time_of_work_and_what_was_waited() {
+        let line = |totals: Value| {
+            let state = json!({
+                "runtime": {"last_run": {"completed_at": "t", "totals": totals}},
+                "prime": {"value": null, "meta": {"completed_at": "t", "error": null}}
+            });
+            Differ::new().finish(&state, None).unwrap().text
+        };
+        let waited = line(json!({"wall_time_s": 660.0, "paused_s": 600.0}));
+        assert_eq!(waited, "■ run ok  1m00s · waited 10m00s for you");
+        assert_eq!(line(json!({"wall_time_s": 60.0})), "■ run ok  1m00s");
     }
 }

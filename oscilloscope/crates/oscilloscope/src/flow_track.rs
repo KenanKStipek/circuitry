@@ -18,7 +18,8 @@ use oscilloscope_core::record::{AheadPhase, cut_to};
 use oscilloscope_core::render::RowKind;
 use oscilloscope_core::silence::is_row_text;
 use oscilloscope_core::track::{
-    Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, rows_wanted, running_rows_fit,
+    Doing, LoneAgent, OpenRow, Opened, Phase, Shown, Track, fit_rows, going_text, rows_wanted,
+    running_rows_fit,
 };
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -50,6 +51,14 @@ impl Styles {
             border: fg(border),
             accent: fg(theme.accent_primary).add_modifier(Modifier::BOLD),
             secondary: fg(theme.accent_secondary).add_modifier(Modifier::BOLD),
+        }
+    }
+
+    /// Of something that goes on: a step at work, or one that waits for a person.
+    pub(crate) fn live(&self, status: StatusKind) -> Style {
+        match status {
+            StatusKind::Asks => self.secondary,
+            _ => self.accent,
         }
     }
 }
@@ -115,6 +124,9 @@ fn usual_lines(phase: &Phase, run_ended: bool) -> [String; 2] {
         .and_then(|u| u.usual_s)
         .map(format_about_usual_time)
         .unwrap_or_default();
+    if phase.status == StatusKind::Asks {
+        return ["waits".to_string(), String::new()];
+    }
     if edge_style(phase.status) == EdgeStyle::Live {
         let of = if time.is_empty() {
             time
@@ -167,9 +179,9 @@ fn track_rows(
                     ..base
                 },
                 EdgeStyle::Live => Stop {
-                    join: styles.accent,
-                    glyph_style: styles.accent,
-                    name_style: styles.accent,
+                    join: styles.live(phase.status),
+                    glyph_style: styles.live(phase.status),
+                    name_style: styles.live(phase.status),
                     line_style: styles.text,
                     running: true,
                     ..base
@@ -393,7 +405,14 @@ pub fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
     window(spans, 0, width).style(style)
 }
 
-fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Styles) -> Spans {
+/// *live* is the style of its phase on the track.
+fn opened_rule(
+    opened: &Opened,
+    live: Style,
+    notch: Option<usize>,
+    width: usize,
+    styles: &Styles,
+) -> Spans {
     let mut text = String::new();
     if let Some((kind, section)) = &opened.section {
         if *kind == RowKind::Loop {
@@ -402,8 +421,9 @@ fn opened_rule(opened: &Opened, notch: Option<usize>, width: usize, styles: &Sty
         text.push_str(section);
         text.push_str(" · ");
     }
-    text.push_str(&format!("{} running ", opened.running_calls));
-    rule((&opened.name, styles.accent), text, notch, width, styles)
+    let going = going_text(opened.running_calls, opened.asking_calls);
+    text.push_str(&format!("{going} "));
+    rule((&opened.name, live), text, notch, width, styles)
 }
 
 fn rule(
@@ -423,7 +443,7 @@ fn rule(
     match notch.filter(|&x| x >= used && x < end) {
         Some(x) => {
             out.push(("─".repeat(x - used), styles.border));
-            out.push(("┴".to_string(), styles.accent));
+            out.push(("┴".to_string(), name_style));
             out.push(("─".repeat(end - x - 1), styles.border));
         }
         None => out.push(("─".repeat(end.saturating_sub(used)), styles.border)),
@@ -459,7 +479,7 @@ pub(crate) fn doing_spans(
                 }
                 let glyph = format!("{} ", tape_glyph(RowKind::Unknown, step.status));
                 let (glyph_style, name_style) = match edge {
-                    EdgeStyle::Live => (styles.accent, styles.accent),
+                    EdgeStyle::Live => (styles.live(step.status), styles.live(step.status)),
                     EdgeStyle::Ahead => (styles.dim, styles.muted),
                     EdgeStyle::Past => (
                         tape_glyph_style(RowKind::Unknown, step.status, theme),
@@ -475,7 +495,7 @@ pub(crate) fn doing_spans(
         }
         Doing::Call(kind, parts) => {
             let (kind_style, dot, text) = match edge_style(row.status) {
-                EdgeStyle::Live => (styles.accent, styles.dim, styles.text),
+                EdgeStyle::Live => (styles.live(row.status), styles.dim, styles.text),
                 EdgeStyle::Past => (styles.muted, styles.dim, styles.muted),
                 EdgeStyle::Ahead => (styles.muted, styles.muted, styles.muted),
             };
@@ -653,9 +673,12 @@ fn row_spans(
     };
     let (glyph_style, name_style, time_style) = match edge {
         EdgeStyle::Live if call && !matches!(columns, Columns::Own(_)) => {
-            (styles.accent, styles.text, styles.text)
+            (styles.live(row.status), styles.text, styles.text)
         }
-        EdgeStyle::Live => (styles.accent, styles.accent, styles.text),
+        EdgeStyle::Live => {
+            let live = styles.live(row.status);
+            (live, live, styles.text)
+        }
         EdgeStyle::Past => (
             tape_glyph_style(glyph_kind, row.status, theme),
             styles.text,
@@ -795,7 +818,7 @@ pub(crate) fn one_row_track(track: &Track, room: usize, theme: &Theme) -> Spans 
     }
     let bold = styles.text.add_modifier(Modifier::BOLD);
     let glyph_style = |status| match edge_style(status) {
-        EdgeStyle::Live => styles.accent,
+        EdgeStyle::Live => styles.live(status),
         EdgeStyle::Ahead => styles.dim,
         EdgeStyle::Past => tape_glyph_style(RowKind::Unknown, status, theme),
     };
@@ -893,7 +916,11 @@ fn opened_rows(
         if left == 0 {
             break;
         }
-        below.push(Below::Fixed(opened_rule(opened, notch, width, styles)));
+        let phase = track.phases.iter().find(|phase| phase.path == opened.phase);
+        let live = phase.map_or(styles.accent, |phase| styles.live(phase.status));
+        below.push(Below::Fixed(opened_rule(
+            opened, live, notch, width, styles,
+        )));
         let shown = fit_rows(&opened.rows, room - 1);
         left = left.saturating_sub(1 + shown.len());
         let columns = if shown.len() == 1 && phases == 1 && lone_agent.is_some() {
@@ -1472,6 +1499,7 @@ effects:
             name: phase.to_string(),
             section: None,
             running_calls,
+            asking_calls: 0,
             rows,
         }
     }

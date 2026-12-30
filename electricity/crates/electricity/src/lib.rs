@@ -33,7 +33,7 @@ pub mod state;
 /// one function (issue #478).
 pub use electricity_adapters::write_leftover_export;
 use electricity_ask::folder::QuestionsOfRun;
-use electricity_ask::terminal::Terminal;
+use electricity_ask::terminal::RunTerminal;
 pub use electricity_ask::terminal::others_write;
 use electricity_ask::{PausedTime, People};
 pub use electricity_platform::terminal::without_controls;
@@ -2801,7 +2801,7 @@ pub async fn run_orchestration_with_config(
             folder,
             document,
             Arc::clone(&totals.paused),
-            Terminal::of_run(),
+            RunTerminal::of_run(),
             token.clone(),
         )
     });

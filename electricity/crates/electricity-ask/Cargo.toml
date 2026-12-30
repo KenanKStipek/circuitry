@@ -13,7 +13,7 @@ electricity-json = { path = "../electricity-json" }
 electricity-platform = { path = "../electricity-platform" }
 electricity-value = { path = "../electricity-value" }
 tokio = { version = "1", features = ["sync", "macros", "time"] }
-chrono = { version = "0.4", default-features = false, features = ["std", "now"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

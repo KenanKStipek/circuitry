@@ -2,12 +2,13 @@
 //! chosen one (`design/tui-design.md` §2.5).
 
 use super::*;
+use oscilloscope_core::asking_runs::{
+    AskingRun, Called, QuestionsFolder, add_asking, complete_found,
+};
 use oscilloscope_core::discovery::DiscoveredRun;
 use oscilloscope_core::history::HistoryRecord;
 use oscilloscope_core::registry::{self, RegistryEntry, RunEnd};
-use oscilloscope_core::runs::{
-    self, EarlierRun, NamedRun, RunBlock, RunIdentity, RunState, RunsScreen,
-};
+use oscilloscope_core::runs::{self, EarlierRun, NamedRun, RunBlock, RunIdentity, RunsScreen};
 
 /// How often the runs are looked for again (§7.2).
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -230,6 +231,11 @@ impl RunSlot {
         registry::write_entry(dir, &entry).ok().map(|()| true)
     }
 
+    fn is_of(&self, asking: &AskingRun) -> bool {
+        let live_state = self.run.live_state.as_deref();
+        asking.is(self.run_id(), self.run.pid, live_state)
+    }
+
     fn label(&self) -> Option<&str> {
         let found = self.run.label.as_deref();
         found.or_else(|| self.model.run_start_label())
@@ -406,6 +412,11 @@ struct Runs {
     shown: Option<std::collections::HashSet<String>>,
     screen: RunsScreen,
     built: Instant,
+    asking: QuestionsFolder,
+    /// Those that write files and have asked, as long as they are found: what the folder said of
+    /// one counts after its answer, too.
+    asked: Vec<AskingRun>,
+    called: Called,
 }
 
 impl Runs {
@@ -420,6 +431,9 @@ impl Runs {
             shown: None,
             screen: RunsScreen::default(),
             built: Instant::now(),
+            asking: QuestionsFolder::of_the_user(),
+            asked: Vec::new(),
+            called: Called::new(&now_rfc3339()),
         }
     }
 
@@ -439,6 +453,16 @@ impl Runs {
 
     fn list(&mut self, mut running: Vec<DiscoveredRun>, now: &str) {
         self.tick();
+        self.asking.look();
+        let asking = self.asking.runs.iter();
+        let writes = |run: &&AskingRun| run.live_state.is_some() || run.events.is_some();
+        let asking: Vec<&AskingRun> = asking.filter(writes).collect();
+        self.asked.retain(|run| {
+            let asks = asking.iter().any(|asking| asking.run_id == run.run_id);
+            !asks && complete_found(&mut running, run)
+        });
+        add_asking(&mut running, asking.iter().copied());
+        self.asked.extend(asking.into_iter().cloned());
         let finished = self
             .runs_dir
             .as_deref()
@@ -498,24 +522,51 @@ impl Runs {
                 slot.build_block(now, &self.records);
             }
         }
+        // Those that write no files, or none that osi has found.
+        let others = self.asking.runs.iter();
+        let others = others.filter(|run| !self.slots.iter().any(|slot| slot.is_of(run)));
+        let others: Vec<&AskingRun> = others.collect();
+        let documents = others.iter().map(|run| {
+            let document = run.document.as_ref()?;
+            Some(document.to_string_lossy().into_owned())
+        });
+        let documents: Vec<Option<String>> = documents.collect();
         let named = self.slots.iter().map(|slot| NamedRun {
             label: slot.label(),
             document: slot.run.orchestration.as_deref(),
             run_id: slot.run_id(),
         });
-        let names = runs::run_names(&named.collect::<Vec<_>>());
-        let blocks: Vec<RunBlock> = self
+        let named = named.chain(
+            others
+                .iter()
+                .zip(&documents)
+                .map(|(run, document)| NamedRun {
+                    label: run.label.as_deref(),
+                    document: document.as_deref(),
+                    run_id: Some(&run.run_id),
+                }),
+        );
+        let mut names = runs::run_names(&named.collect::<Vec<_>>());
+        let names_of_others = names.split_off(self.slots.len());
+        let mut blocks: Vec<RunBlock> = self
             .slots
             .iter()
             .zip(names)
             .filter_map(|(slot, name)| {
+                let mut block = slot.block.clone()?;
+                let asking = self.asking.runs.iter().find(|run| slot.is_of(run));
+                if let Some(run) = asking {
+                    block.header.waits.read_from(&run.questions);
+                }
                 Some(RunBlock {
                     name,
                     document: slot.document_label.clone(),
-                    ..slot.block.clone()?
+                    ..block
                 })
             })
             .collect();
+        let others = others.into_iter().zip(names_of_others);
+        blocks.extend(others.map(|(run, name)| runs::asking_block(run, name, now)));
         let unread = self.unread.iter().filter_map(|(run, _)| run.run_id.clone());
         let shown = blocks.iter().map(|block| block.key.clone());
         let shown: std::collections::HashSet<String> = shown.chain(unread).collect();
@@ -528,6 +579,7 @@ impl Runs {
             earlier
         };
         self.screen = RunsScreen::new(blocks, earlier);
+        self.screen.trouble.clone_from(&self.asking.trouble);
     }
 
     /// The finished run at `cursor`, or with `None` all of them, the
@@ -579,12 +631,18 @@ impl Runs {
         let current: Vec<&RunBlock> = current.collect();
         let gone = |name: &str| Some(format!("{name}'s run directory is gone"));
         if let Some(block) = current.get(cursor) {
+            if block.is_only_asking {
+                let command = oscilloscope_core::questions::answer_command(&block.key);
+                return Err(Some(format!(
+                    "started without files to watch · answer it with {command}"
+                )));
+            }
             let slot = self.slots.iter().find(|slot| {
                 let built = slot.block.as_ref();
                 built.is_some_and(|built| built.key == block.key)
             });
             let run = slot.ok_or(None)?.run.clone();
-            if block.state != RunState::Running && !run_dir_of(&run).is_dir() {
+            if !block.state.is_going() && !run_dir_of(&run).is_dir() {
                 return Err(gone(&block.name));
             }
             return Ok(OpenRun::Current(Box::new(run)));
@@ -633,6 +691,10 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
         let (action, handed_back, new_theme) =
             run_runs_leg(&mut runs, &mut state, theme_name, reader);
         theme_name = new_theme;
+        let opened = match &action {
+            RunsAction::Open(OpenRun::Current(run)) => run.run_id.clone(),
+            _ => None,
+        };
         let outcome = match action {
             RunsAction::Quit(code) => break (ExitCode::from(code), Vec::new()),
             RunsAction::Open(OpenRun::Current(run)) => attach_discovered_run(
@@ -650,6 +712,10 @@ pub fn run_runs(theme_name: theme::ThemeChoice, no_animation: bool, no_history: 
         match outcome {
             WatchOutcome::Exited(code, output) => break (code, output),
             WatchOutcome::BackToRuns(handed_back, new_theme) => {
+                // The opened run has called for its own.
+                runs.asking.look();
+                let opened = opened.as_deref().and_then(|id| runs.asking.of_run(id));
+                runs.called.know(opened);
                 reader = handed_back;
                 theme_name = new_theme;
             }
@@ -725,6 +791,9 @@ fn run_runs_leg(
                 zone: &LocalZone,
                 no_animation: true,
             };
+            if runs.called.has_new_in(&runs.asking.runs) {
+                let _ = terminal.ring();
+            }
             let drew = terminal.draw(|frame| {
                 runs_screen::draw_runs(
                     frame,
@@ -990,6 +1059,7 @@ mod tests {
         Runs {
             runs_dir: Some(dir.join("runs")),
             history_dir: None,
+            asking: QuestionsFolder::at(dir.join("questions")),
             ..Runs::new(true)
         }
     }
@@ -1041,6 +1111,166 @@ mod tests {
         }
         visited.sort();
         assert_eq!(visited, ["r1", "r2", "r3"]);
+    }
+
+    const ASKED_AT: &str = "2026-01-01T00:58:00.000000+00:00";
+
+    /// The state of the run `watched-1`, which asks, in a directory of its own.
+    fn write_asking_state(dir: &Path) -> PathBuf {
+        let live_state = dir.join("watched/state.live.json");
+        std::fs::create_dir(dir.join("watched")).unwrap();
+        let asked_at = ASKED_AT;
+        let state = serde_json::json!({
+            "runtime": {"last_run": {"run_id": "watched-1", "started_at": asked_at}},
+            "prime": {"value": null, "meta": {"created_at": asked_at, "completed_at": null},
+                "go": {"value": null, "meta": {"created_at": asked_at, "completed_at": null,
+                    "provider": "ask", "question": {"id": "watched-1/1", "asked_at": asked_at}}}},
+        });
+        std::fs::write(&live_state, state.to_string()).unwrap();
+        live_state
+    }
+
+    /// A run of this process that works in *dir* and asks, as long as this is kept.
+    fn ask(
+        dir: &Path,
+        run_id: &str,
+        live_state: Option<&str>,
+    ) -> (
+        electricity_ask::folder::OpenQuestion,
+        electricity_ask::folder::QuestionsOfRun,
+    ) {
+        use electricity_value::{Dict, Value};
+        let dict = |entries: &[(&str, Value)]| {
+            let entries = entries.iter();
+            Dict::from_iter(entries.map(|(key, value)| (Value::from(*key), value.clone())))
+        };
+        let live_state = live_state.map_or(Value::None, Value::from);
+        let arguments = Value::Dict(dict(&[("live_state", live_state)]));
+        let about = dict(&[
+            ("started_at", Value::from(ASKED_AT)),
+            ("cwd", Value::from(dir.to_str().unwrap())),
+            ("arguments", arguments),
+        ]);
+        let run = electricity_ask::folder::QuestionsOfRun::new(run_id, about);
+        let mut run = run.within(dir.join("questions"));
+        let field = Value::Dict(dict(&[("question", Value::from("Ship it?"))]));
+        let form = Value::Dict(dict(&[("fields", Value::List(vec![field]))]));
+        let question = run.ask(dict(&[
+            ("path", Value::from("prime.go")),
+            ("asked_at", Value::from(ASKED_AT)),
+            ("by_model", Value::Bool(true)),
+            ("form", form),
+        ]));
+        (question.unwrap(), run)
+    }
+
+    /// Another terminal's `cof run ship.yml --live-state watched/state.live.json`, where the
+    /// system doesn't tell the directory of a process: nothing can be read from what is found.
+    #[test]
+    fn a_run_that_asks_is_read_where_it_works_whatever_its_process_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let live_state = write_asking_state(dir.path());
+        let command = "cof run ship.yml --live-state watched/state.live.json -c config.json";
+        let pid = std::process::id();
+        let scanned = oscilloscope_core::discovery::match_scanned_process(pid, command, None);
+        let scanned = scanned.unwrap();
+        let mut runs = runs_in(dir.path());
+        runs.list(vec![scanned.clone()], NOW);
+        assert_eq!(runs.screen.running[0].state, runs::RunState::Running);
+
+        // The current directory shows the same run by its absolute path.
+        let beside = running(Some("watched-1"), &live_state.to_string_lossy());
+        let question = ask(dir.path(), "watched-1", Some("watched/state.live.json"));
+        for found in [vec![scanned.clone()], vec![scanned.clone(), beside.clone()]] {
+            runs.list(found, NOW);
+            assert_eq!(runs.screen.keys(), ["watched-1"]);
+            let run = &runs.screen.running[0];
+            assert_eq!(run.state, runs::RunState::Waits);
+            let form = run.header.waits.open[0].form.as_ref().unwrap();
+            assert_eq!((form.says().as_str(), form.by_model), ("Ship it?", true));
+            let Ok(OpenRun::Current(run)) = runs.at(0) else {
+                panic!("it can be opened");
+            };
+            assert_eq!(run.live_state.as_ref(), Some(&live_state));
+            let config = dir.path().join("config.json");
+            assert_eq!(run.config.as_deref(), config.to_str());
+        }
+
+        // Its files are still known once it has its answer, until it is gone.
+        drop(question);
+        runs.list(vec![scanned, beside], NOW);
+        assert_eq!(runs.screen.keys(), ["watched-1"]);
+        assert_eq!(runs.slots[0].run.live_state.as_ref(), Some(&live_state));
+        runs.list(Vec::new(), NOW);
+        assert!(runs.screen.keys().is_empty() && runs.asked.is_empty());
+    }
+
+    /// The registry still has a run that has ended, and a later one writes to its file.
+    #[test]
+    fn a_run_that_asks_is_not_hidden_behind_an_earlier_one_with_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let live_state = write_asking_state(dir.path());
+        let ended_at = "2026-01-01T00:50:00Z";
+        write_finished_entry(&dir.path().join("runs"), "earlier-1", ended_at);
+        let entry = registry::read_finished_entries(&dir.path().join("runs")).remove(0);
+        let entry = RegistryEntry {
+            live_state: live_state.to_string_lossy().into_owned(),
+            ..entry
+        };
+        registry::write_entry(&dir.path().join("runs"), &entry).unwrap();
+        let _question = ask(dir.path(), "watched-1", Some("watched/state.live.json"));
+        let mut runs = runs_in(dir.path());
+        // The earlier run is there before the later one asks, and beside it.
+        for _ in 0..3 {
+            runs.list(Vec::new(), NOW);
+            runs.read_finished();
+            runs.tick();
+            runs.build(NOW, true);
+            let waits = &runs.screen.running;
+            assert_eq!((waits.len(), waits[0].key.as_str()), (1, "watched-1"));
+            assert_eq!(waits[0].state, runs::RunState::Waits);
+            assert!(!waits[0].is_only_asking);
+        }
+        assert_eq!(runs.screen.finished[0].key, "earlier-1");
+        assert!(!runs.screen.finished[0].asks());
+    }
+
+    /// Two runs of other programs wait for an answer: one writes its live state, and
+    /// one nothing.
+    #[test]
+    fn a_run_that_asks_is_there_whoever_started_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let live_state = write_asking_state(dir.path());
+        let watched = ask(dir.path(), "watched-1", Some("watched/state.live.json"));
+        let unwatched = ask(dir.path(), "alone-567890", None);
+        let mut runs = runs_in(dir.path());
+        runs.list(Vec::new(), NOW);
+        runs.list(Vec::new(), NOW);
+        let screen = &runs.screen;
+        let mut keys = screen.keys();
+        keys.sort();
+        assert_eq!(keys, ["alone-567890", "watched-1"]);
+        for run in &screen.running {
+            assert_eq!(run.state, runs::RunState::Waits, "{}", run.key);
+            let open = &run.header.waits.open[0];
+            assert_eq!(open.waited_s, 120.0);
+            let form = open.form.as_ref().unwrap();
+            assert_eq!((form.says().as_str(), form.by_model), ("Ship it?", true));
+        }
+        let at = |key: &str| screen.keys().iter().position(|it| *it == key).unwrap();
+        assert!(matches!(runs.at(at("watched-1")), Ok(OpenRun::Current(_))));
+        let Err(Some(note)) = runs.at(at("alone-567890")) else {
+            panic!("there is nothing to open");
+        };
+        assert_eq!(
+            note,
+            "started without files to watch · answer it with cof answer alone-56"
+        );
+
+        drop((watched, unwatched));
+        std::fs::remove_file(&live_state).unwrap();
+        runs.list(Vec::new(), NOW);
+        assert!(runs.screen.keys().is_empty());
     }
 
     fn write_finished_entry(runs_dir: &Path, run_id: &str, ended_at: &str) {
