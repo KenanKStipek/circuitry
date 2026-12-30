@@ -197,6 +197,11 @@ def test_only_a_number_divided_by_zero_is_endless(left: str) -> None:
         evaluate_cel(f"{left} / 0.0 > 1.0", {})
 
 
+def test_an_endless_number_has_no_whole_one_and_a_guard_sees_it() -> None:
+    assert evaluate_cel("false && int(1.0 / 0.0) > 1", {}) is False
+    assert evaluate_cel("has(uint(1.0 / 0.0))", {}) is False
+
+
 @pytest.mark.parametrize(
     ("expr", "of_cel"),
     [
@@ -593,6 +598,7 @@ def test_the_check_does_not_guess(expr: str) -> None:
         ("state.input.n / 10.0 > 0.5", "cannot apply '/' to an int and a double"),
         ("10.0 / state.input.n > 0.5", "cannot apply '/' to a double and an int"),
         ("size(state.input.any) / 2.0 > 0.5", "cannot apply '/' to an int and a double"),
+        ("[1].size() / 2.0 > 0.4", "cannot apply '/' to an int and a double"),
         ("state.input.n * 2 / 10.0 > 0.5", "cannot apply '/' to an int and a double"),
         ("1u / 2.0 > 0.5", "cannot apply '/' to a uint and a double"),
         ("state.input.n % 2.0 > 0.5", "write int(x) for a decimal x"),
