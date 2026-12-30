@@ -3167,8 +3167,8 @@ the node, so observability sees the skip rather than a gap.
   the whole expression `False`, and logs a warning naming the path. That
   covers comparisons (`state.prime.goal.value == "yes"`), sizes
   (`size(state.prime.goal.value) > 0`) and negative tests
-  (`state.prime.goal.value != ""`) alike: nothing there is never a satisfied
-  condition.
+  (`state.prime.goal.value != ""`) alike. Only a comparison with the word
+  `null` [has an answer](#cel-null): `state.prime.goal.value == null` is `True`.
 
 A run with no `--profile` is unaffected: `enabled` is never set from
 orchestration YAML, so every effect compiles as enabled.

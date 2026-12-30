@@ -1887,12 +1887,12 @@ regardless of which underlying crate is used:
   macro's own bound variable needs no special-casing the way cof's unexpanded parse tree does.
   `existsOne` (cel's camelCase alias) is not registered as a macro at all: cel-python has no such
   macro, so cof treats a call to it as an ordinary, undeclared method, and electricity now matches.
-- **`expect:` gets none of the above exemption** (Quirk Q6, runtime-semantics §4.4/§9) —
-  `evaluate_cel_expect`'s absent-path behavior is genuinely different from `evaluate_cel`'s: an
-  unresolved path on `value`/`meta` raises, which the caller treats as "expectation failed," not
-  "vacuously true/false." electricity's CEL layer exposes these as two distinct entry points
-  (`evaluate_condition` vs. `evaluate_expect`) specifically so a future change to one can never
-  silently leak into the other.
+- **`expect:` gets none of the above exemption, except the comparison with `null`** (Quirk Q6,
+  runtime-semantics §4.4/§9) — `evaluate_cel_expect`'s absent-path behavior is genuinely different
+  from `evaluate_cel`'s: any other unresolved path on `value`/`meta` raises, which the caller treats
+  as "expectation failed," not "vacuously true/false." electricity's CEL layer exposes these as two
+  distinct entry points (`evaluate_condition` vs. `evaluate_expect`) specifically so a future change
+  to one can never silently leak into the other.
 - **Bindings**: `if`/`while` bind one root, `state`; `expect:` binds three — `value`, `meta`
   (this effect's own outcome, unprefixed), and `state` (the full run state).
 - Max expression length 4096 chars; an empty/whitespace-only expression raises immediately.
