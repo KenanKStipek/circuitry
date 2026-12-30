@@ -605,28 +605,40 @@ fn a_problem_of_a_form_is_said_with_its_field() {
     assert_eq!(said[0].message, "needs an answer");
 }
 
-/// A run that was killed while it asked through *form*. Its document isn't there.
-fn put_aside(desk: &Desk, form: &str) -> (QuestionsOfRun, OpenQuestion) {
+/// What a run has left that was killed while it asked through *form*, with a minute of its countdown.
+/// Its document isn't there. Answers with the folder of its question.
+fn put_aside(desk: &Desk, form: &str) -> PathBuf {
     let mut about = dict(
         r#"{"document": "notes.yml", "engine": "cof", "label": "Notes",
 		"arguments": {"orchestration": "notes.yml"}}"#,
     );
     let works_in = desk.places.home.to_string_lossy();
     about.insert("cwd".into(), Value::from(&*works_in));
-    let mut run = QuestionsOfRun::new(RUN, about).within(desk.places.questions.clone());
+    // It asks somewhere else, so that nobody holds the lock of what is left.
+    let elsewhere = desk.folder.path().join("asks");
+    let mut run = QuestionsOfRun::new(RUN, about).within(elsewhere.clone());
     let opened = run.ask(desk.question(form)).unwrap();
-    let folder = desk.places.questions.join(RUN);
-    std::fs::write(folder.join("state.json"), "{}").unwrap();
-    // Nobody holds the lock of one that was killed.
-    std::fs::remove_file(folder.join("lock")).unwrap();
-    (run, opened)
+    opened.write_clock(60_000, false).unwrap();
+    std::fs::create_dir_all(&desk.places.questions).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let private = PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(&desk.places.questions, private).unwrap();
+    }
+    let (from, to) = (elsewhere.join(RUN), desk.places.questions.join(RUN));
+    std::fs::create_dir_all(to.join("1")).unwrap();
+    for file in ["run.json", "1/question.json", "1/clock.json"] {
+        std::fs::copy(from.join(file), to.join(file)).unwrap();
+    }
+    std::fs::write(to.join("state.json"), "{}").unwrap();
+    to.join("1")
 }
 
 #[test]
 fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is_forgotten() {
     let desk = Desk::new();
-    let (_run, opened) = put_aside(&desk, FORM);
-    opened.write_clock(60_000, false).unwrap();
+    let question = put_aside(&desk, FORM);
     let mut page = desk.open();
     page.runs.show_list(true);
     let line = page.wait_for_a_question();
@@ -648,7 +660,11 @@ fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is
     assert_eq!(said, format!("This run can't go on: {why}"));
     let draft = [chosen(0), typed("")];
     assert_eq!(page.runs.answer(&line.id, &draft), Err(said));
-    assert!(opened.answer().is_none() && !opened.is_held());
+    let files = std::fs::read_dir(&question).unwrap();
+    let files = files.map(|file| file.unwrap().file_name());
+    let mut files: Vec<_> = files.collect();
+    files.sort();
+    assert_eq!(files, ["clock.json", "question.json"]);
     page.runs.forget(RUN).unwrap();
     page.wait_for_no_question();
     page.wait("the run is gone", |page| page.line().is_none());
