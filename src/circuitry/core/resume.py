@@ -74,6 +74,7 @@ __all__ = [
     "place_order",
     "saved_unnamed_record",
     "sort_notes",
+    "sort_writers",
     "start_unnamed_record",
     "start_writes",
     "started_at",
@@ -557,6 +558,23 @@ def sort_notes(node: Mapping[str, Any]) -> None:
         meta["unnamed"] = dict(sorted(records.items(), key=lambda note: _part_of(note[0])))
     if isinstance(writes := meta.get("writes"), dict):
         meta["writes"] = dict(sorted(writes.items(), key=lambda note: _part_of(note[1]["by"])))
+
+
+def sort_writers(node: Mapping[str, Any]) -> None:
+    """Of the branches that wrote one name in *node* at the same time, the last one in the
+    document is noted as its last writer: ``DynamicRuntime`` keeps the node of that one."""
+    if not has_writes(node):
+        return
+    for entry in node["meta"]["writes"].values():
+        # What was there before the branches began has a `node`, or was nobody's.
+        together = [entry]
+        for version in entry.get("before", ()):
+            if "node" in version or version["by"] is None:
+                break
+            together.append(version)
+        places = sorted((note["by"] for note in together), key=_part_of, reverse=True)
+        for note, place in zip(together, places, strict=True):
+            note["by"] = place
 
 
 def _part_of(place: str) -> float:

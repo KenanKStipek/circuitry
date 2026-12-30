@@ -53,6 +53,7 @@ from .resume import (
     own_node,
     saved_unnamed_record,
     sort_notes,
+    sort_writers,
     start_writes,
 )
 from .scope import enter_container
@@ -634,6 +635,7 @@ class DynamicRuntime:
                     def bring_together() -> None:
                         """What the branches wrote goes to the group's node, in their order."""
                         with child_store._lock:
+                            sort_writers(child_store.record_node)
                             sort_notes(child_store.record_node)
                             for isolated in isolated_stores:
                                 child_store.state.update(isolated.state)
@@ -816,9 +818,7 @@ class DynamicRuntime:
                             # here, inside this ``try``, means a signal that
                             # lands on one of those still-running workers
                             # reaches the ``except BaseException`` below
-                            # instead of escaping past the ``else`` clause's
-                            # own unbounded ``executor.shutdown(wait=True)``,
-                            # which the matching ``except`` doesn't cover.
+                            # instead of leaving while a branch still runs.
                             #
                             # `all_submitted`, not `futures.keys()` (#555
                             # follow-up): a strict superset, so this still

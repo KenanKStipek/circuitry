@@ -6,6 +6,7 @@ What a whole run does with them is in ``tests/conformance/test_tree_loop_*.py``.
 from __future__ import annotations
 
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -100,3 +101,42 @@ def test_a_signal_between_the_last_branch_and_the_end_of_the_group(
     node = first.state["prime"]["both"]
     assert node["meta"]["error"] == "Interrupted (Ctrl-C/SIGINT)"
     assert [node[name]["value"] for name in ("a", "b")] == ["a", "b"]
+
+
+def test_a_cut_off_branch_is_not_taken_for_a_later_one_with_a_step_of_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also if the thread of the later branch was the first to get to its step."""
+
+    def step(script: str) -> dict[str, Any]:
+        params = {"command": "sh", "allowed_commands": ["sh"], "args": ["-c", script]}
+        return {"type": "tool", "name": "same", "provider": "shell", "params": params}
+
+    fails_once = step("echo first >> log; test -e again")
+    later = {"type": "if", "if": {"mode": "cel", "expr": "true"}, "then": [step("echo later >> log")]}
+    group = {"type": "dynamic", "name": "both", "flow": "tree", "effects": [fails_once, later]}
+    (tmp_path / "doc.yml").write_text(yaml.safe_dump({"effects": [group]}))
+    monkeypatch.chdir(tmp_path)
+    later_has_ended = threading.Event()
+    execute_branch = dynamic.DynamicRuntime._execute_branch
+
+    def in_the_other_order(self: Any, effect: Any, **given: Any) -> None:
+        if given["index"] == 0:
+            assert later_has_ended.wait(30), "the later branch never ended"
+        try:
+            execute_branch(self, effect, **given)
+        finally:
+            if given["index"] == 1:
+                later_has_ended.set()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(dynamic, "ThreadPoolExecutor", _Interrupted)
+        patched.setattr(dynamic.DynamicRuntime, "_execute_branch", in_the_other_order)
+        first = _run(tmp_path, {})
+    assert first.interrupted
+    assert (tmp_path / "log").read_text().split() == ["later", "first"]
+
+    (tmp_path / "again").touch()
+    second = _run(tmp_path, json.loads(dumps_saved_state(first.state)), resume=True)
+    assert second.ok, second.error
+    assert (tmp_path / "log").read_text().split() == ["later", "first", "first"]

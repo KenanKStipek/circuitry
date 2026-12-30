@@ -1024,7 +1024,7 @@ stop promptly.** On the first SIGINT, SIGTERM or SIGHUP:
   stdout) still surfaces.
 
 This is one rule applied uniformly to chain and tree flow alike — stop what's running, never
-start what isn't, keep `finally:`, merge nothing that was still in flight — replacing both of the
+start what isn't, keep `finally:`, keep what had finished — replacing both of the
 reference's current, inconsistent behaviors above, not reproducing either one as-is. **Circuitry
 has this fix since #357** (closing #356): electricity implements the same behavior, and its
 conformance cases for cancellation (§12) come from that PR's tests, which drive real `cof run`

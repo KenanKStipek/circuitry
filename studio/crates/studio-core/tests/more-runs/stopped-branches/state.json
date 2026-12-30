@@ -1,0 +1,160 @@
+{
+ "input": {},
+ "runtime": {
+  "last_run": {
+   "run_id": "cdbe945f-9f42-463c-8c92-2104e906af5d",
+   "orchestration_path": "upload.yml",
+   "document_hash": "ac702245a7092f6473070147a1eb13fbc04e1dd47ea3838779321d4bea0f847d",
+   "dry_run": false,
+   "validate_only": false,
+   "verbose": false,
+   "started_at": "2026-12-30T18:07:51.861641+00:00",
+   "completed_at": "2026-12-30T18:07:52.855682+00:00",
+   "totals": {
+    "wall_time_s": 0.999147125,
+    "effects_run": 5,
+    "tokens_sent": 12,
+    "tokens_received": 3,
+    "cost_usd": null
+   }
+  },
+  "plugins": {
+   "contract_version": "1",
+   "configured": [],
+   "loaded": [],
+   "events": []
+  }
+ },
+ "_run_id": "cdbe945f-9f42-463c-8c92-2104e906af5d",
+ "_timestamp": "20261230_180751",
+ "prime": {
+  "value": false,
+  "meta": {
+   "created_at": "2026-12-30T18:07:51.895853+00:00",
+   "completed_at": "2026-12-30T18:07:52.855007+00:00",
+   "adapter": "scripted",
+   "model": "scripted-model",
+   "tokens_sent": null,
+   "tokens_received": null,
+   "error": "Interrupted (Ctrl-C/SIGINT)",
+   "flow": "chain",
+   "dry_run": false,
+   "labels": null
+  },
+  "both": {
+   "value": false,
+   "meta": {
+    "created_at": "2026-12-30T18:07:51.896033+00:00",
+    "completed_at": "2026-12-30T18:07:52.852055+00:00",
+    "adapter": "scripted",
+    "model": "scripted-model",
+    "tokens_sent": null,
+    "tokens_received": null,
+    "error": "Interrupted (Ctrl-C/SIGINT)",
+    "flow": "tree",
+    "dry_run": false,
+    "labels": null
+   },
+   "summary": {
+    "value": "Two letters.",
+    "meta": {
+     "created_at": "2026-12-30T18:07:51.896372+00:00",
+     "completed_at": "2026-12-30T18:07:51.896813+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "model_reason": "default",
+     "prompt_type": "text",
+     "prompt_sent": "What is in the files?",
+     "prompt_sent_sha256": "8849be1784cc4c51da4a3b21799619f98db3121aebd8b2cf819900931dfdc61d",
+     "prompt_chars": 21,
+     "tokens_sent": 12,
+     "tokens_received": 3,
+     "tokens_sent_total": 12,
+     "tokens_received_total": 3,
+     "error": null,
+     "dry_run": false,
+     "fallback_attempts": [
+      {
+       "adapter": "scripted",
+       "model": "scripted-model",
+       "status": "succeeded",
+       "error": null,
+       "tokens_sent": 12,
+       "tokens_received": 3
+      }
+     ],
+     "fallback_recovered": false,
+     "waiting_for": null
+    }
+   },
+   "upload": {
+    "value": false,
+    "meta": {
+     "created_at": "2026-12-30T18:07:51.897224+00:00",
+     "completed_at": "2026-12-30T18:07:52.845550+00:00",
+     "adapter": "scripted",
+     "model": "scripted-model",
+     "tokens_sent": null,
+     "tokens_received": null,
+     "error": "Interrupted (Ctrl-C/SIGINT)",
+     "flow": "chain",
+     "dry_run": false,
+     "labels": null
+    },
+    "name": {
+     "value": "a.txt",
+     "meta": {
+      "created_at": "2026-12-30T18:07:51.897353+00:00",
+      "completed_at": "2026-12-30T18:07:51.897444+00:00",
+      "error": null,
+      "dry_run": false
+     }
+    },
+    "send": {
+     "value": null,
+     "meta": {
+      "created_at": "2026-12-30T18:07:51.897711+00:00",
+      "completed_at": null,
+      "provider": "shell",
+      "error": null,
+      "stdout": null,
+      "stderr": null,
+      "exit_code": null,
+      "waiting_for": null,
+      "params_rendered": {
+       "command": "sleep",
+       "args": [
+        "30"
+       ],
+       "allowed_commands": [
+        "sleep"
+       ]
+      }
+     }
+    }
+   },
+   "check": {
+    "value": null,
+    "meta": {
+     "created_at": "2026-12-30T18:07:51.900992+00:00",
+     "completed_at": null,
+     "provider": "shell",
+     "error": null,
+     "stdout": null,
+     "stderr": null,
+     "exit_code": null,
+     "waiting_for": null,
+     "params_rendered": {
+      "command": "sleep",
+      "args": [
+       "30"
+      ],
+      "allowed_commands": [
+       "sleep"
+      ]
+     }
+    }
+   }
+  }
+ }
+}
