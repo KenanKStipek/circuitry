@@ -413,9 +413,9 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
 - **`cof answer <run> --forget`** removes the run instead, with its questions. It asks first,
   unless you say `--yes`. What the `finally:` of the run would do isn't done then.
 - **It goes on** by the rules of [`--resume`](../orchestration-reference.md#resuming-a-run-cof-run---resume):
-  in the pass of a loop and in the branch in which it was. A step that was cut off
-  begins again, and so does a `flow: tree` loop that wasn't finished, with what its
-  finished passes did. The document of a `use` begins again, too, unless
+  in the pass of a loop and in the branch in which it was. A loop with `flow: tree` can be
+  in several passes at once: it keeps those that have finished, if it has a name. A step
+  that was cut off begins again. The document of a `use` begins again, too, unless
   [`runtime.state.record_children`](../orchestration-reference.md#complete-record-opt-in)
   is on. If the run dies once more, it can go on once more, also if no
   question is open then. What only an earlier run had done, whose state the run began with

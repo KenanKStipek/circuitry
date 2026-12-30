@@ -1292,8 +1292,8 @@ RUN_EPILOG = """
 [bold]--resume[/bold] continues an interrupted or failed run of the SAME
 orchestration from its saved state: an effect that already finished without
 error is skipped and reused; the first unfinished or failed one, and
-everything after it, reruns (a named loop resumes at its first unfinished
-pass). 'last' finds the saved state through the --last stash; a run-id is that
+everything after it, reruns (a named loop keeps the passes that have
+finished). 'last' finds the saved state through the --last stash; a run-id is that
 of a run that waited for an answer when it died, or is looked up in the
 orchestration's runtime.persistence backend; --state
 <file> --resume names a saved state file directly. Refuses a document that
@@ -1445,7 +1445,7 @@ def run_cmd(
             "runtime.persistence backend. Effects whose node already "
             "finished without error are skipped and reused; the first "
             "unfinished or failed one, and everything after it, reruns. A "
-            "named loop resumes at its first unfinished pass. Combine with "
+            "named loop keeps the passes that have finished. Combine with "
             "--state <file> to resume from a specific saved state file "
             "directly instead of 'last'/a run-id."
         ),

@@ -85,6 +85,7 @@ def _forget_what_ended_before(since: str, node: Any) -> bool:
     has begun since."""
     from ..core.loop import PASS_KEY
     from ..core.saved_state import LAST_REF_KEY
+    from ..core.tree_passes import finished_passes
 
     if not isinstance(node, dict):
         return False
@@ -95,7 +96,8 @@ def _forget_what_ended_before(since: str, node: Any) -> bool:
     if is_older:
         del node["meta"]
     has_begun = bool(meta) and not is_older
-    passes = {f"iter_{number}" for number in meta.get("completed_passes") or []}
+    finished = {*(meta.get("completed_passes") or []), *finished_passes(meta)}
+    passes = {f"iter_{number}" for number in finished}
     not_begun = []
     for name, below in node.items():
         if name in ("value", "meta"):

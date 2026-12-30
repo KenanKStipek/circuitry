@@ -48,6 +48,13 @@ class KeptState:
     def on_complete(self, _path: str, _node: Mapping[str, Any]) -> None:
         self._finished.add(threading.get_ident())
 
+    def on_branch_settled(self, _path: str) -> None:
+        """A branch or a pass has ended, and handed its state over. Its loop says so in
+        ``meta.finished_passes``, after the last step."""
+        with deferred_signal_region(), self._lock:
+            self._version += 1
+            self._write_what_is_new()
+
     def on_write(self, state: dict[str, Any]) -> None:
         with deferred_signal_region(), self._lock:
             self._state = state

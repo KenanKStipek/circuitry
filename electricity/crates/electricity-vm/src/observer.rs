@@ -98,6 +98,9 @@ pub trait RunObserver {
     /// and not do it again.
     fn step_begins(&self) {}
 
+    /// A pass of a `flow: tree` loop has finished, and the loop's `meta` says so.
+    fn pass_finished(&self) {}
+
     /// A warning about the run as a whole, for the ones that its caller gets
     /// with the result (`RunResult.warnings`).
     fn warning(&self, _message: &str) {}

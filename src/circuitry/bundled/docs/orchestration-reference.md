@@ -770,6 +770,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 - From *inside* the body: `prime.<body_effect>.value` — the current pass. See [Referencing a sibling within an iteration](#referencing-a-sibling-within-an-iteration).
 - From *inside* the body, the **previous** completed pass: `prime.<name>.prev.<body_effect>.value` (and `.meta`) — chain flow only (`each` and `while`); absent on the first pass, so a template renders it empty and CEL's `has()` reads false. A `flow: tree` body referencing it is a `cof check` error: tree passes run in parallel, so there is no previous one.
 - While the loop runs: `prime.<name>.meta.progress` = `{done, total, elapsed_s, eta_s}`. `total` is the collection length for `each` (chain or tree flow alike) and `max_iterations` (or `null` when uncapped) for `while`. `eta_s` is the average pass time so far times the remaining passes — `null` before the first pass completes, or whenever `total` itself is unknown. Published the same way the rest of a running loop's state is (see #299/#291 above): as each pass finishes, not only once the loop ends.
+- With `flow: tree`: `prime.<name>.meta.finished_passes`, the numbers of the passes that have ended well so far, in ascending order, and `prime.<name>.meta.item_digests`, a digest of the item of each pass that has begun (`null` for the others). [`--resume`](#resuming-a-run-cof-run---resume) goes on with them.
 - Termination: `prime.<name>.value.termination.reason` — see [Loop termination](#loop-termination) below.
 
 | Field | Type | Required | Default | Constraints |
@@ -3861,11 +3862,24 @@ answer this time, its `meta` has the error, and no `condition_result`,
 pass has none of them until it asks its next question. Only an `if` that
 `--from` starts inside keeps them, because it goes on after that decision.
 
-A **tree**-flow `each` loop finishes its passes out of order, and an
-**unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
-last at the same path) — neither is sound to resume pass-by-pass, so both
-rerun their whole loop when it didn't finish: a `flow: tree` loop begins again, with
-what its finished passes did. A finished one is skipped whole, named or not.
+A **named** `each` loop with **`flow: tree`** finishes its passes in any order. It
+notes each one that has ended well in `meta.finished_passes`, as soon as it
+has, in the live state too. `--resume` keeps those, goes on *inside* each pass that had
+begun, by the same rule as above, and runs the others. A pass that failed goes on inside
+as well. The kept passes take no place in `max_concurrency`, and `collect:`, `last` and
+`meta.progress` have them as after a run in one go.
+
+- **A pass belongs to its item.** If the list has another item at that place now, the pass
+  runs again from its start. A list that has become longer runs the new ones, and what a
+  shorter one no longer has goes. To compare them, `meta.item_digests` has 16 digits of the
+  SHA-256 of each item, and not the item itself. An item that is the same but stands at
+  another place counts as another one.
+- **A state from an older version** has no `finished_passes`. Such a loop begins again,
+  with what its finished passes did.
+
+An **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
+last at the same path), so it reruns whole when it didn't finish, in chain and in tree flow.
+A finished one is skipped whole, named or not.
 
 An `if` whose node already finished without error is skipped whole. One
 that didn't finish evaluates its condition again (a `mode: model`
@@ -4113,6 +4127,9 @@ interrupted. A running parallel step is never merged into its parent —
 exactly as if it had never run — so neither a killed branch nor one that
 never started leaves any trace behind for `--resume` to see, consistent
 with every other way a tree-flow branch disappears on cancellation. A
+**named** `loop` with `flow: tree` is the exception: it keeps what its passes
+did, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume),
+unless the loop itself is in a branch of a `flow: tree` group. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
 process at once, with the same exit code and no traceback, rather than
 waiting for cleanup to finish or escaping as an uncaught exception from
@@ -4228,8 +4245,7 @@ step, it went to its end, and a warning says so.
 
 **To go on after `--until`**, use `--resume`. Everything after the step then runs, also what
 an earlier run had finished, if this one began with a saved state. `--resume` [follows its own
-rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name or with
-`flow: tree`, and a `use` without
+rules](#resuming-a-run-cof-run---resume) here, too: a loop without a name, and a `use` without
 [`record_children`](#complete-record-opt-in) begin again, and so does a step that failed, with
 all that comes after it. So a step that has sent a mail can send it a second time. To go on right after the
 step, give it its own value with `--set`: that is refused only in a group that [starts again as

@@ -338,6 +338,7 @@ Per-effect-type `meta` (confirmed field sets from live runs):
 - **loop** (named only — unnamed loops write no node of their own, see §2.4):
   `mode ("each"|model/cel string for while), each_in_path?, each_as?,
   max_iterations?, min_iterations, labels, completed_passes[], failed_passes?,
+  finished_passes[] and item_digests[] (flow: tree only, see §8.5),
   progress {done, total, elapsed_s, eta_s}, answer/adapter/model/tokens_* (
   while mode:model only), error, each_in_error? (collection_unresolved only)`.
   Node `value`: `{"iterations": N, "termination": {"reason": ..., "unvisited"?,
@@ -2030,8 +2031,8 @@ after an `on_error`-absorbed failure the chain already moved past). A named
 contiguous-from-0 prefix (not by eyeballing whether `iter_<N>` merely *looks*
 finished — a pass that died partway through writing its own node must not
 be mistaken for complete) — chain flow only (every `while`, or an `each` not
-running `flow: tree`); an unfinished tree-flow `each` loop and an unfinished unnamed loop
-rerun whole. The loop writes that record on success, on failure, and on an
+running `flow: tree`; that one is below); an unfinished unnamed loop
+reruns whole. The loop writes that record on success, on failure, and on an
 interrupt (#574): `core/loop.py`'s outer handler is `except BaseException`,
 so Ctrl-C/SIGTERM/SIGHUP or a cancelled run gets the failure path's own
 writes — `completed_passes`, `completed_at`, `value.termination` `{"reason":
@@ -2041,6 +2042,20 @@ writes — `completed_passes`, `completed_at`, `value.termination` `{"reason":
 exception; then it re-raises the same exception, so exit code, cleanup and
 `finally:` are unchanged. electricity's `exec/loop_.rs` does the same for
 `VmError::Cancelled`. A `finally:` effect is **never** skipped by resume (§6.4).
+
+A named `each` with **`flow: tree`** (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221)
+keeps two lists in its `meta`, in the live state too. `item_digests[N]` is written when pass
+N begins: the first 16 hex digits of the SHA-256 of its item's canonical JSON (keys sorted,
+compact separators, `ensure_ascii` off), `null` for a pass that hasn't begun or an item that
+can't be written. `finished_passes` gets N when the pass has ended well, sorted. A resume keeps
+each pass in both lists whose item has the same digest now, goes on inside each other one with
+the same digest, as in the first unfinished pass of a chain loop, and runs the rest from their
+start; their nodes are dropped before anything runs. A pass that isn't in `item_digests` hasn't
+begun in the run that left the state, so a node that stands there is from an earlier one. Kept
+passes take no place in `max_concurrency`, `progress.done` begins with their number, and the
+`dispatch` event counts the others only; there is none if every pass is kept. Without the lists
+(an older state) every pass runs again. On an interrupt the loop merges what its passes did and
+writes the failure path's record.
 
 The first unfinished pass of such a loop continues **inside** its body when
 the saved state holds its `iter_<N>` node (`core/loop.py` `resume_pass`,
@@ -2221,7 +2236,7 @@ its form), and what is reused. A corpus that Python writes compares the two
   reflector. In a loop without a name the number comes from its record, so `rewind` also cuts
   the record's `passes` down to it.
 - What comes after the step is dropped from the state: nodes, passes,
-  `completed_passes`, `failed_passes`, `pass_labels`, `last`, `collected`,
+  `completed_passes`, `failed_passes`, `finished_passes`, `pass_labels`, `last`, `collected`,
   records of `meta.unnamed`, plans, and in `runtime.library_refs` the entries that only
   dropped steps have used. The containers on the way are open again:
   value and `completed_at` null, no error.

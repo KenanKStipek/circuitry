@@ -896,13 +896,10 @@ def test_a_stopped_loop_goes_on_with_the_pass_that_is_missing(
         file, {path.format(n): "speed" for n in (2, 3)}, saved=first.state
     )
 
-    if flow == "chain":
-        assert second.ok, second.error
-        labels = second.state["prime"]["labels"]["collected"]["value"]
-        assert labels == ["docs", "docs", "speed", "speed"]
-    else:  # It asks for the first two again.
-        assert not second.ok
-        assert path.format(0) in (second.error or "")
+    # It has no answer for the first two, and doesn't ask for them.
+    assert second.ok, second.error
+    labels = second.state["prime"]["labels"]["collected"]["value"]
+    assert labels == ["docs", "docs", "speed", "speed"]
 
 
 def _agent_of_chapter_17(repo: Path) -> Path:
