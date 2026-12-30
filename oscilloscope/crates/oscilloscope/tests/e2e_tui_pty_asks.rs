@@ -14,9 +14,9 @@ use electricity_ask::folder::{
 use electricity_value::{Dict, Value};
 use support::{
     AutoKill, DrainedPty, TestHome, drain_continuously, e2e_electricity_enabled, e2e_enabled,
-    open_pty, osi_command, send_bytes, spawn_osi_in_its_terminal, spawn_osi_on_pty,
-    spawn_osi_on_pty_with_env, wait_for_screen_text_gone, wait_for_screen_texts, wait_with_timeout,
-    write_doc,
+    open_pty, osi_command, send_bytes, spawn_engine_in_its_terminal, spawn_osi_in_its_terminal,
+    spawn_osi_on_pty, spawn_osi_on_pty_with_env, wait_for_screen_text_gone, wait_for_screen_texts,
+    wait_with_timeout, write_doc,
 };
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -302,6 +302,44 @@ fn ctrl_g_gives_the_terminal_to_an_editor_and_takes_it_back() {
     assert!(status.success(), "{status:?}");
 }
 
+/// Typed into a form that is never sent.
+const UNSENT: &str = "unsent-73914";
+
+/// No file in *folder* has what was typed.
+#[track_caller]
+fn assert_kept_nowhere(folder: &Path) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            assert_kept_nowhere(&path);
+        } else {
+            let bytes = std::fs::read(&path).unwrap();
+            let has_it = String::from_utf8_lossy(&bytes).contains(UNSENT);
+            assert!(!has_it, "{} has what was typed", path.display());
+        }
+    }
+}
+
+#[test]
+fn ctrl_c_on_runs_leaves_osi_and_lets_the_countdown_go_on() {
+    let home = TestHome::new();
+    let (question, _run) = ask_for_lines(&home);
+    question.write_clock(600_000, false).unwrap();
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &[]));
+    wait_for(&captured, &["What next?", "a Answer"]);
+    send_bytes(&mut master, b"a");
+    send_bytes(&mut master, UNSENT.as_bytes());
+    wait_for(&captured, &[UNSENT, "ctrl+c Quit"]);
+    assert!(question.is_held());
+    send_bytes(&mut master, b"\x03");
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert_eq!(status.code(), Some(130), "{status:?}");
+    assert!(!question.is_held() && question.answer().is_none());
+    assert_kept_nowhere(home.path());
+}
+
 #[test]
 fn an_editor_that_is_not_there_is_said_in_the_form() {
     let home = TestHome::new();
@@ -421,4 +459,184 @@ fn a_run_waits_until_it_has_an_answer_on_electricity() {
         return;
     }
     a_run_waits_until_it_has_an_answer("electricity");
+}
+
+/// One field of every kind.
+const EVERY_KIND: &str = "\
+name: ship
+effects:
+  - type: tool
+    name: go
+    provider: ask
+    params:
+      title: Every kind
+      fields:
+        what: {options: [{value: publish, label: Publish It}, {value: stop}], other: true}
+        text: {}
+        lines: {lines: 3}
+        whole: {type: integer, min: 1}
+        number: {type: number}
+        sure: {type: boolean}
+        some: {type: array, options: [red, green, blue]}
+        order: {type: array, options: [first, second, third], order: true}
+        list: {type: array}
+        date: {format: date}
+        time: {format: time}
+        moment: {format: date-time}
+        file: {format: file}
+        folder: {format: folder}
+        none: {required: false}
+";
+
+/// For each field of [`EVERY_KIND`].
+const TYPED: [(&str, &str); 15] = [
+    ("\x1b[B\x1b[Blater\t", "later"),
+    ("a \"text\"\t", "a \"text\""),
+    ("one\ntwo\t", "two"),
+    ("12\t", "12"),
+    ("0.50\t", "0.50"),
+    (" \t", "sure"),
+    (" \x1b[C\x1b[C \t", "■ blue"),
+    ("\x1b[B\x1b[B \x1b[1;3A\x1b[1;3A\x1b[B \t", "1. ■ third"),
+    ("a\n22\t", "22"),
+    ("2026-12-30\t", "2026-12-30"),
+    ("14:30\t", "14:30"),
+    ("2026-12-30 14:3", "2026-12-30 14:3"),
+    ("1\r", "2026-12-30 14:31"),
+    ("Cargo.toml\r", "Cargo.toml"),
+    ("src\r", "src"),
+];
+
+/// What is typed, and what the form has after it.
+type Typed = [(&'static str, &'static str)];
+
+/// The answer to `go` of *document* as the state of the run has it, letter by letter, and
+/// where it is from. It is typed in osi, or without it in the terminal of the run.
+fn typed_answer(engine: &str, document: &str, typed: &Typed, in_osi: bool) -> (String, String) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let document = write_doc(work.path(), "ship.yml", document);
+    let config = write_doc(work.path(), "config.json", "{}");
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let state = work.path().join("state.json");
+    let program = if in_osi {
+        let out_dir = work.path().as_os_str();
+        let args = ["--engine".as_ref(), engine.as_ref(), "--out-dir".as_ref()];
+        let args = [
+            &[document.as_os_str(), config.as_os_str()],
+            &args[..],
+            &[out_dir],
+        ]
+        .concat();
+        let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &args));
+        wait_for(&captured, &["? Waits for You", "a Answer"]);
+        send_bytes(&mut master, b"a");
+        osi
+    } else {
+        let options = ["--config".as_ref(), config.as_os_str(), "--out".as_ref()];
+        let args = [
+            &["run".as_ref(), document.as_os_str()],
+            &options[..],
+            &[state.as_os_str()],
+        ]
+        .concat();
+        AutoKill::new(spawn_engine_in_its_terminal(engine, &home, &slave, &args))
+    };
+    wait_for(&captured, &["esc Later"]);
+    for (keys, shown) in typed {
+        send_bytes(&mut master, keys.as_bytes());
+        wait_for(&captured, &[shown]);
+    }
+    send_bytes(&mut master, b"\r");
+    if in_osi {
+        wait_for(&captured, &["✓ Ended"]);
+        send_bytes(&mut master, b"q");
+    }
+    let status = wait_with_timeout(program.into_inner(), WAIT);
+    assert!(status.success(), "{status:?}");
+    let state = electricity_json::loads(&std::fs::read_to_string(state).unwrap()).unwrap();
+    let within = |node: &Value, key: &str| node.as_dict()?.get(&Value::from(key)).cloned();
+    let steps = within(&state, "prime").unwrap();
+    let step = within(&steps, "go").or_else(|| within(&within(&steps, "both")?, "go"));
+    let step = step.unwrap();
+    let asked = within(&within(&step, "meta").unwrap(), "question").unwrap();
+    let from = within(&asked, "from").unwrap();
+    let value = within(&step, "value").unwrap();
+    let value = electricity_json::dumps(&value, electricity_json::WriteMode::COMPACT).unwrap();
+    (value, from.as_str().unwrap().to_string())
+}
+
+fn an_answer_from_osi_is_that_of_the_terminal(engine: &str) {
+    let one: &Typed = &[("\x1b[B", "❯ 2. later")];
+    let every = r#"{"what": "later", "text": "a \"text\"", "lines": "one\ntwo", "whole": 12, "number": 0.5, "sure": true, "some": ["red", "blue"], "order": ["third", "first"], "list": ["a", "22"], "date": "2026-12-30", "time": "14:30", "moment": "2026-12-30T14:31", "file": "Cargo.toml", "folder": "src", "none": null}"#;
+    for (document, typed, answer) in [(DOCUMENT, one, "\"later\""), (EVERY_KIND, &TYPED, every)] {
+        let expected = |from: &str| (answer.to_string(), from.to_string());
+        assert_eq!(
+            typed_answer(engine, document, typed, false),
+            expected("terminal")
+        );
+        assert_eq!(typed_answer(engine, document, typed, true), expected("osi"));
+    }
+}
+
+#[test]
+fn an_answer_from_osi_is_that_of_the_terminal_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set");
+        return;
+    }
+    an_answer_from_osi_is_that_of_the_terminal("cof");
+}
+
+#[test]
+fn an_answer_from_osi_is_that_of_the_terminal_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set");
+        return;
+    }
+    an_answer_from_osi_is_that_of_the_terminal("electricity");
+}
+
+/// A run that osi has started is stopped while somebody types.
+fn ctrl_c_stops_the_run_and_closes_the_form(engine: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let text = "effects: [{type: tool, name: go, provider: ask, params: {question: What next?}}]";
+    let document = write_doc(work.path(), "ship.yml", text);
+    let config = write_doc(work.path(), "config.json", "{}");
+    let (mut master, slave) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let options = ["--engine".as_ref(), engine.as_ref(), "--out-dir".as_ref()];
+    let args = [&[document.as_os_str(), config.as_os_str()], &options[..]].concat();
+    let args = [&args[..], &[work.path().as_os_str()]].concat();
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave, &args));
+    wait_for(&captured, &["? Waits for You", "a Answer"]);
+    send_bytes(&mut master, b"a");
+    send_bytes(&mut master, UNSENT.as_bytes());
+    wait_for(&captured, &[UNSENT, "ctrl+c Stop the Run"]);
+    send_bytes(&mut master, b"\x03");
+    wait_for_screen_text_gone(&captured, "ctrl+c Stop the Run", WAIT);
+    let status = wait_with_timeout(osi.into_inner(), WAIT);
+    assert_eq!(status.code(), Some(130), "{status:?}");
+    assert_kept_nowhere(home.path());
+    assert_kept_nowhere(work.path());
+}
+
+#[test]
+fn ctrl_c_stops_the_run_and_closes_the_form_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set");
+        return;
+    }
+    ctrl_c_stops_the_run_and_closes_the_form("cof");
+}
+
+#[test]
+fn ctrl_c_stops_the_run_and_closes_the_form_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set");
+        return;
+    }
+    ctrl_c_stops_the_run_and_closes_the_form("electricity");
 }

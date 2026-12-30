@@ -821,7 +821,9 @@ fn run_runs_leg(
                     &now,
                     &ctx,
                 );
-                let waits = runs.screen.running.get(state.cursor);
+                let asks = answering.run_id();
+                let is_its = |run: &&RunBlock| Some(run.key.as_str()) == asks.as_deref();
+                let waits = runs.screen.running.iter().find(is_its);
                 let waits = waits.filter(|run| !run.is_only_asking);
                 let is_paused = waits.map(|run| run.header.waits.paused_now_s.is_some());
                 answering.draw(frame, is_paused, &theme);

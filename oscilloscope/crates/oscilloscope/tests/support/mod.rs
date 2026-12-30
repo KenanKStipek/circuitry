@@ -1676,7 +1676,8 @@ pub fn spawn_osi_on_pty_with_env(
     args: &[&OsStr],
     extra_env: &[(&str, &OsStr)],
 ) -> Child {
-    spawn_osi_with(home, slave_path, args, extra_env, false)
+    let osi = env!("CARGO_BIN_EXE_osi");
+    spawn_with(osi, home, slave_path, args, extra_env, false)
 }
 
 /// [`spawn_osi_on_pty_with_env`], and the pty is the terminal that controls `osi`: Ctrl-C
@@ -1687,17 +1688,29 @@ pub fn spawn_osi_in_its_terminal(
     args: &[&OsStr],
     extra_env: &[(&str, &OsStr)],
 ) -> Child {
-    spawn_osi_with(home, slave_path, args, extra_env, true)
+    let osi = env!("CARGO_BIN_EXE_osi");
+    spawn_with(osi, home, slave_path, args, extra_env, true)
 }
 
-fn spawn_osi_with(
+/// `cof` or `electricity`, as [`spawn_osi_in_its_terminal`] starts `osi`.
+pub fn spawn_engine_in_its_terminal(
+    engine: &str,
+    home: &TestHome,
+    slave_path: &Path,
+    args: &[&OsStr],
+) -> Child {
+    spawn_with(engine, home, slave_path, args, &[], true)
+}
+
+fn spawn_with(
+    program: &str,
     home: &TestHome,
     slave_path: &Path,
     args: &[&OsStr],
     extra_env: &[(&str, &OsStr)],
     is_controlled: bool,
 ) -> Child {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_osi"));
+    let mut cmd = Command::new(program);
     cmd.args(args);
     cmd.env("HOME", home.path());
     cmd.env("TERM", "xterm-256color");

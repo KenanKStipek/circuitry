@@ -123,6 +123,11 @@ impl Answering {
         self.open.is_some()
     }
 
+    /// The run whose question is open here.
+    pub fn run_id(&self) -> Option<String> {
+        text(&self.open.as_ref()?.run.data, "run_id")
+    }
+
     /// Shows a question of the run, the oldest that wasn't put off. [`Self::look`] says why
     /// there is none.
     pub fn open(&mut self, run_id: Option<&str>, ctrl_c: CtrlC) {
@@ -292,7 +297,9 @@ impl Answering {
             if open.sent.is_none() && open.looked.elapsed() >= LOOKS {
                 open.looked = Instant::now();
                 needs_draw = true;
-                if !open.question.folder.join("question.json").exists() {
+                let is_open = open.question.folder.join("question.json").exists();
+                // One that was killed leaves its folder.
+                if !is_open || !open.run.is_there() {
                     self.has_gone();
                 } else if let Some(from) = open.question.answered_from() {
                     // It is gone in a moment, if its run takes that.
@@ -689,4 +696,185 @@ fn key_of(key: &KeyEvent) -> Option<Key> {
         KeyCode::Delete => Key::Delete,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use electricity_ask::folder::{OpenQuestion, QuestionsOfRun};
+    use electricity_ask::{Keys, Sent};
+    use electricity_value::Dict;
+    use tempfile::TempDir;
+
+    const RUN: &str = "a5c00000-run";
+
+    fn dict(json: &serde_json::Value) -> Dict {
+        let value = electricity_json::loads(&json.to_string()).unwrap();
+        value.as_dict().unwrap().clone()
+    }
+
+    /// A run with one question, whose folder goes with what this gives.
+    struct Asks {
+        question: OpenQuestion,
+        run: QuestionsOfRun,
+        dir: TempDir,
+    }
+
+    impl Asks {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let about = dict(&serde_json::json!({"document": "ship.yml"}));
+            let run = QuestionsOfRun::new(RUN, about).within(dir.path().join("questions"));
+            let mut run = run;
+            let field = serde_json::json!({"name": "value", "question": "Go?", "type": "string"});
+            let form = serde_json::json!({"title": "Go?", "single": true, "fields": [field]});
+            let asked = serde_json::json!({"path": "prime.ship.go", "form": form});
+            let question = run.ask(dict(&asked)).unwrap();
+            Asks { question, run, dir }
+        }
+
+        fn opened(&self) -> Answering {
+            let mut answering = Answering::within(Some(self.dir.path().join("questions")));
+            answering.open(Some(RUN), CtrlC::LeavesOsi);
+            answering
+        }
+    }
+
+    /// What [`Answering::look`] finds the next time that it looks.
+    fn look(answering: &mut Answering) -> Looked {
+        std::thread::sleep(LOOKS);
+        answering.look(&mut EventReader::without_a_terminal(), |_| None)
+    }
+
+    #[test]
+    fn the_countdown_stands_from_the_first_key_until_the_form_is_closed() {
+        let asks = Asks::new();
+        asks.question.write_clock(600_000, false).unwrap();
+        let mut answering = asks.opened();
+        let clock = |it: &Answering| it.open.as_ref().unwrap().clock(None, Utc::now());
+        assert!(!asks.question.is_held() && !clock(&answering).stands);
+        answering.key(&Key::Text("x".to_string()));
+        assert!(asks.question.is_held() && clock(&answering).stands);
+        answering.key(&Key::Esc);
+        assert!(!answering.is_open() && !asks.question.is_held());
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        answering.key(&Key::Text("y".to_string()));
+        assert!(asks.question.is_held());
+        drop(answering);
+        assert!(!asks.question.is_held());
+    }
+
+    #[test]
+    fn without_a_countdown_nothing_is_held() {
+        let asks = Asks::new();
+        let mut answering = asks.opened();
+        answering.key(&Key::Text("x".to_string()));
+        assert!(!asks.question.folder.join("hold.json").exists());
+    }
+
+    #[test]
+    fn a_run_that_ends_closes_the_form() {
+        let Asks { question, run, dir } = Asks::new();
+        let mut answering = Answering::within(Some(dir.path().join("questions")));
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        assert_eq!(look(&mut answering).said, None);
+        assert!(answering.is_open());
+        drop((question, run));
+        let said = look(&mut answering).said;
+        let gone = "go doesn't wait for an answer any more";
+        assert_eq!(said.as_deref(), Some(gone));
+        assert!(!answering.is_open() && answering.forms.is_empty());
+    }
+
+    /// Nobody removes the folder of such a run at once.
+    #[test]
+    fn a_run_that_was_killed_closes_the_form() {
+        let asks = Asks::new();
+        let mut answering = asks.opened();
+        let run = asks.question.folder.parent().unwrap();
+        // Another file is there, which nobody holds.
+        std::fs::remove_file(run.join("lock")).unwrap();
+        std::fs::write(run.join("lock"), "").unwrap();
+        let said = look(&mut answering).said;
+        let gone = "go doesn't wait for an answer any more";
+        assert_eq!(said.as_deref(), Some(gone));
+        assert!(asks.question.folder.join("question.json").exists());
+    }
+
+    #[test]
+    fn a_question_of_a_newer_version_is_not_opened() {
+        let asks = Asks::new();
+        let file = asks.question.folder.join("question.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let newer = text.replacen("\"v\": 1", "\"v\": 2", 1);
+        assert_ne!(newer, text);
+        std::fs::write(&file, newer).unwrap();
+        let mut answering = asks.opened();
+        assert!(!answering.is_open());
+        let said = look(&mut answering).said.unwrap();
+        assert!(said.contains("newer version of Circuitry"), "{said}");
+    }
+
+    #[test]
+    fn a_run_without_a_question_says_so() {
+        let mut answering = Answering::within(Some(PathBuf::from("no-such-folder")));
+        answering.open(Some(RUN), CtrlC::LeavesOsi);
+        let said = look(&mut answering).said;
+        assert_eq!(said.as_deref(), Some("nothing waits for your answer here"));
+        assert_eq!(look(&mut answering), Looked::default());
+    }
+
+    /// What crossterm makes of a key, and the bytes that a terminal sends for it, which the
+    /// form of a run's own terminal reads.
+    #[test]
+    fn a_key_is_the_same_as_in_the_terminal_of_the_run() {
+        use KeyCode::{BackTab, Backspace, Char, Delete, Down, End, Enter, Esc, Home};
+        use KeyCode::{Left, PageDown, PageUp, Right, Tab, Up};
+        const NONE: KeyModifiers = KeyModifiers::NONE;
+        const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+        const CTRL: KeyModifiers = KeyModifiers::CONTROL;
+        const ALT: KeyModifiers = KeyModifiers::ALT;
+        let ctrl = ('a'..='y').filter(|c| !"cijm".contains(*c));
+        let ctrl = ctrl.map(|c| (Char(c), CTRL, vec![c as u8 - b'a' + 1]));
+        let others = [
+            (Char('q'), NONE, "q"),
+            (Char('T'), SHIFT, "T"),
+            (Char('é'), NONE, "é"),
+            (Char(' '), NONE, " "),
+            (Enter, NONE, "\r"),
+            (Char('j'), CTRL, "\n"),
+            (Enter, ALT, "\x1b\r"),
+            (Tab, NONE, "\t"),
+            (BackTab, SHIFT, "\x1b[Z"),
+            (Esc, NONE, "\x1b"),
+            (Backspace, NONE, "\x7f"),
+            (Backspace, ALT, "\x1b\x7f"),
+            (Delete, NONE, "\x1b[3~"),
+            (Up, NONE, "\x1b[A"),
+            (Down, NONE, "\x1b[B"),
+            (Right, NONE, "\x1b[C"),
+            (Left, NONE, "\x1b[D"),
+            (Up, ALT, "\x1b[1;3A"),
+            (Down, ALT, "\x1b[1;3B"),
+            (Right, ALT, "\x1b[1;3C"),
+            (Left, ALT, "\x1b[1;3D"),
+            (Right, CTRL, "\x1b[1;5C"),
+            (Left, CTRL, "\x1b[1;5D"),
+            (Char('b'), ALT, "\x1bb"),
+            (Char('f'), ALT, "\x1bf"),
+            (Char('x'), ALT, "\x1bx"),
+            (Home, NONE, "\x1b[H"),
+            (End, NONE, "\x1b[F"),
+            (PageUp, NONE, "\x1b[5~"),
+            (PageDown, NONE, "\x1b[6~"),
+        ];
+        let others = others.map(|(code, modifiers, sent)| (code, modifiers, sent.into()));
+        for (code, modifiers, sent) in ctrl.chain(others) {
+            let mut keys = Keys::default();
+            let mut there = keys.take(&sent);
+            there.extend(keys.nothing_follows());
+            let here = key_of(&KeyEvent::new(code, modifiers)).map(Sent::Key);
+            assert_eq!(Vec::from_iter(here), there, "{modifiers:?} {code:?}");
+        }
+    }
 }

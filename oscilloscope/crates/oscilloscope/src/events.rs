@@ -107,6 +107,15 @@ impl EventReader {
         }
     }
 
+    #[cfg(test)]
+    pub fn without_a_terminal() -> Self {
+        EventReader {
+            events: channel().1,
+            rest: Arc::default(),
+            after_esc: None,
+        }
+    }
+
     /// With *has_alt*, a key with Alt is one. Else it is an `esc` and then the key: osi's own
     /// screens know no Alt.
     pub fn next(
