@@ -231,9 +231,9 @@ fn assert_interrupt_recorded(shots: &serde_json::Value, state: &serde_json::Valu
 /// branch never starts at all (DESIGN.md's own "queued tree branches
 /// never start" rule, already proven for `dynamic` in `signals.rs`'s own
 /// `a_queued_tree_branch_never_starts` -- this is its `loop`-flavoured
-/// twin), no merge happens (no `iter_<N>` node at all, since isolated
-/// per-pass stores are only ever merged back once every pass settles
-/// and nothing is cancelled), exit 130, and `finally:` still runs.
+/// twin), exit 130, and `finally:` still runs. The two that had begun
+/// are in the loop's node, still open, and none is in `finished_passes`:
+/// that is what `--resume` goes on from (#1221).
 const TREE_SLEEP_LOOP_DOC: &str = "\
 effects:
   - name: seed
@@ -285,10 +285,17 @@ fn sigint_mid_tree_loop_dispatch_exits_130_runs_finally_and_never_starts_the_que
         shots["iter_2"].is_null(),
         "the third (queued) branch must never have started: {state}"
     );
-    assert!(
-        shots["iter_0"].is_null() && shots["iter_1"].is_null(),
-        "no merge happens at all once the run is cancelled, even for a branch that did \
-         finish before the signal: {state}"
+    for pass in ["iter_0", "iter_1"] {
+        let meta = &shots[pass]["step"]["meta"];
+        assert!(
+            meta["created_at"].is_string() && meta["completed_at"].is_null(),
+            "{pass} had begun and its step was cut off: {state}"
+        );
+    }
+    assert_eq!(
+        shots["meta"]["finished_passes"],
+        serde_json::json!([]),
+        "no pass finished before the interrupt: {state}"
     );
     assert_interrupt_recorded(shots, &state);
 }
