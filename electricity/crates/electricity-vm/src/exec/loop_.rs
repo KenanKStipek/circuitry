@@ -177,16 +177,7 @@ impl RunState {
         let Some(last) = self.last_begun else {
             return;
         };
-        let later: Vec<Value> = node
-            .borrow()
-            .keys()
-            .filter(|name| {
-                let pass = name.as_str().and_then(crate::rewind::pass_number);
-                pass.is_some_and(|pass| pass > last)
-            })
-            .cloned()
-            .collect();
-        for name in later {
+        for name in passes_after(node, last) {
             node.borrow_mut().shift_remove(&name);
             let pass = name.as_str().unwrap_or_default();
             super::unnamed::forget_record(store, node, pass);
@@ -219,6 +210,15 @@ impl RunState {
             self.place.as_ref().map(|place| place.region("body"))
         }
     }
+}
+
+/// The names of the passes after *last* that a loop's *node* has.
+fn passes_after(node: &NodeRef, last: u32) -> Vec<Value> {
+    let is_later = |name: &&Value| {
+        let pass = name.as_str().and_then(crate::rewind::pass_number);
+        pass.is_some_and(|pass| pass > last)
+    };
+    node.borrow().keys().filter(is_later).cloned().collect()
 }
 
 /// Runs a `loop` effect's own `each:`/`while:` body, chain or tree, as
@@ -359,6 +359,12 @@ pub(crate) async fn execute_loop(
             Some(Slot::Node(_))
         ) {
             resume_pass = Some(resume_from);
+        }
+        // The later ones all run again, too.
+        for pass in passes_after(node, resume_from) {
+            if let Ok(Some(pass)) = store.child(node, &pass) {
+                super::unnamed::forget_ends_below(store, &pass);
+            }
         }
     }
 
@@ -1611,6 +1617,7 @@ async fn execute_body<'a>(
             true,
             place.clone(),
             question_only,
+            body_ops,
         )
         .await
         {

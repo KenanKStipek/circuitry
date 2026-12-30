@@ -74,8 +74,8 @@ def state_of(run: WaitingRun) -> dict[str, Any]:
     if not isinstance(state, dict):
         raise CannotGoOn("The state of this run can't be read: it isn't a JSON object.")
     since = run.data.get("done_since")
-    if isinstance(since, str):
-        _forget_what_ended_before(since, state.get(run.data.get("name") or "prime"))
+    since = since if isinstance(since, str) else ""
+    _forget_what_ended_before(since, state.get(run.data.get("name") or "prime"))
     return state
 
 

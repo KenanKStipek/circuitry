@@ -276,6 +276,194 @@ def test_the_steps_of_an_older_run_do_not_count_after_a_second_death(
     assert json.loads(out.read_text())["prime"]["again"]["value"] == "go"
 
 
+def _fails_until(file: str, name: str) -> str:
+    return _writes(name, name, then=f"; test -e {file}")
+
+
+def _indented(steps: list[str], by: int) -> str:
+    return "".join(f"{' ' * by}- {step}\n" for step in steps)
+
+
+_AGAIN = _ASKS.replace("name: go", "name: again")
+_STEPS = [_fails_until("fixed", "ok"), _ASKS, _writes("draft", "draft"), _AGAIN, _writes("publish", "publish")]
+#: Where the five steps are in the document, and in the state.
+_PLACES = {
+    "in the document": ("effects:\n" + _indented(_STEPS, 2), ""),
+    "in an if": (
+        "effects:\n  - type: if\n    name: all\n    if: {mode: cel, expr: 'true'}\n    then:\n" + _indented(_STEPS, 6),
+        "all",
+    ),
+    "in an if without a name": (
+        "effects:\n  - type: if\n    if: {mode: cel, expr: 'true'}\n    then:\n" + _indented(_STEPS, 6),
+        "",
+    ),
+    "in a pass": (
+        "effects:\n  - type: loop\n    name: all\n    while: {mode: cel, expr: 'true'}\n    max_iterations: 1\n    body:\n" + _indented(_STEPS, 6),
+        "all.iter_0",
+    ),
+    "in a group after the step that failed": (
+        f"effects:\n  - {_STEPS[0]}\n  - type: dynamic\n    name: all\n    effects:\n" + _indented(_STEPS[1:], 6),
+        "all",
+    ),
+    "in a document that is used": (
+        "runtime: {state: {record_children: true}}\neffects:\n  - {type: use, name: all, path: child.yml}\n",
+        "all",
+    ),
+}
+
+
+def _failed_state(runs: _Runs, engine: str, older: str, *args: str) -> str:
+    """The state of a run that began with the one in *older*, and has failed."""
+    given = ("--state", older, "--answers", "answers.json", "--out", "failed.json")
+    code, said = runs.end(runs.start(engine, "doc.yml", *given, *args))
+    assert code == 1, said
+    (runs.work / "log").unlink()
+    return "failed.json"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+@pytest.mark.parametrize("place", _PLACES)
+def test_after_a_resume_the_steps_of_an_older_run_do_not_count_either(
+    runs: _Runs, engine: str, place: str, tmp_path: Path
+) -> None:
+    document, group = _PLACES[place]
+    (runs.work / "child.yml").write_text("effects:\n" + _indented(_STEPS, 2))
+    (runs.work / "fixed").touch()
+    in_answers = f"{group.removesuffix('.iter_0')}." if group else ""
+    older = _older_state(runs, engine, document, **{f"{in_answers}go": "stop", f"{in_answers}again": "stop"})
+    (runs.work / "fixed").unlink()
+    failed = _failed_state(runs, engine, older)
+    (runs.work / "fixed").touch()
+
+    run = runs.start(engine, "doc.yml", "--state", failed, "--resume", "it")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(engine, "--resume", runs.folder().name)
+    runs.wait_for("draft")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    out = tmp_path / "out.json"
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name, "--out", str(out)))
+    assert code == 0, said
+    assert runs.log() == ["ok", "draft", "publish"]
+    steps = json.loads(out.read_text())["prime"]
+    for name in filter(None, group.split(".")):
+        steps = steps[name]
+    assert (steps["go"]["value"], steps["again"]["value"]) == ("go", "go")
+
+
+#: It ends once the test has seen the question, so it is saved while that is open, before the
+#: next one begins.
+_ONE = _writes("one", "one", then="; while test ! -e asked; do sleep 0.02; done")
+_TWO = _writes("two", "two", then="; test -e fast || sleep 60")
+
+
+def _beside_a_question(runs: _Runs, *steps: str) -> None:
+    """A document with two parallel branches: one asks, and the other has *steps*."""
+    asks = f"{{type: dynamic, name: a, effects: [{_fails_until('fixed', 'ok')}, {_ASKS}]}}"
+    does = f"{{type: dynamic, name: b, effects: [{', '.join(steps)}]}}"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {{type: dynamic, name: both, flow: tree, effects: [{asks}, {does}]}}\n"
+    )
+
+
+def _dies_in_two(runs: _Runs, engine: str, *args: str) -> list[str]:
+    """The run dies in `two` while the question is open. All that ran, once it has gone on."""
+    run = runs.start(engine, "doc.yml", *args)
+    runs.asked()
+    (runs.work / "asked").touch()
+    runs.wait_for("two")
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    return sorted(runs.log())
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_after_a_resume_a_branch_does_again_what_comes_after_the_step_that_ran(runs: _Runs, engine: str) -> None:
+    one = _writes("one", "one", then="; while test ! -e asked; do sleep 0.02; done; test -e fixed")
+    _beside_a_question(runs, f"{one[:-1]}, on_error: continue}}", _TWO, _fails_until("fixed", "three"))
+    for file in ("fast", "asked"):
+        (runs.work / file).touch()
+    code, said = runs.end(runs.start(engine, "doc.yml", "--out", "failed.json"))
+    assert (code, sorted(runs.log())) == (1, ["ok", "one", "three", "two"]), said
+    (runs.work / "fixed").touch()
+    for file in ("fast", "asked", "log"):
+        (runs.work / file).unlink()
+
+    ran = _dies_in_two(runs, engine, "--state", "failed.json", "--resume", "it")
+    assert ran == ["ok", "one", "three", "two", "two"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_after_a_resume_the_later_passes_of_an_older_run_do_not_count(runs: _Runs, engine: str) -> None:
+    check = _writes("check", "check-{{iter.index}}", then="; test {{iter.index}} != 1 -o -e fixed")
+    steps = [check, _writes("draft", "draft-{{iter.index}}"), _ASKS, _writes("publish", "publish-{{iter.index}}")]
+    document = (
+        "effects:\n  - type: loop\n    name: pages\n    while: {mode: cel, expr: 'true'}\n"
+        "    max_iterations: 3\n    body:\n" + _indented(steps, 6)
+    )
+    (runs.work / "fixed").touch()
+    older = _older_state(runs, engine, document, **{"pages.go": "stop"})
+    (runs.work / "fixed").unlink()
+    failed = _failed_state(runs, engine, older)
+    (runs.work / "fixed").touch()
+
+    run = runs.start(engine, "doc.yml", "--state", failed, "--resume", "it")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    run = runs.start(engine, "--resume", runs.folder().name)
+    runs.wait_for("draft-2")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert runs.log() == [f"{step}-{page}" for page in (1, 2) for step in ("check", "draft", "publish")]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+@pytest.mark.parametrize("name", ["name: all, ", ""], ids=["named", "unnamed"])
+def test_after_a_resume_the_other_branch_of_an_if_does_not_count(runs: _Runs, engine: str, name: str) -> None:
+    steps = [_ONE, _TWO, _fails_until("fixed", "three")]
+    _beside_a_question(
+        runs,
+        f"{{type: if, {name}if: {{mode: cel, expr: state.input.side == 'then'}}, "
+        f"then: [{_writes('fails', 'fails', then='; exit 1')}], else: [{', '.join(steps)}]}}",
+    )
+    for file in ("fast", "asked"):
+        (runs.work / file).touch()
+    state: tuple[str, ...] = ()
+    for side, ran in (("else", ["ok", "one", "three", "two"]), ("then", ["fails", "ok"])):
+        given = ("-e", f"side={side}", "--out", "failed.json")
+        code, said = runs.end(runs.start(engine, "doc.yml", *given, *state))
+        assert (code, sorted(runs.log())) == (1, ran), said
+        (runs.work / "log").unlink()
+        state = ("--state", "failed.json", "--resume", "it")
+    (runs.work / "fixed").touch()
+    for file in ("fast", "asked"):
+        (runs.work / file).unlink()
+
+    assert _dies_in_two(runs, engine, *state, "-e", "side=else") == ["ok", "one", "three", "two", "two"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_steps_of_an_earlier_group_with_the_same_name_do_not_count(runs: _Runs, engine: str) -> None:
+    (runs.work / "fixed").touch()
+    before = [_writes(name, f"{name}-before") for name in ("one", "two")]
+    _beside_a_question(
+        runs,
+        f"{{type: dynamic, name: all, effects: [{', '.join(before)}]}}",
+        f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{{type: dynamic, name: all, effects: [{_ONE}, {_TWO}]}}]}}",
+    )
+    assert _dies_in_two(runs, engine) == ["ok", "one", "one-before", "two", "two", "two-before"]
+
+
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_a_branch_that_had_not_begun_runs_and_still_reads_the_older_values(
     runs: _Runs, first: str, second: str, tmp_path: Path
@@ -321,12 +509,14 @@ effects:
     assert json.loads(out.read_text())["prime"]["note"]["value"] == "xx"
 
 
+@pytest.mark.parametrize("resumes", [False, True], ids=["state", "resume"])
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_a_while_is_asked_before_a_pass_that_only_an_older_run_had(
-    runs: _Runs, first: str, second: str, tmp_path: Path
+    runs: _Runs, first: str, second: str, resumes: bool, tmp_path: Path
 ) -> None:
     document = f"""
 effects:
+  - {_fails_until("fixed", "ok")}
   - type: loop
     name: pages
     while: {{mode: cel, expr: state.iter.count < int(state.input.passes)}}
@@ -334,8 +524,14 @@ effects:
     body:
       - {_ASKS}
 """
+    (runs.work / "fixed").touch()
     older = _older_state(runs, first, document, "-e", "passes=3", **{"pages.go": "stop"})
-    run = runs.start(first, "doc.yml", "--state", older, "-e", "passes=1")
+    if resumes:
+        (runs.work / "fixed").unlink()
+        older = _failed_state(runs, first, older, "-e", "passes=3")
+        (runs.work / "fixed").touch()
+    goes_on = ("--resume", "it") if resumes else ()
+    run = runs.start(first, "doc.yml", "--state", older, "-e", "passes=1", *goes_on)
     runs.asked()
     runs.dies(run)
     # As if it had died right after the first pass.

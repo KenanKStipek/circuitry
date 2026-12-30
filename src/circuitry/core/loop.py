@@ -49,6 +49,8 @@ from .resume import (
     begin_step,
     effect_completed_ok,
     forget_effects,
+    forget_ends,
+    forget_ends_below,
     forget_unnamed_record,
     forget_unnamed_records,
     is_parallel,
@@ -517,6 +519,13 @@ class LoopRuntime:
                     )
                 if isinstance(node.get(f"iter_{resume_from}"), dict):
                     resume_pass = resume_from
+                # The later ones all run again, too.
+                later = (
+                    pass_node
+                    for name, pass_node in node.items()
+                    if (match := PASS_KEY.match(name)) and int(match.group(1)) > resume_from
+                )
+                forget_ends_below(store, *later)
 
             # `meta.pass_labels` (#861) never outlives the passes this call
             # actually resumes from: a named loop's node is reused across an
@@ -2163,6 +2172,13 @@ Answer (yes/no):"""
                 iter_store, effect, effect_key, region.goes_into(body_idx, existing_node)
             )
             if not is_report:
+                if region.asks_nodes:
+                    forget_ends(
+                        self.defn.body,
+                        body_idx + 1,
+                        store=iter_store,
+                        prefix=f"iter_{iteration}.",
+                    )
                 region.ran()
 
             if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:

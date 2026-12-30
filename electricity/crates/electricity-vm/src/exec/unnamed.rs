@@ -12,6 +12,7 @@
 use super::dynamic::{names_of_ops, op_effect_names};
 use super::noted::{self, Noted};
 use super::{is_truthy, key, store_err};
+use crate::writes::WrittenFrom;
 use crate::{NodeRef, Slot, Store, VmError};
 use electricity_bytecode::{NodeKind, Op, Region};
 use electricity_value::Value;
@@ -108,6 +109,19 @@ impl RecordRegion {
 }
 
 impl RecordPlace {
+    /// The list that it is in, and its index there.
+    pub(crate) fn in_list(&self) -> Option<(RecordRegion, usize)> {
+        let (list, index) = match self.key.rsplit_once('.') {
+            Some((list, index)) => (Some(list), index),
+            None => (None, self.key.as_str()),
+        };
+        let region = RecordRegion {
+            prefix: list.map(str::to_string),
+            ..RecordRegion::of_group(&self.node, self.noted.clone())
+        };
+        Some((region, index.parse().ok()?))
+    }
+
     /// `core/resume.py::nested_record_key`: the region (`then`, `else`,
     /// `body`) of the effect whose own record is here.
     pub(crate) fn region(&self, region: &str) -> RecordRegion {
@@ -250,6 +264,62 @@ pub(crate) fn forget_effects(
     }
     for index in first..ops.len() {
         forget_record(store, &records.node, &records.key_of(index));
+    }
+}
+
+/// `core/resume.py::forget_ends`: a resumed run has to do *ops* from the one at *first*
+/// on, whatever is saved of them, so their nodes keep only what they produced. The state can
+/// be saved before such a step begins, and the run that goes on with it would take the step
+/// for done (#1052). *nodes* and *records* are as in [`forget_effects`], or those of an
+/// unnamed `if`.
+pub(crate) fn forget_ends(
+    store: &Store,
+    nodes: &NodeRef,
+    ops: &[Op],
+    first: usize,
+    records: &RecordRegion,
+) {
+    let holder = &records.node;
+    let before = names_of_ops(&ops[..first]);
+    let place = records.key_of(first);
+    for name in names_of_ops(&ops[first..]) {
+        let counts = match noted::written_from(store, holder, &place, &name) {
+            WrittenFrom::Unknown => before.contains(&name),
+            WrittenFrom::Before => true,
+            WrittenFrom::Both => noted::take_back_from(store, holder, nodes, &place, &name),
+            WrittenFrom::Here => {
+                noted::forget_writer(store, holder, &place, &name);
+                false
+            }
+        };
+        if counts {
+            continue;
+        }
+        if let Ok(Some(node)) = store.child(nodes, &key(&name)) {
+            super::pop_leaf(&node, "meta");
+            forget_ends_below(store, &node);
+        }
+    }
+    for index in first..ops.len() {
+        forget_record(store, holder, &records.key_of(index));
+    }
+}
+
+/// `core/resume.py::forget_ends_below`: no step below *node* has ended, and each keeps
+/// only what it produced.
+pub(crate) fn forget_ends_below(store: &Store, node: &NodeRef) {
+    let mut nodes = vec![node.clone()];
+    while let Some(node) = nodes.pop() {
+        let steps: Vec<Value> = node.borrow().keys().cloned().collect();
+        for step in steps {
+            if matches!(step.as_str(), Some("value" | "meta")) {
+                continue;
+            }
+            if let Ok(Some(below)) = store.child(&node, &step) {
+                super::pop_leaf(&below, "meta");
+                nodes.push(below);
+            }
+        }
     }
 }
 

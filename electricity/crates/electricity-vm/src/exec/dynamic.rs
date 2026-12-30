@@ -583,6 +583,7 @@ pub(crate) async fn ask_again(
         true,
         None,
         false,
+        &[],
     )
     .await
     .map(|_| ())
@@ -729,6 +730,7 @@ fn execute_chain<'a>(
                 true,
                 records.map(|records| records.place(index)),
                 question_only,
+                ops,
             )
             .await;
             // `core/dynamic.py`'s own chain loop calls `store.on_write`
@@ -926,6 +928,7 @@ fn execute_tree<'a>(
                         false,
                         Some(records.place(idx)),
                         false,
+                        &[],
                     )
                     .await;
                     // `core/dynamic.py::DynamicRuntime._execute_branch`'s

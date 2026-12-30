@@ -3819,7 +3819,8 @@ every later node in that chain reruns too, even one that itself looks
 finished. A later node's saved content either postdates the point this run
 actually diverged from (stale, from an earlier `--state`/persistence
 carryover) or was produced after an absorbed failure the chain is now
-redoing differently — neither is safe to reuse. A **tree**-flow dynamic's
+redoing differently — neither is safe to reuse. Until such a node reruns, it keeps
+its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
 have no "later in the chain" to protect. A named branch that didn't finish goes on
 inside, by the same rules as anywhere else, unless another branch has a step with its

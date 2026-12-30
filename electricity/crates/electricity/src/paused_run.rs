@@ -126,7 +126,7 @@ pub(crate) fn forget_what_ended_before(run: &WaitingRun, state: &mut Value) {
     let name = Some(text_of(run, "name")).filter(|name| !name.is_empty());
     let Value::Dict(state) = state else { return };
     let root = state.get_mut(&Value::from(name.unwrap_or("prime")));
-    if let (false, Some(root)) = (since.is_empty(), root) {
+    if let Some(root) = root {
         forget_in(root, since);
     }
 }

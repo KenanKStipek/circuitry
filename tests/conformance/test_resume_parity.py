@@ -438,3 +438,48 @@ def test_a_step_that_ran_after_it_was_disabled_is_not_disabled(
                 off = [one["name"] for one in record if one.get("disabled")]
                 assert off == (["a"] if is_off else [])
     assert ended[0] == ended[1]
+
+
+#: A run gets as far as its second step, whose input is bad.
+_PARTS = [
+    _reads("first", "input.first"),
+    "{name: twice, type: yield, template: once}",
+    _reads("stop", "input.stop"),
+    f"{{name: group, type: dynamic, effects: [{_step('x')}, {{type: if, if: {{mode: cel, expr: 'true'}}, then: [{_step('y')}]}}]}}",
+    f"{{name: rounds, type: loop, each: {{in: input.items, as: item}}, body: [{_step('z')}]}}",
+    f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{{name: twice, type: yield, template: again}}, {_step('w')}]}}",
+]
+AROUND = {
+    "the document": "\n  - " + "\n  - ".join(_PARTS) + "\n",
+    "an if": f"\n  - {{name: part, type: if, if: {{mode: cel, expr: 'true'}}, then: [{', '.join(_PARTS)}]}}\n",
+    "an if without a name": f"\n  - {{type: if, if: {{mode: cel, expr: 'true'}}, then: [{', '.join(_PARTS)}]}}\n",
+    "a pass": f"\n  - {{name: part, type: loop, while: {{mode: cel, expr: 'true'}}, max_iterations: 1, body: [{', '.join(_PARTS)}]}}\n",
+}
+
+
+@pytest.mark.parametrize("around", AROUND)
+def test_what_a_resumed_run_did_not_get_to_keeps_only_its_value(
+    tmp_path: Path, electricity_binary: Path, around: str
+) -> None:
+    case = _case(tmp_path, AROUND[around])
+    ended: list[Any] = []
+    for engine in ENGINES:
+        state: dict[str, Any] = {}
+        for out, first, stop, *args in (
+            ("done.json", "1", "1"),
+            ("failed.json", "no", "1", "--state", "done.json"),
+            ("again.json", "1", "no", "--state", "failed.json", "--resume", "last"),
+        ):
+            given = ("-e", "items=[1, 2]", "-e", f"first={first}", "-e", f"stop={stop}")
+            code, state, _ = _run(engine, electricity_binary, case, out, *given, *args)
+            assert code == (0 if out == "done.json" else 1), state["prime"]["meta"]
+        steps = state["prime"].get("part", state["prime"])
+        steps = steps.get("iter_0", steps)
+        assert steps["first"]["meta"]["completed_at"]
+        # The step that ran again counts, and not the later one with its name.
+        assert (steps["twice"]["value"], bool(steps["twice"]["meta"]["completed_at"])) == ("once", True)
+        for node in (steps["group"], steps["group"]["x"], steps["rounds"]["iter_1"]["z"], steps["w"]):
+            assert "meta" not in node
+        assert [steps["group"][name]["value"] for name in "xy"] == ["x", "y"]
+        ended.append(json.dumps(normalize(state["prime"])))
+    assert ended[0] == ended[1]

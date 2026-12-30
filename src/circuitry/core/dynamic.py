@@ -46,6 +46,7 @@ from .resume import (
     can_go_on,
     effect_completed_ok,
     forget_effects,
+    forget_ends,
     forget_unnamed_records,
     note_writer,
     own_node,
@@ -1412,6 +1413,8 @@ class DynamicRuntime:
                     _console.print(line)
             return "resumed"
         effective_resume = begin_step(store, effect, record_key, effective_resume)
+        if region.asks_nodes and self.defn.flow == "chain" and not is_report:
+            forget_ends(self.defn.effects, index + 1, store=store)
 
         if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
             if cb_start is not None:

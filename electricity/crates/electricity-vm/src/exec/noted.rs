@@ -8,7 +8,7 @@ use super::key;
 use super::resume::Resume;
 use super::unnamed::RecordPlace;
 use crate::store::hydrate_slot;
-use crate::writes::{self, Own, TakenBack};
+use crate::writes::{self, Own, TakenBack, WrittenFrom};
 use crate::{NodeRef, Slot, Store};
 use electricity_bytecode::{LeafKind, NodeKind, Op, ResumeMode};
 use electricity_value::{Dict, IntValue, Value};
@@ -210,6 +210,11 @@ pub(crate) fn begin_step(
     let is_there = matches!(store.child(parent, &key(name)), Ok(Some(_)));
     if is_last != Some(true) || place.shared_since.is_some() || !is_there {
         note(store, parent, name, place);
+        if is_last != Some(true) {
+            if let Ok(Some(node)) = store.child(parent, &key(name)) {
+                super::unnamed::forget_ends_below(store, &node);
+            }
+        }
         return Resume::No;
     }
     if resume == Resume::No || !can_go_on(op) {
@@ -253,6 +258,25 @@ pub(crate) fn can_go_on(op: &Op) -> bool {
             _ => false,
         },
     }
+}
+
+/// [`writes::written_from`], of the `meta.writes` of *holder*.
+pub(crate) fn written_from(
+    store: &Store,
+    holder: &NodeRef,
+    place: &str,
+    name: &str,
+) -> WrittenFrom {
+    with_writes(store, holder, |writes| {
+        writes::written_from(writes, place, name)
+    })
+    .unwrap_or(WrittenFrom::Unknown)
+}
+
+pub(crate) fn forget_writer(store: &Store, holder: &NodeRef, place: &str, name: &str) {
+    with_writes(store, holder, |writes| {
+        writes::forget_writer(writes, place, name);
+    });
 }
 
 /// `core/resume.py::take_back` for what stands at *place* or after it. False if
