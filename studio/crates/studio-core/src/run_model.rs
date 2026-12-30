@@ -5,11 +5,14 @@
 
 use std::path::Path;
 
+use electricity_bytecode::PERMANENTLY_REFUSED_ADAPTERS;
 use electricity_compiler::library::is_cached;
 use electricity_config::{
-    ConfigForRun, ConfigLayer, effective_settings_with_profile, resolve_config_for_run,
+    ConfigForRun, ConfigLayer, effective_settings_with_profile, persistence_enabled,
+    resolve_config_for_run,
 };
 use electricity_platform::run_place::RunPlace;
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use serde::Serialize;
 use specta::Type;
@@ -83,6 +86,14 @@ pub struct ForRun {
     pub shown: RunModel,
     /// Its prompts go somewhere else, said as in [`RunModel::leaves`].
     pub goes_to: Option<String>,
+    /// All of its `runtime:`, from the settings and from the document.
+    pub runtime: Option<Value>,
+    /// It has a `runtime.persistence` that is on, which electricity refuses.
+    pub persists: bool,
+    /// It has runtime plugins, which electricity refuses.
+    pub has_plugins: bool,
+    /// Its adapter, by its own name, if electricity never has that one.
+    pub refused_adapter: Option<String>,
 }
 
 /// What a run of *document*, which is at *path*, is started with in *started_in*. *chosen* is what
@@ -168,7 +179,14 @@ pub fn for_run(
         setting.filter(|_| takes_thinking)
     });
     let is_here = adapters.is_here(&provider, name);
+    let own_name = |name: &str| py_strip(name).to_lowercase();
+    let target = own_name(adapters.target(&own_name(&provider)));
+    let is_refused = PERMANENTLY_REFUSED_ADAPTERS.contains(&&*target);
     Ok(ForRun {
+        persists: persistence_enabled(settings.runtime.as_ref()),
+        has_plugins: !settings.plugins.is_empty(),
+        refused_adapter: is_refused.then_some(target),
+        runtime: settings.runtime,
         chosen: chosen.cloned(),
         variables,
         goes_to: (!is_here).then(|| adapters.goes_to(&provider, name)),

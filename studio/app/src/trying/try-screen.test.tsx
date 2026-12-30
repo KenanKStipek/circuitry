@@ -221,7 +221,8 @@ it("says which model a run has that goes on", async () => {
 
 it("says in the same words that a step is tried with cof, unless that is too old to start from a step", async () => {
   const { before_try } = await recordedTries();
-  const unsupported: OnlyInCof[] = [{ kind: "tool", name: "pdf_extract", steps: ["extracted"] }];
+  const its = { steps: ["extracted"], used: [], only_in_run: false };
+  const unsupported: OnlyInCof[] = [{ kind: "tool", name: "pdf_extract", ...its }];
   const beforeTry = async (): Promise<BeforeStart> => ({ ...before_try, run: { ...before_try.run, unsupported } });
   for (const [version, starts_from_a_step] of [
     ["0.4.0", true],

@@ -1,4 +1,4 @@
-import type { Core, ModelGroup, ModelList, NamedModel, RunModel } from "./core";
+import type { Core, ModelGroup, ModelList, NamedModel, OnlyInCof, RunModel } from "./core";
 
 type Choice = ModelGroup["models"][number];
 type Models = Pick<Core, "models" | "agentModels" | "runModel" | "chooseModel">;
@@ -27,6 +27,8 @@ const AGENTS: ModelGroup[] = [
 
 export interface ModelsAround {
   address: URLSearchParams;
+  /** What only cof has, whatever the model is. */
+  unsupported: OnlyInCof[];
   /** The Studio's own default. */
   own: () => Promise<NamedModel | null>;
   /** The groups for a try in a run. */
@@ -40,7 +42,7 @@ export interface ModelsAround {
  * running, with `?folder=pi` the open folder's settings name a model of pi, with `?steps=2` so many steps name their
  * own, with `?agents=slow` the coding agents never answer, and with `?leaves=yes` the document ran only on this computer so far.
  */
-export function standInModels({ address, own, ofRun, hasRun }: ModelsAround): Models {
+export function standInModels({ address, own, ofRun, hasRun, unsupported }: ModelsAround): Models {
   const chosen = new Map<string, NamedModel>();
 
   const modelOf = ({ provider, model }: NamedModel, from: RunModel["from"]): RunModel => {
@@ -88,7 +90,7 @@ export function standInModels({ address, own, ofRun, hasRun }: ModelsAround): Mo
     async chooseModel(document, model) {
       if (model) chosen.set(document, model);
       else chosen.delete(document);
-      return runModel(document);
+      return { model: await runModel(document), unsupported };
     },
   };
 }

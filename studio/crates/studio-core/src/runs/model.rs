@@ -4,7 +4,15 @@ use electricity_value::Value;
 
 use super::*;
 use crate::models::{AGENT_TIME_LIMIT, Adapters, ModelList, used_in};
-use crate::run_model::{self, ForRun, RunModel};
+use crate::run_model::{self, RunModel};
+
+/// What the next run of a document has, once a model was chosen for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct ChosenModel {
+    pub model: RunModel,
+    /// Why electricity can't run it, as in `BeforeRun`: with another model goes another adapter.
+    pub unsupported: Vec<OnlyInCof>,
+}
 
 impl Runs {
     /// What a run of *document* in *started_in* is started with, and what the page says of it. *ran*
@@ -77,8 +85,8 @@ impl Runs {
         document: &Path,
         folder: Option<&Path>,
         model: Option<NamedModel>,
-    ) -> Result<RunModel, String> {
-        let whole = read_whole(document)?.0;
+    ) -> Result<ChosenModel, String> {
+        let (document, text) = read_whole(document)?;
         let model = model.map(|it| NamedModel {
             provider: it.provider.trim().to_string(),
             model: it.model.trim().to_string(),
@@ -89,8 +97,15 @@ impl Runs {
         {
             return Err("A model needs a name and an adapter".to_string());
         }
-        before_run::choose_model(&self.computer.places, &whole, model)?;
-        self.run_model(document, folder)
+        before_run::choose_model(&self.computer.places, &document, model)?;
+        let started_in = starts_in(&document, folder);
+        let needed = Needed::of(&document, &started_in, &self.computer)?;
+        let run = self.model_for(&document, &needed, &started_in, None)?;
+        let inspection = inspected(&document, &text, &run);
+        Ok(ChosenModel {
+            unsupported: OnlyInCof::of_run(&inspection, &needed, &run),
+            model: run.shown,
+        })
     }
 
     /// The models to choose from for a try in *run*. It takes a moment: Ollama is asked.

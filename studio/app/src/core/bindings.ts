@@ -139,8 +139,11 @@ export const commands = {
 	agentModels: (again: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ModelGroup_Serialize[]>("agent_models", { again }, options),
 	/** The model that a run of a document of the open folder would have now. */
 	runModel: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<RunModel_Serialize>("run_model", { document }, options),
-	/** From now on the runs of a document have this model, and without one what the settings say. */
-	chooseModel: (document: string, model: NamedModel | null, options?: InvokeOptions) => __TAURI_INVOKE<RunModel_Serialize>("choose_model", { document, model }, options),
+	/**
+	 * From now on the runs of a document have this model, and without one what the settings say.
+	 * Answers with what the next run has.
+	 */
+	chooseModel: (document: string, model: NamedModel | null, options?: InvokeOptions) => __TAURI_INVOKE<ChosenModel_Serialize>("choose_model", { document, model }, options),
 	/** What there is to say and to ask before `step`, a row of `run`, is tried. */
 	beforeTry: (run: string, step: string, changed: TryWith_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BeforeStart_Serialize>("before_try", { run, step, changed }, options),
 	/** Tries `step`, a row of `run`. Answers with the try's id, and `RunNews` tells how it goes. */
@@ -577,6 +580,23 @@ export type Changes_Deserialize<T> = {
 export type Changes_Serialize<T> = {
 	gone: string[],
 	put: Put_Serialize<T>[],
+};
+
+/**  What the next run of a document has, once a model was chosen for it. */
+export type ChosenModel = ChosenModel_Serialize | ChosenModel_Deserialize;
+
+/**  What the next run of a document has, once a model was chosen for it. */
+export type ChosenModel_Deserialize = {
+	model: RunModel_Deserialize,
+	/**  Why electricity can't run it, as in `BeforeRun`: with another model goes another adapter. */
+	unsupported: OnlyInCof[],
+};
+
+/**  What the next run of a document has, once a model was chosen for it. */
+export type ChosenModel_Serialize = {
+	model: RunModel_Serialize,
+	/**  Why electricity can't run it, as in `BeforeRun`: with another model goes another adapter. */
+	unsupported: OnlyInCof[],
 };
 
 /**  The roles that the page uses. A role is what a colour is for, never which colour it is. */
@@ -1058,6 +1078,13 @@ export type GoOnWith =
 /**  The same with the whole reply of a try of this step, by the try's id. */
 ({ try: string }) & { value?: never };
 
+/**  The steps of a used document that have a tool. */
+export type InUsed = {
+	/**  Its path from where the run starts, `parts/read.yml`, or what a library calls it. */
+	document: string,
+	steps: string[],
+};
+
 export type Input = Input_Serialize | Input_Deserialize;
 
 export type Input_Deserialize = {
@@ -1458,16 +1485,23 @@ export type OlderElectricity_Serialize = {
 	ours: string,
 };
 
-/**  A tool, an adapter, a setting or a format of a document that `cof` has and electricity hasn't. */
+/**  A tool, an adapter, a setting or a format of a run that `cof` has and electricity hasn't. */
 export type OnlyInCof = {
 	kind: UnsupportedKind,
 	/**  `pdf_extract`, or `runtime.persistence` */
 	name: string,
 	/**
-	 *  The steps that have it, with the names that the Flow has for them. Empty if the document
-	 *  itself has it.
+	 *  The steps that have it, or let a model use it, with the names that the Flow has for them.
+	 *  Empty if the document itself has it, or only what it uses.
 	 */
 	steps: string[],
+	/**  The documents that it uses and that have this tool. */
+	used: InUsed[],
+	/**
+	 *  The document doesn't have it: the run has this setting from the config, or this adapter with
+	 *  its model.
+	 */
+	only_in_run: boolean,
 };
 
 /**  A file that is open in the page, as it was read or written last. */

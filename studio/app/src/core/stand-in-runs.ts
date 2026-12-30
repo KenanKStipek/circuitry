@@ -114,22 +114,30 @@ const COFS: Record<string, Engines["cof"]> = {
   new: { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "/usr/local/bin/cof" },
   old: { version: "0.2.0", new_enough: false, starts_from_a_step: false, place: "/usr/local/bin/cof" },
 };
-const tool = (name: string, ...steps: string[]): OnlyInCof => ({ kind: "tool", name, steps });
+const only = (kind: OnlyInCof["kind"], name: string, steps: string[] = []): OnlyInCof => ({
+  kind,
+  name,
+  steps,
+  used: [],
+  only_in_run: false,
+});
+const tool = (name: string, ...steps: string[]) => only("tool", name, steps);
 const TWO_TOOLS = [
   tool("pdf_extract", "extracted", "appendix", "tables", "figures", "references"),
   tool("python_eval", "pages", "chapters", "numbers", "summary"),
 ];
-/** What only cof has, with `?unsupported=yes`, and more of it with `?unsupported=many`. */
+/** What only cof has, with `?unsupported=yes`, more of it with `?unsupported=many`, and in a used document with `used`. */
 const ONLY_IN_COF: Record<string, OnlyInCof[]> = {
   yes: TWO_TOOLS,
   many: [
-    { kind: "field", name: "runtime.persistence", steps: [] },
+    only("field", "runtime.persistence"),
     ...TWO_TOOLS,
     tool("web_search", "sources"),
     tool("notion", "publish"),
     tool("slack", "tell"),
-    { kind: "adapter", name: "litellm", steps: ["review"] },
+    only("adapter", "litellm", ["review"]),
   ],
+  used: [{ ...tool("pdf_extract"), used: [{ document: "parts/read.yml", steps: ["extracted"] }] }],
 };
 
 /**
@@ -137,7 +145,7 @@ const ONLY_IN_COF: Record<string, OnlyInCof[]> = {
  * name, or else `issue`, and is played at the speed it had; `?speed=10` in the address makes it ten
  * times as fast. The others are over. With `?needs=yes` a document needs commands and the network
  * (`many` and `long` are for the size of the question, and a run of the second is refused),
- * and with `?unsupported=yes` electricity can't run it (`many` has more reasons; `?cof=none` and `?cof=old` are for the cof there is). With `?asks=yes` a run of `release.yml` waits at its
+ * and with `?unsupported=yes` electricity can't run it (`many` has more reasons, and with `used` a document that it uses has one; `?cof=none` and `?cof=old` are for the cof there is). With `?asks=yes` a run of `release.yml` waits at its
  * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?picture=yes` every value names a picture. With
  * `?silent=yes` the model of `issue`'s second `review` says nothing any more.
  */
@@ -287,7 +295,8 @@ export function standInRuns(
     },
     address.has("asks"),
   );
-  const models = standInModels({ address, own, ofRun: modelsOfRun, hasRun: () => started.size > 0 });
+  const unsupported = ONLY_IN_COF[address.get("unsupported") ?? ""] ?? [];
+  const models = standInModels({ address, unsupported, own, ofRun: modelsOfRun, hasRun: () => started.size > 0 });
   return {
     ...models,
     ...questions,
@@ -315,7 +324,7 @@ export function standInRuns(
         not_fetched: [],
         must_fetch: false,
         asks: allowed.has(document) ? [] : needs.map(({ word }) => word),
-        unsupported: ONLY_IN_COF[address.get("unsupported") ?? ""] ?? [],
+        unsupported,
         inputs: await inputsOf(document),
         last: lastInputs.get(document) ?? {},
         model: await models.runModel(document),

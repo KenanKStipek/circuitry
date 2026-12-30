@@ -162,9 +162,10 @@ function RunForm(props: { asked: Asked }) {
   const asks = () => before().asks.length > 0;
   const unknown = () => before().not_found.length + before().not_read.length;
   const [model, setModel] = createSignal(() => before().model);
+  const [unsupported, setUnsupported] = createSignal(() => before().unsupported);
   const [isChoosing, setIsChoosing] = createSignal(false);
   let form!: HTMLFormElement;
-  const isUnsupported = () => before().unsupported.length > 0;
+  const isUnsupported = () => unsupported().length > 0;
   const cof = () => engines()?.cof;
   const canRun = () => !before().must_fetch && (!isUnsupported() || cof()?.new_enough === true);
   /** What would run it, as the button says. */
@@ -195,7 +196,10 @@ function RunForm(props: { asked: Asked }) {
   };
   const choose = async (its: NamedModel | null) => {
     try {
-      setModel(await studio.chooseModel(props.asked.document, its));
+      const now = await studio.chooseModel(props.asked.document, its);
+      setModel(now.model);
+      // With another model goes another adapter, which electricity can have.
+      setUnsupported(now.unsupported);
       setError(null);
       closeModels();
     } catch (problem) {
@@ -273,7 +277,7 @@ function RunForm(props: { asked: Asked }) {
       {/* A long list is read with the arrow keys too. */}
       <div class="run-body" role="group" aria-label="Before it runs" tabindex="0">
         <Show when={isUnsupported()}>
-          <RunsWithCof all={before().unsupported} cof={cof()} />
+          <RunsWithCof all={unsupported()} cof={cof()} />
         </Show>
         <Show when={before().not_fetched.length > 0}>
           <section aria-label="What must be fetched">

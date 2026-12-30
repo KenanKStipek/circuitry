@@ -1154,21 +1154,45 @@ pub fn first_refused_child(
     decomposition_enabled: bool,
     supported: &electricity_bytecode::Supported<'_>,
 ) -> Option<String> {
+    let mut refused = refused_children(
+        document,
+        entry,
+        came_in,
+        runtime,
+        decomposition_enabled,
+        supported,
+    );
+    let (child, refusals) = refused.next()?;
+    let refusal = refusals.first()?;
+    Some(electricity_bytecode::format_refused_child(
+        &child.label,
+        refusal,
+    ))
+}
+
+/// Every child that [`first_refused_child`] can name, in the same order, each
+/// with all that it is refused for: for a program that tells what a run would
+/// refuse, rather than runs it (#1223).
+pub fn refused_children<'a>(
+    document: &Value,
+    entry: Option<Entry<'_>>,
+    came_in: Option<&Path>,
+    runtime: Option<&'a Value>,
+    decomposition_enabled: bool,
+    supported: &'a electricity_bytecode::Supported<'a>,
+) -> impl Iterator<Item = (Child, Vec<electricity_bytecode::Refusal>)> + 'a {
     let children = iter_use_file_children(document, entry, came_in, runtime);
-    children.into_iter().find_map(|child| {
-        let document_dir = child.path?.parent()?.to_path_buf();
-        let around = child.came_in.filter(|_| !child.is_entry);
+    children.into_iter().filter_map(move |child| {
+        let document_dir = child.path.as_deref()?.parent()?.to_path_buf();
+        let around = child.came_in.as_deref().filter(|_| !child.is_entry);
         let origin = crate::DocumentOrigin::File {
-            confinement_root: child_confinement_root(&document_dir, runtime, around.as_deref()),
+            confinement_root: child_confinement_root(&document_dir, runtime, around),
             document_dir,
         };
         let program = crate::compile::compile_document(&child.document, &origin).ok()?;
-        let refusal =
-            electricity_bytecode::first_unsupported(&program, decomposition_enabled, supported)?;
-        Some(electricity_bytecode::format_refused_child(
-            &child.label,
-            &refusal,
-        ))
+        let refusals =
+            electricity_bytecode::all_unsupported(&program, decomposition_enabled, supported);
+        (!refusals.is_empty()).then_some((child, refusals))
     })
 }
 
@@ -1223,7 +1247,7 @@ pub fn allowlist_denials(
 mod tests {
     use super::{
         allowlist_denials, first_refused_child, iter_use_children, iter_use_file_children,
-        reached_by,
+        reached_by, refused_children,
     };
     use crate::document_text::Entry;
     use electricity_bytecode::Supported;
@@ -1740,6 +1764,48 @@ mod tests {
         )
         .expect("the child's own shell tool must be refused");
         assert!(refusal.contains("child.yaml"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refused_children_has_each_child_with_all_that_it_is_refused_for() {
+        let dir = tmp_dir("all-refused");
+        let tool = |name: &str, provider: &str| {
+            format!("{{type: tool, name: {name}, provider: {provider}, params: {{}}}}")
+        };
+        let write = |name: &str, effects: &[String]| {
+            let text = format!("effects: [{}]\n", effects.join(", "));
+            fs::write(dir.join(name), text).unwrap();
+        };
+        let two = [
+            tool("a", "shell"),
+            tool("fine", "json"),
+            tool("b", "pdf_extract"),
+        ];
+        write("two.yaml", &two);
+        write("fine.yaml", &[tool("a", "json")]);
+        write("one.yaml", &[tool("c", "shell")]);
+        let entry = dir.join("root.yaml");
+        let names = ["two.yaml", "fine.yaml", "one.yaml"];
+        let document = doc_with_effects(names.map(|name| use_effect("child", name)).to_vec());
+        let supported = supported_with_use_only();
+        let entry = Some(Entry::File(&entry));
+        let found = refused_children(&document, entry, None, None, false, &supported);
+        let found: Vec<(String, Vec<String>)> = found
+            .map(|(child, refusals)| {
+                let paths = refusals.iter().map(|refusal| refusal.path.to_string());
+                (child.name, paths.collect())
+            })
+            .collect();
+        let is = |name: &str, paths: &[&str]| {
+            let paths = paths.iter().map(|path| path.to_string());
+            (name.to_string(), paths.collect::<Vec<_>>())
+        };
+        let expected = [
+            is("two.yaml", &["prime.a", "prime.b"]),
+            is("one.yaml", &["prime.c"]),
+        ];
+        assert_eq!(found, expected);
         let _ = fs::remove_dir_all(&dir);
     }
 
