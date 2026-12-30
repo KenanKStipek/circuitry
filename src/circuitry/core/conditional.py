@@ -505,6 +505,8 @@ class ConditionalRuntime:
                 # As in a chain: a cancelled run starts no further effect.
                 get_token().check(done=stop.stopping)
                 if idx == saved_next:
+                    if region.asks_nodes:
+                        begins_anew(idx)
                     region.ran()
                 question_only = stop.only_asks(effect)
                 effect_record = self._effect_record(effect=effect, index=idx)

@@ -769,6 +769,9 @@ async fn decide_and_run<'a>(
 
     for (index, child_op) in branch_ops.iter().enumerate() {
         if saved_next.is_some_and(|next| next as usize == index) {
+            if let Some(records) = records.as_ref().filter(|_| region.asks_nodes()) {
+                unnamed::forget_ends(store, branch_parent, branch_ops, index, records);
+            }
             region.ran();
         }
         let question_only = stop.only_asks(child_op, &region)?;

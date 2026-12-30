@@ -831,3 +831,34 @@ def test_a_step_is_saved_before_the_next_one_begins_also_in_a_document_that_is_u
     for name, place in (("child", "used"), ("own", "own")):
         seen = json.loads((runs.work / f"seen-in-{name}").read_text())
         assert seen["prime"][place]["one"]["meta"]["completed_at"], (engine, place)
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_after_until_in_an_if_without_a_name_the_steps_of_an_older_run_do_not_count(
+    runs: _Runs, engine: str
+) -> None:
+    x, y = _writes("x", "x", then="; test -e fast || sleep 60"), _writes("y", "y")
+    document = f"""
+effects:
+  - type: if
+    if: {{mode: cel, expr: 'true'}}
+    then:
+      - {_writes("first", "first")}
+      - {{type: dynamic, name: group, flow: tree, max_concurrency: 2, effects: [{x}, {_ASKS}, {y}]}}
+"""
+    (runs.work / "fast").touch()
+    older = _older_state(runs, engine, document, **{"group.go": "stop"})
+    until = ("--until", "prime.first", "--out", "until.json")
+    code, said = runs.end(runs.start(engine, "doc.yml", "--state", older, *until))
+    assert (code, runs.log()) == (0, ["first"]), said
+    (runs.work / "fast").unlink()
+    # `x` runs, the question is open, and `y` waits for one of the two.
+    run = runs.start(engine, "doc.yml", "--state", "until.json", "--resume", "it")
+    runs.wait_for("x")
+    runs.asked()
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    runs.answer()
+    code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert runs.log() == ["first", "x", "x", "y"]
