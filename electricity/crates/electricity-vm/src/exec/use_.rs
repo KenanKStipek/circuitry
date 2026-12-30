@@ -3076,6 +3076,10 @@ impl RunObserver for ChildObserver<'_> {
         self.parent.write();
     }
 
+    fn write_passing(&self) {
+        self.parent.write_passing();
+    }
+
     fn step_begins(&self) {
         self.parent.step_begins();
     }

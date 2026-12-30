@@ -386,8 +386,7 @@ class ReflectorRuntime:
 
     def _can_go_on(self, record: dict[str, Any], generated: dict[str, Any]) -> bool:
         """Whether the state has the plan of *record*, and that it hadn't ended. Its node may
-        have no ``inputs`` yet: a run can save its state when the plan begins, and not again
-        before the first step of the plan has finished."""
+        have no ``inputs`` yet: the state can be from the moment in which the plan began."""
         i = record.get("i")
         node = generated.get(f"iter_{i}")
         meta = node.get("meta") if isinstance(node, dict) else None

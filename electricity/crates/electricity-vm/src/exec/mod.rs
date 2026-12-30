@@ -657,6 +657,11 @@ pub(crate) fn execute_op<'a>(
             list,
         )
         .await;
+        // As cof hands the state over after each step, whether it failed or not: also the
+        // end of an `if` or a loop without a name. One that is reused has changed nothing.
+        if !matches!(outcome, Ok(ExecOutcome::NotRan)) {
+            observer.write();
+        }
         if let (Some(stop), Some(_)) = (frame.stop_after(), &op.name) {
             let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
             let ended = match &outcome {

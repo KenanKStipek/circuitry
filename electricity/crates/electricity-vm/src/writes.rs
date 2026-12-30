@@ -189,7 +189,8 @@ pub(crate) fn forget_pass(writes: &mut Dict, pass: &str) {
     writes.retain(|name, _| name.as_str().is_none_or(|name| !name.starts_with(pass)));
 }
 
-/// `core/resume.py::own_node`: what the effect *name* at *place* left.
+/// `core/resume.py::own_node`: what the effect *name* at *place* left. *in_branch* of a
+/// tree, what another branch wrote over it says nothing: they run at the same time.
 pub(crate) enum Own<'a> {
     /// The run hasn't got to it.
     Nothing,
@@ -200,7 +201,7 @@ pub(crate) enum Own<'a> {
     WrittenOver,
 }
 
-pub(crate) fn own<'a>(writes: &'a Dict, place: &str, name: &str) -> Own<'a> {
+pub(crate) fn own<'a>(writes: &'a Dict, place: &str, name: &str, in_branch: bool) -> Own<'a> {
     let Some((entry, writer)) = last_write(writes, place, name).and_then(|e| Some((e, by(e)?)))
     else {
         return Own::Nothing;
@@ -208,14 +209,19 @@ pub(crate) fn own<'a>(writes: &'a Dict, place: &str, name: &str) -> Own<'a> {
     if writer == place {
         return Own::There;
     }
-    if place_order(writer) < place_order(place) {
+    let is_apart = in_branch && part_of(writer) != part_of(place);
+    if !is_apart && place_order(writer) < place_order(place) {
         return Own::Nothing;
     }
+    let unknown = match is_apart {
+        true => Own::Nothing,
+        false => Own::WrittenOver,
+    };
     before(entry)
         .filter_map(Value::as_dict)
         .filter(|version| by(version) == Some(place))
         .find_map(|version| get(version, "node")?.as_dict())
-        .map_or(Own::WrittenOver, Own::Before)
+        .map_or(unknown, Own::Before)
 }
 
 /// `core/resume.py::started_at`: the `n` that a run goes back to which starts from the
@@ -321,12 +327,18 @@ pub(crate) enum WrittenFrom {
     Here,
 }
 
-/// Who wrote *name*, seen from *place*.
-pub(crate) fn written_from(writes: &Dict, place: &str, name: &str) -> WrittenFrom {
+/// Whether *by* is *place* or comes after it. What is in another branch of a tree
+/// (*in_branch*) doesn't: it runs at the same time.
+pub(crate) fn is_from(by: &str, place: &str, in_branch: bool) -> bool {
+    place_order(by) >= place_order(place) && (!in_branch || part_of(by) == part_of(place))
+}
+
+/// Who wrote *name*, seen from *place*, which can be *in_branch* of a tree.
+pub(crate) fn written_from(writes: &Dict, place: &str, name: &str, in_branch: bool) -> WrittenFrom {
     let Some(entry) = last_write(writes, place, name) else {
         return WrittenFrom::Unknown;
     };
-    let is_before = |version: &Dict| by(version).map(|by| place_order(by) < place_order(place));
+    let is_before = |version: &Dict| by(version).map(|by| !is_from(by, place, in_branch));
     if is_before(entry) == Some(true) {
         return WrittenFrom::Before;
     }

@@ -2098,8 +2098,9 @@ run in an `if`, its record has `next`, too (see below).
   unnamed loop starts from its first pass.
 - In a `flow: tree` group, a branch writes its record to the group's node
   directly, not to its isolated state. A finished unnamed branch gives the
-  nodes of its steps to the merge; an unfinished one starts without them, and
-  the records under its key are dropped.
+  nodes of its steps to the merge. An unfinished `if` goes on inside with a copy of them, if
+  no other branch has a step with one of their names (`_goes_on_without_a_name`). Any other
+  unfinished one starts without them, and its record and those under its key are dropped.
 - Nothing is recorded in a `finally:`, or in the passes of an unnamed
   `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
   pass that starts anew the keys under its own `iter_<N>.`.

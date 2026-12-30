@@ -48,8 +48,6 @@ _DEADLINE_S = 240
 #: Whether a named loop with `flow: tree` that hasn't finished begins again as a whole, as
 #: one without a name does. #1221 ends that.
 _NAMED_TREE_LOOP_BEGINS_AGAIN = True
-#: The same for an `if` without a name that is a branch of a group with `flow: tree`.
-_UNNAMED_IF_AS_BRANCH_BEGINS_AGAIN = True
 
 Node = dict[str, Any]
 
@@ -216,9 +214,6 @@ class _InOneGo:
         if flow == "chain":
             return self._in_order(nodes, of)
         ran = [self._run(node, of) for node in nodes]
-        for node, (part, _) in zip(nodes, ran, strict=True):
-            if node["is"] == "if" and not node["has_name"]:
-                part.begins_again = _UNNAMED_IF_AS_BRANCH_BEGINS_AGAIN
         return _Run(in_order=False, parts=[part for part, _ in ran]), any(failed for _, failed in ran)
 
     def _run(self, node: Node, of: str) -> tuple[_Run, bool]:
@@ -527,13 +522,23 @@ def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str)
         player.runs.close()
 
 
-@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize(
+    ("seed", "killed", "goes_on"),
+    [
+        (0, "electricity", "electricity"),
+        (1, "cof", "cof"),
+        (2, "cof", "electricity"),
+        (3, "electricity", "cof"),
+        (14, "electricity", "cof"),  # An `if` without a name goes on in a branch.
+        (17, "cof", "electricity"),  # The last thing before a pause is what a branch did.
+        (27, "cof", "cof"),
+        (1084, "electricity", "electricity"),  # So is the record of an `if` in a used `flow: tree`.
+    ],
+)
 def test_a_run_goes_on_from_what_is_saved_when_a_step_begins(
-    seed: int, electricity_binary: Path, tmp_path: Path  # noqa: F811
+    seed: int, killed: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
 ) -> None:
-    pick = random.Random(seed)
-    engines = [pick.choice(["cof", "electricity"]) for _ in range(2)]
-    _play(tmp_path, electricity_binary, seed, *engines)
+    _play(tmp_path, electricity_binary, seed, killed, goes_on)
 
 
 def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str) -> int:

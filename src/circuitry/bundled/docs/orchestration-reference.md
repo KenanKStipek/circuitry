@@ -3822,9 +3822,10 @@ carryover) or was produced after an absorbed failure the chain is now
 redoing differently — neither is safe to reuse. Until such a node reruns, it keeps
 its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
-have no "later in the chain" to protect. A named branch that didn't finish goes on
-inside, by the same rules as anywhere else, unless another branch has a step with its
-name.
+have no "later in the chain" to protect. A branch that didn't finish goes on
+inside, by the same rules as anywhere else, if it has a name or is an `if`. It begins again
+if another branch has a step with its name, or with a name of a step in that `if`, because
+both write the same node.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished

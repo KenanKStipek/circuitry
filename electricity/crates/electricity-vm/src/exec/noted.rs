@@ -152,7 +152,7 @@ pub(crate) fn saved_step(
     };
     let own = place.and_then(|place| {
         with_writes(store, &place.node, |writes| {
-            match writes::own(writes, &place.key, name) {
+            match writes::own(writes, &place.key, name, !place.before.is_empty()) {
                 Own::Nothing => Some(SavedStep::Nothing),
                 Own::There => None,
                 Own::WrittenOver => Some(SavedStep::WrittenOver),
@@ -266,9 +266,10 @@ pub(crate) fn written_from(
     holder: &NodeRef,
     place: &str,
     name: &str,
+    in_branch: bool,
 ) -> WrittenFrom {
     with_writes(store, holder, |writes| {
-        writes::written_from(writes, place, name)
+        writes::written_from(writes, place, name, in_branch)
     })
     .unwrap_or(WrittenFrom::Unknown)
 }
@@ -287,11 +288,11 @@ pub(crate) fn take_back_from(
     nodes: &NodeRef,
     place: &str,
     name: &str,
+    in_branch: bool,
 ) -> bool {
-    let first = writes::place_order(place);
     let taken = with_writes(store, holder, |writes| {
         writes::last_write(writes, place, name)?;
-        let is_later = |by: &str, _: i64| writes::place_order(by) >= first;
+        let is_later = |by: &str, _: i64| writes::is_from(by, place, in_branch);
         Some(writes::take_back(writes, place, name, &is_later, None))
     });
     match taken.flatten() {

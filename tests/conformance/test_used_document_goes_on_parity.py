@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import signal
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -212,6 +213,121 @@ def test_a_run_that_dies_again_before_the_second_try_has_done_a_step_does_not_ge
     assert (meta.get("retries_used"), len(meta.get("attempts", []))) == (1, 2)
 
 
+@pytest.mark.parametrize("name", ["other", "after"], ids=["its own names", "a name of the other branch"])
+@_ACROSS
+def test_an_if_without_a_name_goes_on_in_a_branch_if_its_names_are_its_own(
+    runs: _Runs, first: str, second: str, name: str
+) -> None:
+    then = f"{_USE}, {_ASKS}, {_writes('after', 'after')}"
+    branches = f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{then}]}}, {_writes(name, 'other')}"
+    _write(
+        runs,
+        f"effects:\n  - {{type: dynamic, name: both, flow: tree, effects: [{branches}]}}\n",
+        f"effects:\n  - {_writes('upload', 'upload')}\n",
+    )
+    run = runs.start(first, "doc.yml")
+    runs.asked()
+    runs.wait_for("other")
+    _settles(runs)
+    runs.dies(run)
+    runs.answer()
+    _goes_on(runs, second)
+    # The state can't say whose node it is that both can write. So the `if` begins again, and
+    # the branch that has ended doesn't.
+    assert sorted(runs.log()) == ["after", "other", *["upload"] * (1 if name == "other" else 2)]
+
+
+_FIRST = _ASKS.replace("name: go", "name: first")
+_UPLOADS = f"{{type: loop, flow: tree, each: {{in: %s, as: f}}, body: [{_writes('upload', 'upload-{{f}}')}]}}"
+_TRIES = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
+_SLOW = _writes("slow", "slow", then="; test -e fast || sleep 60")
+
+
+def _has_gone_on(runs: _Runs, first: str, second: str) -> subprocess.Popen[str]:
+    """The run of *second*. Before its first step, that of *first* was killed at a question."""
+    (runs.work / "input.json").write_text('{"input": {"files": ["a", "b", "c"]}}')
+    run = runs.start(first, "doc.yml", "--state", "input.json")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    return runs.start(second, "--resume", runs.folder().name)
+
+
+def _settles(runs: _Runs) -> None:
+    """Until the state has been the same for a second: nothing begins any more."""
+    until, last, since = time.monotonic() + _DEADLINE_S, "", time.monotonic()
+    while not last or time.monotonic() - since < 1:
+        assert time.monotonic() < until, f"the state kept changing, or was never there; {runs.log()} ran"
+        time.sleep(0.02)
+        if (now := _saved(runs)) != last:
+            last, since = now, time.monotonic()
+
+
+@pytest.mark.parametrize("then", ["a question", "a slow step"])
+@_ACROSS
+def test_the_passes_of_a_loop_without_a_name_in_a_used_document_run_once(
+    runs: _Runs, first: str, second: str, then: str
+) -> None:
+    # The loop ends after its last pass, whose steps have handed their ends over before.
+    is_slow = then == "a slow step"
+    use = f"{_USE[:-1]}, inputs: {{files: [a, b, c]}}}}"
+    steps = [_UPLOADS % "input.files", _SLOW if is_slow else _ASKS, _writes("last", "last")]
+    _write(
+        runs,
+        f"effects:\n  - {_FIRST}\n  - {use}\n",
+        "interface: {inputs: {files: {type: array}}}\neffects:\n" + "".join(f"  - {step}\n" for step in steps),
+    )
+    run = _has_gone_on(runs, first, second)
+    if is_slow:
+        runs.wait_for("slow")
+    else:
+        assert '"prime.part.go"' in (runs.asked() / "question.json").read_text()
+    runs.dies(run)
+    if is_slow:
+        (runs.work / "fast").touch()
+    else:
+        runs.answer()
+    _goes_on(runs, first)
+    log = runs.log()
+    assert sorted(log[:3]) == ["upload-a", "upload-b", "upload-c"]
+    assert log[3:] == ["slow", "slow", "last"] if is_slow else ["last"]
+
+
+@_ACROSS
+def test_the_passes_of_a_loop_without_a_name_beside_a_slow_step_run_once(
+    runs: _Runs, first: str, second: str
+) -> None:
+    # Nothing begins after the loop has ended: its end has to be saved all the same.
+    both = f"{{type: dynamic, name: both, flow: tree, effects: [{_UPLOADS % 'input.files'}, {_SLOW}]}}"
+    _write(runs, f"effects:\n  - {_FIRST}\n  - {both}\n")
+    run = _has_gone_on(runs, first, second)
+    for entry in ("upload-a", "upload-b", "upload-c", "slow"):
+        runs.wait_for(entry)
+    _settles(runs)
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    _goes_on(runs, first)
+    assert sorted(runs.log()) == ["slow", "slow", "upload-a", "upload-b", "upload-c"]
+
+
+@_ACROSS
+def test_a_run_that_dies_in_the_pause_after_a_try_with_branches_goes_on_with_the_next(
+    runs: _Runs, first: str, second: str, tmp_path: Path
+) -> None:
+    # The branches of the first try run on threads of their own, in a store of their own.
+    use = f"{_USE[:-1]}, retries: {{max_attempts: 2, backoff_ms: 60000}}}}"
+    _write(runs, f"effects:\n  - {_FIRST}\n  - {use}\n", f"flow: tree\neffects:\n  - {_TRIES}\n  - {_writes('ok', 'ok')}\n")
+    run = _has_gone_on(runs, first, second)
+    runs.wait_for("tries")
+    _settles(runs)
+    runs.dies(run)
+    out = tmp_path / "out.json"
+    _goes_on(runs, first, "--out", str(out))
+    assert sorted(runs.log()) == ["ok", "ok", "tries", "tries"]
+    meta = json.loads(out.read_text())["prime"]["part"]["meta"]
+    assert (meta["retries_used"], [bool(each["error"]) for each in meta["attempts"]]) == (1, [True, False])
+
+
 @_ENGINES
 @pytest.mark.parametrize("why", ["restart", "inputs", "document"])
 def test_it_begins_again_if_it_says_so_or_is_another_one(runs: _Runs, engine: str, why: str) -> None:
@@ -292,9 +408,6 @@ def test_the_live_state_of_a_killed_run_is_enough(runs: _Runs, first: str, secon
     (runs.work / "fast").touch()
     _goes_on_from(runs, second, "live.json")
     assert runs.log() == ["upload", "slow", "slow"]
-
-
-_TRIES = _writes("tries", "tries", then="; test $(grep -c tries log) -ge 2")
 
 
 @pytest.mark.parametrize(

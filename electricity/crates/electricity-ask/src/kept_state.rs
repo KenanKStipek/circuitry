@@ -2,22 +2,23 @@
 //!
 //! When the computer restarts, or the run is killed, `state.json` in the folder of its
 //! questions ([`crate::folder`]) is what another run goes on from. It has the text that
-//! `--live-state` writes. A step that has finished is in it before the next one of its
-//! branch begins, so that nothing is done twice.
+//! `--live-state` writes. Whatever the run hands over is in it before another step begins,
+//! and as soon as all of the run waits, so that nothing is done twice. What isn't handed
+//! over for this is named where it changes: a mark that somebody forgets there costs a
+//! little time, and never a step.
 
 use crate::folder::{STATE, put_text, unlink};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Whoever starts the run gives the text of its state, and says when a step has
-/// finished ([`KeptState::step_finished`]) and when the state can be read
-/// ([`KeptState::write_what_is_new`]).
+/// Whoever starts the run gives the text of its state, and says when it has changed
+/// ([`KeptState::state_changed`]) and when it can be read ([`KeptState::write_what_is_new`]).
 pub struct KeptState {
     /// None for a state that no JSON can have.
     text: Box<dyn Fn() -> Option<String>>,
     on_failure: Box<dyn Fn(String)>,
-    /// If a step has finished that isn't in the file.
+    /// If something has changed that isn't in the file.
     is_new: Cell<bool>,
     is_written: Cell<bool>,
     has_failed: Cell<bool>,
@@ -69,7 +70,7 @@ impl KeptState {
         }
     }
 
-    pub fn step_finished(&self) {
+    pub fn state_changed(&self) {
         self.is_new.set(true);
     }
 
@@ -134,7 +135,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_is_there_as_long_as_a_question_is_open_and_written_only_when_a_step_has_finished() {
+    fn it_is_there_as_long_as_a_question_is_open_and_written_only_when_it_has_changed() {
         let base = std::env::temp_dir().join("e-ask-");
         let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
         let file = folder.join(STATE);
@@ -146,7 +147,7 @@ mod tests {
             Some(count.get().to_string())
         };
         let kept = Rc::new(KeptState::new(text, move |why| said.borrow_mut().push(why)));
-        kept.step_finished();
+        kept.state_changed();
         kept.write_what_is_new();
         assert_eq!(written.get(), 0);
 
@@ -155,7 +156,7 @@ mod tests {
         let second = kept.open_question(&folder);
         kept.write_what_is_new();
         assert_eq!(written.get(), 1);
-        kept.step_finished();
+        kept.state_changed();
         kept.write_what_is_new();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "2");
         drop(first);
@@ -174,7 +175,7 @@ mod tests {
         std::fs::create_dir(&file).unwrap();
         for _ in 0..2 {
             assert!(!kept.open_question(&folder).is_there());
-            kept.step_finished();
+            kept.state_changed();
         }
         assert_eq!(warnings.borrow().len(), 1);
         std::fs::remove_dir_all(&folder).unwrap();

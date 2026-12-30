@@ -862,3 +862,33 @@ effects:
     code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
     assert code == 0, said
     assert runs.log() == ["first", "x", "x", "y"]
+
+
+@pytest.mark.parametrize("cut_off", ["the first branch", "a step before"])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_of_two_branches_that_write_the_same_node_only_the_one_that_was_cut_off_runs_again(
+    runs: _Runs, first: str, second: str, cut_off: str
+) -> None:
+    slow, yes = "; test -e fast || sleep 60", "{mode: cel, expr: 'true'}"
+    if cut_off == "the first branch":
+        branches = f"{_writes('b', 'slow', then=slow)}, {{type: if, if: {yes}, then: [{_writes('b', 'other')}]}}"
+    else:
+        steps = f"{_writes('a', 'slow', then=slow)}, {_writes('b', 'b')}"
+        branches = f"{{type: if, if: {yes}, then: [{steps}]}}, {_writes('b', 'other')}"
+    # The question begins last, and what has ended before it is saved with it.
+    asks = f"{{type: dynamic, name: asks, effects: [{_writes('waits', 'waits', then='; sleep 1')}, {_ASKS}]}}"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {{type: dynamic, name: both, flow: tree, effects: [{branches}, {asks}]}}\n"
+    )
+    run = runs.start(first, "doc.yml")
+    for entry in ("slow", "other"):
+        runs.wait_for(entry)
+    runs.asked()
+    runs.dies(run)
+    (runs.work / "fast").touch()
+    runs.answer()
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name))
+    assert code == 0, said
+    assert sorted(runs.log()) == sorted(
+        ["slow", "slow", "other", "waits", *(["b"] if cut_off == "a step before" else [])]
+    )

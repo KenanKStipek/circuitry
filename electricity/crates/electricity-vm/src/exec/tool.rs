@@ -1624,11 +1624,11 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                 "waiting_for",
                                                 Value::Str(label.to_string()),
                                             );
-                                            observer.write();
+                                            observer.write_passing();
                                         }
                                         crate::limiter::SlotEvent::Acquired => {
                                             set_leaf(store, &meta_node, "waiting_for", Value::None);
-                                            observer.write();
+                                            observer.write_passing();
                                         }
                                     });
                             acquired.await.map(Some)
@@ -1686,7 +1686,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                     .then(live::LiveToolState::new);
                                 if let Some(state) = &live_state {
                                     set_leaf(store, &meta_node, "live", state.empty_snapshot());
-                                    observer.write();
+                                    observer.write_passing();
                                 }
                                 let on_live_closure = live_state.as_ref().map(|state| {
                                     |mut tail: electricity_tools::process::LiveTail| {
@@ -1703,7 +1703,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                             );
                                         }
                                         set_leaf(store, &meta_node, "live", state.snapshot(tail));
-                                        observer.write();
+                                        observer.write_passing();
                                     }
                                 });
                                 let on_live: Option<&dyn Fn(electricity_tools::process::LiveTail)> =
@@ -1716,7 +1716,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 // above uses for a process-backed tool.
                                 let on_agent_live_closure = is_agent.then_some(|value: Value| {
                                     set_leaf(store, &meta_node, "live", value);
-                                    observer.write();
+                                    observer.write_passing();
                                 });
                                 let on_agent_live: Option<&dyn Fn(Value)> =
                                     on_agent_live_closure.as_ref().map(|f| f as _);
@@ -1727,7 +1727,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                 impl Drop for ClearLiveOnDrop<'_> {
                                     fn drop(&mut self) {
                                         pop_leaf(self.meta_node, "live");
-                                        self.observer.write();
+                                        self.observer.write_passing();
                                     }
                                 }
                                 let _clear_live =

@@ -865,9 +865,6 @@ impl RunObserver for Observer<'_> {
         if self.may_ask {
             self.totals.paused.on_complete(&path.to_string());
         }
-        if let Some(kept) = self.kept_state {
-            kept.step_finished();
-        }
         let meta = self.pending_totals_meta.borrow_mut().take();
         if let Some((watch, token)) = self.limits {
             if watch.after_step(self.totals.spent()) {
@@ -912,6 +909,13 @@ impl RunObserver for Observer<'_> {
         // change happened. `run_orchestration`'s own select loop is
         // the one place that ever turns this into a real snapshot and
         // a write (`LiveStateMirror::flush_if_due`'s own doc comment).
+        self.write_passing();
+        if let Some(kept) = self.kept_state {
+            kept.state_changed();
+        }
+    }
+
+    fn write_passing(&self) {
         if let Some(mirror) = self.live_state {
             mirror.mark_pending();
         }

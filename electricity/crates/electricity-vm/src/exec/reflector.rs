@@ -883,8 +883,8 @@ pub(crate) fn plan_ended(record: &Value, generated: Option<&Dict>) -> bool {
 }
 
 /// `ReflectorRuntime._can_go_on`: the iteration of *record* if the state has its plan, and
-/// that it hadn't ended. Its node may have no `inputs` yet: a run of `cof` can save its state
-/// when the plan begins, and not again before the first step of the plan has finished.
+/// that it hadn't ended. Its node may have no `inputs` yet: the state can be from the moment in
+/// which the plan began.
 fn can_go_on(record: &Value, generated: Option<&Dict>) -> Option<u32> {
     let i = super::loop_::small_int(record.as_dict()?.get(&key("i")).cloned())?;
     let node = generated?.get(&Value::from(format!("iter_{i}")))?;
