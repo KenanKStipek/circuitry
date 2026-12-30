@@ -585,9 +585,9 @@ effects:
                     - What the person has said must not get lost. It can be about the whole document
                       although it was said of one page: give it in their own words to every step that
                       changes something, also where a model finds nothing to change on that page.
-                    - No condition can tell that a text wasn't answered: `== null` is never true. A
-                      field with `options` says what to do, as `what` does, and the text has a `when`.
-                      A list can be asked: without an answer it is [], and size(...) == 0 finds that.
+                    - `== null` finds a text that wasn't answered, and has() doesn't. To go another way,
+                      a field with `options` says it better, as `what` does, and the text has a `when`.
+                      A list without an answer is [], and size(...) == 0 finds that.
                     - To choose from what a model proposes: type: array, required: false, and
                       {from: prime.<step>.value.<list>} for `options` and `default`. Two equal options
                       fail the step, and so does an empty list: uniqueItems: true in the schema of the
@@ -888,15 +888,14 @@ effects:
               # The call for a repair can fail, too (`on_error: break` above). What was
               # kept stays, and the failure is told: as a warning if that is valid, as an
               # error if it isn't.
-              # `meta.error` is null after a good call, and a path to null counts as
-              # unset: so the key is looked up.
+              # `meta.error` is null after a good call.
               - type: tool
                 name: failed_call
                 provider: cel
                 params:
                   expr: >-
-                    ["error"].filter(key, state.prime.turn.decide.respond.meta[key] != null)
-                    .map(key, "The model couldn't be asked for a repair: " + string(state.prime.turn.decide.respond.meta[key]))
+                    state.prime.turn.decide.respond.meta.error == null ? []
+                    : ["The model couldn't be asked for a repair: " + string(state.prime.turn.decide.respond.meta.error)]
 
               # If that isn't the last one, `check` gets its result back, so that the
               # turn's yaml, valid, errors and warnings are all of the same draft.
