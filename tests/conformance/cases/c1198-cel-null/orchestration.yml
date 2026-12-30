@@ -1,0 +1,186 @@
+name: c1198-cel-null
+effects:
+  - type: tool
+    name: found
+    provider: json
+    params: {input: '{"there": 1, "nothing": null, "text": "a", "list": [1], "map": {"nothing": null}, "maps": [{"x": null}, {"x": 1}]}'}
+  - type: tool
+    name: table_there
+    provider: cel
+    params:
+      expr: >-
+        [state.prime.found.value.there == null, state.prime.found.value.there != null, null == state.prime.found.value.there, null != state.prime.found.value.there,
+        !has(state.prime.found.value.there) || state.prime.found.value.there == null,
+        !(has(state.prime.found.value.there) && state.prime.found.value.there != null)]
+  - type: tool
+    name: table_there_strict
+    provider: cel
+    params:
+      strict: true
+      expr: >-
+        [state.prime.found.value.there == null, state.prime.found.value.there != null, null == state.prime.found.value.there, null != state.prime.found.value.there,
+        !has(state.prime.found.value.there) || state.prime.found.value.there == null,
+        !(has(state.prime.found.value.there) && state.prime.found.value.there != null)]
+  - type: tool
+    name: table_is_null
+    provider: cel
+    params:
+      expr: >-
+        [state.prime.found.value.nothing == null, state.prime.found.value.nothing != null, null == state.prime.found.value.nothing, null != state.prime.found.value.nothing,
+        !has(state.prime.found.value.nothing) || state.prime.found.value.nothing == null,
+        !(has(state.prime.found.value.nothing) && state.prime.found.value.nothing != null)]
+  - type: tool
+    name: table_is_null_strict
+    provider: cel
+    params:
+      strict: true
+      expr: >-
+        [state.prime.found.value.nothing == null, state.prime.found.value.nothing != null, null == state.prime.found.value.nothing, null != state.prime.found.value.nothing,
+        !has(state.prime.found.value.nothing) || state.prime.found.value.nothing == null,
+        !(has(state.prime.found.value.nothing) && state.prime.found.value.nothing != null)]
+  - type: tool
+    name: table_missing
+    provider: cel
+    params:
+      expr: >-
+        [state.prime.found.value.nowhere == null, state.prime.found.value.nowhere != null, null == state.prime.found.value.nowhere, null != state.prime.found.value.nowhere,
+        !has(state.prime.found.value.nowhere) || state.prime.found.value.nowhere == null,
+        !(has(state.prime.found.value.nowhere) && state.prime.found.value.nowhere != null)]
+  - type: tool
+    name: table_missing_strict
+    provider: cel
+    params:
+      strict: true
+      expr: >-
+        [state.prime.found.value.nowhere == null, state.prime.found.value.nowhere != null, null == state.prime.found.value.nowhere, null != state.prime.found.value.nowhere,
+        !has(state.prime.found.value.nowhere) || state.prime.found.value.nowhere == null,
+        !(has(state.prime.found.value.nowhere) && state.prime.found.value.nowhere != null)]
+  - type: tool
+    name: table_on_the_way
+    provider: cel
+    params:
+      expr: >-
+        [state.prime.found.value.nowhere.near == null, state.prime.found.value.nowhere.near != null, null == state.prime.found.value.nowhere.near, null != state.prime.found.value.nowhere.near,
+        !has(state.prime.found.value.nowhere.near) || state.prime.found.value.nowhere.near == null,
+        !(has(state.prime.found.value.nowhere.near) && state.prime.found.value.nowhere.near != null)]
+  - type: tool
+    name: table_on_the_way_strict
+    provider: cel
+    params:
+      strict: true
+      expr: >-
+        [state.prime.found.value.nowhere.near == null, state.prime.found.value.nowhere.near != null, null == state.prime.found.value.nowhere.near, null != state.prime.found.value.nowhere.near,
+        !has(state.prime.found.value.nowhere.near) || state.prime.found.value.nowhere.near == null,
+        !(has(state.prime.found.value.nowhere.near) && state.prime.found.value.nowhere.near != null)]
+  - type: tool
+    name: written_otherwise
+    provider: cel
+    params:
+      strict: true
+      expr: >-
+        [(state.prime.found.value.nowhere) == (null), state.prime.found.value.nowhere['a'] == null, state.prime.found.value.nowhere[0].b != null, state.prime.found.value.nothing['a'] == null,
+        state.prime.found.value.map['nothing'] == null, state.prime.found.value.list[0] == null, (state.prime.found).value.nowhere == null, state.prime.found.value.list.name == null]
+  - type: tool
+    name: in_longer_ones
+    provider: cel
+    params:
+      strict: true
+      expr: >-
+        [state.prime.found.value.nowhere == null ? 'as it was' : 'changed', state.prime.found.value.there == null ? 'as it was' : 'changed',
+        !(state.prime.found.value.nowhere == null) ? 'yes' : 'no', state.prime.found.value.nowhere == null && state.prime.found.value.there == 1 ? 'yes' : 'no',
+        [1, 2].exists(n, state.prime.found.value.nowhere != null || n == 2) ? 'yes' : 'no', state.prime.found.value.nowhere == null == true ? 'yes' : 'no']
+  - type: tool
+    name: beside_another
+    provider: cel
+    params:
+      expr: >-
+        state.prime.found.value.nowhere == null && state.prime.found.value.not_here > 3
+  - type: tool
+    name: two_paths
+    provider: cel
+    params:
+      expr: >-
+        state.prime.found.value.nowhere == state.prime.found.value.not_here
+  - type: tool
+    name: a_path_to_null
+    provider: cel
+    params:
+      expr: >-
+        state.prime.found.value.there == state.prime.found.value.nothing
+  - type: tool
+    name: after_a_text
+    provider: cel
+    params:
+      expr: >-
+        state.prime.found.value.text.a == null
+  - type: tool
+    name: of_a_choice
+    provider: cel
+    params:
+      expr: >-
+        (true ? state.prime.found.value.nowhere : 1) == null
+  - type: tool
+    name: no_such_key
+    provider: cel
+    on_error: continue
+    params:
+      expr: >-
+        state.prime.found.value.map['nowhere'] == null
+  - type: tool
+    name: of_a_variable
+    provider: cel
+    on_error: continue
+    params:
+      expr: >-
+        state.prime.found.value.maps.map(m, m.x == null) == [true, false] && [{}].exists(m, m.x == null)
+  - type: tool
+    name: after_a_text_strict
+    provider: cel
+    on_error: continue
+    params:
+      strict: true
+      expr: >-
+        state.prime.found.value.text.a == null
+  - type: if
+    name: decided
+    if: {mode: cel, strict: true, expr: "state.prime.found.value.nowhere == null && null == state.prime.found.value.nothing && state.prime.found.value.there != null"}
+    then:
+      - {type: yield, name: way, template: then}
+    else:
+      - {type: yield, name: way, template: else}
+  - type: if
+    name: partly_unset
+    if: {mode: cel, expr: "state.prime.found.value.nowhere == null && state.prime.found.value.not_here > 3"}
+    then:
+      - {type: yield, name: way, template: then}
+    else:
+      - {type: yield, name: way, template: else}
+  - type: loop
+    name: until_there
+    while: {mode: cel, expr: "state.prime.pass.value == null"}
+    max_iterations: 3
+    flow: chain
+    body:
+      - {type: yield, name: pass, template: "{{iter.index}}"}
+  - type: tool
+    name: expected
+    provider: json
+    params: {input: '{"a": null}'}
+    expect: "value.a == null && value.b == null && value.a.b == null && meta.error == null && state.prime.found.value.nowhere == null"
+  - type: tool
+    name: not_expected
+    provider: json
+    params: {input: '{"a": null}'}
+    on_error: continue
+    expect: "value.b != null"
+  - type: tool
+    name: asked
+    provider: ask
+    params:
+      title: What next?
+      fields:
+        change: {required: false}
+        why: {default: because, when: "change == null"}
+        what: {default: something, when: "change != null"}
+        part: {default: no part, when: "change.part == null"}
+        letter: {default: none, when: "why[0] != null"}

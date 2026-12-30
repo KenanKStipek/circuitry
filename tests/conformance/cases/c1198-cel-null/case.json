@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1198",
+  "description": "A path that is compared with the word `null` is read as it is, without a warning and with `strict: true`, too: null when it is missing or leads to null, on either side, in parentheses and inside a longer expression, in `if`, `while`, `cel`, `expect` and the `when` of a field. Every other comparison, a variable of a macro and a path that goes on after a text are as before. A path that is only compared with null is null in the `values` of a decision, and not in its `unset`.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "stdin": "{}\n"
+}
