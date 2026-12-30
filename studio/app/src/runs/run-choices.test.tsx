@@ -166,7 +166,7 @@ const only = (kind: OnlyInCof["kind"], name: string, steps: string[] = []): Only
   name,
   steps,
   used: [],
-  from_config: false,
+  only_in_run: false,
 });
 const tool = (name: string, ...steps: string[]) => only("tool", name, steps);
 const COF = { version: "0.4.0", new_enough: true, starts_from_a_step: true, place: "~/.local/bin/cof" };
@@ -232,17 +232,18 @@ it("names a used document only in what unfolds, with its steps that have the too
   expect(lines).toEqual([["own", "parts/read.yml: extracted, also", "shelf:pdf: pages"], ["shelf:pdf: pages"]]);
 });
 
-it("says of what only the config has that it is the config's", async () => {
-  const of = (name: string): OnlyInCof => ({ ...only("field", name), from_config: true });
-  const { why } = await askedWith([of("runtime.persistence"), of("plugins")]);
+it("says of what the document doesn't have that it is the config's, or the run's", async () => {
+  const of = (kind: OnlyInCof["kind"], name: string): OnlyInCof => ({ ...only(kind, name), only_in_run: true });
+  const { why } = await askedWith([of("field", "runtime.persistence"), of("field", "plugins"), of("adapter", "litellm")]);
   expect(why.textContent.trim()).toBe(
-    "This one runs with cof. The config’s runtime.persistence works only in cof. The config’s plugins work only in cof.",
+    "This one runs with cof. The config’s runtime.persistence works only in cof. The config’s plugins work only in cof. " +
+      "The run’s adapter litellm works only in cof.",
   );
 });
 
 it("runs with electricity once a model was chosen whose adapter that has", async () => {
   const chooseModel = vi.fn<Core["chooseModel"]>(async () => ({ model: QWEN, unsupported: [] }));
-  const { startRun, press } = await askedWith([only("adapter", "litellm")], COF, "", { chooseModel });
+  const { startRun, press } = await askedWith([{ ...only("adapter", "litellm"), only_in_run: true }], COF, "", { chooseModel });
   await press("Change…");
   fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Enter" });
   await screen.findByRole("button", { name: "Run" });

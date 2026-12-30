@@ -88,13 +88,14 @@ pub struct OnlyInCof {
     pub kind: UnsupportedKind,
     /// `pdf_extract`, or `runtime.persistence`
     pub name: String,
-    /// The steps that have it, with the names that the Flow has for them. Empty if the document
-    /// itself has it, or only what it uses.
+    /// The steps that have it, or let a model use it, with the names that the Flow has for them.
+    /// Empty if the document itself has it, or only what it uses.
     pub steps: Vec<String>,
     /// The documents that it uses and that have this tool.
     pub used: Vec<InUsed>,
-    /// The document doesn't have this setting: it is the person's config that has it.
-    pub from_config: bool,
+    /// The document doesn't have it: the run has this setting from the config, or this adapter with
+    /// its model.
+    pub only_in_run: bool,
 }
 
 /// The steps of a used document that have a tool.
@@ -133,7 +134,7 @@ impl OnlyInCof {
                 None if has => all.insert(
                     0,
                     OnlyInCof {
-                        from_config: true,
+                        only_in_run: true,
                         ..Self::new(UnsupportedKind::Field, name)
                     },
                 ),
@@ -141,9 +142,21 @@ impl OnlyInCof {
             }
         }
         if let Some(adapter) = &run.refused_adapter
+            && !all
+                .iter()
+                .any(|it| (it.kind, &it.name) == (UnsupportedKind::Adapter, adapter))
             && needed.asks_the_default_adapter()
         {
-            Self::found(&mut all, UnsupportedKind::Adapter, adapter);
+            all.push(OnlyInCof {
+                only_in_run: true,
+                ..Self::new(UnsupportedKind::Adapter, adapter)
+            });
+        }
+        for (tool, step) in needed.refused_to_a_model() {
+            let steps = &mut Self::found(&mut all, UnsupportedKind::Tool, &tool).steps;
+            if !steps.contains(&step) {
+                steps.push(step);
+            }
         }
         for Refused {
             document,
@@ -174,7 +187,7 @@ impl OnlyInCof {
             name: name.to_string(),
             steps: Vec::new(),
             used: Vec::new(),
-            from_config: false,
+            only_in_run: false,
         }
     }
 
@@ -201,7 +214,7 @@ impl OnlyInCof {
         {
             let step = innermost(&inspection.outline.steps, document_path).map(name_of);
             let found = Self::found(&mut all, *kind, name);
-            found.from_config = *kind == UnsupportedKind::Field && document_path.is_empty();
+            found.only_in_run = *kind == UnsupportedKind::Field && document_path.is_empty();
             let steps = &mut found.steps;
             steps.extend(step.filter(|step| !steps.contains(step)));
         }
@@ -543,6 +556,28 @@ impl Needed {
                 });
             }
         }
+    }
+
+    /// The tools that steps of the document itself let a model use and that only `cof` has, each with
+    /// the step. In a used document electricity doesn't refuse them, and a name that `cof` hasn't
+    /// either is a mistake.
+    fn refused_to_a_model(&self) -> Vec<(String, String)> {
+        let supported = Supported::current(&[]);
+        let mut all = Vec::new();
+        let document = self.document.as_ref().and_then(Value::as_dict);
+        for step in document.map(steps_in).unwrap_or_default() {
+            let kind = kind_of(step);
+            let name = step.get(&Value::from("name")).and_then(Value::as_str);
+            let name = name.filter(|name| !name.is_empty()).unwrap_or(&kind);
+            for tool in allowed_tools(step, &kind) {
+                if let Some(RefusalReason::UnsupportedToolProvider(tool)) =
+                    supported.refused_tool(tool)
+                {
+                    all.push((tool, name.to_string()));
+                }
+            }
+        }
+        all
     }
 
     /// Whether the document itself asks the adapter that its run has, as electricity sees it.

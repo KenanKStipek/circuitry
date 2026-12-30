@@ -410,7 +410,7 @@ fn only_in_cof(kind: UnsupportedKind, name: &str, steps: &[&str]) -> OnlyInCof {
         name: name.to_string(),
         steps: steps.iter().map(|step| step.to_string()).collect(),
         used: Vec::new(),
-        from_config: false,
+        only_in_run: false,
     }
 }
 
@@ -477,6 +477,11 @@ fn a_used_document_that_needs_cof_is_told_with_its_name() {
     );
     let asks = "{type: prompt, name: say, provider: 'litellm:gpt', template: Hello}";
     write("parts/asks.yml", asks);
+    let plan = "{type: reflector, name: plan, allow_tools: [pdf_extract]";
+    let lets = format!("{plan}, effects: [{{type: yield, name: a, template: a}}]}}");
+    write("parts/lets.yml", &lets);
+    let lets = "{type: use, name: b, path: sets.yml, allow_tools: [pdf_extract]}";
+    write("parts/lets_use.yml", lets);
     let settings = "runtime: {persistence: {enabled: true, provider: sqlite}}\nplugins: [a.b]\n";
     let sets = write("parts/sets.yml", "{type: yield, name: a, template: a}");
     let text = std::fs::read_to_string(&sets).unwrap();
@@ -508,6 +513,9 @@ fn a_used_document_that_needs_cof_is_told_with_its_name() {
         (never(&uses("path: 'parts/{{input.which}}.yml'")), None),
         (never(&uses("path: parts/broken.yml")), None),
         (never(&uses("path: parts/asks.yml")), None),
+        // Only in the document itself it looks at what a model may use.
+        (uses("path: parts/lets_use.yml"), None),
+        (never(&uses("path: parts/lets.yml")), None),
         // Nobody reads the settings of a used document.
         (uses("path: parts/sets.yml"), None),
     ] {
@@ -540,6 +548,59 @@ fn a_used_document_that_needs_cof_is_told_with_its_name() {
             assert!(is_refused || error.is_empty(), "{steps}: {error}");
         }
     }
+}
+
+#[test]
+fn a_tool_that_a_model_may_use_is_a_reason_for_cof_with_the_step_that_allows_it() {
+    let desk = Desk::new();
+    let page = desk.open();
+    let said = "{type: yield, name: said, template: a}";
+    let lets = |name: &str, tools: &str| {
+        format!("{{type: reflector, name: {name}, effects: [{said}], allow_tools: [{tools}]}}")
+    };
+    let never = |steps: &str| {
+        let no = "{mode: cel, expr: 'false'}";
+        format!("{{type: if, name: is_long, if: {no}, then: [{steps}]}}")
+    };
+    let part = "{type: use, name: part, path: part.yml, allow_tools: [web_fetch]}";
+    let ignored =
+        format!("{{type: dynamic, name: all, effects: [{said}], allow_tools: [pdf_extract]}}");
+    desk.document("part.yml", &format!("effects: [{said}]\n"));
+    let extract = |steps: &[&str]| only_in_cof(UnsupportedKind::Tool, "pdf_extract", steps);
+    let fetch = only_in_cof(UnsupportedKind::Tool, "web_fetch", &["part"]);
+    for (steps, expected) in [
+        (
+            never(&lets("plan", "shell, ' PDF_Extract '")),
+            vec![extract(&["plan"])],
+        ),
+        (part.to_string(), vec![fetch.clone()]),
+        // The same tool twice is one reason.
+        (
+            never(&format!(
+                "{}, {part}, {EXTRACT}",
+                lets("plan", "pdf_extract")
+            )),
+            vec![extract(&["extracted", "plan"]), fetch],
+        ),
+        (never(&lets("plan", "shell")), vec![]),
+        // Another kind of step ignores it.
+        (ignored, vec![]),
+    ] {
+        let document = desk.document("a.yml", &format!("effects: [{steps}]\n"));
+        let told = page.runs.before_run(&document, None).unwrap().unsupported;
+        assert_eq!(told, expected, "{steps}");
+        if electricity().is_some() {
+            let error = desk.error_of(&document);
+            let is_refused =
+                error.contains(REFUSED) || error.contains("'allow_tools' names unknown");
+            assert_eq!(is_refused, !told.is_empty(), "{steps}: {error}");
+        }
+    }
+    // cof hasn't that one either.
+    let text = format!("effects: [{}]\n", lets("plan", "pdf_extrakt"));
+    let document = desk.document("a.yml", &text);
+    let told = page.runs.before_run(&document, None).unwrap().unsupported;
+    assert_eq!(told, []);
 }
 
 #[test]
@@ -603,7 +664,7 @@ fn what_only_the_config_of_a_run_has_is_told_before_it() {
         told
     };
     let of_config = |name: &str| OnlyInCof {
-        from_config: true,
+        only_in_run: true,
         ..only_in_cof(UnsupportedKind::Field, name, &[])
     };
     let dsn = "postgres://127.0.0.1:1/a";
@@ -623,11 +684,20 @@ fn what_only_the_config_of_a_run_has_is_told_before_it() {
 
     let litellm = json!({"default_adapter": " LiteLLM", "default_model": "gpt"});
     let adapter = |steps: &[&str]| [only_in_cof(UnsupportedKind::Adapter, "litellm", steps)];
-    assert_eq!(told(&litellm, ONE_STEP), adapter(&[]));
+    let of_run = || {
+        let [adapter] = adapter(&[]);
+        [OnlyInCof {
+            only_in_run: true,
+            ..adapter
+        }]
+    };
+    assert_eq!(told(&litellm, ONE_STEP), of_run());
+    let own = format!("adapter: litellm\n{ONE_STEP}");
+    assert_eq!(told(&litellm, &own), adapter(&[]));
     assert_eq!(told(&litellm, QUICK), []);
     let alias = json!({"default_adapter": "mine", "default_model": "gpt",
         "runtime": {"adapters": {"mine": {"adapter": "litellm"}}}});
-    assert_eq!(told(&alias, ONE_STEP), adapter(&[]));
+    assert_eq!(told(&alias, ONE_STEP), of_run());
     let named = ONE_STEP.replace("name: say", "name: say, provider: 'mine:gpt'");
     assert_eq!(told(&alias, &named), adapter(&["say"]));
 }
@@ -690,8 +760,15 @@ fn another_model_can_be_one_that_electricity_runs() {
         unsupported
     };
     let adapter = only_in_cof(UnsupportedKind::Adapter, "litellm", &[]);
-    assert_eq!(choose("litellm"), [adapter]);
+    let of_run = OnlyInCof {
+        only_in_run: true,
+        ..adapter.clone()
+    };
+    assert_eq!(choose("litellm"), [of_run]);
     assert_eq!(choose("ollama"), []);
+    // The one that the document names stays the reason.
+    std::fs::write(&document, format!("adapter: litellm\n{ONE_STEP}")).unwrap();
+    assert_eq!(choose("ollama"), [adapter]);
 }
 
 /// A page that finds only this `cof`, which says *says* to everything. The computer that the test

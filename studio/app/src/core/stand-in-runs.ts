@@ -119,7 +119,7 @@ const only = (kind: OnlyInCof["kind"], name: string, steps: string[] = []): Only
   name,
   steps,
   used: [],
-  from_config: false,
+  only_in_run: false,
 });
 const tool = (name: string, ...steps: string[]) => only("tool", name, steps);
 const TWO_TOOLS = [

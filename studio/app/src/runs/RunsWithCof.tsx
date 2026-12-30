@@ -18,6 +18,12 @@ const isTool = ({ kind }: OnlyInCof) => kind === "tool";
 export const canRun = (cof: Engines["cof"], fromAStep = false) =>
   cof !== null && cof.new_enough && (!fromAStep || cof.starts_from_a_step);
 
+/** Whose it is: also a run has what its document doesn’t. */
+const whose = ({ kind, only_in_run }: OnlyInCof) => {
+  if (!only_in_run) return "Its";
+  return kind === "adapter" ? "The run’s" : "The config’s";
+};
+
 /** Each of them once, in a sentence for the tools and one for anything else. */
 function Reasons(props: { all: OnlyInCof[] }) {
   const tools = () => props.all.filter(isTool);
@@ -37,10 +43,10 @@ function Reasons(props: { all: OnlyInCof[] }) {
         <Show when={more() > 0}> and {more()} more</Show>.{" "}
       </Show>
       <For each={props.all.filter((it) => !isTool(it))}>
-        {({ kind, name, from_config }) => (
+        {(it) => (
           <>
-            {from_config ? "The config’s" : "Its"} {LABELS[kind]}
-            <code>{name}</code> {worksOnlyInCof(name)}.{" "}
+            {whose(it)} {LABELS[it.kind]}
+            <code>{it.name}</code> {worksOnlyInCof(it.name)}.{" "}
           </>
         )}
       </For>

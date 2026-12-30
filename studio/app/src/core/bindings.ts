@@ -1491,14 +1491,17 @@ export type OnlyInCof = {
 	/**  `pdf_extract`, or `runtime.persistence` */
 	name: string,
 	/**
-	 *  The steps that have it, with the names that the Flow has for them. Empty if the document
-	 *  itself has it, or only what it uses.
+	 *  The steps that have it, or let a model use it, with the names that the Flow has for them.
+	 *  Empty if the document itself has it, or only what it uses.
 	 */
 	steps: string[],
 	/**  The documents that it uses and that have this tool. */
 	used: InUsed[],
-	/**  The document doesn't have this setting: it is the person's config that has it. */
-	from_config: boolean,
+	/**
+	 *  The document doesn't have it: the run has this setting from the config, or this adapter with
+	 *  its model.
+	 */
+	only_in_run: boolean,
 };
 
 /**  A file that is open in the page, as it was read or written last. */
