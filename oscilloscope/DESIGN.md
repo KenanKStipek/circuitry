@@ -3209,8 +3209,9 @@ tokens, when it has any. A `use` whose own steps have already left the state (on
 never for a step still there.
 
 **A finished pass's time (issue #944).** A loop pass has no times of its own, so its lane reads the
-time from the first start to the last end of the steps under it (`model::subtree_span_s`). A pass
-whose steps give no such time shows none, never `0.0s`.
+time from the first start to the last end of the steps under it (`model::subtree_span`), without the
+time in which the run only waited for an answer (issue #1052). A pass whose steps give no such time
+shows none, never `0.0s`.
 
 **A count of passes (issue #938).** Every screen writes a number of passes with
 `format::format_pass_count`: `1 pass`, `3 passes`, `0 of 1 pass`.
