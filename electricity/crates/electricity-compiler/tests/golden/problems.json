@@ -1025,6 +1025,154 @@
     ]
   },
   {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/whole-steps-in-json.yml",
+    "problems": [
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[15]: `{{{prime.title}}}` is the whole step, with its times and cost. Its text is `{{{prime.title.value}}}`.",
+        "document_path": "effects[15].params_json",
+        "span": "29:104@2079-29:147@2122",
+        "fix": [
+          "29:129@2104-29:140@2115",
+          "prime.title.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[16]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[16].params_json",
+        "span": "30:116@2240-30:193@2317",
+        "fix": [
+          "30:153@2277-30:164@2288",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[17]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[17].params_json",
+        "span": "31:103@2422-31:122@2441",
+        "fix": [
+          "31:107@2426-31:118@2437",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[18]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[18].template",
+        "span": "32:44@2487-32:72@2515",
+        "fix": [
+          "32:55@2498-32:66@2509",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[19]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[19].template",
+        "span": "33:49@2566-33:104@2621",
+        "fix": [
+          "33:87@2604-33:98@2615",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[20]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[20].template",
+        "span": "34:43@2666-34:69@2692",
+        "fix": [
+          "34:54@2677-34:65@2688",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[21]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[21].template",
+        "span": "35:43@2737-35:62@2756",
+        "fix": [
+          "35:47@2741-35:58@2752",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[22]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[22].template",
+        "span": "36:44@2802-36:65@2823",
+        "fix": [
+          "36:49@2807-36:60@2818",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[23]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[23].template",
+        "span": "37:50@2875-37:83@2908",
+        "fix": [
+          "37:67@2892-37:78@2903",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[24]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[24].template",
+        "span": "38:45@2955-38:72@2982",
+        "fix": [
+          "38:55@2965-38:66@2976",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[25]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[25].template",
+        "span": "39:54@3038-39:99@3083",
+        "fix": [
+          "39:83@3067-39:94@3078",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "effects[26]: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "effects[26].template",
+        "span": "40:45@3130-40:104@3189",
+        "fix": [
+          "40:66@3151-40:77@3162",
+          "prime.draft.value"
+        ]
+      },
+      {
+        "code": "whole-step",
+        "severity": "warning",
+        "message": "prompts.as_words: `{{{prime.draft}}}` is the whole step, with its times and cost. Its text is `{{{prime.draft.value}}}`.",
+        "document_path": "prompts.as_words",
+        "span": "5:12@249-5:42@279",
+        "fix": [
+          "5:27@264-5:38@275",
+          "prime.draft.value"
+        ]
+      }
+    ]
+  },
+  {
     "file": "electricity/crates/electricity-compiler/tests/inspect/documents/whole-steps.yml",
     "problems": [
       {

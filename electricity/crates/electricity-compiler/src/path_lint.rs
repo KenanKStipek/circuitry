@@ -48,6 +48,14 @@ static PATH: LazyLock<Regex> =
 static WHOLE_PART: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{[{&#^>]").expect("static regex"));
 
+/// Any tag, up to its own end: `{{a}}}` is one and the brace after it.
+static ANY_TAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)\{\{\{.*?\}\}\}|\{\{\s*([#^/!]?).*?\}\}").expect("static regex")
+});
+/// In JSON, a quote that opens or closes a string, or what a backslash escapes.
+static QUOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)\\.|(")"#).expect("static regex"));
+
 /// Input types whose section has no names of its own.
 const SCALAR_TYPES: [&str; 4] = ["string", "number", "integer", "boolean"];
 
@@ -112,7 +120,8 @@ struct Read {
     can_fix: bool,
     /// In a section whose items can have names of their own.
     in_items: bool,
-    /// The braces of a tag that puts the value there into the text.
+    /// The braces of a tag that puts the value there into the text, but not as
+    /// a value of JSON: there the whole step can be meant.
     braces: Option<(&'static str, &'static str)>,
 }
 
@@ -1009,6 +1018,7 @@ fn reads_in(text: &str, at: &str, scalars: &BTreeSet<String>) -> Vec<Read> {
     }
     let mut found = Vec::new();
     let mut sections: Vec<bool> = Vec::new();
+    let json_values = json_values(&plain, at);
     for tag in TAG.captures_iter(&plain) {
         let Some(path) = tag.get(2) else {
             continue;
@@ -1030,13 +1040,56 @@ fn reads_in(text: &str, at: &str, scalars: &BTreeSet<String>) -> Vec<Read> {
             range: path.range(),
             can_fix: plain == text && !opens,
             in_items: sections.contains(&true),
-            braces: (!opens).then_some(braces),
+            braces: (!opens && !json_values.contains(&tag.get_match().start())).then_some(braces),
         });
         if opens {
             sections.push(sign == "#" && !scalars.contains(path.as_str()));
         }
     }
     found
+}
+
+/// `core/path_lint.py::_json_values`: where the tags start that stand for a
+/// value in the JSON that *plain* is, outside of quotes: a text that is JSON
+/// with `null` for each of them. `params_json` has to be JSON, so there the
+/// quotes are enough to go by if sections or anything else leave that open.
+fn json_values(plain: &str, at: &str) -> HashSet<usize> {
+    let (mut text, mut end) = (String::new(), 0);
+    let (mut in_quotes, mut has_sections) = (false, false);
+    let mut values = HashSet::new();
+    for tag in ANY_TAG.captures_iter(plain) {
+        let range = tag.get_match().range();
+        let between = &plain[end..range.start];
+        let quotes = QUOTE.captures_iter(between);
+        in_quotes ^= quotes.filter(|quote| quote.get(1).is_some()).count() % 2 == 1;
+        text.push_str(between);
+        end = range.end;
+        match tag.get(1).map_or("", |sign| sign.as_str()) {
+            "#" | "^" | "/" => has_sections = true,
+            "!" => {}
+            _ => {
+                text.push_str("null");
+                if !in_quotes {
+                    values.insert(range.start);
+                }
+            }
+        }
+    }
+    if values.is_empty() {
+        return values;
+    }
+    text.push_str(&plain[end..]);
+    let (is_json, is_open) = match electricity_json::loads(&text) {
+        _ if has_sections => (false, true),
+        // A tag alone has no JSON around it.
+        Ok(value) => (matches!(value, Value::Dict(_) | Value::List(_)), false),
+        Err(_) => (false, true),
+    };
+    if is_json || (is_open && at == "params_json") {
+        values
+    } else {
+        HashSet::new()
+    }
 }
 
 /// `core/path_lint.py::_is_only`: whether *read* is the one place of its text

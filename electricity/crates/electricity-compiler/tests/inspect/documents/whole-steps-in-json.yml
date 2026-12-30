@@ -1,0 +1,41 @@
+# Whole steps in JSON. A step whose name begins with `w_` gets a warning, one with `n_` none.
+name: whole steps in JSON
+interface: {inputs: {items: {type: array}, more: {type: string}}}
+prompts:
+  as_json: '{"draft": {{{prime.draft}}}}'
+  as_words: 'The draft: {{{prime.draft}}}'
+effects:
+  - {type: yield, name: intent, template: "Say \"hi\""}
+  - {type: yield, name: title, template: "Hello"}
+  - {type: yield, name: story, template: "Once"}
+  - {type: yield, name: draft, template: "A draft"}
+  - type: tool
+    name: n_bundle
+    provider: json
+    params: {mode: stringify}
+    params_json: '{"input": {"intent": {{{prime.intent}}}, "title": {{{prime.title}}}, "story": {{{prime.story.value}}} }}'
+  - type: tool
+    name: n_text
+    provider: shell
+    params: {command: jq, allowed_commands: [jq], stdin: "{{{prime.n_bundle.value}}}", args: ['.intent.value + .title.meta.model']}
+  - {type: yield, name: n_list, template: '[{{{prime.title}}}, {{{prime.draft}}}]'}
+  - {type: yield, name: n_brace_after_the_tag, template: '{"a": {"b": {{prime.draft}}}, "c": {{&draft}}}'}
+  - {type: yield, name: n_escaped_quote, template: '{"a \"b": {{{draft}}}, "c\\": {{{prime.title}}}}'}
+  - {type: yield, name: n_comment, template: '{{! a "quote }}{"a": {{{draft}}}}'}
+  - {type: yield, name: n_other_tags, template: '{"a": "{{> title}} {{=<0% %0>=}}{{x}}<0%={{ }}=%0>", "b": {{prime.title.value}}, "c": {{{draft}}}}'}
+  - {type: tool, name: n_param, provider: json, params: {mode: parse, input: '{"a": {{{draft}}}}'}}
+  - {type: prompt, name: n_prompt, template: "{\n  \"a\": {{{draft}}}\n}\n", split: {merge: {template: '[{{{draft}}}, {{{parts}}}]'}}}
+  - {type: tool, name: n_section_in_params_json, provider: json, params: {mode: stringify}, params_json: '{"input": [{{#input.items}}{{{prime.draft}}},{{/input.items}} null]}'}
+  - {type: tool, name: n_open_params_json, provider: json, params: {mode: stringify}, params_json: '{"input": {{{prime.draft}}}, {{{input.more}}} }'}
+  - {type: tool, name: w_quotes_in_params_json, provider: json, params: {mode: stringify}, params_json: '{"input": {"title": "{{{prime.title}}}"}}'}
+  - {type: tool, name: w_section_and_quotes_in_params_json, provider: json, params: {mode: stringify}, params_json: '{"input": ["a", {{#input.items}}"{{{prime.draft}}}",{{/input.items}} null]}'}
+  - {type: tool, name: w_alone_in_params_json, provider: json, params: {mode: stringify}, params_json: '{{{prime.draft}}}'}
+  - {type: yield, name: w_quotes, template: '{"a": "{{{prime.draft}}}"}'}
+  - {type: yield, name: w_quotes_once, template: '{"a": {{{prime.draft}}}, "b": "On {{{prime.draft}}}"}'}
+  - {type: yield, name: w_notes, template: 'Notes: {{{prime.draft}}}'}
+  - {type: yield, name: w_alone, template: '{{{prime.draft}}}'}
+  - {type: yield, name: w_string, template: '"{{{prime.draft}}}"'}
+  - {type: yield, name: w_words_before, template: 'Reply: {"a": {{{prime.draft}}}}'}
+  - {type: yield, name: w_no_json, template: '{"a": {{{prime.draft}}},}'}
+  - {type: yield, name: w_line_in_a_string, template: "{\"a\": \"x\ny\", \"b\": {{{prime.draft}}}}"}
+  - {type: yield, name: w_section, template: '[{{#input.items}}{{{prime.draft}}},{{/input.items}} null]'}

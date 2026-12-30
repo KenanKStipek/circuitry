@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -362,10 +363,6 @@ def test_each_name_is_said_once_for_a_step() -> None:
     ]
 
 
-def _reader(name: str, text: str) -> dict[str, Any]:
-    return {"type": "yield", "name": name, "template": f"[{text}]"}
-
-
 def _whole_step_readers(orch: dict[str, Any]) -> set[str]:
     """The names of the steps that ``cof check`` says take a whole step."""
     return {_at(orch, warning.path)["name"] for warning in _whole_steps(orch)}
@@ -397,6 +394,36 @@ def test_a_whole_step_in_a_text_is_named_exactly_where_it_is_one() -> None:
     names = {name for name, _ in values}
     assert whole == {name for name in names if name.startswith("w_")}
     assert _whole_step_readers(orch) == whole
+
+
+def test_a_whole_step_is_right_as_a_value_of_json_and_wrong_in_its_quotes() -> None:
+    orch = yaml.safe_load((DOCUMENTS / "whole-steps-in-json.yml").read_text())
+    names = [effect["name"] for effect in orch["effects"]]
+    warnings = _whole_steps(orch)
+    steps = [_at(orch, warning.path)["name"] for warning in warnings if "[" in warning.path]
+    assert steps == [name for name in names if name.startswith("w_")]
+    assert [warning.path for warning in warnings if "[" not in warning.path] == ["prompts.as_words"]
+    # The fix is for the tag in quotes, and not for the same one beside it.
+    (fix,) = [w.fix for w in warnings if _at(orch, w.path).get("name") == "w_quotes_once"]
+    text = next(effect for effect in orch["effects"] if effect["name"] == "w_quotes_once")["template"]
+    assert text[: fix.start] == '{"a": {{{prime.draft}}}, "b": "On {{{'
+
+
+def test_a_whole_step_in_json_is_there_with_its_value_and_its_times() -> None:
+    orch = yaml.safe_load(
+        """
+        effects:
+          - {type: yield, name: intent, template: 'Say "hi"'}
+          - {type: yield, name: made, template: '{"intent": {{{prime.intent}}}}'}
+          - {type: tool, name: bundle, provider: json, params: {mode: stringify},
+             params_json: '{"input": {"intent": {{{prime.intent}}}}}'}
+        """
+    )
+    prime = _run(orch)
+    for name in ("made", "bundle"):
+        intent = json.loads(prime[name]["value"])["intent"]
+        assert intent["value"] == 'Say "hi"' and "created_at" in intent["meta"]
+    assert lint_orchestration(orch) == []
 
 
 def test_a_whole_step_says_what_to_write_instead() -> None:

@@ -33,6 +33,7 @@ nowhere, and whole steps are looked for only where a text is rendered
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -70,6 +71,11 @@ _TAG = re.compile(r"\{\{!.*?\}\}|\{\{\{?\s*([#^/&]?)\s*([A-Za-z0-9_.\-]+)\s*\}?\
 _PATH = re.compile(r"[A-Za-z0-9_.\-]+")
 #: A tag that can bring a whole part of a document, such as a step.
 _WHOLE_PART = re.compile(r"\{\{[{&#^>]")
+
+#: Any tag, up to its own end: ``{{a}}}`` is one and the brace after it.
+_ANY_TAG = re.compile(r"\{\{\{.*?\}\}\}|\{\{\s*([#^/!]?).*?\}\}", re.DOTALL)
+#: In JSON, a quote that opens or closes a string, or what a backslash escapes.
+_QUOTE = re.compile(r'\\.|(")', re.DOTALL)
 
 #: Input types whose section has no names of its own.
 _SCALAR_TYPES = ("string", "number", "integer", "boolean")
@@ -131,7 +137,8 @@ class _Read:
     can_fix: bool
     #: In a section whose items can have names of their own.
     in_items: bool = False
-    #: The braces of a tag that puts the value there into the text.
+    #: The braces of a tag that puts the value there into the text, but not as a
+    #: value of JSON: there the whole step can be meant.
     braces: tuple[str, str] | None = None
 
 
@@ -688,6 +695,7 @@ def _reads_in(text: str, at: str, scalars: frozenset[str]) -> Iterator[_Read]:
     if "{{=" in plain:
         return  # Other delimiters: the tags aren't where they look to be.
     sections: list[bool] = []
+    json_values = _json_values(plain, at)
     for tag in _TAG.finditer(plain):
         sign, path = tag.groups()
         if path is None:
@@ -703,10 +711,40 @@ def _reads_in(text: str, at: str, scalars: frozenset[str]) -> Iterator[_Read]:
             *tag.span(2),
             can_fix=plain == text and not opens,
             in_items=any(sections),
-            braces=None if opens else braces,
+            braces=None if opens or tag.start() in json_values else braces,
         )
         if opens:
             sections.append(sign == "#" and path not in scalars)
+
+
+def _json_values(plain: str, at: str) -> set[int]:
+    """Where the tags start that stand for a value in the JSON that *plain* is,
+    outside of quotes: a text that is JSON with ``null`` for each of them.
+    ``params_json`` has to be JSON, so there the quotes are enough to go by if
+    sections or anything else leave that open."""
+    text, end, in_quotes, has_sections = "", 0, False, False
+    values = set()
+    for tag in _ANY_TAG.finditer(plain):
+        between = plain[end : tag.start()]
+        in_quotes ^= len([quote for quote in _QUOTE.finditer(between) if quote[1]]) % 2 == 1
+        text += between
+        end = tag.end()
+        if tag[1] in ("#", "^", "/"):
+            has_sections = True
+        elif tag[1] != "!":
+            text += "null"
+            if not in_quotes:
+                values.add(tag.start())
+    if not values:
+        return values
+    is_json, is_open = False, has_sections
+    if not has_sections:
+        try:
+            # A tag alone has no JSON around it.
+            is_json = isinstance(json.loads(text + plain[end:]), (dict, list))
+        except (ValueError, RecursionError):
+            is_open = True
+    return values if is_json or (is_open and at == "params_json") else set()
 
 
 def _is_only(name: str, read: _Read, reads: list[_Read]) -> bool:

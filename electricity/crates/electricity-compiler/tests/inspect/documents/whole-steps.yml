@@ -3,54 +3,54 @@ name: whole steps
 effects:
   - {type: yield, name: draft, template: "Hello"}
   - {type: yield, name: row, template: "a step"}
-  - {type: yield, name: w_full, template: "[{{prime.draft}}]"}
-  - {type: yield, name: w_short, template: "[{{draft}}]"}
-  - {type: yield, name: w_raw, template: "[{{{draft}}}]"}
-  - {type: yield, name: w_and, template: "[{{& prime.draft }}]"}
-  - {type: yield, name: n_value, template: "[{{draft.value}} {{prime.draft.meta.error}}]"}
-  - {type: yield, name: n_section, template: "[{{#draft}}{{value}}{{/draft}}{{^prime.draft}}x{{/prime.draft}}]"}
-  - {type: yield, name: n_quoted, template: "[{{=<% %>=}}{{draft}}<%={{ }}=%>{{! {{draft}} }}]"}
-  - {type: yield, name: n_later, template: "[{{last_one}} {{prime.last_one}}]"}
-  - {type: yield, name: n_loop_later, template: "[{{prime.l.last.s}} {{l.iter_0.s}}]"}
+  - {type: yield, name: w_full, template: "({{prime.draft}})"}
+  - {type: yield, name: w_short, template: "({{draft}})"}
+  - {type: yield, name: w_raw, template: "({{{draft}}})"}
+  - {type: yield, name: w_and, template: "({{& prime.draft }})"}
+  - {type: yield, name: n_value, template: "({{draft.value}} {{prime.draft.meta.error}})"}
+  - {type: yield, name: n_section, template: "({{#draft}}{{value}}{{/draft}}{{^prime.draft}}x{{/prime.draft}})"}
+  - {type: yield, name: n_quoted, template: "({{=<% %>=}}{{draft}}<%={{ }}=%>{{! {{draft}} }})"}
+  - {type: yield, name: n_later, template: "({{last_one}} {{prime.last_one}})"}
+  - {type: yield, name: n_loop_later, template: "({{prime.l.last.s}} {{l.iter_0.s}})"}
   - type: dynamic
     name: g
     effects:
       - {type: yield, name: a, template: "A"}
-      - {type: yield, name: w_in_group, template: "[{{a}}]"}
-      - {type: yield, name: w_group_path, template: "[{{g.a}}]"}
-      - {type: yield, name: n_not_from_the_top, template: "[{{prime.a}}]"}
-  - {type: yield, name: w_after_group, template: "[{{prime.g.a}}]"}
-  - {type: yield, name: n_after_group, template: "[{{a}}]"}
+      - {type: yield, name: w_in_group, template: "({{a}})"}
+      - {type: yield, name: w_group_path, template: "({{g.a}})"}
+      - {type: yield, name: n_not_from_the_top, template: "({{prime.a}})"}
+  - {type: yield, name: w_after_group, template: "({{prime.g.a}})"}
+  - {type: yield, name: n_after_group, template: "({{a}})"}
   - type: if
     if: {mode: cel, expr: "true"}
     then:
       - {type: yield, name: x, template: "X"}
-      - {type: yield, name: w_in_branch, template: "[{{x}}]"}
+      - {type: yield, name: w_in_branch, template: "({{x}})"}
     else:
       - {type: yield, name: x, template: "Y"}
-  - {type: yield, name: w_after_branches, template: "[{{prime.x}}]"}
+  - {type: yield, name: w_after_branches, template: "({{prime.x}})"}
   - type: loop
     name: l
     each: {in: input.items, as: row}
     body:
       - {type: yield, name: s, template: "S"}
-      - {type: yield, name: n_item, template: "[{{row}} {{iter.index}}]"}
-      - {type: yield, name: w_in_loop, template: "[{{s}}]"}
-      - {type: yield, name: w_pass_before, template: "[{{prime.l.prev.w_pass_before}}]"}
-      - {type: yield, name: w_later_in_pass_before, template: "[{{prime.l.prev.later}}]"}
+      - {type: yield, name: n_item, template: "({{row}} {{iter.index}})"}
+      - {type: yield, name: w_in_loop, template: "({{s}})"}
+      - {type: yield, name: w_pass_before, template: "({{prime.l.prev.w_pass_before}})"}
+      - {type: yield, name: w_later_in_pass_before, template: "({{prime.l.prev.later}})"}
       - {type: yield, name: later, template: "L"}
-  - {type: yield, name: w_last, template: "[{{prime.l.last.s}}]"}
-  - {type: yield, name: w_pass, template: "[{{l.iter_0.s}}]"}
-  - {type: yield, name: w_step_called_row, template: "[{{row}}]"}
+  - {type: yield, name: w_last, template: "({{prime.l.last.s}})"}
+  - {type: yield, name: w_pass, template: "({{l.iter_0.s}})"}
+  - {type: yield, name: w_step_called_row, template: "({{row}})"}
   - type: dynamic
     name: t
     flow: tree
     effects:
       - {type: yield, name: b, template: "B"}
-      - {type: yield, name: n_neighbor, template: "[{{b}}]"}
+      - {type: yield, name: n_neighbor, template: "({{b}})"}
       - type: if
         if: {mode: cel, expr: "true"}
         then: [{type: yield, name: y, template: "Y"}]
         else: [{type: yield, name: y, template: "N"}]
-      - {type: yield, name: n_neighbor_in_branches, template: "[{{t.y}}]"}
-  - {type: yield, name: last_one, template: "[{{t.b.value}}]"}
+      - {type: yield, name: n_neighbor_in_branches, template: "({{t.y}})"}
+  - {type: yield, name: last_one, template: "({{t.b.value}})"}
