@@ -66,6 +66,9 @@ struct Walk<'a> {
     notes: &'a mut Vec<String>,
     /// What the reused questions of the `if`s around the step took.
     decisions: &'a mut Vec<Dict>,
+    /// The paths of the step that the run starts from and of those after it. What is still
+    /// there of them, from an earlier try, pass or run, isn't reused.
+    runs_again: &'a mut BTreeSet<String>,
 }
 
 impl Walk<'_> {
@@ -286,6 +289,7 @@ pub fn rewind(
     };
     let mut notes = Vec::new();
     let mut decisions = Vec::new();
+    let mut runs_again = BTreeSet::new();
     let mut cursor = Vec::new();
 
     let of_values = |mode: Mode| {
@@ -307,6 +311,7 @@ pub fn rewind(
             value,
             notes: &mut notes,
             decisions: &mut decisions,
+            runs_again: &mut runs_again,
         };
         let Some(steps) = steps_below(root_name, path) else {
             let reached = reached_names(effects_of(root), &prime, &prime, "");
@@ -349,7 +354,7 @@ pub fn rewind(
             }
         }
     }
-    let (reused, steps) = what_is_reused(root_name, &prime, &decisions);
+    let (reused, steps) = what_is_reused(root_name, &prime, &decisions, runs_again);
     Ok(Rewound {
         prime: Value::Dict(prime),
         cursor,
@@ -498,11 +503,16 @@ fn in_group(
         for name in names_of_ops(cleanup) {
             if writes_in(node).is_none() {
                 as_left(node, &name, &names.left);
-                continue;
+            } else {
+                let taken = writes_in_mut(node).map(|writes| {
+                    writes::take_back(writes, "", &name, &|by, _| by == "finally", None)
+                });
+                put_back(node, &name, taken);
             }
-            let taken = writes_in_mut(node)
-                .map(|writes| writes::take_back(writes, "", &name, &|by, _| by == "finally", None));
-            put_back(node, &name, taken);
+            if writes_in(node).is_none_or(|writes| writes::last_write(writes, "", &name).is_none())
+            {
+                walk.runs_again.insert(format!("{path}.{name}"));
+            }
         }
     }
     let list = List {
@@ -628,7 +638,7 @@ fn loop_n(holder: &Dict, place: &str) -> i64 {
 /// `core/rewind.py::_drop_later`: takes back what was written after the step *name* at
 /// *place* had begun, and what is its *own*, if it runs again.
 fn drop_later(
-    walk: &Walk<'_>,
+    walk: &mut Walk<'_>,
     list: &mut List<'_>,
     place: &str,
     name: &str,
@@ -662,6 +672,7 @@ fn drop_later(
             let left = std::mem::take(&mut list.names.left);
             as_left(list.nodes_mut(), other, &left);
             list.names.left = left;
+            walk.runs_again.insert(format!("{path}.{other}"));
             continue;
         };
         let is_kept = |kept: &Vec<usize>| by.is_some_and(|by| kept.contains(&(by as usize)));
@@ -678,6 +689,15 @@ fn drop_later(
             )));
         }
         put_back(list.nodes_mut(), other, taken);
+        let is_of_an_earlier_step = writes_in(list.holder)
+            .and_then(|writes| writes::by(writes::last_write(writes, place, other)?))
+            .is_some_and(|by| {
+                (kept.is_some() && branch_of(by) != branch)
+                    || writes::place_order(by) < writes::place_order(place)
+            });
+        if (list.names.later.contains(other) || own.contains(other)) && !is_of_an_earlier_step {
+            walk.runs_again.insert(format!("{path}.{other}"));
+        }
     }
     Ok(())
 }
@@ -1243,6 +1263,7 @@ fn in_loop(
         let of_both: BTreeSet<u32> = passes.iter().copied().chain(left_passes).collect();
         for i in &of_both {
             if *i != n && !keep.contains(i) {
+                walk.runs_again.insert(format!("{own}.{}", iter(i)));
                 as_left(node, &iter(i), &loop_left);
                 forget_records(node, &iter(i));
             }
@@ -1283,6 +1304,7 @@ fn in_loop(
     };
     let left = part(&loop_left, steps[0]);
     if whole_pass {
+        walk.runs_again.insert(format!("{own}.{}", steps[0]));
         node.insert(key(steps[0]), Value::Dict(left));
         forget_records(node, steps[0]);
         let first = Level::Effect {
@@ -1619,6 +1641,7 @@ fn in_reflector(
         };
         if inner.is_none() {
             as_left(node, INNER, left);
+            walk.runs_again.insert(path);
         }
         (begun.iteration as u32, true, begun.records, inner)
     } else if steps[0] == generated_key && steps.len() > 1 {
@@ -1667,6 +1690,7 @@ fn in_reflector(
         };
         if inner.is_none() {
             as_left(generated, steps[1], &left_plans);
+            walk.runs_again.insert(path);
         }
         (k, false, at + 1, inner)
     } else {
@@ -1698,6 +1722,8 @@ fn in_reflector(
             for n in iterations {
                 if n > k || (planning && n == k) {
                     as_left(generated, &format!("iter_{n}"), &left_plans);
+                    walk.runs_again
+                        .insert(format!("{own}.{generated_key}.iter_{n}"));
                 }
             }
         }
@@ -1730,6 +1756,8 @@ struct Reused {
     ms: i64,
     spent: indexmap::IndexMap<&'static str, Value>,
     steps: Vec<String>,
+    /// See [`Walk::runs_again`].
+    runs_again: BTreeSet<String>,
 }
 
 impl Reused {
@@ -1748,6 +1776,9 @@ impl Reused {
 
     /// True if *node* is or holds an effect that finished.
     fn visit(&mut self, node: &Dict, path: &str) -> bool {
+        if self.runs_again.contains(path) {
+            return false;
+        }
         let meta = get_dict(node, "meta");
         // Its `last` is one of its passes once more.
         let is_loop = meta.is_some_and(|meta| get(meta, "completed_passes").is_some());
@@ -1775,8 +1806,16 @@ impl Reused {
 }
 
 /// `core/rewind.py::_what_is_reused`.
-fn what_is_reused(root_name: &str, prime: &Dict, decisions: &[Dict]) -> (Value, Vec<String>) {
-    let mut reused = Reused::default();
+fn what_is_reused(
+    root_name: &str,
+    prime: &Dict,
+    decisions: &[Dict],
+    runs_again: BTreeSet<String>,
+) -> (Value, Vec<String>) {
+    let mut reused = Reused {
+        runs_again,
+        ..Reused::default()
+    };
     for (name, node) in prime {
         if let (Some(name), Some(node)) = (name.as_str(), node.as_dict()) {
             if !matches!(name, "meta" | "value") {
