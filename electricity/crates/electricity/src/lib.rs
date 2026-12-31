@@ -17,6 +17,7 @@ use std::path::Path;
 
 pub mod events;
 pub mod from_step;
+mod kept_steps;
 pub mod label;
 pub mod live_state;
 pub mod out;
@@ -1260,6 +1261,7 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     };
     match electricity_config::resolve_config(config_path, &env_vars) {
@@ -1273,6 +1275,7 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         },
     }
 }
@@ -1326,6 +1329,7 @@ pub async fn run_orchestration_with_config(
                         signal: None,
                         limit: None,
                         resume_refused: false,
+                        began: false,
                     };
                 }
             };
@@ -1343,6 +1347,7 @@ pub async fn run_orchestration_with_config(
                         signal: None,
                         limit: None,
                         resume_refused: false,
+                        began: false,
                     };
                 }
                 Err(err) => {
@@ -1355,6 +1360,7 @@ pub async fn run_orchestration_with_config(
                         signal: None,
                         limit: None,
                         resume_refused: false,
+                        began: false,
                     };
                 }
             };
@@ -1368,14 +1374,6 @@ pub async fn run_orchestration_with_config(
     if req.state_path.is_none() {
         state::seed_state(&store, &req.inputs);
     }
-
-    // A loaded `--profile`'s own `out:` (issue #495) -- `None`
-    // until a profile actually resolves one; every `fail!` from that
-    // point on reports it, matching DESIGN §6.11's "a profile failure's
-    // `--out` is the plain `--out` only" (a failure *before* this is
-    // ever set, including the profile load itself, never has one to
-    // report).
-    let mut resolved_out_path: Option<std::path::PathBuf> = None;
 
     // A pre-execution check failure (every `fail!` call site below)
     // reports the interrupt text/signal instead of the check's own real
@@ -1406,13 +1404,14 @@ pub async fn run_orchestration_with_config(
             };
             return RunResult {
                 ok: false,
-                out_path: resolved_out_path.clone(),
+                out_path: None,
                 state: Some(store.saved(&store.root)),
                 error: Some(error),
                 warnings,
                 signal,
                 limit: None,
                 resume_refused: false,
+                began: false,
             };
         }};
     }
@@ -1440,6 +1439,7 @@ pub async fn run_orchestration_with_config(
                 signal,
                 limit: None,
                 resume_refused: true,
+                began: false,
             };
         }};
     }
@@ -1808,7 +1808,22 @@ pub async fn run_orchestration_with_config(
             fail!(problem);
         }
     }
-    resolved_out_path = effective.out.clone();
+    let resolved_out_path = req.out_path.clone().or_else(|| effective.out.clone());
+    if let Some(path) = &resolved_out_path {
+        if let Some(why) = electricity_platform::private_files::why_not_written(path) {
+            // The run ends with it, and a step that has run by then has sent its mails.
+            let source = effective.sources.get("out").map(String::as_str);
+            let what = match source.filter(|_| req.out_path.is_none()) {
+                Some("profile") => "the profile's 'out:'",
+                Some("resume") => "the state back to",
+                _ => "--out",
+            };
+            let path = out::python_path_str(path);
+            fail!(format!(
+                "Could not write {what} {path}: {why}. No step has run."
+            ));
+        }
+    }
 
     // Step 6 (part 2)/7/9: complexity validation (before the limiter),
     // the concurrency-config-error check, persistence validation
@@ -1919,6 +1934,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
     if !effective.plugins.is_empty() {
@@ -1932,6 +1948,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
 
@@ -2081,13 +2098,7 @@ pub async fn run_orchestration_with_config(
     // equivalent (the file vanished between the earlier load and now).
     let document_hash = loaded.content_digest();
 
-    let earlier_run_id = store
-        .child(&runtime_node, &Value::from("last_run"))
-        .ok()
-        .flatten()
-        .map_or(Value::None, |last_run| {
-            peeked_value(&store, &last_run, &Value::from("run_id"))
-        });
+    let earlier_run = peeked_value(&store, &runtime_node, &Value::from("last_run"));
     // `state["runtime"]["last_run"] = {...}` (`cli/runtime_shim.py::run`,
     // ~:754) replaces the whole dict, rather than updating into whatever
     // `--state` resumed -- a stale `label`/`totals` from the saved run
@@ -2354,6 +2365,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
 
@@ -2382,6 +2394,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
 
@@ -2418,6 +2431,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
 
@@ -2441,6 +2455,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
 
@@ -2467,6 +2482,7 @@ pub async fn run_orchestration_with_config(
             signal: None,
             limit: None,
             resume_refused: false,
+            began: false,
         };
     }
 
@@ -2479,7 +2495,7 @@ pub async fn run_orchestration_with_config(
         &program,
         &runtime_config_value,
         document_folder(&program),
-        earlier_run_id,
+        &earlier_run,
         &now_iso(),
     );
     let begin = match begin {
@@ -2671,6 +2687,7 @@ pub async fn run_orchestration_with_config(
                         signal: None,
                         limit: None,
                         resume_refused: false,
+                        began: false,
                     };
                 } else if known_but_unbuildable {
                     // Reachable only when a `use` effect alone
@@ -2965,6 +2982,25 @@ pub async fn run_orchestration_with_config(
     // then close -- a failed write to either folds into one warning,
     // never changing the run's own result.
     let final_state = store.saved(&store.root);
+    if is_resumed && signal.is_none() {
+        let name = program.root.name.as_deref().unwrap_or("prime");
+        let root = final_state
+            .as_dict()
+            .and_then(|state| state.get(&Value::from(name))?.as_dict());
+        if let Some(root) = root {
+            if ok && req.resume {
+                warnings.extend(kept_steps::nothing_to_do(root, &started_at));
+            }
+            let runtime = effective.runtime.as_ref();
+            warnings.extend(kept_steps::changed_documents(
+                root,
+                name,
+                &started_at,
+                runtime,
+                loaded.came_in.as_deref(),
+            ));
+        }
+    }
     if let Some(mirror) = &live_mirror {
         if mirror.close(&final_state) {
             warnings.push(format!(
@@ -2997,6 +3033,7 @@ pub async fn run_orchestration_with_config(
         signal,
         limit,
         resume_refused: false,
+        began: true,
     }
 }
 

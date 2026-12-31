@@ -2310,6 +2310,11 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             home.as_deref()
                 .map(electricity_config::last_run_path)
                 .and_then(|path| electricity_config::read_last_run(&path))
+                .and_then(|stash| match run_args.steps.starts_at_a_step() {
+                    // They start from what a run has saved, so it is one that began.
+                    true => stash.begun(),
+                    false => Some(stash.command()),
+                })
         });
         let stash = match stash {
             Some(stash) => stash,
@@ -2684,7 +2689,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             let stash = home
                 .as_deref()
                 .map(electricity_config::last_run_path)
-                .and_then(|path| electricity_config::read_last_run(&path));
+                .and_then(|path| electricity_config::read_last_run(&path))
+                .and_then(electricity_config::LastRun::begun);
             match &stash {
                 None => Some("No previous run found \u{2014} nothing to resume from.".to_string()),
                 Some(stash) if !stash.ok() => {
@@ -2745,6 +2751,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 signal: None,
                 limit: None,
                 resume_refused: true,
+                began: false,
             };
             if let Err(err) = print_stdout_contract(&result, None, run_args.pretty, silent_success)
             {
@@ -2848,10 +2855,9 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // Here, and not only in `main`: a signal must not cut it short.
     write_leftover_export_once();
 
-    // `--out` outranks a loaded profile's own `out:` (DESIGN §6.11,
-    // issue #495's own seam on `RunResult::out_path`) -- a profile's
-    // `out:` is honoured only when no `--out` was given.
-    let effective_out_path = out_path.or_else(|| result.out_path.clone());
+    // `None` for a run that never began, so that the file keeps what an earlier
+    // one saved.
+    let effective_out_path = result.out_path.clone();
 
     if let Some(path) = &effective_out_path {
         if let Some(state) = &result.state {
@@ -2884,6 +2890,7 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             electricity_config::write_last_run(
                 &electricity_config::last_run_path(&home),
                 arguments,
+                result.began,
             );
         }
     }

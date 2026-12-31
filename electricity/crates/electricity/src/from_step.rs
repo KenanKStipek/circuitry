@@ -7,6 +7,7 @@ use electricity_bytecode::Program;
 use electricity_platform::paths::file_id;
 use electricity_redaction::{REDACTED, names_a_secret};
 use electricity_value::{Dict, Value};
+use electricity_vm::dry_steps::forget_dry_run;
 use electricity_vm::exec::use_::child_loader;
 use electricity_vm::rewind::{Start, kept_library_refs, rewind, still_runs, until_error};
 use electricity_vm::writes::drop_bad_writes;
@@ -157,6 +158,7 @@ impl Prepared {
 }
 
 /// Rewinds *store* to the step that the run starts from, and checks where it ends.
+/// *earlier*: `runtime.last_run` of the state that it goes on with.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare(
     steps: &StepRange,
@@ -166,7 +168,7 @@ pub(crate) fn prepare(
     program: &Program,
     runtime_config: &Value,
     orchestration_dir: &Path,
-    earlier_run_id: Value,
+    earlier: &Value,
     now: &str,
 ) -> Result<Prepared, String> {
     let mut prepared = Prepared {
@@ -177,10 +179,10 @@ pub(crate) fn prepare(
         cursor: Vec::new(),
     };
     let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
-    if resume {
+    if resume || steps.starts_at_a_step() {
         let prime = store.child(&store.root, &root_key).ok().flatten();
         let mut prime = prime.map_or(Value::None, |prime| store.saved(&prime));
-        if drop_bad_writes(&mut prime) {
+        if drop_bad_writes(&mut prime) | forget_dry_run(&mut prime, earlier) {
             let slot = electricity_vm::Slot::Node(hydrate_resumed_state(prime));
             store.root.borrow_mut().insert(root_key.clone(), slot);
         }
@@ -212,7 +214,13 @@ pub(crate) fn prepare(
         prepared.resume = Cursor::new(prepared.cursor.clone()).map_or(Resume::No, Resume::At);
         let edited = set.iter().map(|(path, _)| Value::from(path.as_str()));
         let mut begun = Dict::new();
-        begun.insert(Value::from("run_id"), earlier_run_id);
+        let run_id = earlier
+            .as_dict()
+            .and_then(|last| last.get(&Value::from("run_id")));
+        begun.insert(
+            Value::from("run_id"),
+            run_id.cloned().unwrap_or(Value::None),
+        );
         begun.insert(Value::from("step"), Value::from(first_step(steps, set)));
         begun.insert(Value::from("edited"), Value::List(edited.collect()));
         prepared.begun = Some((Value::Dict(begun), rewound.reused));

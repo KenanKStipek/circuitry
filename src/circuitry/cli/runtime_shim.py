@@ -63,6 +63,7 @@ from ..core.document_text import (
     document_suffix,
     place_of,
 )
+from ..core.dry_steps import forget_dry_run
 from ..core.dynamic import DynamicRuntime
 from ..core.finding import Finding, Rewrite
 from ..core.interface_inputs import check_interface_inputs
@@ -114,6 +115,7 @@ from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
 from ..core.tool_param_check import tool_param_findings
 from ..core.use import DOCUMENT_PATH_KEY, ChildChangedError, child_loader
+from ..core.whole_file import why_not_written
 from ..default_models import (
     CONFIG_DEFAULT_MODEL_KEY,
     UNCHOSEN_MODEL_KEY,
@@ -164,6 +166,7 @@ from .events import (
     model_cost_unknown,
 )
 from .interrupts import SigHupInterrupt, SigTermInterrupt, main_thread_waker
+from .kept_steps import changed_documents, nothing_to_do
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
@@ -385,13 +388,10 @@ class RunRequest:
     from_path: str | None = None
     set_values: tuple[tuple[str, Any], ...] = ()
     # The file that this state came from, if this run saves its own: a profile's
-    # `out:` can't be the same one.
+    # `out:` can't be the same one. For a dry run, no file that it writes can.
     starts_from_file: Path | None = None
     # `cof run --until`: the run ends, as a success, after this step.
     until_path: str | None = None
-    # `cof run --last --dry-run`: load from the persistence backend, but save no
-    # snapshot there. The next run would start from this one's empty values.
-    skip_persistence_save: bool = False
 
 
 @dataclass(frozen=True)
@@ -401,8 +401,12 @@ class RunResult:
     warnings: list[str]
     error: str | None = None
     # Resolved --out path (cli > profile > default) callers should write the
-    # final state to, instead of re-deriving precedence themselves.
+    # final state to, instead of re-deriving precedence themselves. None for a
+    # run that never began: what is saved there is of an earlier one.
     out_path: Path | None = None
+    # Whether the run got to its first step. If not, it was refused: a wrong
+    # option, a missing input, a failed preflight, a document that isn't valid.
+    began: bool = True
     # Set when `error` is a Ctrl-C/SIGINT rather than an ordinary failure —
     # same `ok=False` shape (state/out_path are still written the usual way,
     # so the run is resumable), but the CLI exits 130 for it instead of 1.
@@ -627,6 +631,26 @@ class _TotalsAccumulator:
         return totals
 
 
+def _out_file_error(effective: EffectiveSettings) -> str | None:
+    """Why the state of the run can't be saved where it is told to, or None. The run
+    ends with it, and a step that has run by then has sent its mails."""
+    why = why_not_written(effective.out) if effective.out is not None else None
+    if why is None:
+        return None
+    what = {"profile": "the profile's 'out:'", "resume": "the state back to"}
+    where = f"{what.get(effective.sources.get('out', ''), '--out')} {effective.out}"
+    return f"Could not write {where}: {why}. No step has run."
+
+
+def _changed_since(
+    state: Mapping[str, Any], root: str, runtime: dict[str, Any] | None, came_in: Path | None
+) -> list[str]:
+    began = state["runtime"]["last_run"]["started_at"]
+    return changed_documents(
+        state.get(root), root_name=root, kept_before=began, runtime=runtime, came_in=came_in
+    )
+
+
 def _load_state(
     path: Path | None, initial_state: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -720,6 +744,8 @@ def run(req: RunRequest) -> RunResult:
     # accurate totals rather than raising in the except block.
     totals_accumulator = _TotalsAccumulator()
     limit_watch: LimitWatch | None = None
+    # The one place that says so is right before the first step.
+    began = False
 
     try:
         state = _load_state(req.state_path, req.initial_state)
@@ -891,9 +917,18 @@ def run(req: RunRequest) -> RunResult:
                 sources["model"] = choice.source if model == choice.model else "config"
             effective = replace(effective, model=model, sources=sources)
         warnings.extend(effective.warnings)
-        problem = source_file_error(
-            req.starts_from_file, {"The profile's 'out:'": effective.out}
-        )
+        if req.dry_run:
+            if effective.out is not None and req.out_path is None:
+                # A dry run is saved only where it was asked to: what is in the file of
+                # the profile, or of the run that it goes on with, is of a real run.
+                effective = replace(
+                    effective, out=None, sources={**effective.sources, "out": "default"}
+                )
+            written = {"--out": req.out_path, "--live-state": req.live_state_path}
+        else:
+            written = {"The profile's 'out:'": effective.out}
+        source = req.starts_from_file or (req.state_path if req.dry_run else None)
+        problem = source_file_error(source, written) or _out_file_error(effective)
         if problem is not None:
             raise ValueError(problem)
         resolved_out = effective.out
@@ -1411,6 +1446,10 @@ def run(req: RunRequest) -> RunResult:
         until: StopAfter | None = None
         rewound: Rewound | None = None
         load_child = child_loader(runtime_config, state)
+        if goes_on:
+            saved_root = state.get(root_def.name)
+            drop_bad_writes(saved_root)
+            forget_dry_run(saved_root, earlier)
         if not req.validate_only and (req.from_path is not None or req.set_values):
             rewound = rewind(
                 root_def,
@@ -1427,8 +1466,6 @@ def run(req: RunRequest) -> RunResult:
             )
             runtime_config[LIBRARY_PINS_KEY] = LibraryPins(library_refs)
             state[root_def.name] = rewound.state[root_def.name]
-        elif req.resume:
-            drop_bad_writes(state.get(root_def.name))
         if not req.validate_only and req.until_path is not None:
             problem = until_error(
                 root_def,
@@ -1810,6 +1847,7 @@ def run(req: RunRequest) -> RunResult:
             resume=Cursor(rewound.cursor) if rewound is not None else req.resume,
             progress_display=req.show_loop_progress,
         )
+        began = True
         try:
             with _within_limits(limit_watch):
                 runtime.execute(store=store)
@@ -1825,6 +1863,10 @@ def run(req: RunRequest) -> RunResult:
                     "ran to its end."
                 )
 
+        if req.resume:
+            warnings.extend(nothing_to_do(state.get(root_def.name), began=started_at))
+        if goes_on:
+            warnings.extend(_changed_since(state, root_def.name, effective.runtime, came_in))
         _record_library_pins(state, runtime_config, warnings)
         state["runtime"]["last_run"]["completed_at"] = _now_iso()
         state["runtime"]["last_run"]["totals"] = totals_accumulator.totals(
@@ -1847,7 +1889,8 @@ def run(req: RunRequest) -> RunResult:
         )
         state["runtime"]["plugins"]["events"].extend(success_events)
 
-        if persistence is not None and not req.skip_persistence_save:
+        # The next run would begin with the empty values of a dry one.
+        if persistence is not None and not req.dry_run:
             try:
                 persistence.save_run_snapshot(
                     orchestration_path=str(req.orchestration_path),
@@ -1931,6 +1974,10 @@ def run(req: RunRequest) -> RunResult:
             # Pins resolved before the failure still describe what this run
             # reached for — keep them for the post-mortem.
             _record_library_pins(state, runtime_config, warnings)
+            if began and goes_on and not interrupted:
+                warnings.extend(
+                    _changed_since(state, root_def.name, effective.runtime, came_in)
+                )
             if run_id is None:
                 run_id = str(uuid4())
             # Written before on_run_failure runs (not after, as success's
@@ -2008,7 +2055,7 @@ def run(req: RunRequest) -> RunResult:
             if (
                 persistence is not None
                 and not already_broken
-                and not req.skip_persistence_save
+                and not req.dry_run
             ):
                 # A failed run is exactly the one `--resume <run-id>` most
                 # needs to find — a snapshot that only ever saved on
@@ -2039,7 +2086,8 @@ def run(req: RunRequest) -> RunResult:
             state=state,
             warnings=warnings,
             error=error_message,
-            out_path=resolved_out,
+            out_path=resolved_out if began else None,
+            began=began,
             interrupted=interrupted,
             sigterm=sigterm,
             sighup=sighup,

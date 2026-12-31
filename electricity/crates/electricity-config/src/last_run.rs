@@ -25,6 +25,10 @@ pub fn last_run_path(home: &Path) -> PathBuf {
         .join("last-run.json")
 }
 
+/// `cli/last_run.py::LAST_BEGUN`: the arguments of the last run that began, or null, if
+/// the stashed one never did.
+const LAST_BEGUN: &str = "last_begun";
+
 /// `cli/last_run.py::REDACTED_REFUSAL`'s own trigger -- re-exported here
 /// so a caller that only needs the redaction check doesn't have to pull
 /// in `electricity_redaction` itself just to call [`redact_env_pairs`]
@@ -61,6 +65,22 @@ impl LastRun {
             Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,
         }
+    }
+
+    /// `LastRun.begun`: the last run that got to its first step, the one that
+    /// `--resume last` means: this one, or the one that is kept in it.
+    pub fn begun(mut self) -> Option<LastRun> {
+        let Some(kept) = self.args.get_mut(&Value::from(LAST_BEGUN)) else {
+            return Some(self);
+        };
+        let args = std::mem::take(kept.as_dict_mut()?);
+        Some(LastRun { args, ..self })
+    }
+
+    /// `LastRun.command`: what was typed last, whether it began or not.
+    pub fn command(mut self) -> LastRun {
+        self.args.shift_remove(&Value::from(LAST_BEGUN));
+        self
     }
 
     /// `LastRun.orchestration` -- `""` when the stash names none (a
@@ -403,7 +423,17 @@ pub fn read_last_run(path: &Path) -> Option<LastRun> {
 /// with the process's own default mode, never `0700`, matching
 /// `Path.mkdir(parents=True)`'s own documented behaviour for parents it
 /// has to create along the way.
-pub fn write_last_run(path: &Path, args: Dict) {
+///
+/// If the run never *began*, the last one that did is kept beside it.
+pub fn write_last_run(path: &Path, mut args: Dict, began: bool) {
+    if !began {
+        let kept = read_last_run(path).filter(LastRun::ok);
+        let kept = kept.and_then(LastRun::begun);
+        args.insert(
+            Value::from(LAST_BEGUN),
+            kept.map_or(Value::None, |kept| Value::Dict(kept.args)),
+        );
+    }
     let Some(parent) = path.parent() else {
         return;
     };
