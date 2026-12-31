@@ -29,7 +29,7 @@ def _pdf(file: Path, content: str) -> str:
             b" /Resources << /Font << /F1 5 0 R >> >> >>"
         ),
         b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     ]
     data, places = b"%PDF-1.4\n", []
     for number, each in enumerate(objects, 1):
@@ -77,6 +77,70 @@ def test_a_page_with_spaces_is_read_as_before(tmp_path: Path) -> None:
     assert _value(_pdf(tmp_path / "a.pdf", _page([wide]))) == "spaced out words in a line of their own"
 
 
+#: On a page without spaces a line with some is an exception: these lines have none, and are most of it.
+PLAIN = " ".join(_by_gaps(line, gap=250, size=7) + " T*" for line in LINES)
+SPACED = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]
+
+
+def _letter_spaced(text: str, *, size: int, spacing: float, gap: int | None) -> str:
+    """*text* with *spacing*, a share of *size*, after each letter. Its spaces are characters, or
+    gaps of *gap* thousandths."""
+    shown = f"({text}) Tj" if gap is None else _by_gaps(text, gap=gap, size=size)
+    return f"BT /F1 {size} Tf {spacing * size:.3f} Tc 20 600 Td {shown} ET"
+
+
+@pytest.mark.parametrize("gap", [None, 220, 300], ids=["real spaces", "gaps", "wide gaps"])
+@pytest.mark.parametrize("size", [8, 12, 36])
+@pytest.mark.parametrize("spacing", SPACED)
+@pytest.mark.parametrize("text", ["Tracked Title", "Gr\u00f6\u00dfe und Ma\u00df", "CONTENTS", "Room 12 in 2026"])
+def test_a_letter_spaced_line(tmp_path: Path, text: str, spacing: float, size: int, gap: int | None) -> None:
+    """#1266: from a spacing of 0.2 on, it was `T r a c k e d T i t l e`, and in 0.4.1 it wasn't."""
+    line = _letter_spaced(text, size=size, spacing=spacing, gap=gap)
+    file = _pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")
+
+    assert _value(file).split("\n") == [*LINES, text]
+
+
+def test_one_letter_spaced_word_in_a_line_with_spaces(tmp_path: Path) -> None:
+    line = "BT 20 600 Td /F1 9 Tf 2.2 Tc (NEW) Tj 0 Tc ( in this ) Tj 2.2 Tc (12) Tj 0 Tc ( part) Tj ET"
+    assert _value(_pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")) == "\n".join([*LINES, "NEW in this 12 part"])
+
+
+def test_a_line_with_one_space_among_gaps(tmp_path: Path) -> None:
+    """Typeset lines have a real space here and there. The gaps in them are spaces all the same."""
+    line = "/F1 8 Tf [(the) -250 (same) -250 (answer to) -250 (each) -250 (question)] TJ"
+    assert _value(_pdf(tmp_path / "a.pdf", _page([PLAIN + line]))) == "\n".join([*LINES, "the same answer to each question"])
+
+
+def test_numbers_that_stand_by_themselves_stay_apart(tmp_path: Path) -> None:
+    lines = [_by_gaps(line, gap=250, size=8) for line in ("1 2 3 4 5 6", "x 7 8 9")]
+    assert _value(_pdf(tmp_path / "a.pdf", _page(lines))) == "1 2 3 4 5 6\nx 7 8 9"
+
+
+def test_columns_are_judged_one_by_one(tmp_path: Path) -> None:
+    """A letter-spaced heading beside a column of plain text in the same line."""
+    beside = "BT 300 600 Td /F1 8 Tf 0 Tc [(what) -250 (it) -250 (costs)] TJ 90 0 Td (12) Tj 40 0 Td (7.50) Tj ET"
+    for gap in (None, 250):
+        heading = _letter_spaced("Tracked Title", size=8, spacing=0.25, gap=gap)
+        file = _pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {heading} {beside}")
+        assert _value(file).split("\n")[-1] == "Tracked Title what it costs 12 7.50"
+
+
+def test_letter_spaced_numbers_in_columns(tmp_path: Path) -> None:
+    """Beside a cell with real spaces, a number is one, however far apart its digits are."""
+    line = "BT /F1 8 Tf 2 Tc 20 600 Td (Two of them) Tj 150 0 Td (12) Tj 60 0 Td (7.50) Tj ET"
+    file = _pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")
+    assert _value(file).split("\n")[-1] == "Two of them 12 7.50"
+
+
+def test_a_letter_spaced_cell_of_a_table(tmp_path: Path) -> None:
+    boxes = "72 690 200 30 re S 272 690 200 30 re S "
+    texts = "BT 80 700 Td /F1 9 Tf 2 Tc (Per month) Tj ET BT 280 700 Td 0 Tc [(or) -250 (each) -250 (year)] TJ ET"
+    file = _pdf(tmp_path / "a.pdf", f"{boxes} {texts} {_page([PLAIN]).replace('720', '600')}")
+
+    assert _value(file, mode="tables") == [[[["Per month", "or each year"]]]]
+
+
 def test_the_cells_of_a_table(tmp_path: Path) -> None:
     boxes = "72 690 200 30 re S 272 690 200 30 re S 72 660 200 30 re S 272 660 200 30 re S "
     cells = [("What it costs", 80, 700), ("Per month or year", 280, 700), ("One big thing", 80, 670), ("12 or 99", 280, 670)]
@@ -91,7 +155,10 @@ def test_the_cells_of_a_table(tmp_path: Path) -> None:
 def test_a_script_without_spaces_gets_none() -> None:
     class Page:
         def __init__(self, text: str) -> None:
-            self.chars = [{"text": char} for char in text]
+            self.chars = [
+                {"text": char, "x0": at, "x1": at + 1, "top": 0, "size": 2, "upright": True}
+                for at, char in enumerate(text)
+            ]
 
     assert _gap_between_words(Page("\u6708\u76f8\u949f\u663e\u793a\u4e0b\u4e00\u6b21")) == {}
     assert _gap_between_words(Page("")) == {}
