@@ -1787,10 +1787,14 @@ regardless of which underlying crate is used:
   subtype at the top level (`1.0 == 1` → `True`). This is the opposite of Rust's/Python's native
   `==` and must be implemented as custom `_==_`/`_!=_` overrides regardless of what the
   underlying crate's default equality does. The numeric family does **not** cross subtype a
-  second time, inside a `list`/`map` or `in`'s own scan (`[1, 2] == [1.0, 2.0]` is `False`,
+  second time inside a `list`/`map` (`[1, 2] == [1.0, 2.0]` is `False`,
   matching cel-python's own, stricter, exact-type-inside-a-container `ListType`/`MapType.__eq__`
   rather than `cel`'s more permissive native one) — the two levels disagree in cel-python itself,
-  and both must be reproduced, not just the outer one.
+  and both must be reproduced, not just the outer one. `in` compares a number with each element
+  or key as the top level does (`1 in [1.0]` is `True`, `[1] in [[1.0]]` an error).
+- **Ordering** (#1263): `<`, `<=`, `>` and `>=` compare any two numbers on the number line, exactly
+  and in either order: `9007199254740993 > 9007199254740992.0`. Nothing is smaller or larger than
+  `NaN`. `==` doesn't do that: it makes a `double` of both numbers, so it holds for those two.
 - **Indexing** is cel-python's own `__getitem__`, not `cel`'s native one: on a `list`, a
   negative index wraps from the end, a `bool` index is `0`/`1`, and a `double` index (even a
   whole-number one) is rejected — `cel`'s own native indexing instead rejects negative and

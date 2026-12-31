@@ -161,6 +161,12 @@ def test_no_warning_where_the_result_stays_the_same(
 # --- numbers of two kinds
 
 
+@pytest.mark.parametrize("one", ["[2.5, 1]", "[1, 2.5]", "[3u, 2.5, 1]"])
+def test_the_smallest_of_two_kinds(one: str) -> None:
+    """Only cof has ``min()``."""
+    assert evaluate_cel_value(f"{one}.min()", {}) == 1
+
+
 @pytest.mark.parametrize(
     "expr",
     [
@@ -187,7 +193,7 @@ def test_a_whole_and_a_decimal_number_are_an_error_that_says_what_to_write(
     assert _later(caplog) == []
 
 
-@pytest.mark.parametrize("expr", ["1 + 'a'", "1.5 * [1]", "1 < 1.5", "!1.5", "1.5 % 1.5"])
+@pytest.mark.parametrize("expr", ["1 + 'a'", "1.5 * [1]", "1 < true", "!1.5", "1.5 % 1.5"])
 def test_another_error_does_not_speak_of_the_kinds_of_numbers(expr: str) -> None:
     with pytest.raises(CelEvaluationError) as error:
         evaluate_cel_value(expr, {})

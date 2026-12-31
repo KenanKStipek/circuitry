@@ -3292,9 +3292,9 @@ CEL rules that surprise people coming from Python:
 
 - **Equality is typed.** `1 == true` is `false`, and `'1' == 1` is `false`. Only
   `int`/`uint`/`double` compare across types (`1 == 1.0` is `true`).
-- **Whole and decimal numbers don't mix.** `7 / 10.0` is an error, and so is
-  `state.input.n / 10.0` for a whole `n`. Write `double(state.input.n) / 10.0`: see
-  [What is a number, what is a text](#cel-conversions).
+- **Whole and decimal numbers compare, but don't count with each other.** `1 >= 0.8` is
+  `true`. `7 / 10.0` is an error, and so is `state.input.n / 10.0` for a whole `n`. Write
+  `double(state.input.n) / 10.0`: see [What is a number, what is a text](#cel-conversions).
 - **The text of true is `true`**, and not `True`: see the same section.
 - **`&&` / `||` / `!`, not `and` / `or` / `not`.** Python spellings do not parse.
 
@@ -3335,6 +3335,16 @@ A type isn't a text: `type(x) == 'int'` is never true. Write `type(x) == int`.
 
 A whole number goes from -9223372036854775808 to 9223372036854775807. A larger
 one in an expression is an error of `cof check`.
+
+**A whole and a decimal number compare with each other**, in either order:
+
+| You write | You get |
+|-----------|---------|
+| `1 >= 0.8`, `0.8 <= 1`, `2 <= 2.0`, `1 < 2u` | `true` |
+| `9007199254740993 > 9007199254740992.0` | `true`: `<`, `<=`, `>` and `>=` compare all digits |
+| `1 == 1.0`, `1 in [0.5, 1.0]` | `true` |
+| `9007199254740993 == 9007199254740992.0` | `true`, too: `==`, `!=` and `in` make both decimal, and beyond 9007199254740992 a decimal number doesn't have every whole one |
+| `[1] == [1.0]`, `{'a': 1} == {'a': 1.0}` | `false`: in lists and maps the numbers must be of the same kind |
 
 **CEL counts whole and decimal numbers only with their own kind.** A number with
 a point or an exponent is decimal, also if it is `2.0`, and every other one is

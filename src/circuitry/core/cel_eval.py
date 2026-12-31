@@ -88,6 +88,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
+from functools import cmp_to_key
 from functools import reduce as functools_reduce
 from typing import Any, cast
 
@@ -738,7 +739,7 @@ class _StateEvaluator(Evaluator):
                 return functools_reduce(reduce_expr, member_list, initial_value)
             # name == "min"
             try:
-                return min(member_list)
+                return min(member_list, key=cmp_to_key(_smaller_first))
             except ValueError as ex:
                 err = (
                     "Attempt to reduce an empty sequence or a sequence with a "
@@ -1581,7 +1582,42 @@ def _in(item: Any, container: Any) -> Any:
     if may_meet and isinstance(container, (list, Mapping)):
         for each in container:
             _look_for_python_text(item, each)
-    return base_functions["_in_"](item, container)
+    result = base_functions["_in_"](item, container)
+    if isinstance(result, CELEvalError) and _numeric(item) and isinstance(container, (list, Mapping)):
+        # cel-python compares a number only with those of its own kind.
+        others = [each for each in container if not _of_two_kinds(item, each)]
+        if len(others) < len(container):
+            if any(_spec_eq(item, each) for each in container if _of_two_kinds(item, each)):
+                return celtypes.BoolType(True)
+            return base_functions["_in_"](item, celtypes.ListType(others))
+    return result
+
+
+def _of_two_kinds(one: Any, other: Any) -> bool:
+    """Whether they are two numbers, and not both ``int``, ``uint`` or ``double``."""
+    kinds = {_number_kind(one), _number_kind(other)}
+    return len(kinds) == 2 and None not in kinds
+
+
+def _comparison(name: str, op: Callable[[Any, Any], bool]) -> Callable[[Any, Any], Any]:
+    """The operator *name*, which cel-python has for an ``int`` on the left only with
+    another ``int``. Python compares numbers of two kinds as they are on the number
+    line, without making a double of the whole one (#1263)."""
+
+    def wrapped(left: Any, right: Any) -> Any:
+        if _of_two_kinds(left, right):
+            return celtypes.BoolType(op(_of_python(left), _of_python(right)))
+        return base_functions[name](left, right)
+
+    return wrapped
+
+
+def _smaller_first(left: Any, right: Any) -> int:
+    return -1 if _FUNCTIONS["_<_"](left, right) else 0
+
+
+def _of_python(number: Any) -> int | float:
+    return float(number) if isinstance(number, float) else int(number)
 
 
 def _spec_eq(left: Any, right: Any) -> Any:
@@ -1883,6 +1919,9 @@ def _double_text(number: float) -> str:
 #: ``CELEvalError`` operand (an unset read, or any other) is the result
 #: outright, rather than becoming celpy's own "no such overload" error.
 #:
+#: ``<``, ``<=``, ``>``, ``>=`` and ``in`` take numbers of two kinds, which celpy
+#: has only for a ``double`` or a ``uint`` on the left, and not for ``in`` (#1263).
+#:
 #: The arithmetic and the conversions to numbers and texts are CEL's, and not
 #: Python's (#1232, #1237).
 #: Their names have an ``@`` because ``int`` by itself is a type, which
@@ -1891,6 +1930,10 @@ _FUNCTIONS: dict[str, Any] = {
     "_==_": _spec_eq,
     "_!=_": _spec_ne,
     "_in_": _in,
+    "_<_": _comparison("_<_", operator.lt),
+    "_<=_": _comparison("_<=_", operator.le),
+    "_>_": _comparison("_>_", operator.gt),
+    "_>=_": _comparison("_>=_", operator.ge),
     "-_": _negate,
     "_+_": _arithmetic("+", operator.add),
     "_-_": _arithmetic("-", operator.sub),

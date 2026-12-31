@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1263",
+  "description": "A server that is sure answers a systemone question with 1 and not 1.0. What a condition compares it with is a decimal number, and both engines go on.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "config": "config.json",
+  "mock_http_fixture": "mock-http.yaml"
+}

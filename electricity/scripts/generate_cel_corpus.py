@@ -520,12 +520,7 @@ def build_corpus() -> list[dict]:
         condition("state.input.ok == true", {"n": huge, "input": {"ok": True}}),
     ]
 
-    # --- numeric ordering: celpy's `IntType` alone decorates `<`/`<=`/
-    # `>`/`>=` with `@type_matched` (same concrete type only);
-    # `UintType`/`DoubleType` never override ordering, so crossing
-    # numeric types is fine when *they* are the left operand -- the
-    # restriction is asymmetric, unlike `==`/`!=`'s spec-mandated
-    # heterogeneous exemption (issue #379) ------------------------
+    # --- numbers of two kinds compare on the number line, in either order ------------------------
     cases += [
         condition("state.n < 1.5", {"n": 1}),
         condition("state.n > 1.5", {"n": 1}),
@@ -535,6 +530,43 @@ def build_corpus() -> list[dict]:
         condition("state.n < 2u", {"n": 1}),
         condition("2 < 1u", {}),
         condition("1u < 2", {}),
+    ]
+    # Two different numbers that are the same double, the largest ones, and what
+    # has no place on the line or is at its ends (issue #1263).
+    two_kinds = [
+        ("9007199254740993", "9007199254740992.0"),
+        ("9007199254740992", "9007199254740992.0"),
+        ("9007199254740993u", "9007199254740992.0"),
+        ("-9007199254740993", "-9007199254740992.0"),
+        ("9223372036854775807", "9223372036854775808.0"),
+        ("-9223372036854775808", "-9223372036854775808.0"),
+        ("18446744073709551615u", "18446744073709551616.0"),
+        ("9223372036854775807", "9223372036854775808u"),
+        ("-1", "18446744073709551615u"),
+        ("0", "-0.0"),
+        ("1", "0.0 / 0.0"),
+        ("1u", "0.0 / 0.0"),
+        ("9223372036854775807", "1.0 / 0.0"),
+        ("-9223372036854775808", "-1.0 / 0.0"),
+        ("18446744073709551615u", "1.0 / 0.0"),
+    ]
+    cases += [
+        condition(f"{left} {operator} {right}", {})
+        for one, other in two_kinds
+        for left, right in ((one, other), (other, one))
+        for operator in ("<", "<=", ">", ">=", "==", "!=")
+    ]
+    cases += [
+        condition("state.score >= 0.8", {"score": 1}),
+        condition("state.score >= 0.8", {"score": 0}),
+        condition("[0.9, 1, 2u].all(x, x >= 0.8) && [0.9, 1, 2u].all(x, 0.8 <= x)", {}),
+        condition("1 in [1.0]", {}),
+        condition("state.n in [0.5, 1, 2.0]", {"n": 2}),
+        condition("2.5 in [1, 2]", {}),
+        condition("1.0 in {1: 'a'}", {}),
+        condition("1 in ['a', 2.0]", {}, exact_error=True),
+        condition("[1] in [[1.0]]", {}, exact_error=True),
+        condition("1 < true", {}, exact_error=True),
     ]
 
     # --- bytes -------------------------------------------------------------
@@ -1195,7 +1227,7 @@ def build_corpus() -> list[dict]:
         condition("{[1]: 2} == {}", {}, exact_error=True),
         condition("[1, 2].zz == 1", {}, exact_error=True),
         condition("5 in 5", {}, exact_error=True),
-        condition("1 in [1.0]", {}, exact_error=True),
+        condition("1 in ['a']", {}, exact_error=True),
         condition("state.n + state.l == 1", {"n": 5, "l": [1, 2, 3]}, exact_error=True),
         condition("state.n * state.l == 1", {"n": 5, "l": [1, 2, 3]}, exact_error=True),
         condition("1.5 % 2.0 == 1", {}, exact_error=True),
