@@ -989,6 +989,45 @@ exit 1
         }
     }
 
+    /// electricity takes the run over before it empties the file of the events, and `cof` after it.
+    #[test]
+    fn a_run_is_waited_for_that_has_taken_over_and_written_nothing_yet() {
+        for (engine, _) in engines() {
+            let desk = Desk::new();
+            let document = ship(&desk);
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.runs.show_list(true);
+            page.wait_for_a_question();
+            let there = asking(&desk);
+            end(&there, libc::SIGKILL);
+            page.wait_for_a_paused_question();
+            let folder = desk.places.studio_state.join("runs").join(&run);
+            let events = folder.join("events.jsonl");
+            let begun = std::fs::read_to_string(&events).unwrap();
+            let mut begun: serde_json::Value =
+                serde_json::from_str(begun.lines().next().unwrap()).unwrap();
+
+            // It has the arguments of the run before, and so the same files.
+            let mut about = there.data.clone();
+            about.shift_remove(&Value::from("run_id"));
+            let mut next = QuestionsOfRun::new("f1a57000-run", about);
+            next = next.within(desk.places.questions.clone());
+            next.take_over(&asking(&desk)).unwrap();
+            std::fs::File::create(&events).unwrap();
+            // The Studio looks into the folder of the questions once in a second.
+            std::thread::sleep(Duration::from_millis(2500));
+            begun["run_id"] = "f1a57000-run".into();
+            begun["pid"] = std::process::id().into();
+            let ended = serde_json::json!({"ev": "run_end", "ts": begun["ts"], "ok": true});
+            std::fs::write(&events, format!("{begun}\n{ended}\n")).unwrap();
+            page.wait("its end", |page| {
+                page.status_of(&run) == Some(RunStatus::Ended)
+            });
+            assert_eq!(page.list.lines.len(), 1, "{:?}", page.list.lines);
+        }
+    }
+
     /// osi starts a run and goes on with one with the commands of its own engines.
     #[test]
     fn a_run_goes_on_from_osi_to_the_studio_and_the_other_way_round() {
