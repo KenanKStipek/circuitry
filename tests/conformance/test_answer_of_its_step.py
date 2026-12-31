@@ -211,6 +211,32 @@ def test_passes_that_all_ask_at_one_path_ask_again(
     assert said.count(f"Warning: prime.go: the answer from before the restart isn't used, because {_NO_NAME}.") == 2
 
 
+@pytest.mark.parametrize(("first", "second", "ended_by"), _ENDED)
+def test_two_branches_that_ask_at_one_path_ask_again(
+    runs: _Runs, first: str, second: str, ended_by: signal.Signals  # noqa: F811
+) -> None:
+    """The state has one node for both, and nothing says whose it is."""
+    _writes_documents(runs, _document(_group("all", _if(*_STEPS), _if(*_STEPS), more="flow: tree, ")))
+    run = runs.start(first, "doc.yml")
+    until = time.monotonic() + _DEADLINE_S
+    while len(runs.waiting()) < 2:
+        assert time.monotonic() < until, "not both of them ask"
+        time.sleep(0.02)
+    runs.dies(run, ended_by)
+    paused = runs.folder().name
+    runs.answer("go")
+    runs.answer("stop")
+    run = runs.start(second, "--resume", paused)
+    assert {it["path"] for it in _asks_in(runs, paused, 2)} == {"prime.all.go"}
+    assert (runs.log(), _drafts(runs)) == ([], 4)
+    runs.answer("go")
+    runs.answer("go")
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert sorted(runs.log()) == ["draft-3:go", "draft-4:go"]
+    assert said.count(f"prime.all.go: the answer from before the restart isn't used, because {_SOMETHING}.") == 2
+
+
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_only_the_loop_without_a_name_begins_again_in_the_pass_of_another(
     runs: _Runs, first: str, second: str  # noqa: F811
