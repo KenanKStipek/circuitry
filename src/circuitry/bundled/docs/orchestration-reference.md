@@ -3405,8 +3405,10 @@ input that is declared as `boolean`, `string`, `integer` or `number`.
 
 **In a few places the two engines aren't the same.** `string()` of a time or a duration
 has at most six digits after the point in `cof`, and nine in electricity. Only electricity
-takes a comma at the end of a list or a map (`[1, 2,]`), and a 60th second in a time. And
-each has its own limit for a very large pattern in `matches()`, such as `\\p{L}{500}`.
+takes a comma at the end of a list or a map (`[1, 2,]`), and a 60th second in a time.
+`duration('1h 30m')` is an error in `cof` and one hour in electricity, which leaves out
+everything from the first part that it can't read: write `duration('1h30m')`. And each
+has its own limit for a very large pattern in `matches()`, such as `\\p{L}{500}`.
 
 **`string(state.input.b) == 'True'` is never true.** It was in earlier releases
 of `cof`, so a document that compares with `'True'` or `'False'` can take another

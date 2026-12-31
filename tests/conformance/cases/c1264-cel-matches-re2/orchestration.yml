@@ -53,3 +53,8 @@ effects:
     provider: cel
     on_error: continue
     params: {expr: "'abc'.matches('(?x)a')"}
+  - type: tool
+    name: looks_behind
+    provider: cel
+    on_error: continue
+    params: {expr: "'abc'.matches('(?<=a)b')"}

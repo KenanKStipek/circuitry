@@ -1940,7 +1940,11 @@ def _to_time(source: Any, *others: Any) -> Any:
     if not isinstance(source, str):
         return celtypes.TimestampType(source, *others)
     whole = _WHOLE_TIME.fullmatch(source)
-    time = celtypes.TimestampType(source.upper() if whole else source, *others)
+    try:
+        time = celtypes.TimestampType(source.upper() if whole else source, *others)
+    except (AttributeError, OverflowError) as ex:
+        # pendulum also reads 'P1D' and '2026-01-01/2026-02-01', which are no time.
+        raise ValueError("not a time") from ex
     try:
         time.astimezone(datetime.timezone.utc)
     except OverflowError as ex:

@@ -276,6 +276,12 @@ impl Reader<'_> {
             return Ok(true);
         }
         let bad = || "invalid perl operator".to_string();
+        // RE2 names a lookbehind as what it is, if something comes after it.
+        let looks_behind =
+            self.rest.len() > 2 && (self.rest.starts_with("<=") || self.rest.starts_with("<!"));
+        if looks_behind || self.rest == "<" || self.rest == "P<" {
+            return Err(bad());
+        }
         if self.skip("P<") || self.skip("<") {
             static NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
                 regex::Regex::new(r"^[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}\p{Pc}]+$").expect("a pattern")
@@ -535,4 +541,32 @@ fn is_script(name: &str) -> bool {
             && (word == "SignWriting" || word[1..].bytes().all(|b| b.is_ascii_lowercase()))
     }) && (name.len() > 4 || SHORT.contains(&name))
         && regex::Regex::new(&format!("\\p{{sc={name}}}")).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::translate;
+
+    /// The words are what RE2 1.1.20251105 says of each.
+    #[test]
+    fn a_group_that_re2_refuses_has_its_words() {
+        for (pattern, reason) in [
+            ("(?<=a)b", "invalid perl operator"),
+            ("(?<!a)b", "invalid perl operator"),
+            ("(?<=)", "invalid perl operator"),
+            ("(?<=", "invalid named capture group"),
+            ("(?<!", "invalid named capture group"),
+            ("(?<", "invalid perl operator"),
+            ("(?P<", "invalid perl operator"),
+            ("(?<a", "invalid named capture group"),
+            ("(?P<a", "invalid named capture group"),
+            ("(?<a)b", "invalid named capture group"),
+            ("(?P<=a)b", "invalid named capture group"),
+            ("(?=a)", "invalid perl operator"),
+            ("(?!a)", "invalid perl operator"),
+        ] {
+            assert_eq!(translate(pattern), Err(reason.to_string()), "{pattern}");
+        }
+        assert!(translate("(?<a>b)").is_ok());
+    }
 }

@@ -1,23 +1,25 @@
-{"v":1,"seq":0,"ts":"2026-12-31T12:16:16.647Z","ev":"run_start","run_id":"b5da2ea7-cc1b-4631-abc4-af3ad8aa90b9","orchestration":"orchestration.yml","label":"c1264-cel-matches-re2","config":null,"engine":"cof 0.4.1","pid":61275}
-{"v":1,"seq":1,"ts":"2026-12-31T12:16:16.648Z","ev":"start","id":0,"path":"prime"}
-{"v":1,"seq":2,"ts":"2026-12-31T12:16:16.648Z","ev":"start","id":1,"path":"prime.only_letters"}
-{"v":1,"seq":3,"ts":"2026-12-31T12:16:16.649Z","ev":"decision","path":"prime.only_letters","kind":"if","mode":"cel","branch":"else","values":{"state.input.name":"Zo\u00eb"}}
-{"v":1,"seq":4,"ts":"2026-12-31T12:16:16.649Z","ev":"start","id":2,"path":"prime.only_letters.way"}
-{"v":1,"seq":5,"ts":"2026-12-31T12:16:16.649Z","ev":"end","id":2,"path":"prime.only_letters.way","ok":true,"ms":0}
-{"v":1,"seq":6,"ts":"2026-12-31T12:16:16.649Z","ev":"end","id":1,"path":"prime.only_letters","ok":true,"ms":1}
-{"v":1,"seq":7,"ts":"2026-12-31T12:16:16.649Z","ev":"start","id":3,"path":"prime.word"}
-{"v":1,"seq":8,"ts":"2026-12-31T12:16:16.651Z","ev":"end","id":3,"path":"prime.word","ok":true,"ms":2}
-{"v":1,"seq":9,"ts":"2026-12-31T12:16:16.651Z","ev":"start","id":4,"path":"prime.digits"}
-{"v":1,"seq":10,"ts":"2026-12-31T12:16:16.652Z","ev":"end","id":4,"path":"prime.digits","ok":true,"ms":1}
-{"v":1,"seq":11,"ts":"2026-12-31T12:16:16.652Z","ev":"start","id":5,"path":"prime.spaces"}
-{"v":1,"seq":12,"ts":"2026-12-31T12:16:16.653Z","ev":"end","id":5,"path":"prime.spaces","ok":true,"ms":1}
-{"v":1,"seq":13,"ts":"2026-12-31T12:16:16.653Z","ev":"start","id":6,"path":"prime.ends_of_words"}
-{"v":1,"seq":14,"ts":"2026-12-31T12:16:16.654Z","ev":"end","id":6,"path":"prime.ends_of_words","ok":true,"ms":0}
-{"v":1,"seq":15,"ts":"2026-12-31T12:16:16.654Z","ev":"start","id":7,"path":"prime.texts"}
-{"v":1,"seq":16,"ts":"2026-12-31T12:16:16.654Z","ev":"end","id":7,"path":"prime.texts","ok":true,"ms":1}
-{"v":1,"seq":17,"ts":"2026-12-31T12:16:16.654Z","ev":"start","id":8,"path":"prime.no_pattern"}
-{"v":1,"seq":18,"ts":"2026-12-31T12:16:16.655Z","ev":"end","id":8,"path":"prime.no_pattern","ok":false,"ms":0,"error":"CEL evaluation failed for \"'abc'.matches('(foo')\": matches() can't read the pattern '(foo': missing )"}
-{"v":1,"seq":19,"ts":"2026-12-31T12:16:16.655Z","ev":"start","id":9,"path":"prime.not_in_re2"}
-{"v":1,"seq":20,"ts":"2026-12-31T12:16:16.655Z","ev":"end","id":9,"path":"prime.not_in_re2","ok":false,"ms":0,"error":"CEL evaluation failed for \"'abc'.matches('(?x)a')\": matches() can't read the pattern '(?x)a': invalid perl operator"}
-{"v":1,"seq":21,"ts":"2026-12-31T12:16:16.655Z","ev":"end","id":0,"path":"prime","ok":true,"ms":7}
-{"v":1,"seq":22,"ts":"2026-12-31T12:16:16.655Z","ev":"run_end","ok":true}
+{"v":1,"seq":0,"ts":"2026-12-31T12:34:36.851Z","ev":"run_start","run_id":"756ab563-c1c3-41b4-aa32-5387f8de105b","orchestration":"orchestration.yml","label":"c1264-cel-matches-re2","config":null,"engine":"cof 0.4.1","pid":23183}
+{"v":1,"seq":1,"ts":"2026-12-31T12:34:36.855Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-31T12:34:36.855Z","ev":"start","id":1,"path":"prime.only_letters"}
+{"v":1,"seq":3,"ts":"2026-12-31T12:34:36.858Z","ev":"decision","path":"prime.only_letters","kind":"if","mode":"cel","branch":"else","values":{"state.input.name":"Zo\u00eb"}}
+{"v":1,"seq":4,"ts":"2026-12-31T12:34:36.859Z","ev":"start","id":2,"path":"prime.only_letters.way"}
+{"v":1,"seq":5,"ts":"2026-12-31T12:34:36.859Z","ev":"end","id":2,"path":"prime.only_letters.way","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-31T12:34:36.859Z","ev":"end","id":1,"path":"prime.only_letters","ok":true,"ms":4}
+{"v":1,"seq":7,"ts":"2026-12-31T12:34:36.859Z","ev":"start","id":3,"path":"prime.word"}
+{"v":1,"seq":8,"ts":"2026-12-31T12:34:36.869Z","ev":"end","id":3,"path":"prime.word","ok":true,"ms":11}
+{"v":1,"seq":9,"ts":"2026-12-31T12:34:36.870Z","ev":"start","id":4,"path":"prime.digits"}
+{"v":1,"seq":10,"ts":"2026-12-31T12:34:36.881Z","ev":"end","id":4,"path":"prime.digits","ok":true,"ms":11}
+{"v":1,"seq":11,"ts":"2026-12-31T12:34:36.881Z","ev":"start","id":5,"path":"prime.spaces"}
+{"v":1,"seq":12,"ts":"2026-12-31T12:34:36.882Z","ev":"end","id":5,"path":"prime.spaces","ok":true,"ms":1}
+{"v":1,"seq":13,"ts":"2026-12-31T12:34:36.882Z","ev":"start","id":6,"path":"prime.ends_of_words"}
+{"v":1,"seq":14,"ts":"2026-12-31T12:34:36.883Z","ev":"end","id":6,"path":"prime.ends_of_words","ok":true,"ms":1}
+{"v":1,"seq":15,"ts":"2026-12-31T12:34:36.883Z","ev":"start","id":7,"path":"prime.texts"}
+{"v":1,"seq":16,"ts":"2026-12-31T12:34:36.883Z","ev":"end","id":7,"path":"prime.texts","ok":true,"ms":1}
+{"v":1,"seq":17,"ts":"2026-12-31T12:34:36.883Z","ev":"start","id":8,"path":"prime.no_pattern"}
+{"v":1,"seq":18,"ts":"2026-12-31T12:34:36.884Z","ev":"end","id":8,"path":"prime.no_pattern","ok":false,"ms":0,"error":"CEL evaluation failed for \"'abc'.matches('(foo')\": matches() can't read the pattern '(foo': missing )"}
+{"v":1,"seq":19,"ts":"2026-12-31T12:34:36.890Z","ev":"start","id":9,"path":"prime.not_in_re2"}
+{"v":1,"seq":20,"ts":"2026-12-31T12:34:36.891Z","ev":"end","id":9,"path":"prime.not_in_re2","ok":false,"ms":1,"error":"CEL evaluation failed for \"'abc'.matches('(?x)a')\": matches() can't read the pattern '(?x)a': invalid perl operator"}
+{"v":1,"seq":21,"ts":"2026-12-31T12:34:36.891Z","ev":"start","id":10,"path":"prime.looks_behind"}
+{"v":1,"seq":22,"ts":"2026-12-31T12:34:36.891Z","ev":"end","id":10,"path":"prime.looks_behind","ok":false,"ms":0,"error":"CEL evaluation failed for \"'abc'.matches('(?<=a)b')\": matches() can't read the pattern '(?<=a)b': invalid perl operator"}
+{"v":1,"seq":23,"ts":"2026-12-31T12:34:36.891Z","ev":"end","id":0,"path":"prime","ok":true,"ms":36}
+{"v":1,"seq":24,"ts":"2026-12-31T12:34:36.891Z","ev":"run_end","ok":true}
