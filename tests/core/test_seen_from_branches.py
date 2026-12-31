@@ -303,6 +303,66 @@ def test_what_a_run_from_a_step_writes_does_not_reach_the_other_branches(
     assert "three" in again.state["prime"]["all"][start_at.rpartition(".")[2]]
 
 
+ONE_NAME_TWICE_IN_A_PASS = """
+effects:
+  - type: loop
+    name: all
+    flow: tree
+    each: {in: input.items, as: x}
+    body:
+      - {type: prompt, name: text, template: "{{x}} draft"}
+      - {type: prompt, name: check, template: "{{x}} check", on_error: skip}
+      - type: if
+        if: {mode: cel, expr: "true"}
+        then: [{type: prompt, name: text, template: "{{x}} text"}]
+      - {type: prompt, name: wait, template: "{{x}} wait"}
+      - {type: prompt, name: read, template: "{{x}} sees {{{prime.all.meta.writes}}}"}
+"""
+
+
+class _OtherReadsTheNotesLate:
+    """Answers. In the second run, ``other`` goes on when ``start`` has written ``text``
+    over what it took back."""
+
+    name = "other-reads-the-notes-late"
+
+    def __init__(self, *, is_first_run: bool) -> None:
+        self._is_first_run = is_first_run
+        self._has_written = threading.Event()
+        self.seen = ""
+
+    def generate(self, *, prompt: str, **_: Any) -> GenerateResult:
+        if self._is_first_run:
+            if prompt.endswith(("check", "wait")):
+                raise RuntimeError("no reply")
+            return GenerateResult(text=f"first {prompt}", raw={})
+        if prompt == "start wait":
+            self._has_written.set()
+        elif prompt == "other check":
+            assert self._has_written.wait(DEADLINE), "`start` never got to its last steps"
+        elif prompt.startswith("other sees "):
+            self.seen = prompt.removeprefix("other sees ")
+        return GenerateResult(text=f"second {prompt[:12]}", raw={})
+
+
+def test_what_a_resumed_pass_takes_back_does_not_change_what_the_others_read(
+    tmp_path: Path,
+) -> None:
+    """``check`` runs again, so ``text`` is again what was there before it (``take_back``)."""
+    inputs = {"input": {"items": ["other", "start"]}}
+    adapter = _OtherReadsTheNotesLate(is_first_run=True)
+    earlier, _ = start(tmp_path, ONE_NAME_TWICE_IN_A_PASS, inputs, adapter)
+    assert not earlier.ok
+    left = saved(earlier)
+
+    adapter = _OtherReadsTheNotesLate(is_first_run=False)
+    again, _ = start(tmp_path, ONE_NAME_TWICE_IN_A_PASS, left, adapter, resume=True)
+    assert again.ok, again.error
+    assert again.state["prime"]["all"]["iter_1"]["text"]["value"] == "second start text"
+    of_start = json.loads(adapter.seen)["iter_1.text"]
+    assert of_start == left["prime"]["all"]["meta"]["writes"]["iter_1.text"]
+
+
 class _SlowReader:
     """A runtime plugin that goes through the notes of the group ``all`` when ``a`` has
     ended, and isn't done before the other branch has added one."""
