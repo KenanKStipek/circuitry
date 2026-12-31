@@ -300,7 +300,10 @@ def test_whoever_sees_a_question_can_shut_the_computer_down(
                     if on_main:
                         people.wait("prime.go", Question(form))
                     is_asked.set()
-                    time.sleep(SECONDS)
+                    # A signal that comes just before a sleep doesn't end it: only short ones.
+                    until = time.monotonic() + SECONDS
+                    while time.monotonic() < until:
+                        time.sleep(0.02)
                 except KeyboardInterrupt:
                     pytest.fail("the signal has stopped the run")
             assert not get_token().is_set()
