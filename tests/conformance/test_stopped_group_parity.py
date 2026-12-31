@@ -331,6 +331,16 @@ def test_such_branches_begin_again_if_the_group_was_stopped_in_its_finally(
 
 
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_a_finally_wrote_is_not_taken_for_a_step_that_never_began(runs: _Runs, first: str, second: str) -> None:  # noqa: F811
+    more = f"max_concurrency: 1, finally: [{_if(_writes('same', 'finally'))}], "
+    group = _group("all", _slow("slow"), _writes("same", "branch"), flow="tree", more=more)
+    left = _stopped(runs, first, _document(group), "slow")["all"]
+    assert left["meta"]["writes"]["same"]["by"] == "finally" and _is_done(left["same"])
+    again, _ = _goes_on(runs, second)
+    assert again == ["slow", "branch", "finally"]
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_what_a_finally_wrote_is_not_taken_for_a_branch(runs: _Runs, first: str, second: str) -> None:  # noqa: F811
     """The `finally:` of the first run has a step of the name of a branch that never began."""
     fails = "{type: tool, name: tidy, provider: shell, params: {command: 'false', allowed_commands: ['false']}}"

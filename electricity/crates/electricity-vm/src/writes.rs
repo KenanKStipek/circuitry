@@ -190,7 +190,8 @@ pub(crate) fn forget_pass(writes: &mut Dict, pass: &str) {
 }
 
 /// `core/resume.py::own_node`: what the effect *name* at *place* left. *in_branch* of a
-/// tree, what another branch wrote over it says nothing: they run at the same time.
+/// tree, that the `finally:` wrote over it says nothing: it runs, too, if a branch never
+/// began.
 pub(crate) enum Own<'a> {
     /// The run hasn't got to it.
     Nothing,
@@ -209,11 +210,10 @@ pub(crate) fn own<'a>(writes: &'a Dict, place: &str, name: &str, in_branch: bool
     if writer == place {
         return Own::There;
     }
-    let is_apart = in_branch && part_of(writer) != part_of(place);
-    if !is_apart && place_order(writer) < place_order(place) {
+    if place_order(writer) < place_order(place) {
         return Own::Nothing;
     }
-    let unknown = match is_apart {
+    let unknown = match in_branch && writer == "finally" {
         true => Own::Nothing,
         false => Own::WrittenOver,
     };
@@ -327,18 +327,17 @@ pub(crate) enum WrittenFrom {
     Here,
 }
 
-/// Whether *by* is *place* or comes after it. What is in another branch of a tree
-/// (*in_branch*) doesn't: it runs at the same time.
-pub(crate) fn is_from(by: &str, place: &str, in_branch: bool) -> bool {
-    place_order(by) >= place_order(place) && (!in_branch || part_of(by) == part_of(place))
+/// Whether *by* is *place* or comes after it.
+pub(crate) fn is_from(by: &str, place: &str) -> bool {
+    place_order(by) >= place_order(place)
 }
 
-/// Who wrote *name*, seen from *place*, which can be *in_branch* of a tree.
-pub(crate) fn written_from(writes: &Dict, place: &str, name: &str, in_branch: bool) -> WrittenFrom {
+/// Who wrote *name*, seen from *place*.
+pub(crate) fn written_from(writes: &Dict, place: &str, name: &str) -> WrittenFrom {
     let Some(entry) = last_write(writes, place, name) else {
         return WrittenFrom::Unknown;
     };
-    let is_before = |version: &Dict| by(version).map(|by| !is_from(by, place, in_branch));
+    let is_before = |version: &Dict| by(version).map(|by| !is_from(by, place));
     if is_before(entry) == Some(true) {
         return WrittenFrom::Before;
     }
