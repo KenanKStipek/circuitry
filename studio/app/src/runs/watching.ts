@@ -24,7 +24,7 @@ import { wordsOf } from "../kit/words-of";
 import { createAsking } from "./asking";
 import { isTyping } from "../commands/keys";
 import { silenceOf } from "./silence";
-import { isGoing, loopOf, placeOfWork, questionAt, type Place } from "./on-document";
+import { isGoing, loopOf, placeOfRow, placeOfWork, questionAt, type Place } from "./on-document";
 
 /** How often a clock on the page moves while a run goes. */
 export const TICK_MS = 100;
@@ -231,17 +231,18 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
    * with the next news.
    */
   const goToQuestion = (isWatched: boolean) => {
-    const at = globalThis.document.activeElement;
-    if (!view || isTyping(at) || at?.matches("input")) return;
+    const focused = globalThis.document.activeElement;
+    if (!view || isTyping(focused) || focused?.matches("input")) return;
     const asks = view.steps.filter(
       ({ status, question }) => status === "asks" && question?.id && !shownQuestions.has(question.id),
     );
     const first = asks[0];
-    if (!first?.step) return;
+    const at = first && placeOfRow(view, first.id);
+    if (!at) return;
     for (const { question } of asks) shownQuestions.add(question!.id!);
     if (questionAt(view, place) !== null) return;
     if (isWatched) newQuestion = first.question!.id;
-    goTo({ step: first.step, row: first.id });
+    goTo(at);
   };
 
   /** The keys of the Runs screen always have something to act on. */
@@ -252,11 +253,10 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
 
   const goToWanted = () => {
     if (!wanted || wanted.run !== view?.run.id) return;
-    const { row } = wanted;
-    const step = view.steps.find(({ id }) => id === row)?.step;
-    if (!step) return;
+    const at = placeOfRow(view, wanted.row);
+    if (!at) return;
     stopFollowing();
-    goTo({ step, row });
+    goTo(at);
   };
 
   const hear = (news: RunNews) => {
@@ -302,6 +302,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
       const before = view;
       view = applyRunChange(view, news.run_change);
       setRun(view);
+      if (view.run.document_reads !== before.run.document_reads) documents.want(view.run.id);
       goToQuestion(true);
       goToWanted();
       if (isFollowing) follow();
