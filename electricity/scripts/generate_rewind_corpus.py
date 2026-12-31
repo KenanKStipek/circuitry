@@ -36,6 +36,7 @@ from random_run_from_documents import document as random_document
 from run_from_cases import (
     BAD_WRITES,
     DOCUMENTS,
+    FAILED_BEFORE,
     FAILED_PASS,
     LOOP_IN_A_LOOP,
     ONE_FAILS,
@@ -353,6 +354,19 @@ def failed_passes(folder: Path) -> Iterator[dict[str, Any]]:
         yield told_from(f"a failed pass, on_error: {on_error}", document, saved(result))
 
 
+def failed_before(folder: Path) -> Iterator[dict[str, Any]]:
+    """States of a run that went on after a step in it had failed. (#1162)"""
+    for place, (document, _, _) in FAILED_BEFORE.items():
+        state: Any = {"input": INPUT}
+        for answer in ("no number", "1"):
+            how = {"resume": True} if "prime" in state else {}
+            result, _ = start(folder, document, state, adapter=AnswersStop(answer), **how)
+            state = saved(result)
+        if not result.ok:
+            raise ValueError(f"{place}: {result.error}")
+        yield told_from(f"a step that had failed, in {place}", document, state)
+
+
 def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
     """States whose ``meta.writes`` isn't there, or can't be right, and those of
     random documents (``RANDOM``), whose steps write over each other."""
@@ -367,6 +381,16 @@ def about_writes(folder: Path) -> Iterator[dict[str, Any]]:
         text = random_document(random.Random(seed))
         result, _ = start(folder, text, {"input": INPUT}, adapter=Short())
         yield told_from(f"random document {seed}", text, saved(result))
+
+
+class AnswersStop(Replies):
+    def __init__(self, answer: str) -> None:
+        super().__init__()
+        self._answer = answer
+
+    def generate(self, *, prompt: str, **how: Any) -> GenerateResult:
+        result = super().generate(prompt=prompt, **how)
+        return replace(result, text=self._answer) if prompt == "stop" else result
 
 
 class FailsAtP2(Replies):
@@ -397,6 +421,7 @@ def main() -> int:
         cases += second_plans(Path(tmp))
         cases += failed_passes(Path(tmp))
         cases += about_writes(Path(tmp))
+        cases += failed_before(Path(tmp))
     lines = [f" {json.dumps(case, ensure_ascii=False)}" for case in cases]
     text = f'{{"now": "{NOW}", "cases": [\n' + ",\n".join(lines) + "\n]}\n"
     if tempfile.gettempdir() in text:

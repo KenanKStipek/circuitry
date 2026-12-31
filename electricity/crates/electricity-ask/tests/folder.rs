@@ -5,10 +5,12 @@ use electricity_ask::folder::{
     leave_answer, let_go, look_at_all_runs_in, look_at_runs_in, questions_dir_of, send,
     waiting_runs_in, went_on_in,
 };
+use electricity_ask::kept_state::KeptState;
 use electricity_platform::private_files::temp_dir;
 use electricity_value::{Dict, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
@@ -622,10 +624,12 @@ fn the_folder_of_another_environment_is_named_by_its_own_variables() {
 /// What a run that can go on has left: an open question, and one with an answer.
 fn paused(place: &Place) -> WaitingRun {
     let folder = dead(&place.questions(), "dead");
-    let question = |path: &str| {
-        format!(r#"{{"v": 1, "path": "{path}", "form": {{"single": true}}, "asked_at": "then"}}"#)
+    let question = |number: u32, path: &str| {
+        format!(
+            r#"{{"v": 1, "id": "dead/{number}", "path": "{path}", "form": {{"single": true}}, "asked_at": "then"}}"#
+        )
     };
-    let (go, b) = (question("prime.go"), question("prime.b"));
+    let (go, b) = (question(1, "prime.go"), question(2, "prime.b"));
     let files = [
         ("state.json", "{}"),
         ("1/question.json", go.as_str()),
@@ -750,6 +754,67 @@ fn the_run_that_goes_on_has_the_folder_and_its_questions() {
     assert_eq!(text_in(&other.data, "asked_at"), "now");
     assert_eq!(text_in(&other.data, "filled_in"), "yes");
     assert_eq!(other.answer(), None);
+}
+
+/// The run *before* had died right after it had taken an answer to its first question.
+fn has_taken(before: &WaitingRun, ended: bool, source: &str) {
+    let answer = format!(r#"{{"v": 1, "answer": "go", "from": "{source}", "at": "later"}}"#);
+    let completed_at = if ended { "\"now\"" } else { "null" };
+    let state = format!(
+        r#"{{"prime": {{"go": {{"meta": {{"completed_at": {completed_at}, "question": {{"id": "dead/1"}}}}}}}}}}"#
+    );
+    written(
+        &before.folder,
+        &[("1/answer.json", &answer), ("state.json", &state)],
+    );
+    std::fs::rename(before.folder.join("1"), before.folder.join(".1")).unwrap();
+    std::fs::remove_dir_all(before.folder.join("2")).unwrap();
+}
+
+#[test]
+fn a_run_that_dies_once_it_has_an_answer_does_not_ask_again() {
+    for ended in [false, true] {
+        let (place, questions) = made();
+        let before = paused(&place);
+        has_taken(&before, ended, "osi");
+        // Nobody is asked, also if no other question is open, and the run can go on.
+        let found = all_runs_in(&questions).unwrap().remove(0);
+        assert!(found.is_paused && found.questions.is_empty());
+        let state = std::fs::read_to_string(found.folder.join("state.json")).unwrap();
+        let state = electricity_json::loads(&state).unwrap();
+        let as_text = |state: &Value| {
+            electricity_json::dumps(state, electricity_json::WriteMode::COMPACT).ok()
+        };
+        let kept = KeptState::new(move || state.clone(), as_text, |_| {});
+        let mut run = place.run().with_state(Some(Rc::new(kept)));
+        run.take_over(&found).unwrap();
+        // If its step has ended, nobody needs the answer any more, and nobody sees it.
+        assert_eq!(run.has_answer("prime.go", &form(None)), !ended);
+        let own = questions.join("run-1");
+        assert_eq!(own.join("1").exists(), !ended);
+        assert!(!own.join(".1").exists());
+        if !ended {
+            let mut again = run.ask(asks("prime.go", form(None))).unwrap();
+            assert_eq!(again.id, "run-1/1");
+            assert_eq!(text_in(&again.data, "asked_at"), "then");
+            let sent = again.answer().unwrap();
+            assert_eq!(
+                (sent.given, sent.source.as_str()),
+                (Value::from("go"), "osi")
+            );
+            again.take();
+        }
+        drop(run);
+        assert!(place.is_empty());
+    }
+}
+
+#[test]
+fn a_question_that_nobody_waited_for_any_more_is_no_answer() {
+    let (place, questions) = made();
+    has_taken(&paused(&place), false, "run");
+    assert!(all_runs_in(&questions).unwrap().is_empty());
+    assert!(place.is_empty());
 }
 
 #[test]

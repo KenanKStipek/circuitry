@@ -2191,7 +2191,8 @@ otherwise the steps are dropped and the child runs from its start. Only the
 resumed run's first attempt continues; a retry after it reruns the child whole. In a `use`
 that was still running, it is the attempt in which the run ended: the saved
 `meta.attempts` stay before it, and count for `max_attempts`, `retries_used` and
-the backoff. If the run ended between two attempts (`meta.error` without
+the backoff. What their `expect` checks have spent isn't counted in this run's `totals`, nor in
+the `end` line of the `use`: it is in those of the run that made them. If the run ended between two attempts (`meta.error` without
 `completed_at`), the next one begins with nothing. A `use`
 that is the first unfinished effect of a resumed loop pass or `if` branch, or
 an unfinished tree-flow branch, resumes inside its child the same way; one in a
@@ -2260,6 +2261,9 @@ its form), and what is reused. A corpus that Python writes compares the two
   So it is with the passes of a named `flow: tree` loop: those in `completed_passes`, and,
   unless its `on_error` is `fail`, those in `failed_passes`.
 - What is reused stays as it was recorded, also where a profile disables the effect now.
+- `reused` leaves out the step that the run starts from and those after it, with all that is in
+  them, whatever an earlier try, run or pass has left there. What an earlier step of the same
+  name has left counts, and so does a step whose value `--set` gives.
 - The pass that the cursor names may be gone when the run gets to the loop: other inputs, or
   a lower `max_iterations` with `--force`. The run then ends before a pass begins, with an
   error like the one of a `use` whose document has changed: no `on_error` passes it over

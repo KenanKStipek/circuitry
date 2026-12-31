@@ -38,7 +38,12 @@ from .cancellation import (
 from .child_templates import render_child_document, render_child_text
 from .document_check import structural_errors
 from .effect_identity import call_path, model_call, nested_container, step_label
-from .expect import ExpectDef, evaluate_expect, expect_failure_summary
+from .expect import (
+    ExpectDef,
+    evaluate_expect,
+    expect_failure_summary,
+    only_later_attempts,
+)
 from .finding import mistake
 from .interface_inputs import check_interface_inputs
 from .label import render_effect_label
@@ -1910,6 +1915,8 @@ class UseRuntime:
         # loading the child) -- `retries > 0` is then correctly false.
         retries = 0
         attempts: list[dict[str, Any]] = []
+        #: How many of them are those of the run that this one goes on with.
+        earlier_attempts = 0
         #: Whether a step of the child could run.
         began = False
         until = stop_after(self.runtime_config)
@@ -2277,7 +2284,7 @@ class UseRuntime:
                             child_state[_CHILD_ROOT] = left_here
                             resume_child = True
                             attempts = list(saved_child_run.attempts)
-                            retries = len(attempts)
+                            retries = earlier_attempts = len(attempts)
                             if attempts:
                                 meta["created_at"] = attempts[0].get("created_at")
                                 _write_attempts(meta, attempts)
@@ -2604,7 +2611,8 @@ class UseRuntime:
         finally:
             if until_ended and until is not None:
                 until.hand_on()
-            store.fire_effect_complete(self.defn.name, node)
+            with only_later_attempts(earlier_attempts):
+                store.fire_effect_complete(self.defn.name, node)
 
 
 def use_rerun_for_changed_inputs(

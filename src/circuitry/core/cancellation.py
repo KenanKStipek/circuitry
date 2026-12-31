@@ -406,6 +406,10 @@ class CancellationToken:
         #: Held from where the run is put aside: no question closes any more then. The
         #: main thread can come to its own question in the handler.
         self._closing = threading.RLock()
+        #: While the main thread is inside :meth:`opening_a_question`.
+        self._main_opens = False
+        #: Whether a signal that puts the run aside has found it there.
+        self._was_put_aside_too_early = False
         #: See :meth:`outlives_hangup`. Has at most one entry.
         self._hangup: dict[str, bool] = {}
         #: Set while somebody writes an answer in an editor on this terminal
@@ -677,6 +681,29 @@ class CancellationToken:
 
         return end
 
+    @contextmanager
+    def opening_a_question(self, last_words: str) -> Iterator[Callable[[], None]]:
+        """As :meth:`can_be_put_aside`, around the moment in which others begin to see the
+        question: whoever does finds a run that can be put aside. A signal that comes in
+        here waits until the question is there. So nothing in here may wait for another
+        thread. On the main thread, this is inside a :func:`deferred_signal_region`."""
+        is_main = threading.current_thread() is threading.main_thread()
+        try:
+            with self._closing:
+                self._main_opens = is_main
+                end = self.can_be_put_aside(last_words)
+                try:
+                    yield end
+                except BaseException:
+                    end()
+                    raise
+                finally:
+                    self._main_opens = False
+        finally:
+            if is_main and self._was_put_aside_too_early:
+                self._was_put_aside_too_early = False
+                signal.raise_signal(signal.SIGTERM)
+
     def puts_aside(self, signum: int) -> bool:
         """Whether *signum* ends this process, and not the run: the computer shuts down
         while a question is open that can be answered later (#1052). The handler on the
@@ -687,8 +714,12 @@ class CancellationToken:
     def put_aside(self, exit_code: int) -> bool:
         """End this process, and leave the run to whoever answers it. Main thread only.
         False if the last question has just got its answer: then the signal is for the
-        run. Else it returns only as :meth:`end_process` does."""
+        run. Else it returns only as :meth:`end_process` does, or because it has interrupted
+        :meth:`opening_a_question`: then the signal comes again at the end of that."""
         with self._closing:
+            if self._main_opens:
+                self._was_put_aside_too_early = True
+                return True
             last_words = "".join(self._outliving.copy().values())
             if last_words:
                 self.end_process(exit_code, last_words)

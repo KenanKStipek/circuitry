@@ -720,6 +720,45 @@ def test_the_used_document_has(runs: _Runs, first: str, second: str, has: str) -
     assert (sorted(runs.log()) if at_once else runs.log()) == expected.split()
 
 
+@_ACROSS
+def test_a_run_that_goes_on_has_spent_only_what_its_own_checks_have(
+    runs: _Runs, first: str, second: str
+) -> None:
+    use = (
+        "{type: use, name: part, path: part.yml, retries: {max_attempts: 3, backoff_ms: 1}, "
+        "expect: {mode: model, template: 'Is it good?'}}"
+    )
+    _write(runs, f"adapter: scripted\nmodel: m\neffects:\n  - {use}\n", f"effects:\n  - {_ASKS}\n")
+    config = {"runtime": {"adapters": {"scripted": {"replies_file": "replies.yml"}}}}
+    (runs.work / "config.json").write_text(json.dumps(config))
+
+    def check_says(text: str, tokens: int) -> None:
+        reply = {"text": text, "tokens_sent": tokens, "tokens_received": 1}
+        (runs.work / "replies.yml").write_text(yaml.safe_dump({"prime.part": [reply]}))
+
+    check_says("no", 100)
+    run = runs.start(first, "doc.yml", *_CONFIG)
+    runs.answer()
+    for engine, text, tokens in ((second, "no", 30), (first, "yes", 7)):
+        # The check has said no, and the next try waits for its answer when the run dies.
+        runs.asked()
+        runs.dies(run)
+        check_says(text, tokens)
+        runs.answer()
+        given = ("--events", "events.jsonl", "--out", "out.json")
+        run = runs.start(engine, "--resume", runs.folder().name, *given)
+    code, said = runs.end(run)
+    assert code == 0, said
+    state = json.loads((runs.work / "out.json").read_text())
+    checks = [each["expect"]["tokens_sent"] for each in state["prime"]["part"]["meta"]["attempts"]]
+    assert checks == [100, 30, 7]
+    totals = state["runtime"]["last_run"]["totals"]
+    assert (totals["tokens_sent"], totals["tokens_received"]) == (7, 1)
+    lines = [json.loads(line) for line in (runs.work / "events.jsonl").read_text().splitlines()]
+    [end] = [line for line in lines if (line["ev"], line.get("path")) == ("end", "prime.part")]
+    assert (end["tokens_sent"], end["tokens_received"]) == (7, 1)
+
+
 def _write_plans(runs: _Runs, *plans: Any) -> None:
     replies = [{"text": yaml.safe_dump(plan)} for plan in plans]
     (runs.work / "replies.yml").write_text(yaml.safe_dump({"prime.part.inner.propose_steps": replies}))

@@ -31,10 +31,12 @@ from circuitry.ask.folder import (
     leave_answer,
     let_go,
     questions_dir,
+    remove_question,
     send,
     timestamp,
     waiting_runs,
 )
+from circuitry.ask.kept_state import KeptState
 
 needs_posix = pytest.mark.skipif(os.name != "posix", reason="needs the modes of files")
 
@@ -601,6 +603,67 @@ def test_the_run_that_goes_on_has_the_folder_and_its_questions(run: QuestionsOfR
 
     other = run.ask({"path": "prime.b", "form": {**form, "title": "Another"}, "asked_at": "now"})
     assert (other.data["asked_at"], other.data["filled_in"], other.answer()) == ("now", "yes", None)
+
+
+def _has_taken(paused: WaitingRun, *, ended: bool, source: str = "osi", **about: object) -> None:
+    """*paused* had died right after it had taken an answer to its first question."""
+    _written(paused.folder, {"1/answer.json": {"v": VERSION, "answer": "go", "from": source, "at": "later"}})
+    (paused.folder / "1").rename(paused.folder / ".1")
+    meta = {"completed_at": "now" if ended else None, "question": {"id": "dead/1"}}
+    _written(paused.folder, {"state.json": {"prime": {"go": {"meta": meta}}}})
+
+
+def _goes_on_with(paused: WaitingRun) -> QuestionsOfRun:
+    kept = KeptState(lock=threading.RLock(), on_failure=lambda why: None)
+    kept.on_write(json.loads((paused.folder / "state.json").read_text()))
+    run = QuestionsOfRun("run-1", dict, kept=kept)
+    run.take_over(paused)
+    return run
+
+
+@pytest.mark.parametrize("ended", [False, True], ids=["not saved", "saved"])
+def test_a_run_that_dies_once_it_has_an_answer_does_not_ask_again(questions: Path, ended: bool) -> None:
+    paused = _paused(questions)
+    remove_question(paused.folder / "2")
+    form = paused.questions[0].data["form"]
+    _has_taken(paused, ended=ended)
+    # Nobody is asked, also if no other question is open, and the run can go on.
+    [found] = all_runs()
+    assert (found.is_paused, found.questions) == (True, [])
+    run = _goes_on_with(found)
+    # If its step has ended, nobody needs the answer any more, and nobody sees it.
+    assert run.has_answer("prime.go", form) is not ended
+    names = {path.name for path in (questions / "run-1").iterdir()}
+    assert names & {"1", ".1"} == (set() if ended else {"1"})
+    if not ended:
+        again = run.ask({"path": "prime.go", "form": form, "asked_at": "now"})
+        sent = again.answer()
+        assert sent is not None
+        assert (again.id, again.data["asked_at"], sent.given, sent.source) == ("run-1/1", "then", "go", "osi")
+        again.take()
+    run.close()
+    assert _tree(questions) == []
+
+
+def test_a_question_that_nobody_waited_for_any_more_is_no_answer(questions: Path) -> None:
+    paused = _paused(questions)
+    remove_question(paused.folder / "2")
+    _has_taken(paused, ended=False, source="run")
+    assert all_runs() == []
+    assert _tree(questions) == []
+
+
+def test_an_open_question_goes_before_one_at_the_same_path_that_has_its_answer(questions: Path) -> None:
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    _has_taken(paused, ended=False)
+    _written(paused.folder, {"5/question.json": {"v": VERSION, "id": "dead/5", "path": "prime.go", "form": form}})
+    run = _goes_on_with(paused)
+    assert not run.has_answer("prime.go", form)
+    assert run.has_answer("prime.b", form)
+    # Its number isn't given again.
+    assert run.ask({"path": "prime.new", "form": form, "asked_at": "now"}).id == "run-1/6"
+    run.close()
 
 
 def test_of_many_that_go_on_with_a_run_one_does(questions: Path) -> None:
