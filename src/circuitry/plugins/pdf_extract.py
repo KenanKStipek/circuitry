@@ -70,7 +70,7 @@ def _gap_between_words(page: Any) -> dict[str, float]:
     without = sum(text >= _WITHOUT_SPACES for text in texts)
     if not texts or spaces >= _SHARE_OF_SPACES * len(texts) or without > len(texts) / 2:
         return {}
-    for char, widest in _widest_gaps(page.chars):
+    for char, widest in list(_widest_gaps(page.chars)):
         char["size"] = widest
     return {"x_tolerance_ratio": 1}
 

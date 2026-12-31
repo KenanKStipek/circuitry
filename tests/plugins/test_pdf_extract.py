@@ -113,8 +113,13 @@ def test_a_line_with_one_space_among_gaps(tmp_path: Path) -> None:
 
 
 def test_numbers_that_stand_by_themselves_stay_apart(tmp_path: Path) -> None:
-    lines = [_by_gaps(line, gap=250, size=8) for line in ("1 2 3 4 5 6", "x 7 8 9")]
-    assert _value(_pdf(tmp_path / "a.pdf", _page(lines))) == "1 2 3 4 5 6\nx 7 8 9"
+    lines = [_by_gaps(line, gap=250, size=8) for line in ("1 2 3 4 5 6", "x y 7 8 9")]
+    assert _value(_pdf(tmp_path / "a.pdf", _page(lines))) == "1 2 3 4 5 6\nx y 7 8 9"
+
+
+def test_a_small_gap_in_a_line_with_spaces_is_none(tmp_path: Path) -> None:
+    line = "/F1 8 Tf [(it costs 10) -200 (000 a year)] TJ"
+    assert _value(_pdf(tmp_path / "a.pdf", _page([PLAIN + line]))) == "\n".join([*LINES, "it costs 10000 a year"])
 
 
 def test_columns_are_judged_one_by_one(tmp_path: Path) -> None:
