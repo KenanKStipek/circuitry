@@ -15,7 +15,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_int, _of_kind
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 
 def _issue_to_dict(issue: Any) -> dict[str, Any]:
@@ -62,7 +62,7 @@ PARAMS = ToolParams(
         Param("state", "text", "Which ones to give.", modes=("list_issues", "list_pulls"), values=_STATES, any_case=True, default="open"),
         Param("limit", "int", "How many to look at. With `list_issues`, pull requests count too and are then left out, so there can be fewer.", modes=("list_issues", "list_pulls"), default=50),
         Param("title", "text", "The title of the new issue.", modes=("create_issue",), needed=True),
-        Param("body", "text", "The text of the new issue, in Markdown.", modes=("create_issue",), default="", takes_too=("any",)),
+        Param("body", "text", "The text of the new issue, in Markdown.", modes=("create_issue",), default="", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("labels", "list[text]", "Labels for the new issue.", modes=("create_issue",), default_about="none", any_entries=True),
         Param("number", "int", "The number of the pull request.", modes=("get_pull",), needed=True),
     ),

@@ -337,9 +337,9 @@ struct SeenQuestion {
 }
 
 impl SeenQuestion {
-    fn of(path: &str, node: &NodeMeta) -> Option<Self> {
+    fn of(path: &str, node: &NodeMeta, run_id: Option<&str>) -> Option<Self> {
         let question = StepQuestion::of(node.meta)?;
-        let is_open = question.is_open() && node.completed_at.is_none();
+        let is_open = question.is_open() && node.completed_at.is_none() && question.is_of(run_id);
         let asked_at = question.asked_at().filter(|_| is_open);
         Some(SeenQuestion {
             form: OpenQuestion::in_state(path, node.meta),
@@ -350,9 +350,9 @@ impl SeenQuestion {
 }
 
 impl SeenNode {
-    fn new(path: &str, node: &NodeMeta) -> Self {
+    fn new(path: &str, node: &NodeMeta, run_id: Option<&str>) -> Self {
         SeenNode {
-            question: SeenQuestion::of(path, node),
+            question: SeenQuestion::of(path, node, run_id),
             created_at: node.created_at.clone(),
             completed_at: node.completed_at.clone(),
             error: node.error.clone(),
@@ -369,9 +369,13 @@ impl SeenNode {
     }
 }
 
-fn seen_nodes(flat: &BTreeMap<String, NodeMeta>) -> BTreeMap<String, SeenNode> {
+/// *run_id* is that of the run which *flat* is of.
+fn seen_nodes(
+    flat: &BTreeMap<String, NodeMeta>,
+    run_id: Option<&str>,
+) -> BTreeMap<String, SeenNode> {
     flat.iter()
-        .map(|(path, node)| (path.clone(), SeenNode::new(path, node)))
+        .map(|(path, node)| (path.clone(), SeenNode::new(path, node, run_id)))
         .collect()
 }
 
@@ -715,7 +719,7 @@ impl Differ {
     /// since `is_container_path` already answers from it before ever
     /// consulting state.
     pub fn note_preview(&mut self, state: &Value) {
-        self.preview = seen_nodes(&flatten_state(state));
+        self.preview = seen_nodes(&flatten_state(state), crate::model::run_id(state));
     }
 
     /// The freshest *completed* node known for `path`: `preview`
@@ -1119,7 +1123,7 @@ impl Differ {
     /// event's own timestamp.
     pub fn diff(&mut self, state: &Value, plan: &PlanTree) -> Vec<LogLine> {
         let flat = flatten_state(state);
-        let mut seen = seen_nodes(&flat);
+        let mut seen = seen_nodes(&flat, crate::model::run_id(state));
         let mut lines = Vec::new();
         let mut held_this_poll: Vec<String> = Vec::new();
         // `drain_until_ended` stops polling at the first tick that
@@ -4034,6 +4038,17 @@ mod tests {
         let lines = texts(Differ::new().diff(&asking_state(Some("countdown")), &plan));
         let over = "✓ prime.go  answered by its defaults, when the time was over after 3m12s";
         assert_eq!(lines, ["▶ prime.go  ask tool", over]);
+    }
+
+    #[test]
+    fn a_question_from_before_a_restart_has_a_line_once_it_is_asked_again() {
+        let mut differ = Differ::new();
+        let mut state = asking_state(None);
+        state["runtime"]["last_run"]["run_id"] = "2b3c4d5e-6f7a".into();
+        let asks = |lines: Vec<LogLine>| lines.iter().any(|line| line.text.contains(" asks"));
+        assert!(!asks(differ.diff(&state, &PlanTree::empty())));
+        state["prime"]["go"]["meta"]["question"]["id"] = "2b3c4d5e-6f7a/1".into();
+        assert!(asks(differ.diff(&state, &PlanTree::empty())));
     }
 
     /// The state doesn't say it, and without events nothing else asks the folder.

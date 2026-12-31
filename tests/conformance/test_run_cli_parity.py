@@ -394,6 +394,72 @@ def test_a_model_on_the_command_line_brings_its_thinking_level_on_both_engines(
             assert json.loads(result.stdout)["prime"]["say"]["value"] == said, engine
 
 
+HASH = "{type: tool, name: %s, provider: %s, params: {input: abc, algoritm: md5}}"
+
+#: The `Warning:` of each name that no tool has.
+MISSPELLED = [
+    f"{place}the tool 'hash' has no parameter 'algoritm' — did you mean 'algorithm'? "
+    "As written it is ignored."
+    for place in (
+        "effects[0]: ", "effects[5].inline: effects[0]: ", "used.yml: effects[0]: ",
+        "sub/deep.yml: effects[0]: ",
+    )
+]
+
+
+def test_a_misspelled_parameter_is_said_once_and_before_the_first_step_on_both_engines(
+    tmp_path: Path, electricity_binary: Path,
+) -> None:
+    """In the words of `cof check`, and nothing else that a check warns of
+    (issue #1267)."""
+    case_dir = tmp_path / "case"
+    (case_dir / "sub").mkdir(parents=True)
+    (case_dir / "doc.yml").write_text(
+        "effects:\n"
+        f"  - {HASH % ('own', 'hash')}\n"
+        # The run says this in the moment in which it happens.
+        "  - {type: dynamic, name: group, on_error: continue, effects: ["
+        "{type: tool, name: fails, provider: fs, params: {mode: open, path: a}}]}\n"
+        "  - {type: loop, name: twice, each: {in: input.rows, as: row}, body: ["
+        "{type: use, name: used, path: used.yml}]}\n"
+        "  - {type: use, name: again, path: used.yml}\n"
+        "  - {type: tool, name: other_mode, provider: json, params: {input: '[1]', indent: 2}}\n"
+        "  - type: use\n    name: text\n    inline: |\n"
+        f"      effects: [{HASH % ('in_text', 'hash')}]\n"
+        f"  - {HASH % ('of_the_profile', 'uuid')}\n"
+        "  - {type: use, name: turned_off, path: off.yml}\n",
+        encoding="utf-8",
+    )
+    (case_dir / "used.yml").write_text(
+        f"effects:\n  - {HASH % ('a', 'hash')}\n"
+        "  - {type: use, name: deep, path: sub/deep.yml}\n",
+        encoding="utf-8",
+    )
+    for name in ("sub/deep.yml", "off.yml"):
+        text = f"effects:\n  - {HASH % ('a', 'hash')}\n"
+        (case_dir / name).write_text(text, encoding="utf-8")
+    profile = {"effects": {"of_the_profile": {"provider": "clock"}, "turned_off": {"enabled": False}}}
+    (case_dir / "profiles").mkdir()
+    (case_dir / "profiles" / "p.yaml").write_text(json.dumps(profile), encoding="utf-8")
+    (case_dir / "state.json").write_text('{"input": {"rows": [1, 2]}}', encoding="utf-8")
+    args = ["doc.yml", "--state", "state.json", "--out", "out.json", "--profile"]
+    for engine, name in (("cof", "p"), ("electricity", "profiles/p.yaml")):
+        said = _run(engine, electricity_binary, case_dir, tmp_path / "home", [*args, name])
+        assert said.returncode == 0, (engine, said.stdout, said.stderr)
+        lines = said.stderr.splitlines()
+        assert lines[:4] == [f"Warning: {sentence}" for sentence in MISSPELLED], engine
+        assert [line[:24] for line in lines[4:]] == ["WARNING: Dynamic 'group'"], engine
+        assert json.loads(said.stdout)["warnings"] == MISSPELLED, engine
+    checked = subprocess.run(
+        [sys.executable, "-m", "circuitry.cli.app", "check", "doc.yml", "--json"],
+        cwd=case_dir, env=_sandboxed_env(tmp_path / "home"), capture_output=True, text=True,
+        timeout=30, check=False,
+    )
+    warnings = json.loads(checked.stdout)["warnings"]
+    assert [each for each in warnings if each in MISSPELLED] == MISSPELLED
+    assert any("'indent'" in each for each in warnings)
+
+
 def test_a_document_needing_a_capability_runs_without_allow_capabilities_on_either_engine(
     tmp_path: Path, electricity_binary: Path,
 ) -> None:

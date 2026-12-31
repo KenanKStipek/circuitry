@@ -710,7 +710,7 @@ BUNDLED_RUNS: dict[str, tuple[dict[str, str], dict[str, Any]]] = {
         {"query": "Is the sky blue?"},
         {
             "prime.triage.classify": [
-                {"text": '{"label": "factual", "confidence": 0.9, "reason": "a fact"}'}
+                {"text": '{"label": "factual", "confidence": 1, "reason": "a fact"}'}
             ],
             "prime.answer.response": [{"text": "It is."}],
         },

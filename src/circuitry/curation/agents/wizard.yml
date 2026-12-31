@@ -2122,8 +2122,8 @@ prompts:
     ffmpeg: Converts video and audio.
       input: text; NEEDED. The path of the file to convert.
       output: text; NEEDED. The path of the new file. Its ending says what kind. One that is there is replaced.
-      flags: text; without it an empty text. Options for the new file, as on the command line of ffmpeg, such as -vn -b:a 192k. Beside filter_complex or vf_drawtext they can't have a filter of their own, such as -vf.
-      extra_inputs: list of texts; without it none. The paths of more files to use, for instance a sound track.
+      flags: text or list of texts; without it an empty text. Options for the new file, as on the command line of ffmpeg, such as -vn -b:a 192k. In a list, each entry is one word. Beside filter_complex or vf_drawtext they can't have a filter of their own, such as -vf.
+      extra_inputs: list of texts or text; without it none. The paths of more files to use, for instance a sound track. A text is one path.
       filter_complex: text. A filter graph, in ffmpeg's own language.
       vf_drawtext: mapping. Writes a text on the video. text is what to write; x, y, fontsize, fontcolor, fontfile and the others are named as in ffmpeg's drawtext.
       map: text; without it ffmpeg's own choice. Which picture or sound goes into the new file, such as 0:v.

@@ -24,7 +24,7 @@ from ..core.output_limit import OutputLimitExceeded
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, check_binary, resolve_binary
 from .base import ToolResult, _as_bool, _of_kind
-from .tool_params import Mode, Param, ToolParams, When
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams, When
 
 _GPG_CANDIDATES = ("gpg", "gpg2")
 _MASK = "***"
@@ -145,7 +145,7 @@ PARAMS = ToolParams(
     ),
     default_mode="encrypt",
     takes=(
-        Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed; it can only be left out there when the file `signature` has that inside. An empty text has to be written: `input: \"\"`.", needed=("encrypt", "decrypt", "sign"), needed_with=When("from_path", (False,)), takes_too=("any",)),
+        Param("input", "text", "The text, or the path of a file (see `from_path`). With `verify`, what was signed; it can only be left out there when the file `signature` has that inside. An empty text has to be written: `input: \"\"`.", needed=("encrypt", "decrypt", "sign"), needed_with=When("from_path", (False,)), takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("from_path", "bool", "`input` is the path of a file, and so is `signature`.", default=False),
         Param("output", "text", "The file to write the result to. One that is there is replaced. The step's `value` is then its path.", modes=("encrypt", "decrypt", "sign"), default_about="the result is the step's `value`; but with `from_path`, `encrypt` and `sign` write a new file beside `input`, and the `value` is its path. If a file with that name is there, the step fails"),
         Param("recipient", "text", "Who can read it: the name, address or id of their key.", modes=("encrypt",), needed=True),
@@ -153,7 +153,7 @@ PARAMS = ToolParams(
         Param("armor", "bool", "Gives the result as text. Otherwise it is bytes, which only a file (`output`) can hold.", modes=("encrypt", "sign"), default=True),
         Param("detached", "bool", "Gives only the signature, without what was signed.", modes=("sign",), default=False),
         Param("signature", "text", "The signature, or the path of its file (see `from_path`).", modes=("verify",), needed=True),
-        Param("passphrase", "text", "The password of the key, on one line. `gpg` reads it from a file that only your user can open, and that is removed afterwards. Don't give it with `cof run -e`: other users of the computer can see that.", default_about="none", takes_too=("any",)),
+        Param("passphrase", "text", "The password of the key, on one line. `gpg` reads it from a file that only your user can open, and that is removed afterwards. Don't give it with `cof run -e`: other users of the computer can see that.", default_about="none", takes_too=WRITTEN_AS_TEXT, strict=True),
     ),
     programs=_GPG_CANDIDATES,
     electricity=True,

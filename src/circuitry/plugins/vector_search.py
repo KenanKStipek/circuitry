@@ -105,7 +105,7 @@ PARAMS = ToolParams(
     default_mode="query",
     takes=(
         Param("collection", "text", "The name of the collection. It is made when it isn't there.", needed=True),
-        Param("persist_path", "text", "The folder that the collections are kept in.", default=_DEFAULT_PERSIST, takes_too=("any",)),
+        Param("persist_path", "text", "The folder that the collections are kept in.", default=_DEFAULT_PERSIST, strict=True),
         Param("documents", "list[text]", "The texts to add.", modes=("add",), needed=True),
         Param("ids", "list[text]", "A name for each of the `documents`, in the same order and as many.", modes=("add",), default_about="made up", any_entries=True),
         Param("embeddings", "list", "The vector of each of the `documents`, for instance from `embed`.", modes=("add",), default_about="computed with a small model, which is downloaded the first time"),

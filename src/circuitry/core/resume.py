@@ -45,10 +45,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from .dynamic import DynamicDefinition
     from .loop import LoopDefinition
     from .store import Store
+    from .use import UseDefinition
 
 __all__ = [
+    "BEGAN_AGAIN_KEY",
     "RESUME_MODES",
     "WRITTEN_OVER",
     "Cursor",
@@ -57,6 +60,7 @@ __all__ = [
     "ResumeMode",
     "began_again",
     "begin_step",
+    "beginning_again",
     "can_go_on",
     "drop_bad_writes",
     "effect_completed_ok",
@@ -66,6 +70,7 @@ __all__ = [
     "has_writes",
     "has_writes_for",
     "is_parallel",
+    "is_question",
     "last_write",
     "nested_record_key",
     "next_number",
@@ -73,6 +78,7 @@ __all__ = [
     "of_pass",
     "own_node",
     "place_order",
+    "restarting",
     "saved_unnamed_record",
     "sort_notes",
     "start_unnamed_record",
@@ -89,6 +95,10 @@ __all__ = [
 #: above; ``restart`` runs it from its first effect in a fresh state.
 ResumeMode = Literal["continue", "restart"]
 RESUME_MODES: tuple[ResumeMode, ...] = ("continue", "restart")
+
+#: In the runtime configuration of what is in a container that a resumed run always begins
+#: again: why, for a person who has answered a question in there.
+BEGAN_AGAIN_KEY = "_began_again"
 
 #: A pass in a loop's node.
 _PASS = re.compile(r"iter_[0-9]+\Z")
@@ -445,10 +455,31 @@ def next_number(store: Store, place: str) -> int:
     return 1 + max((writes[name]["n"] for name in names if name in writes), default=0)
 
 
-def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> Resume:
+def beginning_again(runtime_config: Mapping[str, Any], why: str) -> dict[str, Any]:
+    """*runtime_config* for what is in a container that a resumed run always begins again.
+    The outermost one says *why*."""
+    return {BEGAN_AGAIN_KEY: why, **runtime_config}
+
+
+def restarting(runtime_config: dict[str, Any], effect: DynamicDefinition | UseDefinition) -> dict[str, Any]:
+    """The same for what is in *effect*, if it has ``resume: restart``."""
+    if effect.resume != "restart":
+        return runtime_config
+    return beginning_again(runtime_config, f"'{effect.name}' has 'resume: restart' and began again")
+
+
+def begin_step(
+    store: Store,
+    effect: Any,
+    place: str | None,
+    resume: Resume,
+    *,
+    runtime_config: Mapping[str, Any],
+) -> Resume:
     """*effect* at *place* begins, and isn't reused. Notes it, and says what it is told:
     *resume*, or False if the node that is there is from another step, or has only what
-    an earlier run left (``forget_ends``, ``cli.paused_run.state_of``)."""
+    an earlier run left (``forget_ends``, ``cli.paused_run.state_of``). A question takes an
+    answer from before the restart only if this is True."""
     name = getattr(effect, "name", None)
     if name and resume is True:
         saved = store.state.get(name)
@@ -462,6 +493,16 @@ def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> 
         note_writer(store, name, place, goes_on=bool(resume) and can_go_on(effect))
         if not is_own:
             forget_ends_below(store, store.state.get(name))
+    if name and is_question(effect):
+        node = store.state.get(name)
+        meta = node.get("meta") if isinstance(node, dict) else None
+        asked = meta.get("question") if isinstance(meta, dict) else None
+        store.ask_begins_at(
+            name,
+            goes_on=resume is True and isinstance(meta, dict),
+            asked=asked.get("id") if isinstance(asked, dict) else None,
+            began_again=runtime_config.get(BEGAN_AGAIN_KEY, "what is around it began again"),
+        )
     if name:
         # After the node was noted: there, the marks belong to the step that was before.
         with store._lock:
@@ -471,6 +512,13 @@ def begin_step(store: Store, effect: Any, place: str | None, resume: Resume) -> 
                 for mark in _MARKS:
                     meta.pop(mark, None)
     return resume
+
+
+def is_question(effect: Any) -> bool:
+    from ..ask.step import is_ask
+    from .tool import ToolDefinition
+
+    return isinstance(effect, ToolDefinition) and is_ask(effect.provider)
 
 
 def can_go_on(effect: Any) -> bool:

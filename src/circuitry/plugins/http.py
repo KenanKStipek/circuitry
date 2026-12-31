@@ -511,11 +511,11 @@ PARAMS = ToolParams(
     about="Sends a request, or downloads a file.",
     takes=(
         Param("url", "text", "The address, with `http://` or `https://`.", needed=True),
-        Param("method", "text", "What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others.", default="GET", takes_too=("any",)),
+        Param("method", "text", "What kind of request: `GET` reads, `POST` sends something, and there are `PUT`, `PATCH`, `DELETE` and others.", default="GET", strict=True),
         Param("headers", "mapping", "Headers to send along, by name. A key goes here as `{secret: <name>}`, with a name from `runtime.secrets` in your config, so that it never stands in the document.", default_about="none", trusted_only="A document from a library, and a plan that a model makes during a run, can't name a secret.", takes_too=("list",)),
         Param("params", "mapping", "What to add to the address after the `?`, by name.", default_about="nothing"),
         Param("json", "any", "What to send, as JSON."),
-        Param("body", "text", "What to send, as it is.", takes_too=("number", "bool", "list")),
+        Param("body", "text", "What to send, as it is.", takes_too=("list",), strict=True),
         Param("parse", "text", "How to read the answer: `json`, `text`, or `auto`, which reads it as JSON when the server says that it is. With `save_to`, it can only be `auto`.", values=PARSE_MODES, any_case=True, default="auto"),
         Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
         Param("redirects", "text", "What to do when the server points to another address: `follow` goes there, `never` doesn't and fails the step, `strip_auth` goes there without your key, and only over `https`.", values=REDIRECT_MODES, default_about="`strip_auth` when a header has a secret, otherwise `follow`"),

@@ -366,7 +366,7 @@ pub(crate) fn compile_dispatch_file(
     loop_names: &std::collections::BTreeSet<String>,
     origin: &DocumentOrigin,
 ) -> Result<DispatchFile, CompileError> {
-    if matches!(origin, DocumentOrigin::Generated) {
+    if !origin.may_name_files() {
         return Err(no_file_of_its_own(field));
     }
     let key = |name: &str| Value::Str(name.to_string());

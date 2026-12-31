@@ -46,7 +46,7 @@ from ..curl_support import (
 from ..preflight import CheckResult
 from ..secrets import SecretValues
 from .base import ToolResult, http_error_excerpt
-from .tool_params import Param, ToolParams, When
+from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams, When
 
 _DUCKDUCKGO_IA = "https://api.duckduckgo.com/"
 DUCKDUCKGO = "duckduckgo"
@@ -337,7 +337,7 @@ PARAMS = ToolParams(
         Param("include_domains", "list[text]", "Only pages from these sites, such as `example.com`.", default_about="all sites", only_with=When("engine", KEYED_ENGINES, refused=True)),
         Param("exclude_domains", "list[text]", "No pages from these sites.", default_about="none", only_with=When("engine", KEYED_ENGINES, refused=True)),
         Param("base_url", "text", "The address of your SearXNG server. Without an `engine`, any address to ask.", only_with=When("engine", (SEARXNG, DUCKDUCKGO), refused=True), default_about="the one in your config"),
-        Param("query_param", "text", "What an address of your own calls the text to look for.", only_with=When("engine", (DUCKDUCKGO,), refused=True), default="q", takes_too=("any",)),
+        Param("query_param", "text", "What an address of your own calls the text to look for.", only_with=When("engine", (DUCKDUCKGO,), refused=True), default="q", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("extra_params", "mapping", "More for the engine, by its own names, such as `country`. They win over the ones above.", default_about="none"),
     ),
     programs=("curl",),

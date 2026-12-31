@@ -80,6 +80,15 @@ def _goes_on(runs: _Runs, engine: str, *args: str) -> None:
     assert code == 0, said
 
 
+def _asks_again(runs: _Runs, engine: str, *args: str) -> None:
+    """The same for a run that doesn't use the answer which is there."""
+    run = runs.start(engine, "--resume", runs.folder().name, *args)
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert "the answer from before the restart isn't used" in said
+
+
 @pytest.mark.parametrize("ended_by", [signal.SIGTERM, signal.SIGKILL], ids=["shutdown", "kill"])
 @pytest.mark.parametrize("place", _PLACES)
 @_ACROSS
@@ -234,7 +243,7 @@ def test_an_if_without_a_name_goes_on_in_a_branch_if_its_names_are_its_own(
     _settles(runs)
     runs.dies(run)
     runs.answer()
-    _goes_on(runs, second)
+    (_goes_on if name == "other" else _asks_again)(runs, second)
     # The state can't say whose node it is that both can write. So both branches begin again.
     times = 1 if name == "other" else 2
     assert sorted(runs.log()) == ["after", *["other"] * times, *["upload"] * times]
@@ -405,8 +414,9 @@ def test_it_begins_again_if_it_says_so_or_is_another_one(runs: _Runs, engine: st
         state.write_text(json.dumps(saved))
     elif why == "document":
         (runs.work / "part.yml").write_text(_PART + "# changed\n")
-    runs.answer()
-    _goes_on(runs, engine, *(["--force"] if why == "document" else []))
+    runs.answer("stop")
+    # Whoever has given this answer has seen what the first upload was, and not the second.
+    _asks_again(runs, engine, *(["--force"] if why == "document" else []))
     assert runs.log() == ["upload-a", f"upload-{at}", f"after-{at}"]
 
 

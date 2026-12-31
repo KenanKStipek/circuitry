@@ -51,8 +51,10 @@ from .resume import (
     forget_unnamed_record,
     forget_unnamed_records,
     has_writes,
+    is_question,
     note_writer,
     own_node,
+    restarting,
     saved_unnamed_record,
     sort_notes,
     start_writes,
@@ -385,6 +387,7 @@ class DynamicRuntime:
             # and run it from its first effect, like a fresh run.
             self.resume = False
             store.state.pop(self.defn.name, None)
+        self.runtime_config = restarting(self.runtime_config, self.defn)
         dyn = store.ensure_dict(self.defn.name)
         dyn.setdefault("value", None)
         meta = dyn.get("meta")
@@ -696,7 +699,7 @@ class DynamicRuntime:
                             existing = child_store.state.get(branch_name)
                             if effect_completed_ok(existing):
                                 isolated_stores[idx].state[branch_name] = existing
-                            elif existing is not None and can_go_on(effect):
+                            elif existing is not None and (can_go_on(effect) or is_question(effect)):
                                 # It goes on inside, as in a chain. A copy: the other
                                 # branches show the state with this node in it meanwhile.
                                 isolated_stores[idx].state[branch_name] = deepcopy(existing)
@@ -1471,7 +1474,9 @@ class DynamicRuntime:
                 else:
                     _console.print(line)
             return "resumed"
-        effective_resume = begin_step(store, effect, record_key, effective_resume)
+        effective_resume = begin_step(
+            store, effect, record_key, effective_resume, runtime_config=self.runtime_config
+        )
         if region.asks_nodes and self.defn.flow == "chain" and not is_report:
             forget_ends(self.defn.effects, index + 1, store=store)
 

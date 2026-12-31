@@ -81,9 +81,20 @@ class Answers:
         fitting = [key for key in self.given if _parts_after(key, path) == []]
         return max(fitting, key=lambda key: key.count("."), default=None)
 
+    def step_begins(self, path: str, goes_on: bool, asked: str | None, began_again: str) -> None:
+        """:meth:`.waiting.People.step_begins`"""
+        if self._people is not None:
+            self._people.step_begins(path, goes_on=goes_on, asked=asked, began_again=began_again)
+
     def take(self, path: str, question: Question) -> Answer | None:
         """The next answer for the step at *path*, which asks *question*, or None if
         there is none. It may wait for a line, or for a person."""
+        answer = self._take(path, question)
+        if self._people is not None and answer is not None and answer.waited is None:
+            self._people.needs_no_person(path)
+        return answer
+
+    def _take(self, path: str, question: Question) -> Answer | None:
         if self._people is not None and self._people.has_answer(path, question):
             waited = self._people.wait(path, question)
             if waited is not None:

@@ -239,7 +239,6 @@ dependencies = [
  "lazy_static",
  "nom",
  "pastey",
- "regex",
  "serde",
  "thiserror",
 ]
@@ -458,6 +457,7 @@ dependencies = [
  "indexmap",
  "log",
  "num-bigint 0.5.1",
+ "regex",
  "serde",
  "serde_json",
 ]

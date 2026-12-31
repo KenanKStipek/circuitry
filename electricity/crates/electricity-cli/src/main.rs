@@ -2027,10 +2027,18 @@ fn print_stdout_contract(
 /// moment it is logged (issue #442's "Warning lines on stderr" item).
 /// `tests/warnings.rs` and `tests/conformance` both compare those
 /// lines against a real `cof run`'s own stderr.
-fn print_stderr_contract(result: &RunResult) {
+///
+/// *said* are those that were printed before the first step.
+fn print_stderr_contract(result: &RunResult, said: &[String]) {
     for warning in &result.warnings {
-        write_stderr(&format!("Warning: {warning}\n"));
+        if !said.contains(warning) {
+            print_warning(warning);
+        }
     }
+}
+
+fn print_warning(warning: &str) {
+    write_stderr(&format!("Warning: {warning}\n"));
 }
 
 /// The exit code of a run that one of its limits stopped, as `timeout` has it.
@@ -2755,13 +2763,13 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             };
             if let Err(err) = print_stdout_contract(&result, None, run_args.pretty, silent_success)
             {
-                print_stderr_contract(&result);
+                print_stderr_contract(&result, &[]);
                 write_stderr(&format!(
                     "electricity: could not serialize run state: {err}\n"
                 ));
                 return ExitCode::from(1);
             }
-            print_stderr_contract(&result);
+            print_stderr_contract(&result, &[]);
             return exit_code_for(&result);
         }
     }
@@ -2836,9 +2844,18 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         .enable_all()
         .build()
         .expect("could not start the electricity async runtime");
+    let said = std::cell::RefCell::new(Vec::new());
+    let say_at_once = |warning: &str| {
+        print_warning(warning);
+        said.borrow_mut().push(warning.to_string());
+    };
     let result = runtime.block_on(electricity::run_orchestration_with_config(
-        cfg, &req, &token,
+        cfg,
+        &req,
+        &token,
+        &say_at_once,
     ));
+    let said = said.into_inner();
     // Issue #721's own follow-up: a `service` teardown or stop a
     // cancelled run's own `select!` dropped mid-flight keeps running
     // on a task spawned off that drop, tracked for exactly this join --
@@ -2909,13 +2926,13 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         run_args.pretty,
         silent_success,
     ) {
-        print_stderr_contract(&result);
+        print_stderr_contract(&result, &said);
         write_stderr(&format!(
             "electricity: could not serialize run state: {err}\n"
         ));
         return ExitCode::from(1);
     }
-    print_stderr_contract(&result);
+    print_stderr_contract(&result, &said);
     signal_guard.disarm();
     // One that came with the summary, which can already say that the run finished.
     exit_code_for(&result.after_a_late_signal(&token))

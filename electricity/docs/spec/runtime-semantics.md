@@ -837,15 +837,18 @@ string (`_compile`, `core/cel_eval.py`). Two call shapes:
 
 Standard CEL library as cel-python implements it: `has()`, `size()`,
 `matches()`, string functions, the comprehension macros (`all`, `exists`,
-`exists_one`, `map`, `filter`), ternary `?:`, logical `!`/`&&`/`||`. Two
-custom overrides (`core/cel_eval.py` `_FUNCTIONS = {"_==_": _spec_eq, "_!=_":
-_spec_ne}`) implement CEL's own **heterogeneous-equality** spec (cel-spec
+`exists_one`, `map`, `filter`), ternary `?:`, logical `!`/`&&`/`||`. Two of the
+overrides in `core/cel_eval.py`'s `_FUNCTIONS` (`"_==_": _spec_eq, "_!=_":
+_spec_ne`) implement CEL's own **heterogeneous-equality** spec (cel-spec
 #103) exactly, which cel-python's base functions do not: cross-type `==`
 between non-numeric types is `False` rather than an error (confirmed:
 `1 == true` → `False`, `"a" == 1` → `False`), while `int`/`uint`/`double` are
 one numeric family and *do* compare across subtype (confirmed: `1.0 == 1` →
 `True`). This is the opposite of Python's own `1 == True` (`True`) — an
 engine that reused Python's native `==` for CEL equality would diverge here.
+`<`, `<=`, `>` and `>=` compare two numbers of any kind on the number line
+(`1 >= 0.8`), and `in` compares a number with each element as `==` does, which
+cel-python has only for some of the pairs (#1263).
 
 ### 4.4 Absent-path convention
 
