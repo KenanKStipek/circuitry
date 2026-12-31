@@ -869,6 +869,12 @@ fn kind_of(step: &Dict) -> String {
     py_strip(kind.unwrap_or_default()).to_lowercase()
 }
 
+/// Whether a model writes steps in *document* while it runs: these can use other documents.
+pub fn has_a_step_that_plans(document: &Value) -> bool {
+    let steps = document.as_dict().map(steps_in).unwrap_or_default();
+    steps.into_iter().any(|step| kind_of(step) == "reflector")
+}
+
 /// Whether *step* names the model that it asks. `provider: ollama` alone names no model.
 fn names_a_model(step: &Dict) -> bool {
     let text = |name: &str| step.get(&Value::from(name)).and_then(Value::as_str);
