@@ -1884,14 +1884,22 @@ impl Desk {
 
     /// What a run has saved, and the notes that the Studio has of it.
     fn saved(&self, id: &str) -> Value {
+        serde_json::from_str(&self.saved_text(id)).unwrap()
+    }
+
+    /// The same as it is in the file, once that is there and whole: the engine tells the end of a run
+    /// before it has written it.
+    fn saved_text(&self, id: &str) -> String {
         let folder = self.places.studio_state.join("runs").join(id);
-        let file = folder.join("state.json");
-        // The engine tells the end of a run before it has written it.
         let started = Instant::now();
-        while !file.exists() && started.elapsed() < PATIENCE {
+        loop {
+            let text = std::fs::read_to_string(folder.join("state.json")).unwrap_or_default();
+            if serde_json::from_str::<Value>(&text).is_ok() {
+                return text;
+            }
+            assert!(started.elapsed() < PATIENCE, "{id} never saved its state");
             std::thread::sleep(Duration::from_millis(20));
         }
-        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
     }
 }
 
@@ -2186,7 +2194,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
         .join("runs")
         .join(&first)
         .join("state.json");
-    let text = std::fs::read_to_string(&file).unwrap();
+    let text = desk.saved_text(&first);
     std::fs::write(
         &file,
         text.replace("\"seconds\": \"0\"", "\"seconds\": \"90\""),
@@ -2738,7 +2746,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
         .join("runs")
         .join(&first)
         .join("state.json");
-    let longer = std::fs::read_to_string(&state).unwrap();
+    let longer = desk.saved_text(&first);
     let longer = longer.replace("\"seconds\": \"0\"", "\"seconds\": \"20\"");
     std::fs::write(&state, longer).unwrap();
     let id = page.try_step(&first, "prime.work", &TryWith::default());
@@ -3262,7 +3270,7 @@ interface: {inputs: {seconds: {type: string, default: '0'}}}
     let first = page.start(&document);
     page.run_to_its_end(&first);
     let folder = desk.places.studio_state.join("runs").join(&first);
-    let state = std::fs::read_to_string(folder.join("state.json")).unwrap();
+    let state = desk.saved_text(&first);
     let longer = state.replace("\"seconds\": \"0\"", "\"seconds\": \"90\"");
     assert_ne!(longer, state);
     std::fs::write(folder.join("state.json"), longer).unwrap();
