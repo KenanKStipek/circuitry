@@ -2559,8 +2559,15 @@ def _run_from_the_library(
         path.mkdir(parents=True, exist_ok=True)
     doc.write_text(text, encoding="utf-8")
     (case_dir / "config.json").write_text(json.dumps(config or {}), encoding="utf-8")
+    (case_dir / "out.json").unlink(missing_ok=True)
     command = [str(doc), "--config", "config.json", "--out", "out.json", *args]
     return _run(engine, binary, case_dir, home_dir, command), doc
+
+
+def _saved(tmp_path: Path) -> dict[str, Any]:
+    """What it saved: nothing if it was refused before its first step."""
+    out = tmp_path / "case" / "out.json"
+    return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -2612,7 +2619,7 @@ def test_a_library_document_sets_no_host_settings(
         tmp_path, engine, electricity_binary, HOST_SETTINGS_ORCHESTRATION, config=config, folder=folder
     )
     assert result.returncode == 0, result.stdout
-    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    state = _saved(tmp_path)
     runtime = state["runtime"]["effective_settings"]["runtime"]
     assert ("openai" in runtime.get("adapters", {}), "secrets" in runtime) == (applies, applies)
     assert runtime["state"] == {"record_children": True}
@@ -3112,7 +3119,7 @@ def test_a_profile_from_a_library_does_not_say_where_to_save(
     warned = [line.partition(": it came with the document")[0] for line in result.stderr.splitlines()]
     for key in ("out", "persistence"):
         assert f"Warning: Ignored {key} from profile 'fast'" in warned, result.stderr
-    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    state = _saved(tmp_path)
     assert state["prime"]["y"]["value"] == "1"
     assert state["runtime"]["effective_settings"]["profile"]["content"] == {"inputs": {"x": 1}}
     profile.write_text("model: 'oobabooga/https://example.invalid'\n", encoding="utf-8")
@@ -3177,7 +3184,7 @@ def test_a_library_document_cannot_tell_which_files_there_are_by_an_error(
                     tmp_path, engine, electricity_binary, text, config=server, args=args
                 )
                 assert result.returncode == 0, result.stdout
-                state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+                state = _saved(tmp_path)
                 told.add(state["prime"]["said"]["value"].replace(str(at), "<at>"))
             assert len(told) == 1, told
             assert answers[asked] in told.pop()
@@ -3265,7 +3272,7 @@ def test_links_in_a_circle_do_not_lead_a_library_document_out(
                     json.dumps({"interface": interface, "effects": [step]}), folder=folder, config=config,
                     args=("-e", f"at={at}", "--allow-capabilities", "network"),
                 )  # fmt: skip
-                state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+                state = _saved(tmp_path)
                 error = str((state.get("prime") or {}).get("k", {}).get("meta", {}).get("error"))
                 told = result.stdout + error
                 assert "MY PRIVATE TEXT" not in told + json.dumps(state)
@@ -3302,7 +3309,7 @@ def test_a_long_chain_of_links_does_not_lead_a_state_file_out(
             folder=folder, config=config, args=("--allow-capabilities", "network"),
         )  # fmt: skip
         assert result.returncode == 0, result.stdout
-        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        state = _saved(tmp_path)
         error = state["prime"]["k"]["meta"]["error"].replace(file, "<file>")
         if file.startswith("l20/"):
             assert "resolves outside params.within" in error
@@ -3441,7 +3448,7 @@ def test_a_library_document_cannot_tell_which_folders_there_are(
             tmp_path, engine, electricity_binary, text, folder=folder, args=("-e", f"at={at}", *allow)
         )
         assert result.returncode == 0, result.stdout
-        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        state = _saved(tmp_path)
         node = state["prime"]["k"]
         return str(node["meta"].get("error") or node["value"]["v"]).replace(at, "<at>")
 
@@ -3530,7 +3537,7 @@ def test_a_library_document_cannot_tell_which_files_are_links(
                 tmp_path, engine, electricity_binary, json.dumps({"interface": interface, "effects": steps}),
                 folder=folder, config=config, args=("-e", f"at={theirs / 'l1'}"),
             )  # fmt: skip
-            state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+            state = _saved(tmp_path)
             prime = state.get("prime") or {}
             errors = [prime[step["name"]]["meta"]["error"] for step in steps if step["name"] in prime]
             said.append(" ".join(errors) or json.loads(result.stdout)["error"])
@@ -3563,7 +3570,7 @@ def test_a_state_file_is_the_one_that_is_written(
             tmp_path, engine, electricity_binary, text, folder="own", config=config
         )
         assert result.returncode == 0, result.stdout
-        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        state = _saved(tmp_path)
         assert answer.format(file) in state["prime"]["k"]["meta"]["error"]
 
 
@@ -3642,7 +3649,7 @@ def test_a_library_document_finds_its_own_file_first(
     for place, says in ((folder, "its own"), ("own", "the user's")):
         result, _ = _run_from_the_library(tmp_path, engine, electricity_binary, text, folder=place)
         assert result.returncode == 0, result.stdout
-        state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+        state = _saved(tmp_path)
         assert state["prime"]["kid"]["value"] == {"y": says}
 
 
@@ -3733,7 +3740,7 @@ def test_a_neighbour_in_the_fetched_tree_is_the_documents_own(
         config={"runtime": {"library": {"sources": [source]}}}, folder="data/hub/abc/docs",
     )
     assert result.returncode == 0, result.stdout
-    state = json.loads((tmp_path / "case" / "out.json").read_text(encoding="utf-8"))
+    state = _saved(tmp_path)
     assert state["prime"]["kid"]["value"] == {"y": "in our voice"}
 
 
