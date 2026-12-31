@@ -197,6 +197,12 @@ The settings that count are those the document would run with: the ones of the
 run, and over them its own `runtime:`, with the library folders that it names. (If
 the step is one of a library's document, a `ref` isn't looked for in such folders.)
 
+The text is judged as a document of your own that you run by its path, as `cof check`
+does it: it may save a file (a picture of `comfyui`, `save_to` of `http`, `path` of
+`s3`) and name a [secret](orchestration-reference.md#secrets-in-http-headers-and-a-subprocess-tools-env). A `use` with `inline:` runs a text
+as a limited document, which may do neither: its step fails then, before it does
+anything. A `{file: ...}` is an error here, as the text has no folder to look in.
+
 What depends on the computer is in neither: programs, keys, files, settings of the
 host, and a `ref` into a library source that was never fetched.
 

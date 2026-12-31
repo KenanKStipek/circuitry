@@ -492,6 +492,28 @@ def steps(params: list[tuple[str, str]]) -> str:
 
 #: Each has an error.
 REFUSED = [
+    ("shell", "command: cat, stdin: [a]"),
+    ("shell", "command: cat, stdin: []"),
+    ("sed", "args: [p], stdin: {a: 1}"),
+    ("sed", "args: [p], stdin: 5"),
+    ("shell", "command: pwd, cwd: 2026"),
+    ("shell", "command: pwd, cwd: 2026-01-02"),
+    ("shell", "command: pwd, cwd: false"),
+    ("service", "action: start, name: a, command: [ls], cwd: [a]"),
+    ("csv", "mode: write, input: [[1]], header: 'a,b'"),
+    ("tar", "mode: extract, archive: a, destination: [x]"),
+    ("zip", "mode: extract, archive: a, destination: 0"),
+    ("ffmpeg", "input: a, output: b, flags: {a: 1}"),
+    ("ffmpeg", "input: a, output: b, extra_inputs: 3"),
+    ("http", "url: x, body: 5"),
+    ("http", "url: x, body: 0"),
+    ("http", "url: x, body: {}"),
+    ("s3", "mode: put, bucket: a, key: b, content: false"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: []"),
+    ("clock", "format: {}"),
+    ("web_search", "query: x, query_param: []"),
+    ("s3", "mode: put, bucket: a, key: b, content: 5"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: [a]"),
     ("fs", "mode: open, file: notes.txt"),
     ("FS", "mode: WRITE, path: a, contnt: x, 'enc-oding': y"),
     ("fs", "mode: 5, path: a"),
@@ -570,7 +592,7 @@ NOT_WRONG = [
     ("fs", "mode: {from: input.mode}, path: {from: input.path}, recursive: true"),
     ("rss", "url: '{{input.url}}', limit: '{{input.limit}}', max_output_mb: 3"),
     ("http", "url: x, headers: {a: {secret: k}}, save_to: a, within: {from: input.within}, max_bytes: 5"),
-    ("http", "url: x, headers: [[a, b]], params: {}, body: 5"),
+    ("http", "url: x, headers: [[a, b]], params: {}, body: '5'"),
     ("shell", "command: ls, args: [-n, 5, true], cwd: null, allow_nonzero: 'no'"),
     ("web_search", "query: x, recency: week, query_param: q"),
     ("regex", "pattern: a, input: b, mode: sub, replacement: c, flags: [IgnoreCase, '{{input.flag}}'], count: ' 1 '"),
@@ -599,7 +621,15 @@ NOT_WRONG = [
     ("surrealdb", "mode: select, target: '', record: 'a:b'"),
     ("fs", "path: a, encoding: false"),
     ("uuid", "version: 0"),
-    ("service", "action: start, name: a, command: [ls], cwd: 2026"),
+    ("service", "action: start, name: a, command: [ls], cwd: '2026'"),
+    ("shell", "command: cat, stdin: {from: input.rows, as: json}, cwd: ''"),
+    ("csv", "mode: write, input: [[1]], header: ''"),
+    ("ffmpeg", "input: a, output: b, flags: [-crf, 23], extra_inputs: a, map: 0"),
+    ("http", "url: x, body: []"),
+    ("web_search", "query: x, engine: brave, query_param: []"),
+    ("http", "url: x, body: ''"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: 0"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: 2026-01-02"),
     ("slack", "mode: false, channel: a, text: b"),
     ("github", "mode: 0, repo: a/b"),
     ("gdrive", "mode: []"),
@@ -637,6 +667,10 @@ interface: {inputs: {rows: {type: array}, tool: {type: string}}}
 NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {args: [x]}}\n"
 TYPO = "effects:\n  - {type: yield, name: a, templat: x}\n"
 GROUPS = "runtime: {concurrency_groups: {gpu: 1}}\n"
+WRONG_SOURCES = "runtime: {library: {sources: [{type: nope}]}}\n"
+
+#: Of a parameter that the tool needs, where the run goes on without the step.
+MISSPELLED = tool("fs", "mode: read, pth: a").replace("name: a", "name: a, on_error: skip")
 
 #: Documents that use others, in one folder: their files, and the one to check.
 #: A run starts in that folder.
@@ -668,6 +702,21 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
     "a used document with a tool that isn't there": ({"a.yml": using("b.yml"), "b.yml": NO_TOOL}, "a.yml"),
     "a used document with a parameter that its tool refuses": (
         {"a.yml": using("b.yml"), "b.yml": tool("fs", "path: 1") + "  - {type: tool, name: b, provider: fs}\n"},
+        "a.yml",
+    ),
+    "misspelled parameters of used documents, each found by two ways": (
+        {"a.yml": "effects:\n  - type: dynamic\n    name: g\n    effects:\n"
+         "      - {type: use, name: u, path: b.yml}\n"
+         "  - {type: use, name: v, path: sub/c.yml}\n"
+         "  - type: use\n    name: w\n    inline: |\n      effects:\n"
+         "        - {type: use, name: x, path: d.yml}\n",
+         "b.yml": MISSPELLED + "  - {type: use, name: u, path: sub/c.yml}\n",
+         "sub/c.yml": tool("json", "input: '[1]', indent: 2, zz: 1"),
+         "d.yml": tool("hash", "input: a, algoritm: md5")},
+        "a.yml",
+    ),
+    "library sources that are wrong, and nothing from a library": (
+        {"a.yml": WRONG_SOURCES + tool("hash", "input: a")},
         "a.yml",
     ),
     "parameters that tools refuse, or leave out": ({"a.yml": steps(REFUSED)}, "a.yml"),

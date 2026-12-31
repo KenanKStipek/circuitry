@@ -226,6 +226,10 @@ pub enum DocumentOrigin {
     /// an editor ([`inspect`]). Trusted like [`DocumentOrigin::File`]; a
     /// `{file: ...}` is checked as it is written, never opened.
     Text,
+    /// A text that will be the user's own document, but has no file yet: what
+    /// `validate_yaml` checks. Trusted like [`DocumentOrigin::File`]; `file:` is
+    /// a compile error, as there is no folder to look in.
+    Draft,
     /// Generated at run time (a reflector/decompose plan, a `use:
     /// inline` child) or with no path at all — `file:` is a compile
     /// error against this origin.
@@ -245,13 +249,21 @@ impl DocumentOrigin {
                 document_dir,
                 confinement_root,
             } => Some((document_dir, confinement_root)),
-            DocumentOrigin::Text | DocumentOrigin::Generated => None,
+            DocumentOrigin::Text | DocumentOrigin::Draft | DocumentOrigin::Generated => None,
         }
     }
 
     /// Whether the document is the user's own, not a limited one.
     pub(crate) fn trusted(&self) -> bool {
-        matches!(self, DocumentOrigin::File { .. } | DocumentOrigin::Text)
+        matches!(
+            self,
+            DocumentOrigin::File { .. } | DocumentOrigin::Text | DocumentOrigin::Draft
+        )
+    }
+
+    /// Whether a `{file: ...}` in it can mean a file at all.
+    pub(crate) fn may_name_files(&self) -> bool {
+        !matches!(self, DocumentOrigin::Draft | DocumentOrigin::Generated)
     }
 }
 

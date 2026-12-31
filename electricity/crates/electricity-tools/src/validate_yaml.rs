@@ -9,9 +9,9 @@
 //! draft naming content electricity can't run yet (an M2 provider, an
 //! unbuildable adapter) validates `ok: true`, same as `cof check`.
 //! Only *running* it refuses. The compile step uses
-//! [`electricity_compiler::DocumentOrigin::Generated`] (Settled
-//! question 2): Python passes no `document_dir`, so a `{file: ...}`
-//! prompt source is a compile error here too.
+//! [`electricity_compiler::DocumentOrigin::Draft`] (#1269; `Generated`
+//! for the planner's own check): Python passes no `document_dir`, so a
+//! `{file: ...}` prompt source is a compile error here too.
 
 use crate::fs::{as_bool, get, value_error};
 use crate::{CheckResult, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};

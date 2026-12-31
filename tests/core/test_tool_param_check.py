@@ -271,3 +271,29 @@ def test_a_used_document_is_refused_before_its_first_step(tmp_path: Path) -> Non
     report = validate(path)
     assert report["ok"]
     assert [error] == report["warnings"]
+
+
+def test_a_run_says_a_misspelled_name_before_its_first_step(tmp_path: Path) -> None:
+    """And in the result (#1267). What else a check warns of stays with the check."""
+    params = {"input": "[1]", "indent": 2, "inputt": "x"}
+    step = {"type": "tool", "name": "a", "provider": "json", "params": params}
+    (tmp_path / "used.yml").write_text(yaml.safe_dump({"effects": [step]}), encoding="utf-8")
+    document = {
+        "adapter": "scripted", "model": "m",
+        "effects": [step, {"type": "use", "name": "u", "path": "used.yml"}],
+    }  # fmt: skip
+    happened: list[str] = []
+    result = run_it(
+        tmp_path,
+        document,
+        on_warning=happened.append,
+        effect_observer=lambda name, _node: happened.append(name),
+    )
+    assert result.ok, result.error
+    sentence = (
+        "effects[0]: the tool 'json' has no parameter 'inputt': it is ignored. "
+        "In mode 'parse' it takes 'mode' and 'input'."
+    )
+    assert happened[:2] == result.warnings == [sentence, f"used.yml: {sentence}"]
+    assert len(happened) > 2 and sentence not in happened[2:]
+    assert set(result.warnings) < set(validate(tmp_path / "root.yml")["warnings"])

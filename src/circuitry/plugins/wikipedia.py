@@ -25,7 +25,7 @@ from typing import Any
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
 from .base import ToolResult
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 
 def _walk_sections(sections: Any) -> list[dict[str, Any]]:
@@ -52,8 +52,8 @@ PARAMS = ToolParams(
     default_mode="summary",
     takes=(
         Param("title", "text", "The title of the article. An article that isn't there gives `null`.", needed=True),
-        Param("language", "text", "Which Wikipedia, by the code of its language, such as `de`.", default="en", takes_too=("any",)),
-        Param("user_agent", "text", "What to tell Wikipedia about who asks. Its rules want a name and an address.", default=_DEFAULT_UA, takes_too=("any",)),
+        Param("language", "text", "Which Wikipedia, by the code of its language, such as `de`.", default="en", takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("user_agent", "text", "What to tell Wikipedia about who asks. Its rules want a name and an address.", default=_DEFAULT_UA, takes_too=WRITTEN_AS_TEXT, strict=True),
     ),
     extra="wikipedia",
     example="""

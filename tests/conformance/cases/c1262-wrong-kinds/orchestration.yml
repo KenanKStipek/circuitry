@@ -1,0 +1,9 @@
+name: c1262-wrong-kinds
+effects:
+  - {type: tool, name: lines, provider: shell, params: {command: cat, stdin: [a, b]}}
+  - {type: tool, name: folder, provider: shell, params: {command: ls, cwd: 2026}}
+  - {type: tool, name: nothing, provider: sed, params: {args: [p], stdin: []}}
+  - {type: tool, name: zero, provider: sed, params: {args: [p], cwd: 0}}
+  - {type: tool, name: table, provider: csv, params: {mode: write, input: [[1, 2]], header: "a,b"}}
+  - {type: tool, name: unpacked, provider: tar, params: {mode: extract, archive: a.tar, destination: [x]}}
+  - {type: tool, name: film, provider: ffmpeg, params: {input: a, output: b, flags: {an: true}, extra_inputs: 3}}
