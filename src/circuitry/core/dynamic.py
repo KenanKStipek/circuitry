@@ -74,14 +74,15 @@ if TYPE_CHECKING:
 
 
 class _TreeResume(RegionResume):
-    """A ``flow: tree`` group's branches, for a run that starts in one."""
+    """A ``flow: tree`` group's branches: those that are *kept* are reused as they are,
+    whatever is saved of them. A run that starts in one of them reuses no other."""
 
-    def __init__(self, placed: Cursor, kept: frozenset[int]) -> None:
-        super().__init__(placed)
+    def __init__(self, resume: Resume, kept: frozenset[int]) -> None:
+        super().__init__(resume)
         self._kept = kept
 
     def reuses(self, index: int, node: Any) -> bool:
-        return index in self._kept
+        return index in self._kept or (self.asks_nodes and super().reuses(index, node))
 
 
 class TreeExecutionError(RuntimeError):
@@ -390,6 +391,8 @@ class DynamicRuntime:
         if not isinstance(meta, dict):
             meta = {}
             dyn["meta"] = meta
+        # Only that of a document: a finished group in one is skipped by what is around it.
+        had_finished = self.resume is True and effect_completed_ok(dyn)
         if not self.resume:
             forget_unnamed_records(dyn)
 
@@ -665,7 +668,12 @@ class DynamicRuntime:
                                         child_store.state[region_name]
                                     )
                     elif self.resume:
-                        begin_again = self._forget_shared_names(child_store)
+                        sharing = self._branches_that_share_a_name()
+                        if had_finished and self._have_all_ended_well(sharing, child_store):
+                            kept_branches = frozenset(sharing)
+                        else:
+                            begin_again = sharing
+                            self._forget_branches(sharing, child_store)
                         for idx, effect in enumerate(self.defn.effects):
                             branch_name = getattr(effect, "name", None)
                             if not isinstance(branch_name, str):
@@ -794,10 +802,8 @@ class DynamicRuntime:
                                             store=isolated_stores[idx],
                                             ctx=tree_ctx,
                                             index=idx,
-                                            region=(
-                                                _TreeResume(placed, kept_branches)
-                                                if placed
-                                                else RegionResume(self.resume and idx not in begin_again)
+                                            region=_TreeResume(
+                                                False if idx in begin_again else self.resume, kept_branches
                                             ),
                                             tree_stopped=tree_stopped,
                                             stop_event=stop_event,
@@ -1242,24 +1248,40 @@ class DynamicRuntime:
                 if store.on_write:
                     store.on_write(store.root_state)
 
-    def _forget_shared_names(self, store: Store) -> set[int]:
-        """The branches of a tree that a resumed run begins again, finished or not: those
-        that have a step's name in common with another branch. The tree's node has only one
-        of the two steps, so *store* keeps nothing of any of these branches."""
+    def _branches_that_share_a_name(self) -> set[int]:
+        """The branches of a tree that have a step's name in common with another one. The
+        tree's node has only one of the two steps. So a resumed run begins all of these
+        branches again, finished or not, unless the tree had finished."""
         names = [region_effect_names([effect]) for effect in self.defn.effects]
         count = Counter(name for of_branch in names for name in of_branch)
-        begin_again = {
+        return {
             i for i, of_branch in enumerate(names) if any(count[name] > 1 for name in of_branch)
         }
+
+    def _have_all_ended_well(self, branches: set[int], store: Store) -> bool:
+        """Whether nothing in *store* says that one of *branches* had failed, in a tree that
+        had finished. ``meta.writes`` isn't asked: it can't tell about each of them."""
+        for idx in branches:
+            effect = self.defn.effects[idx]
+            name = getattr(effect, "name", None)
+            if name:
+                saved = store.state.get(name)
+            else:
+                saved = saved_effect_node(effect, store=store, record_key=str(idx))
+            if not effect_completed_ok(saved):
+                return False
+        return True
+
+    def _forget_branches(self, branches: set[int], store: Store) -> None:
+        """*store* keeps nothing of *branches*, which begin again."""
         node = store.record_node
         with store._lock:
-            for idx in begin_again:
+            for idx in branches:
                 forget_unnamed_record(node, str(idx))
-                for name in names[idx]:
+                for name in region_effect_names([self.defn.effects[idx]]):
                     store.state.pop(name, None)
                     if has_writes(node):
                         node["meta"]["writes"].pop(name, None)
-        return begin_again
 
     @staticmethod
     def _goes_on_without_a_name(effect: EffectDef, saved: Any) -> bool:

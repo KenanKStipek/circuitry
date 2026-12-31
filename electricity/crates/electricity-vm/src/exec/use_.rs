@@ -169,7 +169,7 @@ fn read_key(store: &Store, node: &NodeRef, key: &str) -> Value {
 /// overlay is ever built with a `use` effect's own node as its
 /// `fallback`.
 fn clear_child_record(node: &NodeRef) {
-    put_records(node, Vec::new());
+    put_records(node, IndexMap::new());
     node.borrow_mut()
         .retain(|key, _| matches!(key, Value::Str(s) if s == "value" || s == "meta"));
 }
@@ -272,27 +272,40 @@ impl SavedChildRun {
     }
 }
 
-/// `core/use.py::_records_of`: what a child's root says of its effects without a name,
-/// and of who wrote its nodes. Where the child's effects go, the `meta` of the `use` has it.
-fn records_of(node: &NodeRef) -> Vec<(Value, Slot)> {
+/// `core/use.py::_CHILD_RECORDS`: what the `meta` of a `use` has of its child's root, where
+/// the child's effects go into its node.
+pub const CHILD_RECORDS: [&str; 3] = ["unnamed", "writes", "child_finished"];
+
+fn records_of(node: &NodeRef) -> IndexMap<Value, Slot> {
     let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
-        return Vec::new();
+        return IndexMap::new();
     };
     let meta = meta.borrow();
-    [key("unnamed"), key("writes")]
+    CHILD_RECORDS
         .into_iter()
-        .filter_map(|name| meta.get(&name).cloned().map(|slot| (name, slot)))
+        .filter_map(|name| meta.get(&key(name)).cloned().map(|slot| (key(name), slot)))
         .collect()
 }
 
+/// `core/use.py::_records_of_child`: whether the root of a child, whose `meta` is *meta*,
+/// had finished, and the branches of its document need to know.
+pub fn child_has_finished<T>(meta: &IndexMap<Value, T>, as_value: impl Fn(&T) -> Value) -> bool {
+    let get = |name: &str| meta.get(&key(name)).map(&as_value);
+    meta.contains_key(&key("writes"))
+        && get("flow") == Some(Value::from("tree"))
+        && is_truthy(get("completed_at").as_ref())
+        && !is_truthy(get("error").as_ref())
+}
+
 /// `core/use.py::_put_records`, in the `meta` of the `use` *node*.
-fn put_records(node: &NodeRef, records: Vec<(Value, Slot)>) {
+fn put_records(node: &NodeRef, records: IndexMap<Value, Slot>) {
     let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
         return;
     };
     let mut meta = meta.borrow_mut();
-    meta.shift_remove(&key("unnamed"));
-    meta.shift_remove(&key("writes"));
+    for name in CHILD_RECORDS {
+        meta.shift_remove(&key(name));
+    }
     meta.extend(records);
 }
 
@@ -308,9 +321,13 @@ fn take_child_record(node: &NodeRef) -> IndexMap<Value, Slot> {
         .filter(|(key, _)| !matches!(key, Value::Str(s) if s == "value" || s == "meta"))
         .map(|(key, _)| key.clone())
         .collect();
-    let records = records_of(node);
-    put_records(node, Vec::new());
-    let meta = Slot::Node(node_from_entries(records.into_iter().collect()));
+    let mut records = records_of(node);
+    put_records(node, IndexMap::new());
+    let had_finished = records.shift_remove(&key("child_finished"));
+    if matches!(had_finished, Some(Slot::Value(Value::Bool(true)))) {
+        records.insert(key("completed_at"), Slot::Value(Value::Bool(true)));
+    }
+    let meta = Slot::Node(node_from_entries(records));
     let mut taken = IndexMap::from([(key("meta"), meta)]);
     let mut node_map = node.borrow_mut();
     for key in keys {
@@ -687,7 +704,17 @@ pub fn graft_child_record(node: &NodeRef, child_prime: &NodeRef) {
         node_map.insert(key, slot);
     }
     drop(node_map);
-    put_records(node, records_of(child_prime));
+    let mut records = records_of(child_prime);
+    if let Some(Slot::Node(meta)) = child_prime.borrow().get(&key("meta")) {
+        let as_value = |slot: &Slot| match slot {
+            Slot::Value(value) => value.clone(),
+            Slot::Node(_) => Value::None, // None of the three that count.
+        };
+        if child_has_finished(&meta.borrow(), as_value) {
+            records.insert(key("child_finished"), Slot::Value(Value::Bool(true)));
+        }
+    }
+    put_records(node, records);
 }
 
 /// `allowlist_gate.py::allowed_adapters`/`allowed_tools`, against

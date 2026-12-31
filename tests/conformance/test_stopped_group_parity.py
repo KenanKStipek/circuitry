@@ -372,3 +372,51 @@ def test_a_pass_and_a_used_document_with_such_a_group(runs: _Runs, first: str, s
     again, _ = _goes_on(runs, second)
     assert again[0] == "slow-x"
     assert sorted(again[1:]) == ["quick-y", "slow-y"]
+
+
+#: The branches of a document, whose names are in common, and all that they do. The `same` of the
+#: first one begins last in the first two.
+_IN_COMMON = {
+    "an if and a step": ([_if(_writes("one", "one", then="; sleep 0.3"), _writes("same", "same")), _writes("same", "other")], "one other same"),
+    "two ifs": ([_if(_writes("one", "one", then="; sleep 0.3"), _writes("same", "same")), _if(_writes("same", "other"))], "one other same"),
+    "a step and an if that isn't taken": ([_writes("same", "same"), _NOT_TAKEN], "same"),
+    "a loop and a step": (
+        [f"{{type: loop, each: {{in: input.pair, as: p}}, body: [{_writes('same', 'loop-{{p}}')}]}}", _writes("same", "other", then="; sleep 0.3")],
+        "loop-x loop-y other",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("what", _IN_COMMON)
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_document_that_had_finished_does_nothing_again(
+    runs: _Runs, first: str, second: str, what: str  # noqa: F811
+) -> None:
+    """The document is itself a group with ``flow: tree``, and nothing around it skips it."""
+    branches, all_of_it = _IN_COMMON[what]
+    (runs.work / "doc.yml").write_text(_document(*branches, _step("own"), more="flow: tree"))
+    (runs.work / "input.json").write_text('{"input": {"pair": ["x", "y"]}}')
+    code, said = runs.end(runs.start(first, "doc.yml", "--state", "input.json", "--out", "stopped.json"))
+    assert code == 0, said
+    assert sorted(runs.log()) == sorted([*all_of_it.split(), "own"])
+    before = json.loads((runs.work / "stopped.json").read_text())["prime"]
+    again, ended = _goes_on(runs, second)
+    assert again == []
+    del before["meta"]["created_at"], before["meta"]["completed_at"]
+    del ended["meta"]["created_at"], ended["meta"]["completed_at"]
+    assert ended == before
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_step_that_may_fail_runs_again_with_the_branches_that_share_its_name(
+    runs: _Runs, first: str, second: str  # noqa: F811
+) -> None:
+    """Also in a document that had finished: the state has no trace of the other step."""
+    fails = _writes("same", "fails", then="; test -e fast")[:-1] + ", on_error: continue}"
+    branches = [_if(_writes("same", "same")), fails, _step("own")]
+    (runs.work / "doc.yml").write_text(_document(*branches, more="flow: tree"))
+    code, said = runs.end(runs.start(first, "doc.yml", "--out", "stopped.json"))
+    assert code == 0, said
+    again, ended = _goes_on(runs, second)
+    assert sorted(again) == ["fails", "same"]
+    assert _is_done(ended["same"])

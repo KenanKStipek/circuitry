@@ -221,6 +221,8 @@ pub(crate) fn execute_dynamic<'a>(
         };
         let frame = &scoped_frame;
 
+        // Only that of a document: a finished group in one is skipped by what is around it.
+        let had_finished = resume.is_saved() && super::effect_completed_ok(store, &dyn_node);
         store.set_leaf(&dyn_node, key("value"), Value::None);
         let meta_node = store
             .ensure_dict(&dyn_node, key("meta"))
@@ -335,6 +337,7 @@ pub(crate) fn execute_dynamic<'a>(
                     observer,
                     token,
                     resume,
+                    had_finished,
                     records.clone().of_branches(),
                 )
                 .await
@@ -776,6 +779,8 @@ fn execute_tree<'a>(
     // saved node already finished is skipped (seeded below, before
     // dispatch); one that didn't finish goes on inside, if it can.
     resume: Resume,
+    // Whether *dyn_node* says that the group had finished.
+    had_finished: bool,
     records: RecordRegion,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
@@ -831,9 +836,18 @@ fn execute_tree<'a>(
                 }
             }
         }
-        let mut begin_again = BTreeSet::new();
+        let mut sharing = BTreeSet::new();
+        let mut are_kept = false;
         if resume.is_saved() {
-            begin_again = forget_shared_names(store, dyn_node, branch_ops);
+            sharing = sharing_a_name(branch_ops);
+            are_kept = had_finished
+                && sharing.iter().all(|&idx| {
+                    let place = records.place(idx);
+                    has_ended_well(store, dyn_node, &branch_ops[idx], &place)
+                });
+            if !are_kept {
+                forget_branches(store, dyn_node, branch_ops, &sharing);
+            }
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
                     let saved = super::unnamed::saved_record(store, &records.place(idx), branch_op);
@@ -909,7 +923,8 @@ fn execute_tree<'a>(
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
                 let records = &records;
-                let resume = match begin_again.contains(&idx) {
+                let resume = match sharing.contains(&idx) {
+                    true if are_kept => Resume::Reused,
                     true => Resume::No,
                     false => region.goes_into(idx),
                 };
@@ -1051,25 +1066,50 @@ fn execute_tree<'a>(
     })
 }
 
-/// `core/dynamic.py::DynamicRuntime._forget_shared_names`: the branches of a tree that a
-/// resumed run begins again, finished or not: those that have a step's name in common with
-/// another branch. *dyn_node* has only one of the two steps, so it keeps nothing of any of
-/// these branches.
-fn forget_shared_names(store: &Store, dyn_node: &NodeRef, branches: &[Op]) -> BTreeSet<usize> {
+/// `core/dynamic.py::DynamicRuntime._branches_that_share_a_name`: the tree's node has only
+/// one of the two steps. So a resumed run begins all of these branches again, finished or
+/// not, unless the tree had finished.
+fn sharing_a_name(branches: &[Op]) -> BTreeSet<usize> {
     let names: Vec<_> = branches.iter().map(op_effect_names).collect();
     let is_shared = |name: &String| names.iter().filter(|of| of.contains(name)).count() > 1;
-    let begin_again: BTreeSet<usize> = (0..names.len())
+    (0..names.len())
         .filter(|&idx| names[idx].iter().any(is_shared))
-        .collect();
-    for &idx in &begin_again {
+        .collect()
+}
+
+/// `core/dynamic.py::DynamicRuntime._have_all_ended_well`, for one *branch* at *place*.
+fn has_ended_well(
+    store: &Store,
+    dyn_node: &NodeRef,
+    branch: &Op,
+    place: &super::unnamed::RecordPlace,
+) -> bool {
+    match &branch.name {
+        Some(name) => matches!(
+            dyn_node.borrow().get(&key(name)),
+            Some(crate::Slot::Node(node)) if super::effect_completed_ok(store, node)
+        ),
+        None => super::unnamed::saved_record(store, place, branch)
+            .is_some_and(|record| super::unnamed::record_completed_ok(store, &record)),
+    }
+}
+
+/// `core/dynamic.py::DynamicRuntime._forget_branches`: *dyn_node* keeps nothing of
+/// *begin_again*, some of *branches*.
+fn forget_branches(
+    store: &Store,
+    dyn_node: &NodeRef,
+    branches: &[Op],
+    begin_again: &BTreeSet<usize>,
+) {
+    for &idx in begin_again {
         let place = idx.to_string();
         super::unnamed::forget_record(store, dyn_node, &place);
-        for name in &names[idx] {
-            super::pop_leaf(dyn_node, name);
-            super::noted::forget_writer(store, dyn_node, &place, name);
+        for name in op_effect_names(&branches[idx]) {
+            super::pop_leaf(dyn_node, &name);
+            super::noted::forget_writer(store, dyn_node, &place, &name);
         }
     }
-    begin_again
 }
 
 /// `core/dynamic.py::TreeExecutionError._format` -- a single branch

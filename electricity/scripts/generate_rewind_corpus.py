@@ -142,6 +142,18 @@ effects:
       effects: [{type: prompt, name: one, template: "one"}]
   - {type: prompt, name: z, template: "z"}
 """,
+    "a use that says that its branches had finished": """
+runtime: {state: {record_children: true}}
+effects:
+  - type: use
+    name: child
+    inline: |
+      flow: tree
+      max_concurrency: 1
+      effects:
+        - {type: loop, max_iterations: 2, while: {mode: cel, expr: "true"}, body: [{type: prompt, name: s, template: "s"}]}
+        - {type: prompt, name: own, template: "own"}
+""",
     "a loop with a name in one without": LOOP_IN_A_LOOP,
     "a reflector that reads its last plan": REFLECTOR_READS_ITS_LAST_PLAN,
     "a planning that fails": """
