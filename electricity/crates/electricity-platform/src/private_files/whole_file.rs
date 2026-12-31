@@ -129,6 +129,7 @@ pub fn why_not_written(path: &Path) -> Option<String> {
 fn why_not_made(path: &Path) -> Option<String> {
     let file = match file_behind(path) {
         Ok(Some(file)) => file,
+        Err(err) if path.is_symlink() => return Some(strerror(&err)),
         _ => path.to_path_buf(),
     };
     let mut folder = file.parent().unwrap_or(Path::new("")).to_path_buf();

@@ -538,7 +538,7 @@ mod tests {
             Value::Str("env_vars".to_string()),
             Value::List(vec![Value::Str("name=World".to_string())]),
         );
-        write_last_run(&path, args);
+        write_last_run(&path, args, true);
         let stash = read_last_run(&path).expect("just written");
         assert!(stash.ok());
         assert_eq!(stash.orchestration(), "/tmp/doc.yml");
@@ -659,6 +659,34 @@ mod tests {
                 .unwrap()
                 .contains("library name")
         );
+    }
+
+    #[test]
+    fn a_run_that_never_began_keeps_the_last_one_that_did_beside_it() {
+        let dir = std::env::temp_dir().join(format!("e-last-begun-{}", std::process::id()));
+        let path = dir.join("last-run.json");
+        let of = |out: &str| Dict::from([(Value::from("out"), Value::from(out))]);
+        let outs = |path: &Path| {
+            let last = read_last_run(path).unwrap();
+            let begun = last.clone().begun().and_then(|begun| begun.out_path());
+            (last.command().out_path(), begun)
+        };
+        let out = |name: &str| Some(PathBuf::from(name));
+
+        write_last_run(&path, of("refused.json"), false);
+        assert_eq!(outs(&path), (out("refused.json"), None));
+        write_last_run(&path, of("one.json"), true);
+        assert_eq!(outs(&path), (out("one.json"), out("one.json")));
+        for name in ["two.json", "three.json"] {
+            write_last_run(&path, of(name), false);
+            assert_eq!(outs(&path), (out(name), out("one.json")));
+        }
+        // What was typed is repeated without what stands beside it.
+        assert_eq!(
+            read_last_run(&path).unwrap().command().args,
+            of("three.json")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
