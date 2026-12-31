@@ -851,6 +851,10 @@ fn check_rendered_params(
         let refused: Vec<String> = refused.into_iter().map(|it| it.sentence).collect();
         return Err(format!("Tool effect '{name}': {}", refused.join("; ")));
     }
+    // `cel` has literal params, and nothing of its own to leave out.
+    if left_out.is_empty() {
+        return Ok(Vec::new());
+    }
     // A check has said it of a name that the document itself has.
     let own = tool_params_map(&tool.params);
     let is_news = |problem: &ParamProblem| {

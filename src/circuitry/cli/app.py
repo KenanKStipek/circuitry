@@ -353,6 +353,28 @@ def _status_pausing_prompt(
     return _prompt
 
 
+class _SaysAtOnce:
+    """``RunRequest.on_warning``: prints what a run has to say before its first
+    step, beside its spinner (*status_holder* as in
+    :func:`_status_pausing_prompt`)."""
+
+    def __init__(self, status_holder: dict[str, Any]) -> None:
+        self._status_holder = status_holder
+        self._said: list[str] = []
+
+    def __call__(self, warning: str) -> None:
+        status = self._status_holder.get("status")
+        if status is not None:
+            status.stop()
+        _print_run_warnings([warning])
+        if status is not None:
+            status.start()
+        self._said.append(warning)
+
+    def print_the_rest(self, warnings: list[str]) -> None:
+        _print_run_warnings([warning for warning in warnings if warning not in self._said])
+
+
 def _read_state_file(path: Path) -> dict[str, Any]:
     """Read a --state JSON file, failing loudly when it doesn't exist."""
     if not path.exists():
@@ -2043,6 +2065,7 @@ def run_cmd(
 
     show_status = not (quiet or json_out or verbose)
     status_holder: dict[str, Any] = {}
+    says_at_once = _SaysAtOnce(status_holder)
 
     req = RunRequest(
         orchestration_path=orch_path,
@@ -2169,8 +2192,8 @@ def run_cmd(
     ):
         if show_status:
             status_holder["status"] = status_cm
-        result = run(replace(req, arguments=arguments))
-    _print_run_warnings(result.warnings)
+        result = run(replace(req, arguments=arguments, on_warning=says_at_once))
+    says_at_once.print_the_rest(result.warnings)
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
     # (precedence cli > profile > default — see cli.effective_settings).
@@ -2578,6 +2601,7 @@ def run_library_cmd(
 
     show_status = not (quiet or json_out or verbose)
     status_holder: dict[str, Any] = {}
+    says_at_once = _SaysAtOnce(status_holder)
 
     req = RunRequest(
         orchestration_path=asset.file_path,
@@ -2662,8 +2686,8 @@ def run_library_cmd(
     ):
         if show_status:
             status_holder["status"] = status_cm
-        result = run(replace(req, arguments=arguments))
-    _print_run_warnings(result.warnings)
+        result = run(replace(req, arguments=arguments, on_warning=says_at_once))
+    says_at_once.print_the_rest(result.warnings)
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
     # (precedence cli > profile > default), the same as `cof run` — a

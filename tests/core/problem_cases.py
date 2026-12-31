@@ -650,6 +650,9 @@ NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {args: 
 TYPO = "effects:\n  - {type: yield, name: a, templat: x}\n"
 GROUPS = "runtime: {concurrency_groups: {gpu: 1}}\n"
 
+#: Of a parameter that the tool needs, where the run goes on without the step.
+MISSPELLED = tool("fs", "mode: read, pth: a").replace("name: a", "name: a, on_error: skip")
+
 #: Documents that use others, in one folder: their files, and the one to check.
 #: A run starts in that folder.
 USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
@@ -680,6 +683,17 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
     "a used document with a tool that isn't there": ({"a.yml": using("b.yml"), "b.yml": NO_TOOL}, "a.yml"),
     "a used document with a parameter that its tool refuses": (
         {"a.yml": using("b.yml"), "b.yml": tool("fs", "path: 1") + "  - {type: tool, name: b, provider: fs}\n"},
+        "a.yml",
+    ),
+    "misspelled parameters of used documents, each found by two ways": (
+        {"a.yml": "effects:\n  - type: dynamic\n    name: g\n    effects:\n"
+         "      - {type: use, name: u, path: b.yml}\n"
+         "  - {type: use, name: v, path: sub/c.yml}\n"
+         "  - type: use\n    name: w\n    inline: |\n      effects:\n"
+         "        - {type: use, name: x, path: d.yml}\n",
+         "b.yml": MISSPELLED + "  - {type: use, name: u, path: sub/c.yml}\n",
+         "sub/c.yml": tool("json", "input: '[1]', indent: 2, zz: 1"),
+         "d.yml": tool("hash", "input: a, algoritm: md5")},
         "a.yml",
     ),
     "parameters that tools refuse, or leave out": ({"a.yml": steps(REFUSED)}, "a.yml"),

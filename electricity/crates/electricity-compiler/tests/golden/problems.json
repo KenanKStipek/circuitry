@@ -9099,6 +9099,42 @@
     ]
   },
   {
+    "name": "misspelled parameters of used documents, each found by two ways",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - type: dynamic\n    name: g\n    effects:\n      - {type: use, name: u, path: b.yml}\n  - {type: use, name: v, path: sub/c.yml}\n  - type: use\n    name: w\n    inline: |\n      effects:\n        - {type: use, name: x, path: d.yml}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, on_error: skip, provider: fs, params: {mode: read, pth: a}}\n  - {type: use, name: u, path: sub/c.yml}\n",
+      "sub/c.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {input: '[1]', indent: 2, zz: 1}}\n",
+      "d.yml": "effects:\n  - {type: tool, name: a, provider: hash, params: {input: a, algoritm: md5}}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "b.yml: effects[0]: the tool 'fs' has no parameter 'pth' — did you mean 'path', which it needs?",
+        "document_path": "effects[0].effects[0]",
+        "span": "4:8@60-4:41@93",
+        "fix": null
+      },
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "sub/c.yml: effects[0]: the tool 'json' has no parameter 'zz': it is ignored. In mode 'parse' it takes 'mode' and 'input'.",
+        "document_path": "effects[0].effects[0]",
+        "span": "4:8@60-4:41@93",
+        "fix": null
+      },
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "d.yml: effects[0]: the tool 'hash' has no parameter 'algoritm' — did you mean 'algorithm'? As written it is ignored.",
+        "document_path": "effects[2]",
+        "span": "6:4@140-10:43@234",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "parameters that tools refuse, or leave out",
     "entry": "a.yml",
     "files": {

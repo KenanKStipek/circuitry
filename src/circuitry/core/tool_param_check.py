@@ -15,12 +15,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..ask.step import known_when_it_runs
 from ..generated_doc import _normalize_name
 from ..secrets import is_secret_ref
 from .document_check import near_miss, only_close_name
+from .document_text import Document
 from .finding import Finding, Rename, Replace
 from .output_limit import MAX_OUTPUT_MB
 from .provider_names import PlacedEffect, placed_effects
@@ -28,7 +30,14 @@ from .provider_names import PlacedEffect, placed_effects
 if TYPE_CHECKING:
     from ..plugins.tool_params import OneOf, Param, ToolParams, When
 
-__all__ = ["ParamProblem", "ToolParamFindings", "param_problems", "tool_param_findings"]
+__all__ = [
+    "ParamProblem",
+    "ToolParamFindings",
+    "misspelled_params",
+    "misspelled_params_of_used_documents",
+    "param_problems",
+    "tool_param_findings",
+]
 
 #: These look at all of their ``params`` themselves when a document is checked,
 #: with sentences of their own.
@@ -107,6 +116,64 @@ def tool_param_findings(
             finding = _placed(problem, placed)
             is_error = problem.is_error and not placed.is_absorbed
             (found.errors if is_error else found.warnings).append(finding)
+    return found
+
+
+def misspelled_params(findings: Iterable[Finding]) -> list[Finding]:
+    """Those of the warnings that a run says too, before its first step (#1267):
+    of the names that no tool has."""
+    return [finding for finding in findings if finding.code == "unknown-key"]
+
+
+def misspelled_params_of_used_documents(
+    document: Any,
+    *,
+    root_path: Document,
+    runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
+    file_cache: dict[Path, bytes] | None = None,
+    is_left_out: Callable[[PlacedEffect], bool] = lambda _: False,
+) -> list[Finding]:
+    """The same of every document that *document* uses, itself or through
+    another, each once and with its path. The place is that of the step of
+    *document* that leads there. What a template names isn't known yet. *came_in*
+    as in :func:`circuitry.core.cycle_check.iter_use_children`."""
+    from .cycle_check import _start, _text_in, follow_use, load_orch
+    from .library_ref import build_registry
+
+    registry = build_registry(runtime)
+    root_folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
+    seen: set[tuple[Path, Path | None]] = set()
+    found: list[Finding] = []
+
+    def look_into(used: Any, folder: Path | None, came_in: Path | None, step: str | None) -> None:
+        for placed in placed_effects(used):
+            effect = placed.effect
+            if _normalize_name(effect.get("type")) != "use":
+                continue
+            if step is None and is_left_out(placed):
+                continue
+            own_step = step if step is not None else placed.inline_in or placed.place
+            named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
+            kind, value = next((each for each in named if each[1]), ("", ""))
+            there = value and follow_use(
+                kind, value, parent_dir=folder, came_in=came_in, registry=registry,
+                runtime=runtime,
+            )  # fmt: skip
+            if not there or (there.path, there.came_in) in seen:
+                continue
+            seen.add((there.path, there.came_in))
+            child = load_orch(there.named, file_cache=file_cache)
+            shown = there.path
+            if root_folder is not None and shown.is_relative_to(root_folder):
+                shown = shown.relative_to(root_folder)
+            for sentence in misspelled_params(tool_param_findings(child).warnings):
+                finding = Finding(f"{shown}: {sentence}", "child-document", own_step)
+                if finding not in found:
+                    found.append(finding)
+            look_into(child, there.path.parent, there.came_in, own_step)
+
+    look_into(document, root_folder, came_in, None)
     return found
 
 
