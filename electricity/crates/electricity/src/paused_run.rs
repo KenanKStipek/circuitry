@@ -227,7 +227,7 @@ fn forget_in(node: &mut Value, since: &str) -> bool {
         .or(time("created_at"))
         .is_some_and(|time| time < since);
     let is_of_this_run = !meta.is_empty() && !is_older;
-    let passes: Vec<String> = ["completed_passes", "finished_passes"]
+    let passes: Vec<String> = ["completed_passes", "failed_passes", "finished_passes"]
         .iter()
         .filter_map(|field| match meta.get(&Value::from(*field)) {
             Some(Value::List(numbers)) => Some(numbers),

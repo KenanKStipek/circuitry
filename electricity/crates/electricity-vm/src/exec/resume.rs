@@ -4,12 +4,18 @@
 use std::rc::Rc;
 
 /// `core/resume.py::Resume`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Resume {
     /// It runs from its start.
+    #[default]
     No,
     /// `--resume`: each node says whether it finished.
     Saved,
+    /// The same for a run that goes on after a restart, where another one was killed
+    /// (`core/resume.py::AFTER_RESTART_KEY`). Nobody has asked for another try, so what
+    /// had ended with an error counts as finished, too, and its failure is handed on
+    /// (`super::ended`).
+    AfterRestart,
     /// `--from`: the place says what is reused, and nothing is asked.
     At(Cursor),
     /// The effect itself is reused as it was recorded. Only `execute_op` is
@@ -77,14 +83,18 @@ impl Cursor {
 }
 
 impl Resume {
-    pub(crate) fn is_saved(&self) -> bool {
-        *self == Resume::Saved
+    pub fn is_saved(&self) -> bool {
+        matches!(self, Resume::Saved | Resume::AfterRestart)
+    }
+
+    pub fn is_after_restart(&self) -> bool {
+        *self == Resume::AfterRestart
     }
 
     pub(crate) fn placed(&self) -> Option<&Cursor> {
         match self {
             Resume::At(cursor) => Some(cursor),
-            Resume::No | Resume::Saved | Resume::Reused => None,
+            Resume::No | Resume::Saved | Resume::AfterRestart | Resume::Reused => None,
         }
     }
 }

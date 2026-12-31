@@ -82,10 +82,12 @@ class _Folder:
         (self.runs.work / "input.json").write_text(json.dumps({"input": {"items": [1, 2, 3]}}))
 
     def start(self, engine: str, *args: str) -> Any:
-        return self.runs.start(engine, *args, "--json", "--out", str(self.out))
+        as_json = ["--json"] if engine == "cof" else []  # electricity always gives it.
+        return self.runs.start(engine, *args, *as_json, "--out", str(self.out))
 
     def ends(self, process: Any) -> dict[str, Any]:
-        out, _said = process.communicate(timeout=60)
+        out, said = process.communicate(timeout=60)
+        assert out.startswith("{"), (out, said)
         told = json.loads(out)
         state = _comparable(json.loads(self.out.read_text())["prime"])
         return {

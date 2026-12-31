@@ -296,13 +296,18 @@ pub(crate) fn forget_ends(
         if counts {
             continue;
         }
-        if let Ok(Some(node)) = store.child(nodes, &key(&name)) {
-            super::pop_leaf(&node, "meta");
-            forget_ends_below(store, &node);
-        }
+        forget_end(store, nodes, &name);
     }
     for index in first..ops.len() {
         forget_record(store, holder, &records.key_of(index));
+    }
+}
+
+/// The step *name* in *nodes* hasn't ended, and none below it.
+pub(crate) fn forget_end(store: &Store, nodes: &NodeRef, name: &str) {
+    if let Ok(Some(node)) = store.child(nodes, &key(name)) {
+        super::pop_leaf(&node, "meta");
+        forget_ends_below(store, &node);
     }
 }
 

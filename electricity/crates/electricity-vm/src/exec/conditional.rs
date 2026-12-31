@@ -139,7 +139,7 @@ pub(crate) fn execute_conditional<'a>(
                     run_ctx,
                     observer,
                     token,
-                    BranchResume::of(&resume, saved_branch, None),
+                    BranchResume::of(resume, saved_branch, None),
                     question_only,
                     None,
                     None,
@@ -210,7 +210,7 @@ pub(crate) fn execute_conditional<'a>(
                     run_ctx,
                     observer,
                     token,
-                    BranchResume::of(&resume, saved_branch, saved_next),
+                    BranchResume::of(resume, saved_branch, saved_next),
                     question_only,
                     place.as_ref(),
                     record.as_ref(),
@@ -218,6 +218,7 @@ pub(crate) fn execute_conditional<'a>(
                 .await;
                 if let (Some(record), false) = (&record, result == Err(VmError::Stopped)) {
                     if let Err(err) = &result {
+                        note_branch_failure(store, op, record, err);
                         let text = match err {
                             VmError::Cancelled => interrupted_text(token),
                             other => other.to_string(),
@@ -245,19 +246,18 @@ enum BranchResume {
     Saved {
         branch: Option<String>,
         next: Option<u32>,
-        /// Whether what is there is from the run that this one resumes.
-        resumes: bool,
+        /// What the `if` was told about what is there.
+        resume: Resume,
     },
 }
 
 impl BranchResume {
-    fn of(resume: &Resume, branch: Option<String>, next: Option<u32>) -> Self {
+    fn of(resume: Resume, branch: Option<String>, next: Option<u32>) -> Self {
         let Some(cursor) = resume.placed() else {
-            let resumes = resume.is_saved();
             return BranchResume::Saved {
                 branch,
                 next,
-                resumes,
+                resume,
             };
         };
         match cursor.level() {
@@ -286,6 +286,15 @@ fn record_branch(store: &Store, record: &NodeRef, branch: Option<&str>) {
     store.set_leaf(record, key("branch"), branch);
 }
 
+/// `core/conditional.py::ConditionalRuntime._note_branch_failure`: *op*'s `on_error` only
+/// takes a failure of the condition, and `meta.error` can be that of either. So *meta* says
+/// if the branch failed (`super::ended`).
+fn note_branch_failure(store: &Store, op: &Op, meta: &NodeRef, error: &VmError) {
+    if op.on_error != OnError::Fail && !error.is_fatal() {
+        store.set_leaf(meta, key("branch_failed"), Value::Bool(true));
+    }
+}
+
 /// *meta*'s own current `error` value, if it is a string -- what
 /// [`execute_conditional`] reports to `effect_complete` instead of
 /// whatever `decide_and_run` itself returned (see that call site).
@@ -312,6 +321,7 @@ fn write_conditional_meta_start(
     store.set_leaf(meta, key("created_at"), Value::Str(now_iso()));
     store.set_leaf(meta, key("completed_at"), Value::None);
     store.set_leaf(meta, key("error"), Value::None);
+    super::pop_leaf(meta, "branch_failed");
     store.set_leaf(meta, key("mode"), Value::Str(cond.mode().to_string()));
     let threshold = match cond {
         Condition::Decision(decision) => decision.threshold,
@@ -669,6 +679,10 @@ async fn decide_and_run<'a>(
         }
     };
 
+    if let Some((_, meta)) = named {
+        // Also if the condition failed: its branch is yet to come.
+        store.set_leaf(meta, key("completed_at"), Value::None);
+    }
     let branch_ops: &[Op] = select_branch_ops(result, then_, else_);
     let branch_label = if result { "then" } else { "else" };
     // `core/conditional.py::ConditionalRuntime.execute`'s own
@@ -678,10 +692,12 @@ async fn decide_and_run<'a>(
     // when it is the exact branch the saved node took.
     let (branch_resume, saved_next) = match branch_resume {
         BranchResume::Placed { rest, .. } => (rest, None),
-        BranchResume::Saved { branch, next, .. } if branch.as_deref() == Some(branch_label) => {
-            (Resume::Saved, next)
-        }
-        BranchResume::Saved { resumes, .. } => {
+        BranchResume::Saved {
+            branch,
+            next,
+            resume,
+        } if branch.as_deref() == Some(branch_label) => (resume, next),
+        BranchResume::Saved { resume, .. } => {
             let records = match (named, place) {
                 (Some((node, _)), _) => Some(RecordRegion::of_part(
                     node,
@@ -690,7 +706,7 @@ async fn decide_and_run<'a>(
                 )),
                 (None, place) => place.map(|place| place.region(branch_label)),
             };
-            if let (true, Some(records)) = (resumes, records) {
+            if let (true, Some(records)) = (resume.is_saved(), records) {
                 unnamed::forget_ends(store, branch_parent, branch_ops, 0, &records);
             }
             (Resume::No, None)
@@ -815,6 +831,7 @@ async fn decide_and_run<'a>(
                 branch_ops,
             )
             .await
+            .and_then(super::ExecOutcome::handed_on)
         };
         match result {
             Ok(outcome) => {
@@ -924,6 +941,7 @@ async fn decide_and_run<'a>(
                 key("value"),
                 branch_value(result, branch_label, executed),
             );
+            note_branch_failure(store, op, meta, &err);
             store.set_leaf(meta, key("error"), Value::Str(err.to_string()));
             store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
         }

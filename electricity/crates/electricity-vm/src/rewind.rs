@@ -206,6 +206,15 @@ pub fn finished_ok(meta: Option<&Dict>) -> bool {
     meta.is_some_and(|meta| is_truthy(get(meta, "completed_at")) && !is_truthy(get(meta, "error")))
 }
 
+/// `core/resume.py::has_ended`, of the *meta* of a saved node.
+pub fn ended_somehow(meta: Option<&Dict>) -> bool {
+    let has = |meta: &Dict, field: &str| meta.contains_key(&Value::from(field));
+    meta.is_some_and(|meta| {
+        is_truthy(get(meta, "completed_at"))
+            && (!has(meta, "attempts") || has(meta, "retries_used"))
+    })
+}
+
 fn names(op: &Op) -> BTreeSet<String> {
     names_of_ops(std::slice::from_ref(op))
 }

@@ -128,6 +128,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) still_runs: &'a Value,
     /// What a run that is resumed has saved.
     pub(crate) saved: Option<&'a Value>,
+    /// It goes on after a restart, so what had failed has ended, too.
+    pub(crate) after_restart: bool,
 }
 
 impl Asked<'_> {
@@ -178,6 +180,10 @@ impl Asked<'_> {
                 .try_fold(saved.clone(), |node, part| below(&node, part))
         });
         let meta = node.and_then(|node| below(&node, "meta"));
-        electricity_vm::rewind::finished_ok(meta.as_ref().and_then(Value::as_dict))
+        let is_over = match self.after_restart {
+            true => electricity_vm::rewind::ended_somehow,
+            false => electricity_vm::rewind::finished_ok,
+        };
+        is_over(meta.as_ref().and_then(Value::as_dict))
     }
 }

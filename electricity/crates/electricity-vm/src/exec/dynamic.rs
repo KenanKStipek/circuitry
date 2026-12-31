@@ -41,10 +41,11 @@ use super::{
     normalize_labels, store_err, wrap_effect_error,
 };
 use crate::{CancellationToken, Frame, NodeRef, RunContext, RunObserver, Store, VmError};
-use electricity_bytecode::{LoopFlow, NodeKind, OnError, Op, Region};
+use electricity_bytecode::{LeafKind, LoopFlow, NodeKind, OnError, Op, Region};
 use electricity_value::Value;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
+use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 
 /// `datetime.now(timezone.utc).isoformat()` -- always includes a
@@ -230,6 +231,9 @@ pub(crate) fn execute_dynamic<'a>(
         if resume == Resume::No {
             super::unnamed::forget_records(store, &dyn_node, None);
         }
+        if !resume.is_after_restart() {
+            super::pop_leaf(&meta_node, FAILED_BRANCHES);
+        }
         write_dynamic_meta_start(store, &meta_node, run_ctx, flow, op.labels.as_ref());
 
         // *ctx_chain* for this dynamic's own children always extends the
@@ -302,6 +306,8 @@ pub(crate) fn execute_dynamic<'a>(
         let goes_on = resume != Resume::No;
         let noted = super::noted::start(store, &dyn_node, region_ops(body), cleanup, "", goes_on);
         let records = RecordRegion::of_group(&dyn_node, noted);
+        // Whether a step of the body has begun, and isn't only reused.
+        let has_run = Cell::new(false);
         let body_result = match body {
             Region::Block { ops, .. } => {
                 execute_chain(
@@ -314,8 +320,9 @@ pub(crate) fn execute_dynamic<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume,
+                    resume.clone(),
                     Some(&records),
+                    &has_run,
                 )
                 .await
             }
@@ -336,9 +343,10 @@ pub(crate) fn execute_dynamic<'a>(
                     run_ctx,
                     observer,
                     token,
-                    resume,
+                    resume.clone(),
                     had_finished,
                     records.clone().of_branches(),
+                    &has_run,
                 )
                 .await
             }
@@ -386,30 +394,45 @@ pub(crate) fn execute_dynamic<'a>(
                 // second one still ends what it runs: that goes by
                 // `electricity_tools::run_processes`, not by a token (#796).
                 let finally_token = CancellationToken::new();
+                let after_restart = resume.is_after_restart();
+                let goes_on = after_restart && !has_run.get();
                 for name in names_of_ops(ops) {
-                    super::noted::note(store, &dyn_node, &name, &records.finally());
+                    let place = records.finally();
+                    super::noted::note_cleanup(store, &dyn_node, &name, &place, goes_on);
                 }
-                Some(
-                    // `core/dynamic.py::_execute_chain`'s own
-                    // `resume_active=False`: cleanup always reruns in
-                    // full, resumed or not (this crate's own doc
-                    // comment on `execute_chain`'s `resume_active`
-                    // parameter).
-                    execute_chain(
-                        ops,
-                        store,
-                        &dyn_node,
-                        name,
-                        &child_chain,
-                        &finally_frame,
-                        run_ctx,
-                        observer,
-                        &finally_token,
-                        Resume::No,
-                        None,
-                    )
-                    .await,
-                )
+                // `--resume` runs all of it again. After a restart, the run had been in
+                // here already if no step of the body ran: what had ended counts, up to a
+                // step whose node another one writes, too.
+                let unsure = crate::writes::written_again(region_ops(body), ops);
+                let kept = match goes_on {
+                    true => forget_cleanup_after_the_first(store, &dyn_node, ops, &unsure),
+                    false => 0,
+                };
+                if after_restart && !goes_on {
+                    forget_cleanup(store, &dyn_node, ops, &unsure);
+                }
+                let (kept, begun_again) = ops.split_at(kept);
+                let mut result = Ok(());
+                for (ops, resume) in [(kept, resume), (begun_again, Resume::No)] {
+                    if result.is_ok() {
+                        result = execute_chain(
+                            ops,
+                            store,
+                            &dyn_node,
+                            name,
+                            &child_chain,
+                            &finally_frame,
+                            run_ctx,
+                            observer,
+                            &finally_token,
+                            resume,
+                            None,
+                            &has_run,
+                        )
+                        .await;
+                    }
+                }
+                Some(result)
             }
             Some(_) => unreachable!("a dynamic's own finally: is always a Block"),
             None => None,
@@ -446,6 +469,7 @@ pub(crate) fn execute_dynamic<'a>(
         if stopped && finally_exc.is_none() {
             // `--until`: unfinished and without an error, so that `--resume` goes on
             // from here.
+            super::pop_leaf(&meta_node, FAILED_BRANCHES);
             observer.effect_complete(&effect_path, instance, None, false);
             return Err(VmError::Stopped);
         }
@@ -481,6 +505,7 @@ pub(crate) fn execute_dynamic<'a>(
             store.set_leaf(&dyn_node, key("value"), Value::Bool(true));
             None
         };
+        super::pop_leaf(&meta_node, FAILED_BRANCHES);
         store.set_leaf(&meta_node, key("completed_at"), Value::Str(now_iso()));
 
         observer.effect_complete(
@@ -702,8 +727,9 @@ fn execute_chain<'a>(
     // branch: "positional, not per-effect").
     resume: Resume,
     // Where its unnamed `if`s and loops leave a record (#1116), and its steps are
-    // noted: not in a `finally:`, which always runs.
+    // noted: not in a `finally:`.
     records: Option<&'a RecordRegion>,
+    has_run: &'a Cell<bool>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let mut region = RegionResume::new(resume);
@@ -733,6 +759,10 @@ fn execute_chain<'a>(
                 ops,
             )
             .await;
+            if has_begun_now(&result) {
+                has_run.set(true);
+            }
+            let result = result.and_then(super::ExecOutcome::handed_on);
             let outcome = result.map_err(|e| {
                 if e == VmError::Stopped {
                     stop.ended_inside();
@@ -782,6 +812,7 @@ fn execute_tree<'a>(
     // Whether *dyn_node* says that the group had finished.
     had_finished: bool,
     records: RecordRegion,
+    has_run: &'a Cell<bool>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
         let n = branch_ops.len();
@@ -812,6 +843,9 @@ fn execute_tree<'a>(
         // isolated branch store is the only thing any of them can write
         // into until the merge below).
         let tree_chain: CtxChain = vec![CtxSource::Frozen(super::live_ctx(ctx_chain, store))];
+        let meta = store
+            .ensure_dict(dyn_node, key("meta"))
+            .map_err(store_err)?;
         let branches = store.parallel_branches(dyn_node, n).map_err(store_err)?;
         // `cof run --resume` (#356 follow-up's own tree-seed comment in
         // `core/dynamic.py`): a branch store starts life empty, so
@@ -853,7 +887,7 @@ fn execute_tree<'a>(
                     let saved = super::unnamed::saved_record(store, &records.place(idx), branch_op);
                     let is_completed = saved
                         .as_ref()
-                        .is_some_and(|record| super::unnamed::record_completed_ok(store, record));
+                        .is_some_and(|record| super::ended::counts(store, record, &resume));
                     let names = op_effect_names(branch_op);
                     let is_if = matches!(branch_op.kind, NodeKind::Control(Region::If { .. }));
                     let goes_on = saved.is_some() && is_if;
@@ -879,7 +913,10 @@ fn execute_tree<'a>(
                 };
                 if let Some(existing) = dyn_node.borrow().get(&key(branch_name)).cloned() {
                     let is_completed = match &existing {
-                        crate::Slot::Node(n) => super::effect_completed_ok(store, n),
+                        crate::Slot::Node(n) => matches!(
+                            store.child(n, &key("meta")),
+                            Ok(Some(ref meta)) if super::ended::counts(store, meta, &resume)
+                        ),
                         crate::Slot::Value(_) => false,
                     };
                     let of_this_branch = match existing {
@@ -900,6 +937,20 @@ fn execute_tree<'a>(
                 }
             }
         }
+        let begins_again = |idx: &usize| !are_kept && sharing.contains(idx);
+        let mut failed_before = Vec::new();
+        let mut has_begun = BTreeSet::new();
+        if resume.is_after_restart() {
+            let is_kept = |idx: &usize| !begins_again(idx);
+            failed_before =
+                branches_that_had_failed(store, dyn_node, branch_ops, &records, is_kept);
+            has_begun = (0..n)
+                .filter(|&idx| {
+                    let meta = meta_of_branch(store, dyn_node, &branch_ops[idx], &records, idx);
+                    meta.is_some_and(|meta| !meta.borrow().is_empty())
+                })
+                .collect();
+        }
         let stop = frame.stop_after();
         observer.register_tree_branches(&container_path, &branches);
 
@@ -913,11 +964,20 @@ fn execute_tree<'a>(
         // is moved into `store.merge` below.
         let set_here = region.set_at().is_some() && stop.is_some_and(StopAfter::already_set);
         let (tree_errors, refused, interrupted, until) = {
-            let mut pending: VecDeque<usize> = (0..n).collect();
+            let had_failed = |idx: &usize| failed_before.iter().any(|(failed, _)| failed == idx);
+            let mut pending: VecDeque<usize> = (0..n).filter(|idx| !had_failed(idx)).collect();
             let mut in_flight = FuturesUnordered::new();
-            let mut tree_errors: Vec<VmError> = Vec::new();
+            let mut tree_errors: Vec<BranchError> = Vec::new();
+            for (idx, failure) in &failed_before {
+                if !(stop_on_error && !tree_errors.is_empty()) {
+                    tree_errors.push(failure.wrapped(container_name, &branch_ops[*idx]));
+                }
+            }
             let mut interrupted = false;
-            let mut stopped = false;
+            let mut stopped = stop_on_error && !tree_errors.is_empty();
+            if stopped {
+                pending.retain(|idx| has_begun.contains(idx));
+            }
             // `--until`'s step ended in a branch.
             let mut until = set_here;
 
@@ -926,6 +986,7 @@ fn execute_tree<'a>(
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
                 let records = &records;
+                let meta = &meta;
                 let resume = match sharing.contains(&idx) {
                     true if are_kept => Resume::Reused,
                     true => Resume::No,
@@ -951,6 +1012,16 @@ fn execute_tree<'a>(
                         &[],
                     )
                     .await;
+                    if has_begun_now(&result) {
+                        has_run.set(true);
+                    }
+                    let result = result.and_then(super::ExecOutcome::handed_on);
+                    if let Err(error) = result.as_ref() {
+                        if !error.is_fatal() {
+                            note_failed_branch(store, meta, idx, &shown_type(error));
+                            observer.write();
+                        }
+                    }
                     // The other branches finish; the group stops after them.
                     let until_here = stop.is_some_and(|stop| stop.take().is_some())
                         || matches!(result, Err(VmError::Stopped));
@@ -1008,8 +1079,11 @@ fn execute_tree<'a>(
                         // exactly one failure, never more, ever lands in
                         // `tree_errors` once `stopped` is set.
                         if !stopped {
-                            let label = effect_label(container_name, &branch_ops[idx]);
-                            tree_errors.push(wrap_effect_error(&label, e));
+                            let failure = BranchError {
+                                shown_type: shown_type(&e),
+                                error: e,
+                            };
+                            tree_errors.push(failure.wrapped(container_name, &branch_ops[idx]));
                             if stop_on_error {
                                 stopped = true;
                             }
@@ -1021,9 +1095,13 @@ fn execute_tree<'a>(
                 if token.is_signalled() {
                     interrupted = true;
                 }
-                if interrupted || stopped {
+                if interrupted {
                     pending.clear();
-                } else if let Some(next_idx) = pending.pop_front() {
+                } else if stopped {
+                    // One that had begun before the restart goes on, whatever has failed.
+                    pending.retain(|idx| has_begun.contains(idx));
+                }
+                if let Some(next_idx) = pending.pop_front() {
                     in_flight.push(launch(next_idx));
                 }
             }
@@ -1067,6 +1145,152 @@ fn execute_tree<'a>(
         }
         Ok(())
     })
+}
+
+/// `core/dynamic.py::_FAILED_BRANCHES`: in the `meta` of a `flow: tree` group that isn't
+/// over, which of its branches have failed, in this order, and with what type of exception.
+/// The group's own text has both, and the nodes of the branches have neither. A run that
+/// goes on after a restart needs it.
+const FAILED_BRANCHES: &str = "failed_branches";
+
+/// The failure of a branch, and what the group's text calls it if several fail.
+struct BranchError {
+    shown_type: String,
+    error: VmError,
+}
+
+impl BranchError {
+    /// It says of which *branch* it is.
+    fn wrapped(&self, container_name: &str, branch: &Op) -> BranchError {
+        let label = effect_label(container_name, branch);
+        BranchError {
+            shown_type: self.shown_type.clone(),
+            error: wrap_effect_error(&label, self.error.clone()),
+        }
+    }
+}
+
+/// `core/dynamic.py::_shown_type`.
+fn shown_type(error: &VmError) -> String {
+    let class = error.displayed_class();
+    class
+        .unwrap_or(electricity_tools::PyExc::RuntimeError)
+        .to_string()
+}
+
+/// Whether the step with this *outcome* has begun, and wasn't only reused.
+fn has_begun_now(outcome: &Result<super::ExecOutcome, VmError>) -> bool {
+    use super::ExecOutcome::{HadFailed, NotRan};
+    !matches!(outcome, Ok(NotRan | HadFailed(_)))
+}
+
+fn note_failed_branch(store: &Store, meta: &NodeRef, index: usize, shown_type: &str) {
+    let mut noted = match store.peek(meta, &key(FAILED_BRANCHES)) {
+        Some(crate::Slot::Value(Value::List(ref noted))) => noted.clone(),
+        _ => Vec::new(),
+    };
+    let mut entry = electricity_value::Dict::new();
+    entry.insert(key("at"), Value::from(index as i64));
+    entry.insert(key("type"), key(shown_type));
+    noted.push(Value::Dict(entry));
+    store.set_leaf(meta, key(FAILED_BRANCHES), Value::List(noted));
+}
+
+/// The `meta` that an earlier run left of a branch, or the record of one without a name.
+fn meta_of_branch(
+    store: &Store,
+    dyn_node: &NodeRef,
+    branch: &Op,
+    records: &RecordRegion,
+    index: usize,
+) -> Option<NodeRef> {
+    let place = records.place(index);
+    let Some(name) = &branch.name else {
+        return super::unnamed::saved_record(store, &place, branch);
+    };
+    match super::noted::saved_step(store, dyn_node, name, Some(&place)) {
+        super::noted::SavedStep::Node(node) => store.child(&node, &key("meta")).ok().flatten(),
+        _ => None,
+    }
+}
+
+/// `core/dynamic.py::DynamicRuntime._failed_before`: the branches that had failed before the
+/// restart, in the order in which they did, of those that are kept.
+fn branches_that_had_failed(
+    store: &Store,
+    dyn_node: &NodeRef,
+    branches: &[Op],
+    records: &RecordRegion,
+    is_kept: impl Fn(&usize) -> bool,
+) -> Vec<(usize, BranchError)> {
+    let Ok(Some(meta)) = store.child(dyn_node, &key("meta")) else {
+        return Vec::new();
+    };
+    let noted = store.saved(&meta);
+    let noted = noted
+        .as_dict()
+        .and_then(|meta| meta.get(&key(FAILED_BRANCHES)));
+    let noted = noted.and_then(Value::as_list).unwrap_or_default();
+    let note_of = |index: usize| {
+        let at = Value::from(index as i64);
+        let is_it = |note: &Value| note.as_dict().and_then(|it| it.get(&key("at"))) == Some(&at);
+        let number = noted.iter().position(is_it)?;
+        let shown_type = noted[number].as_dict()?.get(&key("type"))?.as_str()?;
+        Some((number, shown_type.to_string()))
+    };
+    let mut found = Vec::new();
+    for index in (0..branches.len()).filter(is_kept) {
+        let branch = &branches[index];
+        let ended = meta_of_branch(store, dyn_node, branch, records, index);
+        let failure = ended.and_then(|it| super::ended::failure_to_hand_on(store, branch, &it));
+        if let Some(error) = failure {
+            let note = note_of(index);
+            let number = note.as_ref().map_or(noted.len(), |(number, _)| *number);
+            let shown_type = note.map_or_else(|| shown_type(&error), |(_, shown_type)| shown_type);
+            found.push((number, index, BranchError { shown_type, error }));
+        }
+    }
+    found.sort_by_key(|(number, index, _)| (*number, *index));
+    // Those that begin again can fail again.
+    super::pop_leaf(&meta, FAILED_BRANCHES);
+    for (_, index, failure) in &found {
+        note_failed_branch(store, &meta, *index, &failure.shown_type);
+    }
+    let found = found.into_iter();
+    found.map(|(_, index, failure)| (index, failure)).collect()
+}
+
+/// `core/dynamic.py::DynamicRuntime._forget_cleanup`: none of *ops*, steps of a `finally:`,
+/// has ended yet. A name in *unsure* can be that of another step.
+fn forget_cleanup(store: &Store, dyn_node: &NodeRef, ops: &[Op], unsure: &BTreeSet<String>) {
+    for name in names_of_ops(ops).difference(unsure) {
+        super::unnamed::forget_end(store, dyn_node, name);
+    }
+}
+
+/// A run goes on in a `finally:` with these *ops*. How many of them can be kept, or gone
+/// on in: those up to the first one with a name in *unsure*. The ones after the first that
+/// hadn't ended still have to be done.
+fn forget_cleanup_after_the_first(
+    store: &Store,
+    dyn_node: &NodeRef,
+    ops: &[Op],
+    unsure: &BTreeSet<String>,
+) -> usize {
+    let is_unsure = |op: &Op| !op_effect_names(op).is_disjoint(unsure);
+    let sure = ops.iter().position(is_unsure).unwrap_or(ops.len());
+    let begins = |op: &Op| {
+        let node = op.name.as_deref().map(key);
+        let node = node.and_then(|name| store.child(dyn_node, &name).ok().flatten());
+        let meta = node.and_then(|node| store.child(&node, &key("meta")).ok().flatten());
+        let is_report =
+            matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(**leaf, LeafKind::Report(_)));
+        op.enabled && !is_report && !meta.is_some_and(|meta| super::ended::has_ended(store, &meta))
+    };
+    if let Some(first) = ops[..sure].iter().position(begins) {
+        forget_cleanup(store, dyn_node, &ops[first + 1..], unsure);
+    }
+    sure
 }
 
 /// `core/dynamic.py::DynamicRuntime._branches_that_share_a_name`: the tree's node has only
@@ -1137,9 +1361,9 @@ fn forget_branches(
 /// than discarding it to [`electricity_tools::ErrorCause::None`] -- a
 /// bare pass-through of the one real underlying failure, same as a
 /// chain's own single-step wrap already does through [`wrap_effect_error`].
-fn combine_tree_errors(mut errors: Vec<VmError>) -> VmError {
+fn combine_tree_errors(mut errors: Vec<BranchError>) -> VmError {
     if errors.len() == 1 {
-        let err = errors.remove(0);
+        let err = errors.remove(0).error;
         let cause = match &err {
             VmError::Raised { cause, .. } => cause.clone(),
             _ => electricity_tools::ErrorCause::None,
@@ -1152,11 +1376,8 @@ fn combine_tree_errors(mut errors: Vec<VmError>) -> VmError {
         };
     }
     let mut parts = vec![format!("{} effects failed in parallel:", errors.len())];
-    for (i, err) in errors.iter().enumerate() {
-        match err.displayed_class() {
-            Some(class) => parts.push(format!("  [{}] {class}: {err}", i + 1)),
-            None => parts.push(format!("  [{}] {err}", i + 1)),
-        }
+    for (i, BranchError { shown_type, error }) in errors.iter().enumerate() {
+        parts.push(format!("  [{}] {shown_type}: {error}", i + 1));
     }
     VmError::Raised {
         py_class: electricity_tools::PyExc::TreeExecutionError,

@@ -161,7 +161,7 @@ impl Prepared {
 pub(crate) fn prepare(
     steps: &StepRange,
     set: &[(String, Value)],
-    resume: bool,
+    resume: Resume,
     store: &Store,
     program: &Program,
     runtime_config: &Value,
@@ -170,14 +170,14 @@ pub(crate) fn prepare(
     now: &str,
 ) -> Result<Prepared, String> {
     let mut prepared = Prepared {
-        resume: if resume { Resume::Saved } else { Resume::No },
+        resume: resume.clone(),
         stop_after: None,
         notes: Vec::new(),
         begun: None,
         cursor: Vec::new(),
     };
     let root_key = Value::from(program.root.name.as_deref().unwrap_or("prime"));
-    if resume {
+    if resume.is_saved() {
         let prime = store.child(&store.root, &root_key).ok().flatten();
         let mut prime = prime.map_or(Value::None, |prime| store.saved(&prime));
         if drop_bad_writes(&mut prime) {
@@ -223,7 +223,7 @@ pub(crate) fn prepare(
             .ok()
             .flatten()
             .map_or(Value::None, |prime| store.snapshot(&prime));
-        let start = match (steps.starts_at_a_step(), resume) {
+        let start = match (steps.starts_at_a_step(), resume.is_saved()) {
             (true, _) => Start::At {
                 from_path: first_step(steps, set),
                 prime: &prime,
