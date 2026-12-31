@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import threading
 import time
 from collections.abc import Iterator
@@ -24,8 +25,9 @@ from circuitry.ask.folder import (
 )
 from circuitry.ask.form import check_answer, read_form
 from circuitry.ask.terminal import Terminal, Typed
-from circuitry.cli.answer import _ask, _waits_on
+from circuitry.cli.answer import _ask, _end_with_cleanup, _waits_on
 from circuitry.cli.app import app
+from circuitry.core.cancellation import deferred_signal_region
 
 FORM = {"what": {"options": ["publish", "stop"], "default": "stop"}, "file": {"format": "file", "required": False}}
 
@@ -296,6 +298,23 @@ def test_ctrl_c_right_after_a_line_lets_the_countdown_go_on(asks: Any, monkeypat
     with pytest.raises(KeyboardInterrupt):
         _ask([(run, run.questions[0])])
     assert not (question.folder / "hold.json").exists()
+
+
+def test_ctrl_c_ends_no_line_of_the_form_and_a_second_one_not_the_last_words() -> None:
+    before = _end_with_cleanup()
+    done = []
+    try:
+        with pytest.raises(KeyboardInterrupt), deferred_signal_region():
+            signal.raise_signal(signal.SIGINT)
+            done.append("the form is written")
+        signal.raise_signal(signal.SIGINT)
+        done.append("the last line is written")
+        with pytest.raises(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+    assert done == ["the form is written", "the last line is written"]
 
 
 @pytest.mark.parametrize(
