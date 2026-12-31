@@ -351,7 +351,8 @@ pub(crate) async fn execute_loop(
         };
         let prior_completed = prior("completed_passes");
         // After a restart, nobody has asked for another try of these.
-        let prior_failed = match resume.is_after_restart() {
+        let goes_past_a_failure = matches!(op.on_error, OnError::Continue);
+        let prior_failed = match goes_past_a_failure && resume.is_after_restart() {
             true => prior("failed_passes"),
             false => BTreeSet::new(),
         };

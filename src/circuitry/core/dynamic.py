@@ -1060,7 +1060,8 @@ class DynamicRuntime:
             else:
                 dyn["value"] = True
 
-            meta.pop(FAILED_BRANCHES, None)
+            if CUT_OFF not in meta:  # Such a group can still go on.
+                meta.pop(FAILED_BRANCHES, None)
             meta["completed_at"] = _now_iso()
             # Balances the start fired above, on every exit — success, a body
             # failure, a finally failure, or both.

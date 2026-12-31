@@ -334,22 +334,25 @@ Per-effect-type `meta` (confirmed field sets from live runs):
   inputs (redacted-free copy of rendered child inputs), orchestration_sha256,
   library_ref? (pin, ref: children only), expect?, retries_used?,
   attempts? (present exactly when retries_used is; one entry per attempt,
-  oldest first -- see "Retries" below), finally_error?`.
+  oldest first -- see "Retries" below), finally_error?, cut_off?`. (`cut_off`,
+  here and in the containers below: a signal or a limit ended it, see §8.5.)
 - **loop** (named only — unnamed loops write no node of their own, see §2.4):
   `mode ("each"|model/cel string for while), each_in_path?, each_as?,
   max_iterations?, min_iterations, labels, completed_passes[], failed_passes?,
   finished_passes[] and item_digests[] (flow: tree only, see §8.5),
   progress {done, total, elapsed_s, eta_s}, answer/adapter/model/tokens_* (
-  while mode:model only), error, each_in_error? (collection_unresolved only)`.
+  while mode:model only), error, each_in_error? (collection_unresolved only),
+  cut_off?`.
   Node `value`: `{"iterations": N, "termination": {"reason": ..., "unvisited"?,
   "detail"?}, "effects_by_iteration": [...]}`.
 - **dynamic** (`core/dynamic.py:94`): `adapter, model, tokens_sent/received
   (always null — a dynamic never dispatches itself), flow, dry_run, labels,
-  finally_error?`. Node `value`: `True` on success, `False` on any failure
+  finally_error?, failed_branches? (flow: tree only, until it is over),
+  cut_off?`. Node `value`: `True` on success, `False` on any failure
   (body or `finally:`).
 - **conditional/if** (named only, `core/conditional.py:54`): `mode, threshold,
   labels, condition_result, branch ("then"|"else"), answer/adapter/model/
-  tokens_* (mode:model only)`. Node `value`:
+  tokens_* (mode:model only), branch_failed? (with an on_error), cut_off?`. Node `value`:
   `{"result": bool, "branch": "then"|"else", "effects": [{"index","type","name"}]}`.
 - **reflector** (`core/reflector.py:72`): `meta.iterations` — a list of one
   record per iteration (`{i, plan_from_step, done, stop, parsed, error,

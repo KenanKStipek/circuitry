@@ -511,7 +511,10 @@ pub(crate) fn execute_dynamic<'a>(
             store.set_leaf(&dyn_node, key("value"), Value::Bool(true));
             None
         };
-        super::pop_leaf(&meta_node, FAILED_BRANCHES);
+        // One that was cut off can still go on.
+        if store.peek(&meta_node, &key(CUT_OFF)).is_none() {
+            super::pop_leaf(&meta_node, FAILED_BRANCHES);
+        }
         store.set_leaf(&meta_node, key("completed_at"), Value::Str(now_iso()));
 
         observer.effect_complete(

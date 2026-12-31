@@ -527,7 +527,8 @@ class LoopRuntime:
                 }
                 prior_completed = prior.get("completed_passes", set())
                 prior_failed: set[int] = set()
-                if try_since(self.runtime_config) is not None:
+                goes_past_a_failure = self.defn.on_error == "continue"
+                if goes_past_a_failure and try_since(self.runtime_config) is not None:
                     # Nobody has asked for another try of these.
                     prior_failed = prior.get("failed_passes", set())
                 while resume_from in prior_completed or resume_from in prior_failed:

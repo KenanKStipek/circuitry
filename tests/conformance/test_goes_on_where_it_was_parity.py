@@ -238,7 +238,9 @@ _CUT_OFF = {
     "a group": "{type: dynamic, name: all, on_error: skip, effects: [LONG, AFTER]}",
     "a group whose failure counts": "{type: dynamic, name: all, effects: [LONG, AFTER]}",
     "a group beside another one": "{type: dynamic, name: all, flow: tree, on_error: skip, effects: [{type: dynamic, name: a, on_error: skip, effects: [LONG, AFTER]}, {type: dynamic, name: b, effects: [BESIDE]}]}",
+    "a group beside one that has failed": "{type: dynamic, name: all, flow: tree, on_error: skip, effects: [{type: dynamic, name: b, flow: tree, effects: [FAILS, TOO]}, {type: dynamic, name: a, effects: [LONG, LATE]}]}",
     "a loop": "{type: loop, name: all, on_error: continue, each: {in: input.items, as: it}, body: [LONG, AFTER]}",
+    "a loop that ends in a finally": "{type: loop, name: all, on_error: break, each: {in: input.items, as: it}, body: [{type: dynamic, name: a, effects: [FAILS], finally: [LONG]}, AFTER]}",
     "a loop with a while": "{type: loop, name: all, on_error: break, max_iterations: 2, while: YES, body: [LONG, AFTER]}",
     "a loop whose passes run at the same time": "{type: loop, name: all, flow: tree, on_error: continue, each: {in: input.one, as: it}, body: [LONG, AFTER]}",
     "a loop without a name": "{type: loop, on_error: continue, each: {in: input.items, as: it}, body: [LONG, AFTER]}",
@@ -263,7 +265,9 @@ def test_what_a_signal_has_cut_off_begins_again(folders: Any, what: str, first: 
         until = f"for i in $(seq 600); do test -e {name}.go && break; sleep 0.1; done"
         return _writes(name, name, then=f"; {until}")
 
+    late = _writes("late", "late", then="; sleep 2; exit 3")  # Also in one go it fails after the others.
     steps = {"LONG": waits("long"), "AFTER": _does("after"), "BESIDE": _does("beside"), "YES": _YES}
+    steps |= {"FAILS": _fails("fails"), "TOO": _fails("too"), "LATE": late}
     cut_off = re.sub("|".join(steps), lambda word: steps[word[0]], _CUT_OFF[what])
     document = f"effects: [{_asks()}, {cut_off}, {_does('last')}]\nfinally: [{waits('slow')}]"
     in_one_go, folder = (folders(document) for _ in range(2))
@@ -283,14 +287,14 @@ def test_what_a_signal_has_cut_off_begins_again(folders: Any, what: str, first: 
     runs.answer()
     process = folder.start(second, "--resume", runs.folder().name)
     runs.wait_for("long")
-    if what == "a group beside another one":
+    if what.startswith("a group beside"):
         until = time.monotonic() + _DEADLINE_S
         while not _has_an_end(json.loads((runs.folder() / "state.json").read_text())["prime"]["all"].get("b")):
             assert time.monotonic() < until, "the other group didn't end"
             time.sleep(0.05)
     os.kill(process.pid, signal.SIGTERM)
     again = ["long", "slow"]
-    if what == "a finally":  # A signal doesn't cut it short. What comes after it doesn't begin.
+    if what.endswith("a finally"):  # A signal doesn't cut it short. What comes after it doesn't begin.
         time.sleep(0.5)
         again = ["slow"]
         (runs.work / "long.go").touch()
@@ -301,6 +305,8 @@ def test_what_a_signal_has_cut_off_begins_again(folders: Any, what: str, first: 
         (runs.work / name).touch()
     ended = folder.ends(folder.start(first, "--resume", runs.folder().name))
     assert ended["log"][-2:] == ["last", "slow"]
+    if what == "a loop that ends in a finally":  # The group had failed, and says what came while it cleaned up.
+        assert ended["state"]["all"]["iter_0"]["a"]["meta"].pop("finally_error") == "Interrupted (SIGTERM)"
     for each in (whole, ended):
         each["log"].sort()
     assert ended == {**whole, "log": sorted([*whole["log"], *again])}
