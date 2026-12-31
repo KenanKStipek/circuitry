@@ -1,0 +1,54 @@
+name: Questions in loops
+effects:
+  - type: loop
+    each: {in: input.pages, as: page}
+    body:
+      - {type: tool, name: go, provider: ask, params: {question: "Publish this page?"}}
+      - {type: tool, name: sure, provider: ask, params: {question: "Really?"}}
+  # Each of the two begins again.
+  - type: loop
+    while: {mode: cel, expr: "true"}
+    max_iterations: 2
+    body:
+      - type: if
+        if: {mode: cel, expr: "true"}
+        then:
+          - type: loop
+            flow: tree
+            each: {in: input.pages, as: page}
+            body:
+              - {type: tool, name: either, provider: " ASK ", params: {question: "Which one?"}}
+  # So does a loop with a name in one without.
+  - type: loop
+    each: {in: input.pages, as: page}
+    body:
+      - type: loop
+        name: tries
+        while: {mode: cel, expr: "true"}
+        max_iterations: 2
+        body:
+          - {type: tool, name: again, provider: ask, params: {question: "Once more?"}}
+  # These go on.
+  - type: loop
+    name: pages
+    each: {in: input.pages, as: page}
+    body:
+      - {type: tool, name: fine, provider: ask, params: {question: "Publish this page?"}}
+  - type: loop
+    each: {in: input.pages, as: page}
+    body:
+      - {type: yield, name: said, template: "{{page}}"}
+  # In these, a name is no way out.
+  - type: dynamic
+    name: whole
+    resume: restart
+    effects:
+      - type: loop
+        each: {in: input.pages, as: page}
+        body:
+          - {type: tool, name: from_the_start, provider: ask, params: {question: "Publish this page?"}}
+finally:
+  - type: loop
+    each: {in: input.pages, as: page}
+    body:
+      - {type: tool, name: at_the_end, provider: ask, params: {question: "Remove this page?"}}

@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,6 +41,8 @@ _POLL_S = 0.05
 #: Fewer characters could be a number of the list, and are the beginning of many ids.
 _SHORTEST_BEGINNING = 4
 _MAX_TITLE = 40
+#: How long a step takes at most, as a rule, from when it begins until it has asked.
+_ASKS_WITHIN_S = 3.0
 _GOES_ON_ELSEWHERE = "somebody else goes on with this run just now. Send it again in a moment"
 
 
@@ -421,7 +424,7 @@ def _why_not_taken(run: WaitingRun, question: WaitingQuestion, outcome: Outcome)
         return f"{which}: {_step(run, question)} has an answer from somebody else already."
     if outcome.kind == "waits":
         return f"{which} hasn't looked at the answer yet. It will once it goes on."
-    if run.is_paused:
+    if run.is_paused or _who_goes_on_with(run) is not None:
         return _why_not_there(run, question)
     if question.is_answered and _is_paused_now(run):
         return f"{which} isn't there any more, but it has the answer. {_how_it_goes_on(run)}"
@@ -429,16 +432,49 @@ def _why_not_taken(run: WaitingRun, question: WaitingQuestion, outcome: Outcome)
 
 
 def _why_not_there(run: WaitingRun, question: WaitingQuestion) -> str:
-    """Of a paused run that has gone."""
-    now = _where_it_is_now(run, question)
+    """Of a run that isn't there, and whose questions have gone, too."""
+    path = question.data["path"]
+    now, goes_on = _where_it_is_now(run, question), _who_goes_on_with(run)
+    if goes_on is None:
+        return f"{_which(run)}: {path} doesn't wait for this answer any more."
+    said = f"Somebody else goes on with this run already, as {_which(goes_on)}."
     if now is None:
-        return f"{_which(run)}: {question.data['path']} doesn't wait for this answer any more."
+        return f"{said} {_what_it_asks_instead(run, question)}"
     goes_on, asked = now
-    said = f"Somebody else goes on with this run already, as {_which(goes_on)}"
     if asked is None:
-        return f"{said}. It hasn't asked at {question.data['path']} again yet."
-    step = _step(goes_on, asked)
-    return f"{said}. The question is open there: cof answer {_id(goes_on)} --step {step}"
+        return f"{said} It hasn't asked at {path} again yet."
+    return f"{said} The question is open there: {_command_for(goes_on, asked)}"
+
+
+def _what_it_asks_instead(run: WaitingRun, question: WaitingQuestion) -> str:
+    """Of a question that nobody goes on with, because what is around its step has begun
+    again. The new one has another number, and can be about something else."""
+    path = question.data["path"]
+    deadline = time.monotonic() + _ASKS_WITHIN_S
+    while True:
+        goes_on = _who_goes_on_with(run)
+        there = [] if goes_on is None else [it for it in goes_on.questions if it.data.get("path") == path]
+        same = [it for it in there if _is_the_same(it, question)]
+        if goes_on is None or same or time.monotonic() >= deadline:
+            break
+        time.sleep(_POLL_S)
+    if goes_on is None or not there:
+        return f"{path} doesn't wait for this answer any more."
+    if len(same or there) > 1:
+        return f"It has asked at {path} again: cof answer {_id(goes_on)}"
+    return f"It has asked at {path} again: {_command_for(goes_on, *(same or there))}"
+
+
+def _command_for(run: WaitingRun, question: WaitingQuestion) -> str:
+    step = _step(run, question)
+    # A shell can take what is behind a # for a comment.
+    return f"cof answer {_id(run)} --step " + (f"'{step}'" if "#" in step else step)
+
+
+def _who_goes_on_with(run: WaitingRun) -> WaitingRun | None:
+    from ..ask.folder import run_that_goes_on_with
+
+    return run_that_goes_on_with(run)
 
 
 def _where_it_is_now(
@@ -447,15 +483,11 @@ def _where_it_is_now(
     """The run that goes on with *run*, and the same question there: it keeps its number.
     None for the question if that run hasn't asked it again yet, and None if nobody will
     ask it."""
-    from ..ask.folder import run_that_goes_on_with
-
-    goes_on = run_that_goes_on_with(run)
+    goes_on = _who_goes_on_with(run)
     if goes_on is None or not (goes_on.folder / question.folder.name).exists():
         return None
     for asked in goes_on.questions:
-        # Until it is asked again, it has the id that the run before gave it.
-        is_asked = goes_on.is_paused or str(asked.data.get("id")).startswith(f"{goes_on.data['run_id']}/")
-        if is_asked and asked.folder.name == question.folder.name and _is_the_same(asked, question):
+        if asked.folder.name == question.folder.name and _is_the_same(asked, question):
             return goes_on, asked
     return goes_on, None
 
@@ -689,6 +721,7 @@ def _say_that_it_waits(run: WaitingRun, question: WaitingQuestion, *, was_held: 
 def _waits_on(run: WaitingRun, question: WaitingQuestion, *, was_held: bool) -> str:
     from ..ask.form import default_answer
     from ..ask.plain import duration, shown_value
+    from .paused_run import why_not
 
     which = _which(run)
     if question.is_answered:
@@ -696,6 +729,9 @@ def _waits_on(run: WaitingRun, question: WaitingQuestion, *, was_held: bool) -> 
     if not os.path.exists(question.folder / "question.json"):
         return _why_not_there(run, question)
     if not run.is_there():
+        why = why_not(run)
+        if why is not None:
+            return f"{which} still waits, but it can't go on: {why}"
         return f"{which} still waits. It is paused, and goes on once it has an answer."
     left = question.remaining_ms()
     if left is None:

@@ -10,6 +10,7 @@ use crate::DocumentOrigin;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::path_lint::{CHILD_KEYS, StatePaths};
 use crate::prompt_files::{file_shaped, resolve_text_or_file};
+use crate::questions::is_ask;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 
@@ -68,6 +69,7 @@ pub(crate) fn lint_findings(document: &Value) -> Vec<Finding> {
     let paths = StatePaths::new(document, effects);
     walk(effects, "effects", &mut found, &paths);
     walk(dict_get(dict, "finally"), "finally", &mut found, &paths);
+    loops_that_ask_again(effects, "effects", &mut found);
     let prompts = dict_get(dict, "prompts").and_then(Value::as_dict);
     for (name, text) in prompts.into_iter().flatten() {
         if let Value::Str(text) = text {
@@ -162,6 +164,50 @@ fn each_effect(effects: Option<&Value>, path: &str, look: &mut impl FnMut(&Dict,
             for key in CHILD_KEYS {
                 each_effect(dict_get(effect, key), &format!("{here}.{key}"), look);
             }
+        }
+    }
+}
+
+/// `core/lint.py::_loops_that_ask_again`: the loops without a name that have an `ask` in
+/// them, however deep, but for those where a name is no way out.
+fn loops_that_ask_again(effects: Option<&Value>, path: &str, found: &mut Vec<Finding>) {
+    let Some(Value::List(items)) = effects else {
+        return;
+    };
+    for (index, effect) in items.iter().enumerate() {
+        let Some(effect) = effect.as_dict() else {
+            continue;
+        };
+        let restarts = dict_get(effect, "resume").and_then(Value::as_str) == Some("restart");
+        let effect_type = lowered(effect, "type");
+        if restarts || effect_type.as_deref() == Some("reflector") {
+            continue;
+        }
+        let here = format!("{path}[{index}]");
+        let is_empty = |name: &Value| name.is_none() || name.as_str() == Some("");
+        let has_name = dict_get(effect, "name").is_some_and(|name| !is_empty(name));
+        if effect_type.as_deref() == Some("loop") && !has_name {
+            let mut asks: Option<String> = None;
+            each_effect(dict_get(effect, "body"), "", &mut |step, _| {
+                let is_ask = lowered(step, "type").as_deref() == Some("tool")
+                    && dict_get(step, "provider")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_ask);
+                if is_ask && asks.is_none() {
+                    asks = Some(dict_get(step, "name").map_or("None".to_string(), Value::py_str));
+                }
+            });
+            if let Some(name) = asks {
+                let message = format!(
+                    "{here}: this loop has no name, so after a restart it begins again, and \
+                     '{name}' in it asks again, whatever was answered. Give the loop a name, \
+                     and the run goes on in the pass in which it was."
+                );
+                found.push(Finding::at(&here, Code::AsksAgain, message).with_key("type"));
+            }
+        }
+        for key in CHILD_KEYS.into_iter().filter(|key| *key != "finally") {
+            loops_that_ask_again(dict_get(effect, key), &format!("{here}.{key}"), found);
         }
     }
 }

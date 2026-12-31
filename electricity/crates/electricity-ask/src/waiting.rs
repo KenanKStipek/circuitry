@@ -5,7 +5,9 @@
 //! question goes through that folder, its countdown too.
 
 use crate::drawn_terminal::ShownForm;
-use crate::folder::{OpenQuestion, QuestionsOfRun, Sent, hold, let_go, timestamp};
+use crate::folder::{
+    OpenQuestion, QuestionsOfRun, Sent, WaitingQuestion, hold, let_go, remove_question, timestamp,
+};
 use crate::kept_state::Beside;
 use crate::terminal::{Asked, RunTerminal, Shown, Typed};
 use crate::{
@@ -17,6 +19,7 @@ use electricity_value::{CancellationToken, Dict, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -203,6 +206,8 @@ pub struct People {
     paused: Arc<PausedTime>,
     terminal: Option<RunTerminal>,
     run: CancellationToken,
+    /// What the run says at its end as well.
+    warnings: Rc<RefCell<Vec<String>>>,
 }
 
 /// What is on record of a wait. 0 says that nobody was waited for, however quick somebody was.
@@ -232,7 +237,35 @@ impl People {
             paused,
             terminal,
             run,
+            warnings: Rc::default(),
         }
+    }
+
+    /// Puts what it warns of into *warnings*, too.
+    pub fn warning_in(mut self, warnings: Rc<RefCell<Vec<String>>>) -> Self {
+        self.warnings = warnings;
+        self
+    }
+
+    /// The step at *path* begins, before anything of that is saved. An answer from before the
+    /// restart counts only if it *goes_on* there. If not, *began_again* says why.
+    pub fn step_begins(&self, path: &str, goes_on: bool, asked: Option<&str>, began_again: &str) {
+        let gone = self.folder.borrow_mut().step_begins(path, goes_on, asked);
+        if gone.iter().any(WaitingQuestion::is_answered) {
+            let text = format!(
+                "{path}: the answer from before the restart isn't used, because {began_again}. \
+                 The question is asked again."
+            );
+            say(&format!("Warning: {text}\n"));
+            self.warnings.borrow_mut().push(text);
+        }
+        for question in &gone {
+            remove_question(&question.folder);
+        }
+    }
+
+    pub fn needs_no_person(&self, path: &str) {
+        self.folder.borrow_mut().needs_no_person(path);
     }
 
     /// Whether the question was answered while no run was there.

@@ -811,7 +811,20 @@ fn dispatch_op<'a>(
             // `core/resume.py::begin_step`: what the node says of a step that didn't
             // run. Where the node was noted, it belongs to the step that was before.
             let node = store.child(parent, &key(name)).ok().flatten();
-            if let Some(meta) = node.and_then(|node| store.child(&node, &key("meta")).ok()?) {
+            let meta = node.and_then(|node| store.child(&node, &key("meta")).ok()?);
+            if tool::is_question(op) {
+                let meta = meta.as_ref().map(|meta| store.saved(meta));
+                let question = meta.as_ref().and_then(|meta| {
+                    let question = meta.as_dict()?.get(&key("question"))?;
+                    question.as_dict()?.get(&key("id"))?.as_str()
+                });
+                let goes_on = resume.is_saved() && meta.is_some();
+                if let Some(answers) = frame.answers() {
+                    let path = frame.effect_path(&op.path).to_string();
+                    answers.step_begins(&path, goes_on, question, frame.began_again());
+                }
+            }
+            if let Some(meta) = meta {
                 pop_leaf(&meta, "disabled");
                 pop_leaf(&meta, "edited");
             }

@@ -8,7 +8,9 @@
 //! the run is there as well ([`KeptState`]), so one that has died can go on
 //! ([`all_runs`]): the new run takes the folder over. A question that has its answer is put
 //! away under a name with a dot, and removed once that state has the end of its step: a run
-//! that dies in between has the answer still.
+//! that dies in between has the answer still. A run that goes on uses an earlier question,
+//! and its answer, only for a step that goes on itself ([`QuestionsOfRun::step_begins`]).
+//! Until then nobody sees the question.
 
 use crate::kept_state::{Beside, KeptState};
 use crate::texts::one_line;
@@ -181,13 +183,26 @@ fn remove(folder: &Path, names: &[&str]) {
     let _ = std::fs::remove_dir(folder);
 }
 
+/// It is put away first. If the run is killed in between, or somebody answers just then,
+/// nothing is left that looks like an open question and has only half of its files. What
+/// somebody else has put there stays where it was.
 pub(crate) fn remove_question(folder: &Path) {
-    remove(folder, FILES_OF_QUESTION);
+    if !is_folder(folder) {
+        return;
+    }
+    let away = put_away(folder);
+    remove(&away, FILES_OF_QUESTION);
+    if away != folder && is_folder(&away) {
+        let _ = std::fs::rename(&away, folder);
+    }
 }
 
 /// In one step: nobody sees the question any more, or puts an answer into it. Gives the
 /// place where it is then.
 fn put_away(question: &Path) -> PathBuf {
+    if is_put_away(name_of(question)) {
+        return question.to_path_buf();
+    }
     let away = question.with_file_name(format!(".{}", name_of(question)));
     match replace(question, &away) {
         Ok(()) => away,
@@ -385,6 +400,12 @@ fn dict<const N: usize>(entries: [(&str, Value); N]) -> Dict {
     Dict::from_iter(entries)
 }
 
+/// The number of a question in the folder of its run. It stays the same when another run
+/// goes on with it, whose own id is in front of it then.
+fn number_in(question_id: &str) -> &str {
+    question_id.rsplit('/').next().unwrap_or(question_id)
+}
+
 /// The run's own hold on its folder, as long as this process lives.
 fn lock(path: &Path) -> Result<File, FolderError> {
     let held = try_to_lock(path).map_err(unusable_at(path))?;
@@ -443,6 +464,8 @@ pub struct QuestionsOfRun {
     kept: Option<Rc<KeptState>>,
     /// The questions of the run that this one goes on with, by the paths of their steps.
     earlier: Vec<(String, WaitingQuestion)>,
+    /// Those of the steps that have gone on since.
+    of_its_step: Vec<(String, WaitingQuestion)>,
 }
 
 impl QuestionsOfRun {
@@ -455,6 +478,7 @@ impl QuestionsOfRun {
             count: 0,
             kept: None,
             earlier: Vec::new(),
+            of_its_step: Vec::new(),
         }
     }
 
@@ -506,9 +530,10 @@ impl QuestionsOfRun {
         Ok(())
     }
 
-    /// The questions that are asked again when their steps begin, by the paths of these. One
-    /// that was answered, and whose step has ended, goes: the run before this one has died
-    /// before it could remove it.
+    /// The questions that wait for their steps to begin, by the paths of these. The passes of
+    /// a loop without a name can have several at one path. One that was answered, and whose
+    /// step has ended, goes: the run before this one has died before it could remove it. So
+    /// does what isn't a whole question: that run has died while it made or removed it.
     fn left_in(&self, own: &Path) -> std::io::Result<Vec<(String, WaitingQuestion)>> {
         let mut left: Vec<(String, WaitingQuestion)> = Vec::new();
         let kept = self.kept.as_ref();
@@ -516,21 +541,63 @@ impl QuestionsOfRun {
             let path = text_of(&question.data, "path");
             if question.is_answered() && kept.is_some_and(|it| it.has_the_end_of(&question)) {
                 remove_question(&question.folder);
-            } else if left.iter().all(|(other, _)| *other != path) {
+            } else {
                 left.push((path, put_back(question)?));
             }
         }
         for child in children(own) {
-            if is_put_away(name_of(&child)) {
+            let name = name_of(&child);
+            let is_of_a_question = number_of(name.strip_prefix('.').unwrap_or(name)).is_some();
+            if is_of_a_question && left.iter().all(|(_, whole)| whole.folder != child) {
                 remove_question(&child);
             }
         }
         Ok(left)
     }
 
+    /// The step at *path* begins. Only if it *goes_on* where the run before this one left
+    /// it, the question that it had open then counts for it. *asked* is the id of that, if
+    /// the state had it already. Gives those that count for no step any more: whoever has
+    /// answered them has seen something else.
+    pub fn step_begins(
+        &mut self,
+        path: &str,
+        goes_on: bool,
+        asked: Option<&str>,
+    ) -> Vec<WaitingQuestion> {
+        let mut here = Vec::new();
+        for left in [&mut self.earlier, &mut self.of_its_step] {
+            let (own, others) = std::mem::take(left)
+                .into_iter()
+                .partition(|(other, _)| other == path);
+            *left = others;
+            let own: Vec<(String, WaitingQuestion)> = own;
+            here.extend(own.into_iter().map(|(_, question)| question));
+        }
+        let is_the_one = |question: &WaitingQuestion| {
+            asked.is_none_or(|asked| number_in(&text_of(&question.data, "id")) == number_in(asked))
+        };
+        let mut own = (0..here.len()).filter(|at| goes_on && is_the_one(&here[*at]));
+        if let (Some(at), None) = (own.next(), own.next()) {
+            let question = here.remove(at);
+            self.of_its_step.push((path.to_string(), question));
+        }
+        here
+    }
+
+    /// The step at *path* has its answer from elsewhere.
+    pub fn needs_no_person(&mut self, path: &str) {
+        self.of_its_step.retain(|(other, question)| {
+            if other == path {
+                remove_question(&question.folder);
+            }
+            other != path
+        });
+    }
+
     /// Whether somebody has answered the question at *path* while no run was there.
     pub fn has_answer(&self, path: &str, form: &Value) -> bool {
-        let earlier = self.earlier.iter().find(|(other, _)| other == path);
+        let earlier = self.of_its_step.iter().find(|(other, _)| other == path);
         earlier.is_some_and(|(_, earlier)| {
             earlier.is_answered() && get(&earlier.data, "form") == Some(form)
         })
@@ -603,14 +670,15 @@ impl QuestionsOfRun {
         })
     }
 
-    /// The question that the run before this one had open at the same step. If the form
-    /// is another one now, that one goes, and its answer is only filled in.
+    /// The question that the run before this one had open at the same step, if that goes on.
+    /// If the form is another one now, that one goes, and its answer is only filled in.
     fn ask_again(&mut self, question: &mut Dict) -> std::io::Result<Option<OpenQuestion>> {
         let path = text_of(question, "path");
-        let Some(at) = self.earlier.iter().position(|(other, _)| *other == path) else {
+        let mut own = self.of_its_step.iter();
+        let Some(at) = own.position(|(other, _)| *other == path) else {
             return Ok(None);
         };
-        let (_, earlier) = self.earlier.remove(at);
+        let (_, earlier) = self.of_its_step.remove(at);
         let folder = &earlier.folder;
         let mut filled_in = get(&earlier.data, "filled_in").cloned();
         let is_the_same = get(question, "form") == get(&earlier.data, "form");
@@ -692,7 +760,7 @@ impl Drop for QuestionsOfRun {
             if let Some(kept) = &self.kept {
                 kept.close();
             }
-            for (_, question) in &self.earlier {
+            for (_, question) in self.earlier.iter().chain(&self.of_its_step) {
                 remove_question(&question.folder);
             }
             // In this order: whoever has read it removes it, and then looks for the lock.
@@ -1131,6 +1199,7 @@ fn runs_in(parent: &Path, has_gone: impl Fn(&Path)) -> Result<Vec<WaitingRun>, F
             continue;
         };
         let own = Value::from(name_of(&folder));
+        let asks_as = format!("{}/", text_of(&data, "run_id"));
         if !["run_id", "continues"]
             .map(|key| get(&data, key))
             .contains(&Some(&own))
@@ -1152,6 +1221,11 @@ fn runs_in(parent: &Path, has_gone: impl Fn(&Path)) -> Result<Vec<WaitingRun>, F
             continue;
         }
         run.questions = questions_in(&run.folder, run.is_paused);
+        if !run.is_paused && get(&run.data, "continues").is_some() {
+            // The others are of the run before it. It isn't known yet if a step asks them again.
+            let is_asked_now = |it: &WaitingQuestion| text_of(&it.data, "id").starts_with(&asks_as);
+            run.questions.retain(is_asked_now);
+        }
         if run.is_paused || !run.questions.is_empty() {
             runs.push(run);
         }

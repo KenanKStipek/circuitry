@@ -609,7 +609,11 @@ class ConditionalRuntime:
                 # so treating it as the pivot would re-run every
                 # already-completed sibling after it.
                 effect_resume = begin_step(
-                    child_store, effect, effect_key, region.goes_into(idx, existing_node)
+                    child_store,
+                    effect,
+                    effect_key,
+                    region.goes_into(idx, existing_node),
+                    runtime_config=self.runtime_config,
                 )
                 if not is_report:
                     if region.asks_nodes:

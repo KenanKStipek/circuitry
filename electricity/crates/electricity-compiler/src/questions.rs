@@ -289,7 +289,7 @@ pub fn asks_itself(document: &Value) -> bool {
     steps.iter().any(asks)
 }
 
-fn is_ask(provider: &str) -> bool {
+pub(crate) fn is_ask(provider: &str) -> bool {
     electricity_value::pycompat::py_strip(provider).to_lowercase() == "ask"
 }
 

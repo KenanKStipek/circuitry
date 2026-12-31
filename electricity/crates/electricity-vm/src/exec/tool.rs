@@ -50,6 +50,7 @@
 //!   function sees it.
 
 mod ask;
+pub(crate) use ask::is_question;
 mod live;
 
 use crate::adapter::SetTimeout;

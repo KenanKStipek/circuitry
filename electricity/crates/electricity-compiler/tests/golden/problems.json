@@ -39,6 +39,7 @@
       "loop-reference": "a path into a loop that doesn't mean what it looks like",
       "sibling-reference": "a step reads another that runs at the same time",
       "whole-step": "a text takes a whole step, not its value",
+      "asks-again": "a question in a loop without a name, which begins again after a restart",
       "no-effect": "the setting does nothing here",
       "not-a-string": "YAML reads an argument as something other than text",
       "missing-merge-template": "a prompt that may be split can't be merged",
@@ -424,6 +425,43 @@
         "message": "top level: 'effects' is a required property",
         "document_path": "",
         "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/questions-in-loops.yml",
+    "problems": [
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[0]: this loop has no name, so after a restart it begins again, and 'go' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[0].type",
+        "span": "2:4@38-2:8@42",
+        "fix": null
+      },
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[1]: this loop has no name, so after a restart it begins again, and 'either' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[1].type",
+        "span": "8:4@302-8:8@306",
+        "fix": null
+      },
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[1].body[0].then[0]: this loop has no name, so after a restart it begins again, and 'either' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[1].body[0].then[0].type",
+        "span": "15:12@463-15:16@467",
+        "fix": null
+      },
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[2]: this loop has no name, so after a restart it begins again, and 'again' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[2].type",
+        "span": "21:4@708-21:8@712",
         "fix": null
       }
     ]
@@ -8214,6 +8252,21 @@
           "2:75@127-2:85@137",
           "prime.look.value"
         ]
+      }
+    ]
+  },
+  {
+    "name": "a question in a loop without a name",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    while: {mode: cel, expr: 'true'}\n    max_iterations: 2\n    body:\n      - type: dynamic\n        name: page\n        effects:\n          - {type: tool, name: go, provider: ask, params: {question: Go on?}}\n",
+    "problems": [
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[0]: this loop has no name, so after a restart it begins again, and 'go' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[0].type",
+        "span": "1:4@13-1:8@17",
+        "fix": null
       }
     ]
   },

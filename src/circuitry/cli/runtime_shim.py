@@ -1575,6 +1575,7 @@ def run(req: RunRequest) -> RunResult:
                 on_ask=lambda path, countdown_ms: (
                     None if event_log is None else event_log.on_ask(path, countdown_ms)
                 ),
+                on_warning=warnings.append,
             )
         answers = Answers(req.answers, no_ask=req.no_ask, lines=lines, people=people)
         if req.goes_on_with is not None:
@@ -1788,6 +1789,7 @@ def run(req: RunRequest) -> RunResult:
             open_instance_id=None if event_log is None else event_log.current_instance,
             pass_started=None if event_log is None else event_log.on_pass,
             take_answer=answers.take,
+            ask_begins=answers.step_begins,
             _lock=store_lock,
         )
 

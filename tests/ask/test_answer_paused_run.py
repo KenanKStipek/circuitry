@@ -25,6 +25,7 @@ from circuitry.ask.folder import (
     WaitingRun,
     all_runs,
     forget,
+    remove_question,
 )
 from circuitry.ask.form import read_form
 from circuitry.ask.terminal import Asked, Terminal, Typed
@@ -272,6 +273,15 @@ def test_a_run_that_is_there_is_not_forgotten(questions: Path) -> None:
     run.close()
 
 
+def _ask_again(run: QuestionsOfRun, earlier: WaitingRun, *, goes_on: bool = True, form: Any = None) -> None:
+    """The step begins that had asked the first question of *earlier*. Unless it *goes_on*, that
+    question goes, as :meth:`.waiting.People.step_begins` lets it."""
+    before = earlier.questions[0].data
+    for gone in run.step_begins(before["path"], goes_on=goes_on, asked=None):
+        remove_question(gone.folder)
+    run.ask({"path": before["path"], "asked_at": "", "form": form or before["form"]})
+
+
 def test_somebody_else_goes_on_with_the_run_meanwhile(
     leaves: Leaves, started: list[list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -284,7 +294,7 @@ def test_somebody_else_goes_on_with_the_run_meanwhile(
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
     assert f"{is_with} It hasn't asked at prime.go again yet." in said(result)
-    other.ask({"path": "prime.go", "asked_at": "", "form": paused.questions[0].data["form"]})
+    _ask_again(other, paused)
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
     assert f"{is_with} The question is open there: cof answer cccc-3 --step prime.go" in said(result)
@@ -321,7 +331,7 @@ def test_an_answer_that_is_sent_before_the_run_that_goes_on_asks_again_is_kept(
         if turn == 1:
             other.take_over(paused)
         elif turn == 3:
-            other.ask({"path": "prime.go", "asked_at": "", "form": paused.questions[0].data["form"]})
+            _ask_again(other, paused)
 
     terminal = _TypesPublish(goes_on)
     monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: terminal)
@@ -339,9 +349,21 @@ def test_an_answer_that_is_sent_before_the_run_that_goes_on_asks_again_is_kept(
     assert re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out) == "doc.yml (cccc-3): prime.go has its answer: publish\n"
 
 
-@pytest.mark.parametrize("happens", ["asks something else", "is forgotten"])
+_GOES_ON = "Somebody else goes on with this run already, as doc.yml (cccc-3). "
+
+
+@pytest.mark.parametrize(
+    ("happens", "told"),
+    [
+        ("asks something else", _GOES_ON + "It has asked at prime.go again: cof answer cccc-3 --step prime.go"),
+        ("asks it anew", _GOES_ON + "It has asked at prime.go again: cof answer cccc-3 --step prime.go"),
+        ("asks two", _GOES_ON + "It has asked at prime.go again: cof answer cccc-3 --step 'prime.go#3'"),
+        ("asks nothing", _GOES_ON + "prime.go doesn't wait for this answer any more."),
+        ("is forgotten", "doc.yml (aaaa-1): prime.go doesn't wait for this answer any more."),
+    ],
+)
 def test_a_form_ends_if_nobody_waits_for_its_answer_any_more(
-    leaves: Leaves, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], happens: str
+    leaves: Leaves, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], happens: str, told: str
 ) -> None:
     leaves("aaaa-1", "prime.go")
     [paused] = all_runs()
@@ -352,7 +374,12 @@ def test_a_form_ends_if_nobody_waits_for_its_answer_any_more(
             forget(paused)
         else:
             other.take_over(paused)
-            other.ask({"path": "prime.go", "asked_at": "", "form": {"title": "Really?"}})
+            for gone in other.step_begins("prime.go", goes_on=False, asked=None):
+                remove_question(gone.folder)
+            if happens in ("asks something else", "asks two"):
+                _ask_again(other, paused, goes_on=False, form={"title": "Really?"})
+            if happens in ("asks it anew", "asks two"):
+                _ask_again(other, paused, goes_on=False)
 
     monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: _TypesPublish(does))
     with pytest.raises(typer.Exit) as ended:
@@ -360,13 +387,20 @@ def test_a_form_ends_if_nobody_waits_for_its_answer_any_more(
     other.close()
     assert ended.value.exit_code == 1
     said = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err)
-    assert said == "doc.yml (aaaa-1): prime.go doesn't wait for this answer any more.\n"
+    assert said == f"{told}\n"
 
 
+@pytest.mark.parametrize("has_changed", [False, True])
 def test_ctrl_c_leaves_a_paused_run_as_it_is(
-    leaves: Leaves, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    leaves: Leaves,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    has_changed: bool,
 ) -> None:
     folder = leaves("aaaa-1", "prime.go")
+    if has_changed:
+        (tmp_path / "work" / "doc.yml").write_text(DOCUMENT + "# more\n")
     [paused] = all_runs()
 
     def interrupted(_turn: int) -> None:
@@ -374,9 +408,14 @@ def test_ctrl_c_leaves_a_paused_run_as_it_is(
 
     monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: _TypesPublish(interrupted))
     with pytest.raises(KeyboardInterrupt):
-        _ask([(paused, paused.questions[0])])
+        # As with `--no-start`: else the form of one that can't go on doesn't open.
+        _ask([(paused, paused.questions[0])], starts=False)
     said = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err)
-    assert said == "doc.yml (aaaa-1) still waits. It is paused, and goes on once it has an answer.\n"
+    if has_changed:
+        assert said.startswith("doc.yml (aaaa-1) still waits, but it can't go on: ")
+        assert said.endswith("doc.yml has changed since. To go on all the same: cof run --resume aaaa-1 --force\n")
+    else:
+        assert said == "doc.yml (aaaa-1) still waits. It is paused, and goes on once it has an answer.\n"
     assert not (folder / "1" / "answer.json").exists()
 
 

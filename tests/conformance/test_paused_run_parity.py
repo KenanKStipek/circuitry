@@ -18,8 +18,11 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+
+from circuitry.ask.folder import QuestionsOfRun, all_runs
 
 from .on_terminal import OnTerminal
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
@@ -142,14 +145,19 @@ class _Runs:
             except FileNotFoundError:
                 continue  # A folder has gone just when it was read.
 
+    def waiting(self) -> list[Path]:
+        """The folders of the questions that wait for an answer, as `cof answer` finds them."""
+        with patch.dict(os.environ, {"CIRCUITRY_QUESTIONS_DIR": str(self.questions)}):
+            found = [it for run in all_runs() for it in run.questions if not it.is_answered]
+        # The whole folder can go in between, when the run takes the answer.
+        return [it.folder for it in found if (it.folder / "question.json").exists()]
+
     def asked(self) -> Path:
         """The folder of the question that waits, once one does."""
         until = time.monotonic() + _DEADLINE_S
         while time.monotonic() < until:
-            for question in self.shown("question.json"):
-                # The whole folder can go in between, when the run takes the answer.
-                if not (question.parent / "answer.json").exists() and question.exists():
-                    return question.parent
+            if waiting := self.waiting():
+                return waiting[0]
             time.sleep(0.02)
             last = self._started[-1]
             if last.poll() is not None and all(run.poll() is not None for run in self._started):
@@ -171,7 +179,9 @@ class _Runs:
     def close(self) -> None:
         for process in self._started:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
+                # It can have gone just now. For such a one, macOS says that it isn't permitted.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
 
 
@@ -880,24 +890,13 @@ def test_a_state_that_cannot_be_saved_is_one_warning(runs: _Runs, engine: str) -
 
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_an_answer_to_a_form_that_has_changed_is_only_filled_in(runs: _Runs, first: str, second: str) -> None:
-    ask = "{type: tool, name: go, provider: ask, params: {question: Go on?, options: {from: prime.list.value}}}"
-    listed = (
-        "{type: tool, name: list, provider: shell, "
-        "params: {parse: json, command: sh, allowed_commands: [sh], args: [-c, 'echo list >> log; cat options']}}"
-    )
-    # The step before the question runs again, as if it had been cut off.
-    (runs.work / "options").write_text('["go", "stop"]')
-    (runs.work / "doc.yml").write_text(f"effects:\n  - {listed}\n  - {ask}\n")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n")
     run = runs.start(first, "doc.yml")
     runs.asked()
     runs.dies(run)
     runs.answer("go")
-    state = runs.folder() / "state.json"
-    saved = json.loads(state.read_text())
-    saved["prime"]["list"]["meta"]["completed_at"] = None
-    state.write_text(json.dumps(saved))
-    (runs.work / "options").write_text('["go", "wait"]')
-    run = runs.start(second, "--resume", runs.folder().name)
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS.replace('stop', 'wait')}\n")
+    run = runs.start(second, "--resume", runs.folder().name, "--force")
     # Nobody sees the old question without its answer.
     question = json.loads((runs.asked() / "question.json").read_text())
     assert question["filled_in"] == "go"
@@ -1007,6 +1006,78 @@ def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs
     assert runs.log() == ["last"]
     # The first run went into a pipe, and this one doesn't.
     assert '"last_run"' not in terminal.written or engine == "electricity"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_resume_of_a_run_that_is_there_names_it_as_cof_answer_takes_it(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n")
+    runs.start("cof", "doc.yml")
+    run_id = runs.asked().parent.name
+    code, said = runs.end(runs.start(engine, "--resume", run_id[:3]))
+    assert code != 0
+    assert f"This run is still there, and waits: answer it with cof answer {run_id[:8]}" in said
+    # Of two, nobody is told to answer the one that is found first.
+    held = QuestionsOfRun(f"{run_id[:3]}-another", dict)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("CIRCUITRY_QUESTIONS_DIR", str(runs.questions))
+        held.ask({"path": "prime.go"})
+        code, said = runs.end(runs.start(engine, "--resume", run_id[:3]))
+        held.close()
+    assert code != 0
+    assert f"Several runs begin with '{run_id[:3]}': give more of the id." in said
+
+
+_TWO = "\n".join(
+    f"      - {{type: if, if: {{mode: cel, expr: 'true'}}, then: [{{type: tool, name: ok, provider: ask, "
+    f"params: {{question: Pay {who}?}}}}]}}"
+    for who in ("Ann", "Bob")
+)
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_form_for_one_of_two_questions_at_one_path_names_the_new_one(
+    runs: _Runs, engine: str, tmp_path: Path
+) -> None:
+    document = f"effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n{_TWO}\n"
+    (runs.work / "doc.yml").write_text(document)
+
+    def asks_both() -> dict[str, str]:
+        """The number of each question, once the run that is there has asked both."""
+        until = time.monotonic() + _DEADLINE_S
+        while time.monotonic() < until:
+            found = {}
+            for file in runs.shown("question.json"):
+                with contextlib.suppress(FileNotFoundError):
+                    question = json.loads(file.read_text())
+                    if question["id"].startswith(file.parts[-3]):
+                        found[question["form"]["title"]] = file.parts[-2]
+            if len(found) == 2:
+                return found
+            time.sleep(0.02)
+        raise AssertionError(f"the two questions never came: {runs.shown('question.json')}")
+
+    run = runs.start(engine, "doc.yml")
+    numbers = asks_both()
+    runs.dies(run)
+    earlier = runs.folder().name
+    step = f"prime.both.ok#{numbers['Pay Bob?']}"
+    terminal = runs.on_a_terminal("answer", earlier, "--step", step, cwd=tmp_path)
+    try:
+        terminal.shows("Pay Bob?")
+        terminal.type("typed")
+        terminal.shows("typed")
+        runs.start(engine, "--resume", earlier)
+        assert terminal.ends() == 1
+        [folder] = runs.questions.iterdir()
+        now = asks_both()
+        assert not set(now.values()) & set(numbers.values())
+        told = " ".join(terminal.screen.split())
+        assert f"It has asked at prime.both.ok again: cof answer {folder.name[:8]}" in told
+    finally:
+        terminal.close()
+    code, said = runs.answering(folder.name[:8], "yes", "--step", f"prime.both.ok#{now['Pay Bob?']}", cwd=tmp_path)
+    assert code == 0, said
+    assert f"no step '{step}' waits" in runs.answering(folder.name[:8], "yes", "--step", step, cwd=tmp_path)[1]
 
 
 def _question_of(runs: _Runs, earlier: str) -> Path:

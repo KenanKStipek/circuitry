@@ -347,7 +347,8 @@ release.yml (1f0c2a9b): prime.publish has its answer: publish
   question has in the list doesn't name a run, because the list can have changed.
 - **If several questions fit,** nothing is answered, and the error lists them. `--step` names
   one by the path of its step. Two branches can ask at the same path. Each question there has
-  a number, which it keeps as long as it is open: `--step 'prime.both.ok#2'`.
+  a number, which it keeps as long as it is open: `--step 'prime.both.ok#2'`. A run that goes
+  on after a restart asks them again, with other numbers.
 - **The command says** which run has taken the answer, and ends with exit code 1 if none has.
   The first answer counts, wherever it is from.
 - **In the form, `esc` and Ctrl-C** leave the question open. The run goes on waiting, and a
@@ -417,9 +418,12 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   ends with the exit code of the run. It uses the engine that the run had, or `cof` if
   electricity isn't installed. A run that has all its answers goes on with `cof answer
   <run>`. `--no-start` only leaves the answer there, and so does `--json`, which gives
-  the command that goes on as `goes_on_with`, or says why the run can't as `cannot_go_on`.
+  the command that goes on as `goes_on_with`. If the run can't go on, `cof answer` is an
+  error, and leaves no answer. With `--no-start` it leaves one and says why, with `--json`
+  as `cannot_go_on`.
 - **If somebody else lets the run go on** while you fill in its form in `cof answer`, the form
-  goes along, with what you have typed. Your answer goes to the run that goes on.
+  goes along, with what you have typed. Your answer goes to the run that goes on. If what is
+  around the question begins again there, the form ends, and says how to answer the new one.
 - **`osi`** lists such a run as `paused, not running`. `a` opens the form, and the answer starts
   the run again, which is then `osi`'s own. `x` forgets it. One that can't go on is listed as
   `can't go on`, and the status line says why.
@@ -444,10 +448,24 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.
-- **An answer that you have given counts,** also if the run dies in the moment in which it takes
-  it. The run that goes on uses it, and doesn't ask you again.
-- **If a question isn't the same any more,** because a step before it ran again, you are asked
-  again, and your answer is filled in where it still fits.
+- **An answer counts for the question that you have seen,** and for no other. It counts if the
+  run goes on in the very step that asked, also if the run dies in the moment in which it takes
+  the answer. If what is around that step begins again, the next question can be about another
+  draft or another item, although it reads the same. Then your answer isn't used, a warning says
+  so, and you are asked again. This begins again:
+  - a loop without a name, also if there is a group, an `if` or another loop between it and the
+    question. Give the loop a name, and the run goes on in the pass in which it was. `cof check`
+    warns of such a loop. (After a loop with a name, its last pass is
+    `prime.<loop>.last.<step>`.)
+  - a group or a `use` with [`resume: restart`](../orchestration-reference.md#resume-restart);
+  - a reflector's own steps, and a `finally:`;
+  - the branches of a `flow: tree` group that have a step of the same name, because the state
+    can't say whose it is;
+  - the document of a `use`, if it has changed or gets other inputs now.
+- **Once the run goes on,** a question from before the restart isn't in any list until its step
+  asks it again, and nobody can answer it meanwhile.
+- **If the form isn't the same any more,** because you have changed the document and go on with
+  `--force`, you are asked again, and your answer is filled in where it still fits.
 - **A countdown stands still** while the run isn't there.
 - **The run works in the folder in which it began,** with the environment of the terminal in
   which it goes on. If a key is missing there, it says so before its first step, and nothing

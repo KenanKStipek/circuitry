@@ -152,6 +152,7 @@ A program should treat a code it doesn't know like `other`: later versions may h
 | `loop-reference` | a path into a loop that doesn't mean what it looks like |
 | `sibling-reference` | a step reads another that runs at the same time |
 | `whole-step` | a text takes a whole step, not its value |
+| `asks-again` | a question in a loop without a name, which begins again after a restart |
 | `no-effect` | the setting does nothing here |
 | `not-a-string` | YAML reads an argument as something other than text |
 | `missing-merge-template` | a prompt that may be split can't be merged |
@@ -1835,7 +1836,9 @@ An entry of `options` can be a mapping, with:
   `runtime.max_concurrency` or a group. Ctrl-C stops the run at once. A
   [hangup](#resuming-a-run-cof-run---resume) doesn't: the question stays open for `cof
   answer`. SIGTERM, a crash and a restart of the computer [put the run
-  aside](./plugins/ask.md#after-a-restart): it goes on once somebody has answered.
+  aside](./plugins/ask.md#after-a-restart): it goes on once somebody has answered. The
+  answer counts only if the run goes on in the very step that asked. In a loop without a
+  name it doesn't, because that begins again: give a loop that asks a name.
 - **Who can answer.** The questions are files in a folder that only you can open:
   `CIRCUITRY_QUESTIONS_DIR`, else `circuitry/questions` in `XDG_STATE_HOME`, else
   `~/.local/state/circuitry/questions`. If others can open it, the step fails. A step of
@@ -3214,6 +3217,7 @@ Templates use Mustache syntax (`{{...}}`). Two kinds of references:
 - Nested effects always include their parent dynamic name in the path
 - A malformed tag (`{{input.topic}`, a section closed under the wrong name) is an error from `cof check` and `cof run`, never text sent on as written
 - **A whole list or dict renders as JSON.** `{{x}}`/`{{{x}}}` against a value that is a whole list or dict (not a scalar) renders the JSON text `json.dumps` would produce (`["a", "b"]`, `{"k": 1}`), not Python's `repr()` (`['a', 'b']`, `{'k': 1}`) — nested booleans/`null`/dates included, and an empty list or dict still renders (`"[]"`/`"{}"`), never collapsed to an empty string. A section (`{{#x}}...{{/x}}`) over a list or dict is unaffected: it still iterates or scopes, and an empty one is still falsy there. Scalars (a string, number, boolean, `null`) render exactly as before.
+- **`{{.}}` in the section of a flag is the value around it.** In `{{#input.rows}}{{#done}}{{.}}{{/done}}{{/input.rows}}`, `{{.}}` is the whole row as JSON. `{{{.}}}` and `{{&.}}` are the flag itself there and write `True`, and so does `{{.}}` in the section of a flag inside that of another. For the row itself, write `{{{.}}}` before or after the flag's section, or go through the rows with a `loop`: its item has a name (`as: row`), and `{{{row}}}` is the same in every section.
 - **The attribute fallback resolves only a date/datetime's own calendar fields.** A name is looked up in the current scope, then each enclosing scope — a dict key, a list index, or, on a `datetime.date`/`datetime.datetime` value, one of its own `year`, `month`, `day`, `hour`, `minute`, `second`, `microsecond` fields. Every other attribute is a miss and falls through to the next scope, like any missing key: a method (`{{#title}}{{title}}{{/title}}` over the string `"Intro"` reaching `str.title`; `{{d.isoformat}}` on a date reaching `date.isoformat`); `int`/`float`'s own `real`/`imag`/`numerator`/`denominator`; `tzinfo`/`fold`/`min`/`max`/`resolution`; or any dunder (`__doc__`, ...) — never Python's description of that attribute.
 - **In prompt text, `{{x}}` does not HTML-escape.** A `prompt` effect's `template` and each `messages` entry's `content`, a `yield` effect's `template`, a declared `prompts:` entry, a prompt file (`{file: <path>}`, see [Prompt composition](#prompt-composition)), the question a model is asked by an `if`/`while` model template or a model-mode `expect:` template, and a decision-mode condition's `question`, `state` and `criteria` all render `{{x}}` exactly like `{{{x}}}`/`{{&x}}` — prompts are not HTML, so escaping would only corrupt the quoted text, code, JSON and XML-style tags they commonly carry. `{{x}}` HTML-escapes in exactly these places — tool `params`/`prompt`, `params_json`, a `use` effect's `inputs`/`inline`, an asset's `ref` — and nowhere else (a `report`'s `message`/`data`, a reflector's `prime_template` and a `label` don't escape either); use `{{{x}}}`/`{{&x}}`, or `{from: …}` in tool params and `use` inputs, there.
 - **`{{> name}}` splices in a declared prompt or an effect's text** — see [Prompt composition](#prompt-composition) for the full rule. It works in exactly the fields the no-escape rule above lists apart from the `if`/`while`/`expect:` model templates and a decision-mode condition's fields, plus tool `params`/`prompt`/`params_json` and `use` `inputs`/`inline` (where it still HTML-escapes anything else in the same template). Anywhere else — an `if`/`while` model template, a decision-mode condition's `question`, `state` and `criteria`, an asset's `ref`, `expect.template` — a bare `{{> name}}` is still unconditionally an error, exactly as below.
@@ -4000,6 +4004,7 @@ as well. The kept passes take no place in `max_concurrency`, and `collect:`, `la
 
 An **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
 last at the same path), so it reruns whole when it didn't finish, in chain and in tree flow.
+An `ask` in it asks again then, whatever was answered, and `cof check` warns of it.
 A finished one is skipped whole, named or not.
 
 An `if` whose node already finished without error is skipped whole. One
