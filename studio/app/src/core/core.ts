@@ -62,6 +62,7 @@ import type {
   FormPreview_Serialize,
   LookedAt_Serialize,
   OpenedQuestion_Serialize,
+  Problem_Serialize,
   QuestionLine_Serialize,
   Questions_Serialize,
 } from "./bindings";
@@ -86,6 +87,7 @@ export type {
   OpenFile,
   OpenText,
   Platform,
+  Position,
   ProjectFile,
   RecentDocument,
   RunInput,
@@ -103,6 +105,7 @@ export type Themes = Themes_Serialize;
 export type DrawnTheme = DrawnTheme_Serialize;
 export type SavedTheme = SavedTheme_Serialize;
 export type Inspection = Inspection_Serialize;
+export type Problem = Problem_Serialize;
 export type Outline = Outline_Serialize;
 export type Step = Step_Serialize;
 export type Condition = Condition_Serialize;

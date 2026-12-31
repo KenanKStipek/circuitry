@@ -19,6 +19,7 @@ use crate::engine::{self, Engine, EngineName, write_private};
 use crate::models::NamedModel;
 use crate::places::Places;
 use crate::run_reader::{Computer, RunFiles, plan_of};
+use crate::settings::with_short_paths;
 use crate::shell::Environment;
 
 const NOTE: &str = "run.json";
@@ -379,7 +380,14 @@ impl RunFolder {
     }
 
     /// What the engine printed of a failure: the error of its report, or else the end of its output.
-    pub fn printed(&self) -> Option<String> {
+    /// *home* is the person's folder.
+    pub fn printed(&self, home: &Path) -> Option<String> {
+        let printed = self.all_printed()?;
+        let root = Some(self.note.started_in.as_path());
+        Some(with_short_paths(&printed, root, home))
+    }
+
+    fn all_printed(&self) -> Option<String> {
         let read = |name: &str| std::fs::read(self.path.join(name)).ok();
         let report = read(STDOUT).and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         let error = report

@@ -6,6 +6,7 @@ import { Split, type SplitPart } from "../frame/Split";
 import { Drawer } from "../kit/drawer";
 import { overlayOf } from "../runs/on-document";
 import { RUN_STATUS } from "../runs/status";
+import { WhyItFailed } from "../runs/WhyRefused";
 import { QuestionPane } from "../questions/QuestionPane";
 import { EmptyScreen } from "../screens/EmptyScreen";
 import { useStudio } from "../studio";
@@ -88,6 +89,7 @@ function Flow() {
     };
     return (
       <Pane title="Flow" about={says()} active>
+        <WhyItFailed view={view()} />
         <Show
           when={outline()}
           fallback={

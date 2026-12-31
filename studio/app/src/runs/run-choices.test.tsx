@@ -16,6 +16,7 @@ const before = (more: Partial<BeforeRun>): BeforeRun => ({
   must_fetch: false,
   asks: [],
   unsupported: [],
+  error: null,
   inputs: [],
   last: {},
   model: QWEN,
@@ -37,6 +38,39 @@ it("says what a document needs, and runs it once that is allowed", async () => {
   await press("Allow and Run");
   expect(startRun).toHaveBeenCalledWith("issue.yml", [], { label: null, engine: null, allow: ["shell:shell"] });
   await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+});
+
+it("says before a run that the document has an error, and goes there in Write", async () => {
+  const { startRun, press, studio, openFolder } = await open("&refused=yes");
+  await openFolder();
+  await studio.runDocument(true);
+  await settle();
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("The document has an error: effects[0].type: 'promt' is not one of");
+  // Nobody is kept from it.
+  expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Run" }).disabled).toBe(false);
+  await press("Show It in Write");
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(studio.screen()).toBe("write");
+  expect(startRun).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.activeElement?.closest(".cm-editor")).toBeTruthy());
+});
+
+it("says why a run ended before its first step, in the Flow and on Runs", async () => {
+  const reason = "'promt' is not one of ['prompt', 'tool', 'use'] — did you mean 'prompt'?";
+  const { press, studio, openFolder } = await open("&refused=yes");
+  await openFolder();
+  await studio.runDocument(true);
+  await settle();
+  await press("Run");
+  await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+  const why = await screen.findByRole("region", { name: "Why it failed" });
+  expect(why.textContent).toContain("The run ended before its first step");
+  expect(why.textContent).toContain(reason);
+  studio.show("runs");
+  await settle();
+  const line = await screen.findByRole("option", { selected: true });
+  expect(line.textContent).toContain(reason);
 });
 
 it("asks for the inputs, with those of the last time, and not without one that is needed", async () => {

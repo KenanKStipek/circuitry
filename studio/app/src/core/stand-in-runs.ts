@@ -5,6 +5,7 @@ import type {
   LastRun,
   OnlyInCof,
   Outline,
+  Problem,
   RunChange,
   RunLine,
   RunList,
@@ -108,6 +109,19 @@ const ABOUT_WAIT = [
   "The call ends by itself 20 minutes after its start (the prompt's `timeout_ms`).",
 ];
 
+/** With `?refused=yes`: what is wrong with a document, and what the engine says of it. */
+const WRONG = `effects[0].type: 'promt' is not one of ['prompt', 'tool', 'use'] — did you mean 'prompt'?`;
+const ERROR: Problem = {
+  code: "schema",
+  severity: "error",
+  message: WRONG,
+  document_path: "effects[0].type",
+  span: { start: { line: 2, column: 10, offset: 0 }, end: { line: 2, column: 15, offset: 0 } },
+  needs_disk: false,
+  fix: null,
+};
+const REFUSED = `Orchestration validation failed:\n  - ${WRONG}`;
+
 /** The recorded run that asks a person. The recorded list doesn't have it: it is there once it was started. */
 const ASKS = "release";
 
@@ -150,6 +164,7 @@ const ONLY_IN_COF: Record<string, OnlyInCof[]> = {
  * and with `?unsupported=yes` electricity can't run it (`many` has more reasons, and with `used` a document that it uses has one; `?cof=none` and `?cof=old` are for the cof there is). With `?asks=yes` a run of `release.yml` waits at its
  * questions until somebody answers, and with `?asks=all` two others do that nothing else is known of. With `?asks=paused` these two and the
  * run of `release.yml` were put aside at their questions. With `?picture=yes` every value names a picture. With
+ * `?refused=yes` a document has an error, and each run ends before its first step. With
  * `?silent=yes` the model of `issue`'s second `review` says nothing any more.
  */
 export function standInRuns(
@@ -234,6 +249,14 @@ export function standInRuns(
       const { status, went_on_in, name, document } = gone;
       lines.push({ ...recorded.running, id: ASKS, group: "finished", status, went_on_in, name, document, eta: null });
     }
+    if (address.has("refused")) {
+      const [status, failed_in] = ["failed", null] as const;
+      const nothing = { tokens: "—", cost: null, effects: "—", eta: null, phases: [], model: null };
+      const refused = [...started.keys()].filter((id) => !dismissed.has(id));
+      const line = { ...recorded.running, ...nothing, group: "finished" as const, status, failed_in, error: REFUSED };
+      const now = refused.map((id) => ({ ...line, id, name: started.get(id)!.view.run.name }));
+      return { ...recorded.list, lines: [...now, ...over.filter(({ id }) => !refused.includes(id))] };
+    }
     // Of a run of a terminal without files nothing is known but its question.
     const elsewhere = asked.flatMap(({ line }): RunLine[] => {
       if (line.run !== null) return [];
@@ -310,7 +333,13 @@ export function standInRuns(
     noLonger((question) => asked.some(({ line }) => line.id === question && line.run === id));
     dismissed.delete(id);
     const begun = new Date().toISOString();
-    started.set(id, { view: { ...recorded.first, run: begunNow(recorded.first.run, begun) }, at: 0 });
+    const run = begunNow(recorded.first.run, begun);
+    if (address.has("refused")) {
+      const refused = { ...run, status: "failed" as const, ended: begun, time: "0.1s", error: REFUSED };
+      started.set(id, { view: { ...recorded.first, run: refused, steps: [], timeline: [], story: [] }, at: 0 });
+      return tellList();
+    }
+    started.set(id, { view: { ...recorded.first, run }, at: 0 });
     play(id, recorded, 0, 0);
     await tellList();
   };
@@ -374,6 +403,7 @@ export function standInRuns(
         must_fetch: false,
         asks: allowed.has(document) ? [] : needs.map(({ word }) => word),
         unsupported,
+        error: address.has("refused") ? ERROR : null,
         inputs: await inputsOf(document),
         last: lastInputs.get(document) ?? {},
         model: await models.runModel(document),

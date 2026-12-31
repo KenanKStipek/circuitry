@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::places::Places;
 use crate::run_document::{RunDocument, pass_index};
+use crate::settings::with_short_paths;
 use crate::shell::Environment;
 
 /// Both engines write the result after `run_end`: how long it is waited for.
@@ -307,6 +308,14 @@ impl RunReader {
         let inputs = plan::watched_run_inputs(state, &[]).ok()?;
         let ran = (state, &self.plan);
         plan_of(&self.computer, &self.files, path, &inputs, Some(ran))
+    }
+
+    /// What the engine said, for whoever looks at this run.
+    pub fn with_short_paths(&self, text: &str) -> String {
+        let document = self.files.document.as_deref();
+        let root = self.files.started_in.as_deref();
+        let root = root.or(document.and_then(Path::parent));
+        with_short_paths(text, root, &self.computer.places.home)
     }
 
     /// The text of the document that ran.

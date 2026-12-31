@@ -722,7 +722,9 @@ impl<'a> Moment<'a> {
             started: run_start_ts.clone().or_else(|| self.known.started.clone()),
             ended,
             time: time.map(time_text),
-            error: error.or_else(|| self.known.error.clone()),
+            error: error
+                .map(|error| self.reader.with_short_paths(&error))
+                .or_else(|| self.known.error.clone()),
             totals: self.totals(),
             from: self.came_from(),
             goes_on_with: self.goes_on_with().map(names::run_name),

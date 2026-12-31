@@ -7,6 +7,7 @@ import type {
   NamedModel,
   OpenedFolder,
   PausedRun,
+  Problem,
   RecentDocument,
   RunInput,
   RunModel,
@@ -421,6 +422,12 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       await writing.openFile(file);
       writing.select(step);
       await writing.enter(step);
+    },
+    /** Leaves the question before a run, and goes to where the document has the error. */
+    async showError(document: string, { span }: Problem) {
+      watching.dontRun();
+      showTab("write");
+      await writing.openAt(document, span?.start);
     },
     /** Goes to a step of the open run in the Flow, or to the question of a loop. */
     showInFlow(step: StepId) {

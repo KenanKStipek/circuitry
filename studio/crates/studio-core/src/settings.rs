@@ -192,6 +192,35 @@ pub fn short_path(path: &Path, home: &Path) -> String {
     }
 }
 
+/// What an engine said, with the paths in the project *root* as they are seen from there, and the
+/// others of the person as `~/...`.
+pub fn with_short_paths(text: &str, root: Option<&Path>, home: &Path) -> String {
+    let mut text = text.to_string();
+    let folders = root.map(|root| (root, "")).into_iter();
+    for (folder, short) in folders.chain([(home, "~/")]) {
+        for folder in [Some(folder.to_path_buf()), canonical(folder).ok()] {
+            let Some(folder) = folder.filter(|folder| folder.parent().is_some()) else {
+                continue;
+            };
+            // With the separator at its end.
+            let folder = folder.join("").display().to_string();
+            let mut parts = text.split(&folder);
+            let mut shorter = parts.next().unwrap_or_default().to_string();
+            for part in parts {
+                // The same names can be further down in another path.
+                let is_inside = |last: char| last.is_alphanumeric() || "/\\._-~".contains(last);
+                shorter += match shorter.ends_with(is_inside) {
+                    true => &folder,
+                    false => short,
+                };
+                shorter += part;
+            }
+            text = shorter;
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +229,34 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let file = SettingsFile::in_home(home.path());
         (home, file)
+    }
+
+    #[test]
+    fn a_sentence_has_no_longer_paths_than_it_needs() {
+        let short = |text: &str| {
+            let (root, home) = (Path::new("/home/ada/flows"), Path::new("/home/ada"));
+            with_short_paths(text, Some(root), home)
+        };
+        for (said, shown) in [
+            (
+                "use 'gate' -> /home/ada/flows/parts/a.yml: no",
+                "use 'gate' -> parts/a.yml: no",
+            ),
+            (
+                "'/home/ada/b.yml' and /home/ada/flows/c.yml",
+                "'~/b.yml' and c.yml",
+            ),
+            // These are others.
+            ("/mnt/home/ada/flows/a.yml", "/mnt/home/ada/flows/a.yml"),
+            ("/home/ada/flowsheet/a.yml", "~/flowsheet/a.yml"),
+            ("/etc/a.yml", "/etc/a.yml"),
+        ] {
+            #[cfg(windows)]
+            let (said, shown) = (&said.replace('/', "\\"), &shown.replace('/', "\\"));
+            assert_eq!(short(said), *shown);
+        }
+        let nowhere = with_short_paths("/a.yml", Some(Path::new("/")), Path::new("/"));
+        assert_eq!(nowhere, "/a.yml");
     }
 
     #[test]

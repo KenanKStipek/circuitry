@@ -147,3 +147,26 @@ test("the runs are opened and dismissed with the keys, and a document that was o
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("triage.yml");
 });
+
+test("a document with an error is said to have one before the run, and the run says why it was refused", async ({ page }) => {
+  await page.goto("/?platform=linux&refused=yes");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Show It in Write" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("tab", { name: "Write" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-editor .cm-content")).toBeFocused();
+  await expect(page.getByRole("treeitem", { name: /^goal/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Control+Enter");
+  await expect(dialog.getByText(/The document has an error: .*'promt'/)).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole("button", { name: "Run", exact: true }).click();
+  const why = page.getByRole("region", { name: "Why it failed" });
+  await expect(why).toContainText("did you mean 'prompt'?");
+  await expect(why).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("0");
+  const line = page.getByRole("option", { selected: true });
+  await expect(line).toContainText("did you mean 'prompt'?");
+});

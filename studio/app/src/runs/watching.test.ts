@@ -140,6 +140,7 @@ const none = {
   must_fetch: false,
   asks: [],
   unsupported: [],
+  error: null,
   inputs: [],
   last: {},
   model: QWEN,

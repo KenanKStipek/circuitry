@@ -20,7 +20,7 @@ use specta::Type;
 
 use crate::before_run::{self, Needed};
 pub use crate::before_run::{BeforeRun, FromLibrary, InUsed, Need, OnlyInCof, Setting};
-use crate::document::{self, Inspection, Outline};
+use crate::document::{self, Inspection, Outline, Problem, Severity};
 use crate::earlier::{Beginning, Earlier};
 pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
@@ -34,7 +34,7 @@ use crate::run_model::ForRun;
 use crate::run_reader::Computer;
 use crate::run_view::{Bar, LastStep, LocalZone, Moment, RunChange, RunStatus, RunView};
 use crate::run_watch::{self, Process, PutAside, Source, Watched};
-use crate::settings::{SettingsFile, short_path};
+use crate::settings::{SettingsFile, short_path, with_short_paths};
 use crate::shell;
 use goes_on::After;
 use tries::Trying;
@@ -413,6 +413,10 @@ impl Runs {
             not_fetched: needed.not_fetched(),
             must_fetch: needed.must_fetch(),
             unsupported: OnlyInCof::of_run(&inspection, needed, &run),
+            error: error_in(document, text, started_in, &run).map(|error| Problem {
+                message: with_short_paths(&error.message, Some(started_in), &places.home),
+                ..error
+            }),
             model: run.shown,
             inputs: inspection.inputs,
             last: before_run::last_inputs(places, document),
@@ -1282,6 +1286,19 @@ fn inspected(path: &Path, text: &str, run: &ForRun) -> Inspection {
     document::inspect(folder, &name, text, run.runtime.clone())
 }
 
+/// The first error of the document, in the words that are below its line in Write.
+fn error_in(path: &Path, text: &str, started_in: &Path, run: &ForRun) -> Option<Problem> {
+    let name = path.strip_prefix(started_in).unwrap_or(path);
+    let found = document::check(
+        started_in,
+        &name.to_string_lossy(),
+        text,
+        run.runtime.clone(),
+    );
+    let mut problems = found.problems.into_iter();
+    problems.find(|problem| problem.severity == Severity::Error)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, channel};
@@ -1587,7 +1604,7 @@ mod tests {
             /// Which electricity made the run, once it says so.
             fn version_of(&self, run: &str) -> String {
                 let places = &self.runs.computer.places;
-                wait_for(|| RunFolder::named(places, run)?.printed())
+                wait_for(|| RunFolder::named(places, run)?.printed(&places.home))
             }
 
             fn end_the_runs(&self) {

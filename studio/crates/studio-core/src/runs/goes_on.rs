@@ -80,7 +80,7 @@ impl Runs {
         let questions = Some(places.questions.as_path());
         match takes_over(questions, run_id, &live_state, BEGINS_WITHIN, has_ended) {
             TakesOver::No => {
-                let why = folder.printed();
+                let why = folder.printed(&places.home);
                 let _ = std::fs::remove_dir_all(&folder.path);
                 return Err(why.unwrap_or_else(|| "it gave no reason".to_string()));
             }
