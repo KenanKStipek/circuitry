@@ -22,6 +22,20 @@ export function matchesKeys(event: KeyboardEvent, keys: string, platform: Platfo
   return /^([a-z]|enter)$/.test(wanted.key) ? event.shiftKey === wanted.shift : true;
 }
 
+/** The press of these keys, as the page would hear it. */
+export function pressOfKeys(keys: string, platform: Platform): KeyboardEvent {
+  const { mod, shift, key } = parts(keys);
+  const isMac = platform === "macos";
+  return new KeyboardEvent("keydown", {
+    key: key === "enter" ? "Enter" : key,
+    metaKey: mod && isMac,
+    ctrlKey: mod && !isMac,
+    shiftKey: shift,
+    bubbles: true,
+    cancelable: true,
+  });
+}
+
 /** The keys as they are shown: `⌘K`, `Ctrl+K`, `T`, `esc`. */
 export function showKeys(keys: string, platform: Platform): string {
   const { mod, shift, key } = parts(keys);
@@ -42,5 +56,6 @@ export const isFunctionKey = (keys: string) => /^f\d+$/.test(keys);
 /** Whether a plain key pressed here is typing. */
 export function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || target.matches("input, textarea, select");
+  // An option that has the focus takes no letters.
+  return target.isContentEditable || target.matches("input:not([type=radio], [type=checkbox]), textarea, select");
 }

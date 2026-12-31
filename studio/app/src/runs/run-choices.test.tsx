@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import type { BeforeRun, Core, ElectricityReport, Engines, OnlyInCof } from "../core/core";
+import { standInCore } from "../core/stand-in-core";
 import { open } from "../test/open-studio";
 import { QWEN } from "../test/run-model";
 
@@ -16,6 +17,7 @@ const before = (more: Partial<BeforeRun>): BeforeRun => ({
   must_fetch: false,
   asks: [],
   unsupported: [],
+  error: null,
   inputs: [],
   last: {},
   model: QWEN,
@@ -37,6 +39,39 @@ it("says what a document needs, and runs it once that is allowed", async () => {
   await press("Allow and Run");
   expect(startRun).toHaveBeenCalledWith("issue.yml", [], { label: null, engine: null, allow: ["shell:shell"] });
   await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+});
+
+it("says before a run that the document has an error, and goes there in Write", async () => {
+  const { startRun, press, studio, openFolder } = await open("&refused=yes");
+  await openFolder();
+  await studio.runDocument(true);
+  await settle();
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("The document has an error: effects[0].type: 'promt' is not one of");
+  // Nobody is kept from it.
+  expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Run" }).disabled).toBe(false);
+  await press("Show It in Write");
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(studio.screen()).toBe("write");
+  expect(startRun).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.activeElement?.closest(".cm-editor")).toBeTruthy());
+});
+
+it("says why a run ended before its first step, in the Flow and on Runs", async () => {
+  const reason = "'promt' is not one of ['prompt', 'tool', 'use'] — did you mean 'prompt'?";
+  const { press, studio, openFolder } = await open("&refused=yes");
+  await openFolder();
+  await studio.runDocument(true);
+  await settle();
+  await press("Run");
+  await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
+  const why = await screen.findByRole("region", { name: "Why it failed" });
+  expect(why.textContent).toContain("The run ended before its first step");
+  expect(why.textContent).toContain(reason);
+  studio.show("runs");
+  await settle();
+  const line = await screen.findByRole("option", { selected: true });
+  expect(line.textContent).toContain(reason);
 });
 
 it("asks for the inputs, with those of the last time, and not without one that is needed", async () => {
@@ -65,6 +100,24 @@ it("asks for the inputs, with those of the last time, and not without one that i
     { name: "tone", value: "kind" },
   ];
   expect(startRun).toHaveBeenCalledWith("issue.yml", given, { label: null, engine: null, allow: [] });
+});
+
+it("leaves Enter to an input method that ends a word with it", async () => {
+  const span = { start: { line: 0, column: 0, offset: 0 }, end: { line: 0, column: 0, offset: 0 } };
+  const input = { declared: true, type: "string", default: null, description: null, document_path: "", span };
+  const { key, press, openFolder } = await open("", {
+    beforeRun: async () => before({ inputs: [{ ...input, name: "issue", required: true }] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const field = await screen.findByRole("textbox", { name: "issue string" });
+  field.focus();
+  for (const word of [{ isComposing: true }, { keyCode: 229 }]) {
+    await key("Enter", word);
+    expect(document.activeElement, JSON.stringify(word)).toBe(field);
+  }
+  await key("Enter", { keyCode: 13 });
+  expect(document.activeElement?.textContent).toBe("Run");
 });
 
 it("asks once more when the document needs something else than was shown, with the inputs as they were given", async () => {
@@ -499,4 +552,23 @@ it("lists the runs, selects one with the arrow keys and dismisses it", async () 
   await key("Enter");
   await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("wait.yml");
+});
+
+it("names the used documents that have changed since the run, are gone or can't be found, whose steps aren't drawn", async () => {
+  const { studio } = await open();
+  await studio.openRun("issue");
+  await settle();
+  expect(screen.queryByText(/changed since the run/)).toBeNull();
+  cleanup();
+  const standIn = standInCore(new URLSearchParams("platform=linux"));
+  const runDocument: Core["runDocument"] = async (run) => ({
+    ...(await standIn.runDocument(run))!,
+    left_out: ["parts/a.yml", "mine:end"],
+  });
+  const other = await open("", { ...standIn, runDocument });
+  await other.studio.openRun("issue");
+  const said = await screen.findByText(/changed since the run/);
+  expect(said.textContent).toBe(
+    "These documents have changed since the run, are gone, or can’t be found from here, so their steps aren’t shown: parts/a.yml, mine:end",
+  );
 });

@@ -26,7 +26,7 @@ use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView};
 use studio_core::runs::{
     GoOnWith, InUsed, KeptFile, News, OnlyInCof, OpenText, RunInput, RunOptions, Runs,
-    StartNoteKind, TryStatus, TryView, TryWith,
+    StartNoteKind, StartOf, TryStatus, TryView, TryWith,
 };
 use studio_core::settings::{Settings, SettingsFile};
 use studio_core::shell::Environment;
@@ -969,6 +969,194 @@ impl Desk {
     }
 }
 
+/// The files that aren't saved and that what starts reads for sure, and the others that it may read.
+fn read_by(
+    page: &Page,
+    of: &StartOf,
+    folder: &Path,
+    unsaved: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let names: Vec<String> = unsaved.iter().map(|name| name.to_string()).collect();
+    let found = page.runs.unsaved_used(of, folder, &names).unwrap();
+    (found.used, found.may_read)
+}
+
+#[test]
+fn the_files_that_a_document_reads_are_known_before_its_run() {
+    let desk = Desk::new();
+    let main = "\
+prompts: {tone: {file: prompts/tone.md}}
+effects:
+  - {type: prompt, name: draft, template: {file: prompts/draft.md}}
+  - type: if
+    if: {expr: 'true'}
+    then:
+      - {type: use, name: greet, path: parts/greet.yml}
+      - {type: use, name: inside, inline: 'effects: [{type: use, name: a, path: inner.yml}]'}
+";
+    let document = desk.document("main.yml", main);
+    let folder = document.parent().unwrap();
+    for (name, text) in [
+        ("prompts/tone.md", "Kindly.\n"),
+        ("prompts/draft.md", "Draft.\n"),
+        ("prompts/other.md", "Other.\n"),
+        (
+            "parts/greet.yml",
+            "effects: [{type: prompt, name: a, template: {file: hello.md}}]\n",
+        ),
+        ("parts/hello.md", "Hello.\n"),
+        ("inner.yml", PLAIN),
+        ("other.yml", PLAIN),
+    ] {
+        std::fs::create_dir_all(folder.join(name).parent().unwrap()).unwrap();
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    let page = desk.open();
+    let of = StartOf::Document("main.yml".to_string());
+    let read = |unsaved: &[&str]| read_by(&page, &of, folder, unsaved);
+    let only = |names: &[&str]| (names.iter().map(|it| it.to_string()).collect(), vec![]);
+    let prompts = [
+        "prompts/other.md",
+        "prompts/draft.md",
+        "prompts/tone.md",
+        "parts/hello.md",
+        "other.yml",
+    ];
+    let (mut found, more) = read(&prompts);
+    found.sort();
+    let expected = ["parts/hello.md", "prompts/draft.md", "prompts/tone.md"];
+    assert_eq!((found, more), only(&expected));
+    // A document is saved before anything that it names, for it can name something else by now.
+    assert_eq!(read(&["parts/hello.md", "main.yml"]), only(&["main.yml"]));
+    let part = ["parts/hello.md", "prompts/draft.md", "parts/greet.yml"];
+    assert_eq!(read(&part), only(&["parts/greet.yml"]));
+    assert_eq!(read(&["inner.yml"]), only(&["inner.yml"]));
+    assert_eq!(read(&["other.yml"]), only(&[]));
+
+    // What is on the disk can't be read, and the editor has it corrected.
+    std::fs::write(folder.join("parts/greet.yml"), "effects: [").unwrap();
+    assert_eq!(read(&["parts/greet.yml"]), only(&["parts/greet.yml"]));
+    // A file that somebody has deleted meanwhile is asked about when it is saved.
+    std::fs::remove_file(folder.join("prompts/draft.md")).unwrap();
+    assert_eq!(read(&["prompts/draft.md"]).0, ["prompts/draft.md"]);
+    // One that can't be read isn't started, and `before_run` says why.
+    std::fs::write(&document, "effects: [").unwrap();
+    assert_eq!(read(&["other.yml"]), only(&[]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_a_document_reads_by_a_link_is_known_by_its_own_name() {
+    let desk = Desk::new();
+    let text = "effects: [{type: prompt, name: a, template: {file: link.md}}]\n";
+    let document = desk.document("main.yml", text);
+    let folder = document.parent().unwrap();
+    std::fs::write(folder.join("own.md"), "Say one.\n").unwrap();
+    std::os::unix::fs::symlink("own.md", folder.join("link.md")).unwrap();
+    let page = desk.open();
+    let of = StartOf::Document("main.yml".to_string());
+    let (used, _) = read_by(&page, &of, folder, &["own.md"]);
+    assert_eq!(used, ["own.md"]);
+}
+
+#[test]
+fn a_document_that_can_read_more_files_than_it_names_says_so() {
+    let desk = Desk::new();
+    let step = |step: &str| format!("effects: [{{{step}}}]\n");
+    let from = "file: {from: input.file}, within: {from: input.folder}";
+    let says_what = [
+        (
+            step("type: yield, name: a, template: '{file: a.md}'"),
+            false,
+        ),
+        (
+            step("type: tool, name: a, provider: json, params: {}"),
+            false,
+        ),
+        (step("type: use, name: a, path: '{{input.part}}.yml'"), true),
+        (step("type: use, name: a, inline: 'effects: ['"), true),
+        (
+            step(&format!("type: prompt, name: a, template: {{{from}}}")),
+            true,
+        ),
+        (
+            step("type: tool, name: a, provider: shell, params: {command: ls}"),
+            true,
+        ),
+        (step("type: reflector, name: a, template: Plan it"), true),
+        (
+            step("type: tool, name: a, provider: mcp, params: {server: files, tool: read}"),
+            true,
+        ),
+        (
+            step("type: tool, name: a, provider: http, params: {url: 'http://127.0.0.1:9/'}"),
+            false,
+        ),
+        (
+            step("type: use, name: a, inline: '{{input.steps}}: 1', allow_tools: [mcp]"),
+            true,
+        ),
+        (step("type: use, name: a, path: part.yml"), true),
+    ];
+    let part = step("type: tool, name: a, provider: fs, params: {op: read, path: a.md}");
+    let folder = desk.document("part.yml", &part);
+    let folder = folder.parent().unwrap();
+    let page = desk.open();
+    for (text, reads_more) in says_what {
+        desk.document("main.yml", &text);
+        let of = StartOf::Document("main.yml".to_string());
+        let found = read_by(&page, &of, folder, &["a.md"]);
+        let others = Vec::from_iter(reads_more.then(|| "a.md".to_string()));
+        assert_eq!(found, (vec![], others), "{text}");
+    }
+}
+
+#[test]
+fn a_new_run_and_a_try_read_the_files_of_their_document() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let replies = "prime.a: [{text: one}]\nprime.b: [{text: two}]\n";
+    let list = "  - {type: tool, name: ls, provider: shell, params: {command: ls}}\n";
+    let document = desk.scripted("ask.yml", &with_replies(&format!("{ASK}{list}")), replies);
+    let folder = document.parent().unwrap();
+    std::fs::write(folder.join("ask.md"), "Say one.\n").unwrap();
+    std::fs::write(folder.join("more.md"), "Say two.\n").unwrap();
+    let mut page = desk.open();
+    let first = page.start(&document);
+    page.run_to_its_end(&first);
+    let try_with = |prompt: Option<&str>| StartOf::Try {
+        run: first.clone(),
+        step: "prime.a".to_string(),
+        changed: with(prompt, None),
+    };
+    let go_on = StartOf::GoOn(first.clone());
+    let read = |of: &StartOf, unsaved: &[&str]| read_by(&page, of, folder, unsaved).0;
+    let both = ["more.md", "ask.md"];
+    let mut found = read(&go_on, &both);
+    found.sort();
+    assert_eq!(found, ["ask.md", "more.md"]);
+    assert_eq!(read(&go_on, &["ask.md", "ask.yml"]), ["ask.yml"]);
+    // The text that ran stands for the document, and another prompt for its file.
+    assert_eq!(read(&try_with(None), &["ask.yml"]), [""; 0]);
+    let mut found = read(&try_with(None), &both);
+    found.sort();
+    assert_eq!(found, ["ask.md", "more.md"]);
+    assert_eq!(read(&try_with(Some("Say it.")), &both), ["more.md"]);
+    // The new run comes to `ls`, which can read any file, and a try of another step doesn't.
+    let others = |of: &StartOf| read_by(&page, of, folder, &["other.md"]).1;
+    assert_eq!(others(&go_on), ["other.md"]);
+    assert_eq!(others(&try_with(None)), [""; 0]);
+    let list = StartOf::Try {
+        run: first.clone(),
+        step: "prime.ls".to_string(),
+        changed: TryWith::default(),
+    };
+    let found = read_by(&page, &list, folder, &["other.md", "ask.yml"]);
+    assert_eq!(found, (vec![], vec!["other.md".to_string()]));
+}
+
 /// What a question about a library document says, without its digest.
 fn library_words(asks: &[String]) -> Vec<&str> {
     let words = asks.iter().filter_map(|key| key.strip_prefix("library:"));
@@ -1483,6 +1671,120 @@ fn a_run_that_never_began_says_what_the_engine_printed() {
     page.wait("line", |page| {
         let line = page.line(&id);
         line.is_some_and(|line| line.status == RunStatus::Failed && line.can_open)
+    });
+}
+
+/// `cof` is only there where `STUDIO_TEST_COF` names it.
+#[test]
+fn a_refused_document_has_its_reason_before_the_run_in_the_run_and_in_the_list() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let (mut page, has_cof) = match desk.open_with_cof() {
+        Some(page) => (page, true),
+        None => (desk.open(), false),
+    };
+    page.runs.show_list(true);
+    let mut engines = vec![EngineName::Electricity];
+    engines.extend(has_cof.then_some(EngineName::Cof));
+    let document = desk.document("a.yml", QUICK);
+    assert_eq!(page.runs.before_run(&document, None).unwrap().error, None);
+    let mut refused = Vec::new();
+    for (step, place, reason) in [
+        (
+            "{type: promt, name: say, template: Hi}",
+            "effects[0].type",
+            "did you mean 'prompt'?",
+        ),
+        (
+            "{type: tool, name: list, provider: shell, params: {comand: ls}}",
+            "effects[0].params.comand",
+            "the tool 'shell' has no parameter 'comand'",
+        ),
+    ] {
+        std::fs::write(&document, format!("effects:\n  - {step}\n")).unwrap();
+        let before = page.runs.before_run(&document, None).unwrap();
+        let error = before.error.unwrap();
+        assert!(error.message.contains(reason), "{error:?}");
+        assert_eq!(error.document_path, place);
+        assert_eq!(error.span.unwrap().start.line, 1);
+        for engine in &engines {
+            let options = RunOptions {
+                engine: Some(*engine),
+                allow: before.asks.clone(),
+                ..RunOptions::default()
+            };
+            let id = page.runs.start(&document, None, &[], &options).unwrap();
+            page.view = None;
+            page.runs.open(&id).unwrap();
+            page.wait("failure", |page| page.status() == Some(RunStatus::Failed));
+            let view = page.view.as_ref().unwrap();
+            let error = view.run.error.clone().unwrap();
+            assert!(error.contains(reason), "{engine:?}: {error}");
+            page.wait("line", |page| {
+                let line = page.line(&id);
+                line.is_some_and(|line| line.error.as_ref() == Some(&error))
+            });
+            refused.push((id, error));
+        }
+    }
+    // The next time that the Studio is there, too.
+    let mut page = desk.open();
+    page.runs.show_list(true);
+    page.wait("lines", |page| page.list.lines.len() == refused.len());
+    for (id, error) in refused {
+        let line = page.line(&id).unwrap();
+        assert_eq!(line.status, RunStatus::Failed);
+        assert_eq!(line.error.as_ref(), Some(&error));
+        page.view = None;
+        page.runs.open(&id).unwrap();
+        page.wait("run", |page| page.view.is_some());
+        let run = &page.view.as_ref().unwrap().run;
+        assert_eq!(run.error.as_ref(), Some(&error));
+    }
+}
+
+#[test]
+fn a_run_that_failed_in_a_used_document_names_it_as_it_is_seen_from_the_project() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.document("flows.yml", QUICK);
+    let project = document.parent().unwrap();
+    std::fs::create_dir(project.join("flows")).unwrap();
+    let document = project.join("flows/a.yml");
+    let uses = "effects: [{type: use, name: gate, path: gate.yml}]";
+    std::fs::write(&document, uses).unwrap();
+    let broken = "effects: [{type: promt, name: say, template: Hi}]";
+    std::fs::write(project.join("flows/gate.yml"), broken).unwrap();
+    let mut page = desk.open();
+    let before = page.runs.before_run(&document, Some(project)).unwrap();
+    // It is in the document that this one uses.
+    let error = before.error.unwrap();
+    assert!(
+        error.needs_disk && error.message.contains("promt"),
+        "{error:?}"
+    );
+    let home = desk.places.home.to_str().unwrap();
+    assert!(!error.message.contains(home), "{error:?}");
+    let options = RunOptions {
+        allow: before.asks,
+        ..RunOptions::default()
+    };
+    let id = page.runs.start(&document, Some(project), &[], &options);
+    let id = id.unwrap();
+    page.runs.show_list(true);
+    page.runs.open(&id).unwrap();
+    page.wait("failure", |page| page.status() == Some(RunStatus::Failed));
+    let error = page.view.as_ref().unwrap().run.error.as_ref().unwrap();
+    let named = "Orchestration flows/gate.yml validation failed";
+    assert!(error.replace('\\', "/").contains(named), "{error}");
+    assert!(!error.contains(home), "{error}");
+    page.wait("line", |page| {
+        let line = page.line(&id);
+        line.is_some_and(|line| line.failed_in.as_deref() == Some("gate") && line.error.is_none())
     });
 }
 

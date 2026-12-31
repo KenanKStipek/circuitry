@@ -27,7 +27,9 @@ use electricity_yaml::{clean_yaml_fences, load_yaml_last_key_wins};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::document::{Input, Inspection, Step, Unsupported, UnsupportedKind, path_seen_from};
+use crate::document::{
+    Input, Inspection, Problem, Step, Unsupported, UnsupportedKind, path_seen_from,
+};
 use crate::engine::write_private;
 use crate::library_consent::{LibraryDocument, file_name, run_place};
 use crate::models::NamedModel;
@@ -262,6 +264,8 @@ pub struct BeforeRun {
     pub asks: Vec<String>,
     /// Why electricity can't run it, in the order of the document. Empty if it can.
     pub unsupported: Vec<OnlyInCof>,
+    /// The first error in it. It is only told: it can be where no run comes to.
+    pub error: Option<Problem>,
     pub inputs: Vec<Input>,
     /// What the inputs were the last time, but for keys and passwords.
     pub last: BTreeMap<String, String>,
@@ -867,6 +871,24 @@ fn providers_in(document: &Value) -> Vec<String> {
 fn kind_of(step: &Dict) -> String {
     let kind = step.get(&Value::from("type")).and_then(Value::as_str);
     py_strip(kind.unwrap_or_default()).to_lowercase()
+}
+
+/// Whether a step in *document* is, or lets a model use, one of these *tools*.
+pub fn has_one_of(document: &Value, tools: &[&str]) -> bool {
+    let steps = document.as_dict().map(steps_in).unwrap_or_default();
+    steps.into_iter().any(|step| {
+        let kind = kind_of(step);
+        let own = step.get(&Value::from("provider")).and_then(Value::as_str);
+        let own = own.filter(|_| kind == "tool").into_iter();
+        let mut named = own.chain(allowed_tools(step, &kind));
+        named.any(|name| tools.contains(&&*py_strip(name).to_lowercase()))
+    })
+}
+
+/// Whether a model writes steps in *document* while it runs: these can use other documents.
+pub fn has_a_step_that_plans(document: &Value) -> bool {
+    let steps = document.as_dict().map(steps_in).unwrap_or_default();
+    steps.into_iter().any(|step| kind_of(step) == "reflector")
 }
 
 /// Whether *step* names the model that it asks. `provider: ollama` alone names no model.

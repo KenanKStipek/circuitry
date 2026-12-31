@@ -24,6 +24,43 @@ test("a document that needs more than a model is asked about before its first ru
   await expect(page.getByRole("banner")).toContainText("Running");
 });
 
+test("in the window before a run the keys of the menu run it, once", async ({ page }) => {
+  await page.goto("/?platform=linux&menu=first");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("textbox", { name: "issue" })).toBeFocused();
+  await page.keyboard.type("90m is read as 90 seconds");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("banner")).toContainText("Running");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Enter in a field of one line goes on to the button, and Shift+Enter begins another line", async ({ page }) => {
+  await page.goto("/?platform=linux");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  const issue = dialog.getByRole("textbox", { name: "issue" });
+  await expect(issue).toBeFocused();
+  await page.keyboard.type("typed");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Run" })).toBeFocused();
+  await expect(issue).toHaveValue("typed");
+  const height = (await issue.boundingBox())!.height;
+  await issue.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("more");
+  await page.keyboard.press("Enter");
+  await expect(issue).toHaveValue("typed\nmore\n");
+  expect((await issue.boundingBox())!.height).toBeGreaterThan(3 * height);
+});
+
 test("a question about electricity waits for the one before the run, and nothing is on top of it", async ({ page }) => {
   await page.goto("/?platform=linux&needs=yes&electricity=older&looks=3000");
   await page.waitForSelector("html[data-ready]");
@@ -146,4 +183,27 @@ test("the runs are opened and dismissed with the keys, and a document that was o
     .getByRole("button", { name: /triage.yml.*parse-duration/ })
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("triage.yml");
+});
+
+test("a document with an error is said to have one before the run, and the run says why it was refused", async ({ page }) => {
+  await page.goto("/?platform=linux&refused=yes");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Show It in Write" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("tab", { name: "Write" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-editor .cm-content")).toBeFocused();
+  await expect(page.getByRole("treeitem", { name: /^goal/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Control+Enter");
+  await expect(dialog.getByText(/The document has an error: .*'promt'/)).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole("button", { name: "Run", exact: true }).click();
+  const why = page.getByRole("region", { name: "Why it failed" });
+  await expect(why).toContainText("did you mean 'prompt'?");
+  await expect(why).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("0");
+  const line = page.getByRole("option", { selected: true });
+  await expect(line).toContainText("did you mean 'prompt'?");
 });

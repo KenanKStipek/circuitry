@@ -64,7 +64,7 @@ from .resume import (
     start_unnamed_record,
     start_writes,
 )
-from .scope import enter_container, place_node
+from .scope import SeenFromBranches, enter_container, place_node
 from .scope import local_writes as _local_writes_state
 from .scope import step_ctx as _step_ctx
 from .stop_after import RegionStop, RunStopped, stop_after
@@ -702,7 +702,8 @@ class LoopRuntime:
                     # with a sibling (or with ctx itself) is read, never
                     # mutated in place, so sharing it by reference costs
                     # nothing. See test_loop_tree_each_shallow_overlay for the
-                    # isolation this relies on.
+                    # isolation this relies on. What the containers around note
+                    # meanwhile is no part of it (SeenFromBranches).
                     capped = (
                         collection
                         if self.defn.max_iterations is None
@@ -748,6 +749,8 @@ class LoopRuntime:
                             self.defn.name, effective_concurrency, running
                         )
 
+                    seen = SeenFromBranches(child_store._lock, call_path(child_store, None))
+                    seen.now(ctx)  # Before any pass makes its notes.
                     iter_ctxs: list[tuple[int, dict[str, Any]]] = []
                     for idx, item in enumerate(capped):
                         iter_ctx = {
@@ -774,16 +777,14 @@ class LoopRuntime:
                     #: them that it left unfinished.
                     tree_stopped: list[int] = []
                     unfinished: list[int] = []
-                    if placed and meta is not None:
+                    if placed and meta is not None and passes is not None:
                         kept_failed = [i for i in meta.get("failed_passes") or [] if i < total]
                         for i in kept - {*kept_failed}:
                             if i < total:
                                 results[i] = self._kept_record(node, i)
                         at = placed.level["pass"]
                         if at < total:
-                            isolated_stores[at].state[f"iter_{at}"] = child_store.state[
-                                f"iter_{at}"
-                            ]
+                            isolated_stores[at].state[f"iter_{at}"] = passes.node_to_go_on_in(at)
                     elif passes is not None:
                         results.update((i, self._kept_record(node, i)) for i in passes.kept)
                         for i in passes.begun:
@@ -929,6 +930,7 @@ class LoopRuntime:
                                             resume=self._pass_resume(idx, placed.level["pass"], placed)
                                             if placed
                                             else passes is not None and idx in passes.begun,
+                                            seen=seen,
                                             loop_meta=meta,
                                         )
                                         all_submitted.append(future)
@@ -2018,6 +2020,7 @@ Answer (yes/no):"""
         iter_label: str | None = None,
         resume: Resume = False,
         loop_meta: dict[str, Any] | None = None,
+        seen: SeenFromBranches | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], bool]:
         """Execute all effects in the loop body for one iteration.
 
@@ -2048,6 +2051,10 @@ Answer (yes/no):"""
         from .use import UseDefinition, UseRuntime
         from .yield_effect import YieldDefinition, YieldRuntime
 
+        live_ctx = ctx
+        if seen is not None:
+            ctx = seen.now(live_ctx)
+
         # This pass's own label (#861), rendered against *ctx* -- the same
         # bindings (``as:``/``iter.index``) its body's own templates see --
         # before anything in it runs, so the `pass` line always precedes
@@ -2062,6 +2069,8 @@ Answer (yes/no):"""
                 )
             if loop_meta is not None:
                 store.set_pass_label(loop_meta, iteration, pass_label)
+                if seen is not None:
+                    ctx = seen.now(live_ctx)  # The steps can read the label.
             if pass_label:
                 store.fire_pass_started(iteration, pass_label)
 

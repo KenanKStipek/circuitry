@@ -7,7 +7,10 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use electricity_compiler::file_cache;
 use oscilloscope_core::observe::now_rfc3339;
+use oscilloscope_core::plan::RunInputs;
+use oscilloscope_core::text_of_run::{KeptText, UseStep};
 use oscilloscope_core::{registry, system};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +18,8 @@ use serde_json::Value;
 use crate::engine::{self, Engine, EngineName, write_private};
 use crate::models::NamedModel;
 use crate::places::Places;
-use crate::run_reader::RunFiles;
+use crate::run_reader::{Computer, RunFiles, plan_of};
+use crate::settings::with_short_paths;
 use crate::shell::Environment;
 
 const NOTE: &str = "run.json";
@@ -49,6 +53,22 @@ pub struct Note {
     /// The engine's id of the run that has gone on with this one, which was put aside.
     #[serde(default)]
     pub went_on_in: Option<String>,
+    /// The texts of the document and of those that it uses, as they were at the start.
+    #[serde(default)]
+    pub texts: Vec<TextOfRun>,
+}
+
+/// A text in the run's folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextOfRun {
+    /// The document that it is the text of.
+    pub document: PathBuf,
+    /// The hash that the engine writes for it.
+    pub hash: String,
+    /// Its name in the folder.
+    pub name: String,
+    /// The steps that run it, each with the `use` steps that it is in. None for the document's own.
+    pub used_by: Vec<Vec<UseStep>>,
 }
 
 /// What a try is of.
@@ -94,6 +114,7 @@ pub struct Launch<'a> {
     pub label: Option<&'a str>,
     pub engine: &'a Engine,
     pub from: Option<LaunchFrom<'a>>,
+    pub texts: TextsAtStart,
     /// The adapter and the model that were chosen for it.
     pub model: Option<&'a NamedModel>,
     /// What the engine has in its environment besides the person's own.
@@ -104,6 +125,55 @@ pub struct Launch<'a> {
     /// It is a try: only the step runs that it starts from, and the question after it. Its text
     /// stands for the document's, and its folder is with the run's.
     pub tried: Option<&'a Tried>,
+}
+
+/// The texts that a run begins with, as far as they can be told before.
+#[derive(Debug, Clone, Default)]
+pub struct TextsAtStart {
+    /// The hash of the document's own.
+    hash: Option<String>,
+    /// Those that it uses.
+    used: Vec<UsedAtStart>,
+}
+
+#[derive(Debug, Clone)]
+struct UsedAtStart {
+    document: PathBuf,
+    hash: String,
+    text: Vec<u8>,
+    /// As in [`TextOfRun`].
+    used_by: Vec<Vec<UseStep>>,
+}
+
+impl TextsAtStart {
+    pub fn of(computer: &Computer, document: &Path, started_in: &Path, inputs: &RunInputs) -> Self {
+        let _files = file_cache::enter();
+        let files = RunFiles {
+            started_in: Some(started_in.to_path_buf()),
+            ..RunFiles::default()
+        };
+        let Some(plan) = plan_of(computer, &files, document, inputs, None) else {
+            // The engine will say why.
+            return Self::default();
+        };
+        let mut used: Vec<UsedAtStart> = Vec::new();
+        for (document, hash, steps) in plan.used_hashes() {
+            if let Some(known) = used.iter_mut().find(|known| known.document == document) {
+                known.used_by.push(steps.to_vec());
+            } else if let Ok(text) = file_cache::read_cached(document) {
+                used.push(UsedAtStart {
+                    document: document.to_path_buf(),
+                    hash: hash.to_string(),
+                    text,
+                    used_by: vec![steps.to_vec()],
+                });
+            }
+        }
+        TextsAtStart {
+            hash: plan.document_hash().map(str::to_string),
+            used,
+        }
+    }
 }
 
 /// The step of an earlier run that this one starts from.
@@ -186,6 +256,26 @@ impl RunFolder {
         let copy = document_copy(folder.path(), launch.document);
         let copied = private(&copy).and_then(|mut copy| copy.write_all(launch.text.as_bytes()));
         copied.map_err(failed)?;
+        let own = launch.texts.hash.as_ref().map(|hash| TextOfRun {
+            document: launch.document.to_path_buf(),
+            hash: hash.clone(),
+            name: name_of(&copy),
+            used_by: Vec::new(),
+        });
+        let mut texts = Vec::from_iter(own);
+        for used in &launch.texts.used {
+            let extension = used.document.extension().unwrap_or("yml".as_ref());
+            let name = Path::new(&format!("used-{}", texts.len())).with_extension(extension);
+            let kept = private(&folder.path().join(&name));
+            let kept = kept.and_then(|mut file| file.write_all(&used.text));
+            kept.map_err(failed)?;
+            texts.push(TextOfRun {
+                document: used.document.clone(),
+                hash: used.hash.clone(),
+                name: name.to_string_lossy().into_owned(),
+                used_by: used.used_by.clone(),
+            });
+        }
         if let Some(from) = &launch.from {
             let put = |name: &str, bytes: &[u8]| {
                 private(&folder.path().join(name)).and_then(|mut file| file.write_all(bytes))
@@ -224,6 +314,7 @@ impl RunFolder {
                 tried: launch.tried.cloned(),
                 variables: launch.variables.clone(),
                 went_on_in: None,
+                texts,
             },
         };
         // Without its note nobody could stop it after the next start.
@@ -288,6 +379,12 @@ impl RunFolder {
         RunFiles {
             document: Some(self.note.document.clone()),
             document_copy: Some(document_copy(&self.path, &self.note.document)),
+            kept: Vec::from_iter(self.note.texts.iter().map(|text| KeptText {
+                file: text.document.clone(),
+                hash: text.hash.clone(),
+                copy: self.path.join(&text.name),
+                used_by: text.used_by.clone(),
+            })),
             started_in: Some(self.note.started_in.clone()),
             engine: Some(self.note.engine.as_str().to_string()),
             label: self.note.label.clone(),
@@ -301,7 +398,14 @@ impl RunFolder {
     }
 
     /// What the engine printed of a failure: the error of its report, or else the end of its output.
-    pub fn printed(&self) -> Option<String> {
+    /// *home* is the person's folder.
+    pub fn printed(&self, home: &Path) -> Option<String> {
+        let printed = self.all_printed()?;
+        let root = Some(self.note.started_in.as_path());
+        Some(with_short_paths(&printed, root, home))
+    }
+
+    fn all_printed(&self) -> Option<String> {
         let read = |name: &str| std::fs::read(self.path.join(name)).ok();
         let report = read(STDOUT).and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         let error = report

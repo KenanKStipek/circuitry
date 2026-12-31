@@ -140,6 +140,7 @@ const none = {
   must_fetch: false,
   asks: [],
   unsupported: [],
+  error: null,
   inputs: [],
   last: {},
   model: QWEN,
@@ -167,6 +168,24 @@ it("shows a run before it starts when somebody wants to see it, and once when it
   expect(await far.watching.beginRun("issue.yml")).toBe(false);
   await pass(0);
   expect(far.watching.asked()?.isWanted).toBe(false);
+});
+
+it("asks for the document again when more is known of the steps in it", async () => {
+  const { watching, pass } = await watch();
+  const runDocument = vi.spyOn(standInOf(watching), "runDocument");
+  const hear = listeners.get(standInOf(watching))!;
+  await watching.start("issue.yml", [], { label: null, engine: null, allow: [] });
+  await pass(100);
+  expect(runDocument).toHaveBeenCalledTimes(1);
+  const { run } = watching.run()!;
+  const nothing = { steps: null, passes: null, decisions: null, written: null, story: null, timeline: null };
+  const change = (document_reads: number) => hear({ run_change: { ...nothing, id: run.id, run: { ...run, document_reads } } });
+  change(run.document_reads);
+  await pass(0);
+  expect(runDocument).toHaveBeenCalledTimes(1);
+  change(run.document_reads + 1);
+  await pass(0);
+  expect(runDocument).toHaveBeenCalledTimes(2);
 });
 
 it("can only stop a run that the Studio started", async () => {
@@ -326,8 +345,8 @@ describe("a run that asks a person", () => {
     return asked()!;
   };
   /** A field that somebody types into. */
-  const typing = () => {
-    const field = document.body.appendChild(document.createElement("input"));
+  const typing = (type = "text") => {
+    const field = document.body.appendChild(Object.assign(document.createElement("input"), { type }));
     field.focus();
     return field;
   };
@@ -340,19 +359,40 @@ describe("a run that asks a person", () => {
     expect([watching.question(), watching.isNewQuestion(id)]).toEqual([id, true]);
   });
 
-  it("doesn’t select a question while somebody types, and does when they are done", async () => {
-    const opened = await begin();
-    const { watching, pass } = opened;
-    watching.select("effects[0]");
-    const field = typing();
+  it("selects a question that the drawing has no step for at the nearest one, with its form", async () => {
+    const inUsed = (news: RunNews): RunNews => {
+      const steps = news.run_change?.steps;
+      if (!steps) return news;
+      // As that of a document that a step in a model's plan uses.
+      const put = steps.put.map((it) => ({ ...it, item: { ...it.item, id: `prime.used.${it.item.id}`, step: null } }));
+      const around = { ...put[0]!.item, id: "prime.used", step: "effects[0]", status: "running" as const, question: null };
+      return { run_change: { ...news.run_change!, steps: { ...steps, put: [{ after: null, item: around }, ...put] } } };
+    };
+    const standIn = standInCore(new URLSearchParams("asks=yes"));
+    const onRunNews: Core["onRunNews"] = (hear) => standIn.onRunNews((news) => hear(inUsed(news)));
+    const opened = await watch("", { ...standIn, onRunNews });
+    await opened.watching.start("release.yml", [], options);
     const id = await waits(opened);
-    expect(watching.question()).toBeNull();
-    field.remove();
-    // With the next news of the run.
-    await watching.open(watching.run()!.run.id);
-    await pass(0);
-    expect(watching.question()).toBe(id);
+    expect(opened.watching.question()).toBe(id);
+    expect(opened.watching.selected()?.step).toBe("effects[0]");
   });
+
+  it.each(["text", "radio"])(
+    "doesn’t select a question while somebody is at a field (%s), and does when they are done",
+    async (type) => {
+      const opened = await begin();
+      const { watching, pass } = opened;
+      watching.select("effects[0]");
+      const field = typing(type);
+      const id = await waits(opened);
+      expect(watching.question()).toBeNull();
+      field.remove();
+      // With the next news of the run.
+      await watching.open(watching.run()!.run.id);
+      await pass(0);
+      expect(watching.question()).toBe(id);
+    },
+  );
 
   it("selects each question once: who goes away from it stays away", async () => {
     const opened = await begin();

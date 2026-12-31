@@ -7,10 +7,12 @@ import type {
   NamedModel,
   OpenedFolder,
   PausedRun,
+  Problem,
   RecentDocument,
   RunInput,
   RunModel,
   Settings,
+  StartOf,
   Theme,
   Themes,
 } from "./core/core";
@@ -102,9 +104,32 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   });
   const writing = createWriting({ core, failed, lastRun: watching.lastRun });
   const previewing = createPreviewing({ core, failed });
+  /**
+   * Saves every open file with changes that what starts reads, for an engine reads the disk. Answers with the names of
+   * the others that it may read, as far as that isn't known before, or with null if one can't be saved: then nothing
+   * starts, and the file is shown.
+   */
+  const saveUsed = async (of: StartOf): Promise<string[] | null> => {
+    const saved = new Set<string>();
+    while (true) {
+      const names = writing.unsaved().flatMap(({ path }) => (saved.has(path) ? [] : path));
+      if (names.length === 0) return [];
+      const { used, may_read } = await core.unsavedUsed(of, names).catch(() => ({ used: [], may_read: names }));
+      if (used.length === 0) return may_read;
+      for (const path of used) {
+        if (!(await writing.savePath(path))) {
+          // The question about a file that changed on the disk is in the text.
+          showTab("write");
+          return null;
+        }
+        saved.add(path);
+      }
+    }
+  };
   const trying = createTrying({
     core,
     failed,
+    saveUsed,
     openTexts: () => writing.texts(),
     change: (files) => writing.replaceTexts(files),
   });
@@ -184,6 +209,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
 
   /** The question that is selected on the Runs screen: one of a run that can't be opened. */
   const [lineAsked, setLineAsked] = createSignal<string | null>(null);
+  /** The question that somebody put off last. */
+  let isLater: string | null = null;
   /** The question that the form on this screen is for. */
   const questionHere = (): string | null => {
     const id = screen() === "flow" ? watching.question() : screen() === "runs" ? lineAsked() : null;
@@ -209,6 +236,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
   const goToQuestion = async (id: string) => {
     const line = answering.questions().find((line) => line.id === id);
     if (!line) return;
+    isLater = null;
     comesToAnswer = true;
     if (line.run !== null && (await watching.open(line.run))) {
       watching.selectOnceThere(line.run, line.step);
@@ -327,13 +355,14 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     watching,
     engines: () => core.engines(),
     documentToRun,
-    /** Saves it first, for what runs is the file. With `always` it shows what will run, also if there is nothing to ask. */
+    /** Saves it first, and what it uses, for what runs are the files. With `always` it shows what will run, also if there is nothing to ask. */
     async runDocument(always = false) {
       const path = documentToRun();
       if (path === null) return;
       // The question about a file that changed on the disk is in the text.
       if (!(await writing.savePath(path))) return showTab("write");
-      if (await watching.beginRun(path, always)) showTab("flow");
+      const unsaved = await saveUsed({ document: path });
+      if (unsaved !== null && (await watching.beginRun(path, always, unsaved))) showTab("flow");
     },
     /** Runs what was asked about. Fails with the core's words. */
     async startAsked(inputs: RunInput[], engine: "cof" | null) {
@@ -364,11 +393,14 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     pausedHere,
     /** Goes to where a question can be answered: the step in its run, or the line on the Runs screen. */
     goToQuestion: (id: string) => leaveTheme(() => void goToQuestion(id)),
-    /** The question that has waited longest, or the next one if that one is here already. */
+    /** The question that has waited longest, or the next one if somebody is at that one, or has just put it off. */
     nextQuestion() {
       const all = answering.questions();
-      const at = all.findIndex(({ id }) => id === questionHere());
-      if (at >= 0 && answering.opened()?.id === questionHere() && !document.activeElement?.closest(".form")) answering.enter();
+      const isInForm = Boolean(document.activeElement?.closest(".form"));
+      const later = isInForm ? null : isLater;
+      const here = later ?? questionHere();
+      const at = all.findIndex(({ id }) => id === here);
+      if (at >= 0 && !isInForm && later === null && answering.opened()?.id === here) answering.enter();
       else if (all.length > 0) leaveTheme(() => void goToQuestion(all[(at + 1) % all.length]!.id));
     },
     /** Whether the form that is put on the page now takes the keys. Asking is what uses it up. */
@@ -380,6 +412,7 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     },
     /** Somebody puts the question off: it stays open. */
     leaveQuestion() {
+      isLater = questionHere();
       if (screen() === "runs") setLineAsked(null);
       leaveForm();
     },
@@ -421,6 +454,12 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
       await writing.openFile(file);
       writing.select(step);
       await writing.enter(step);
+    },
+    /** Leaves the question before a run, and goes to where the document has the error. */
+    async showError(document: string, { span }: Problem) {
+      watching.dontRun();
+      showTab("write");
+      await writing.openAt(document, span?.start);
     },
     /** Goes to a step of the open run in the Flow, or to the question of a loop. */
     showInFlow(step: StepId) {

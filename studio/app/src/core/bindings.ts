@@ -119,6 +119,11 @@ export const commands = {
 	runDocument: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<RunDocument_Serialize | null>("run_document", { run }, options),
 	/** What each step of a document of the open folder did in the latest run of it. */
 	lastRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<LastRun_Serialize | null>("last_run", { document }, options),
+	/**
+	 * Which of the open folder's files `names` is read by what is about to start. They have changes in the
+	 * page that aren't saved.
+	 */
+	unsavedUsed: (of: StartOf_Deserialize, names: string[], options?: InvokeOptions) => __TAURI_INVOKE<UnsavedUsed>("unsaved_used", { of, names }, options),
 	/** What there is to say and to ask before a new run goes on from `step`, a row of `run`. */
 	beforeGoOn: (run: string, step: string, value: GoOnWith, options?: InvokeOptions) => __TAURI_INVOKE<BeforeStart_Serialize>("before_go_on", { run, step, value }, options),
 	/** Starts a new run from `step`, a row of `run`, which stays as it is. Answers with the new run's id. */
@@ -454,6 +459,8 @@ export type BeforeRun_Deserialize = {
 	asks: string[],
 	/**  Why electricity can't run it, in the order of the document. Empty if it can. */
 	unsupported: OnlyInCof[],
+	/**  The first error in it. It is only told: it can be where no run comes to. */
+	error?: Problem_Deserialize | null,
 	inputs: Input_Deserialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
@@ -488,6 +495,8 @@ export type BeforeRun_Serialize = {
 	asks: string[],
 	/**  Why electricity can't run it, in the order of the document. Empty if it can. */
 	unsupported: OnlyInCof[],
+	/**  The first error in it. It is only told: it can be where no run comes to. */
+	error: Problem_Serialize | null,
 	inputs: Input_Serialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
@@ -2098,6 +2107,11 @@ export type RunDocument_Deserialize = {
 	outline: Outline_Deserialize,
 	/**  Its path in the open folder, if it is there: what runs it again. */
 	file?: string | null,
+	/**
+	 *  The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+	 *  files have changed since the run or are gone, and what ran isn't known.
+	 */
+	left_out: string[],
 };
 
 /**  The document that a run is of, as it was when the run began. */
@@ -2105,6 +2119,11 @@ export type RunDocument_Serialize = {
 	outline: Outline_Serialize,
 	/**  Its path in the open folder, if it is there: what runs it again. */
 	file: string | null,
+	/**
+	 *  The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+	 *  files have changed since the run or are gone, and what ran isn't known.
+	 */
+	left_out: string[],
 };
 
 export type RunGroup = "running" | 
@@ -2126,6 +2145,8 @@ export type RunHead_Deserialize = {
 	label?: string | null,
 	/**  The document's file name. */
 	document: string,
+	/**  Another number when there is more to know of the steps in the document: `run_document` has them. */
+	document_reads: number,
 	engine: string,
 	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
 	model?: string | null,
@@ -2157,6 +2178,8 @@ export type RunHead_Serialize = {
 	label: string | null,
 	/**  The document's file name. */
 	document: string,
+	/**  Another number when there is more to know of the steps in the document: `run_document` has them. */
+	document_reads: number,
 	engine: string,
 	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
 	model: string | null,
@@ -2218,6 +2241,8 @@ export type RunLine_Deserialize = {
 	eta?: string | null,
 	/**  `check › coverage`: the step that failed. */
 	failed_in?: string | null,
+	/**  Why it failed, when none of its steps did: the engine refused the document. */
+	error?: string | null,
 	/**  The document's own steps, one after the other. An earlier run has none. */
 	phases: Phase_Deserialize[],
 	/**  Its files are still there. */
@@ -2260,6 +2285,8 @@ export type RunLine_Serialize = {
 	eta: string | null,
 	/**  `check › coverage`: the step that failed. */
 	failed_in: string | null,
+	/**  Why it failed, when none of its steps did: the engine refused the document. */
+	error: string | null,
 	/**  The document's own steps, one after the other. An earlier run has none. */
 	phases: Phase_Serialize[],
 	/**  Its files are still there. */
@@ -2567,6 +2594,35 @@ export type StartNoteKind =
 "writes-over" | 
 /**  What a step that isn't a prompt does, or can do. */
 "does";
+
+/**  What is about to start. */
+export type StartOf = StartOf_Serialize | StartOf_Deserialize;
+
+/**  What is about to start. */
+export type StartOf_Deserialize = 
+/**  A run of this document of the open folder. */
+({ document: string }) & { go_on?: never; try?: never } | 
+/**  A new run from a step of this earlier one. */
+({ go_on: string }) & { document?: never; try?: never } | 
+/**  A step of an earlier run once more. */
+({ try: {
+	run: string,
+	step: string,
+	changed: TryWith_Deserialize,
+} }) & { document?: never; go_on?: never };
+
+/**  What is about to start. */
+export type StartOf_Serialize = 
+/**  A run of this document of the open folder. */
+({ document: string }) & { go_on?: never; try?: never } | 
+/**  A new run from a step of this earlier one. */
+({ go_on: string }) & { document?: never; try?: never } | 
+/**  A step of an earlier run once more. */
+({ try: {
+	run: string,
+	step: string,
+	changed: TryWith_Serialize,
+} }) & { document?: never; go_on?: never };
 
 export type Step = Step_Serialize | Step_Deserialize;
 
@@ -3207,6 +3263,20 @@ export type TryWith_Deserialize = {
 export type TryWith_Serialize = {
 	prompt: string | null,
 	model: NamedModel | null,
+};
+
+/**  What a run reads of the files that aren't saved. */
+export type UnsavedUsed = {
+	/**
+	 *  Those that it reads for sure. Where one of them is a document it is the only one: what else is
+	 *  read is known once that is saved, for the text on the disk can name other files.
+	 */
+	used: string[],
+	/**
+	 *  The others, if it can read files that only the run itself knows: by a path with a tag in it, or
+	 *  with a tool.
+	 */
+	may_read: string[],
 };
 
 export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;

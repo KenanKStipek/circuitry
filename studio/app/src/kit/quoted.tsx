@@ -4,6 +4,9 @@ const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Bidi_Control}\p{Default_Ignorable_Co
 /** A text of a document as it is, with a name for what nobody would see: `a\u{202e}b`. */
 export const visible = (text: string) => text.replaceAll(HIDDEN, (sign) => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
 
+/** What an engine says in several lines, in one. */
+export const inOneLine = (text: string) => text.trim().replace(/\s*\n\s*(- )?/g, " ");
+
 /** What one sees as one sign: an emoji can have several characters. */
 const SIGNS = new Intl.Segmenter();
 

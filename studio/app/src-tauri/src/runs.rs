@@ -20,7 +20,7 @@ use studio_core::run_reader::Computer;
 use studio_core::run_view::LocalZone;
 use studio_core::runs::{
     BeforeRun, BeforeStart, ChosenModel, EarlierLine, Engines, GoOnWith, Keep, LastRun, News,
-    OpenText, RunInput, RunOptions, Runs, TryStep, TryView, TryWith,
+    OpenText, RunInput, RunOptions, Runs, StartOf, TryStep, TryView, TryWith, UnsavedUsed,
 };
 use studio_core::settings::SettingsFile;
 use studio_core::shell;
@@ -285,6 +285,9 @@ pub struct RunDocument {
     outline: Outline,
     /// Its path in the open folder, if it is there: what runs it again.
     file: Option<String>,
+    /// The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+    /// files have changed since the run or are gone, and what ran isn't known.
+    left_out: Vec<String>,
 }
 
 #[tauri::command(async)]
@@ -300,6 +303,7 @@ pub fn run_document(
         let file = folder.zip(document.path);
         RunDocument {
             outline: document.outline,
+            left_out: document.left_out,
             file: file.and_then(|(folder, path)| files::name_in(&folder, &path)),
         }
     }))
@@ -315,6 +319,20 @@ pub fn last_run(
 ) -> Result<Option<LastRun>, String> {
     let (document, _) = self::document(&studio, &document)?;
     Ok(runs.get(&app).last_run(&document))
+}
+
+/// Which of the open folder's files `names` is read by what is about to start. They have changes in the
+/// page that aren't saved.
+#[tauri::command(async)]
+pub fn unsaved_used(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    of: StartOf,
+    names: Vec<String>,
+) -> Result<UnsavedUsed, String> {
+    let folder = studio.file.folder().ok_or("No folder is open")?;
+    runs.get(&app).unsaved_used(&of, &folder, &names)
 }
 
 /// What there is to say and to ask before a new run goes on from `step`, a row of `run`.

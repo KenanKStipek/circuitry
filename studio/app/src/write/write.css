@@ -237,6 +237,8 @@
   .difference {
     top: 60px;
     bottom: 60px;
+    /* From there to there, and not as high as its content: the two texts have what is left. */
+    height: auto;
     display: flex;
     flex-direction: column;
     width: min(1300px, 92vw);

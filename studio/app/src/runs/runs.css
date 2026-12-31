@@ -197,6 +197,17 @@
   .run-end {
     padding-left: 26px;
   }
+  .run-error {
+    display: -webkit-box;
+    overflow: hidden;
+    margin: 2px 8px 9px 34px;
+    color: var(--c-error);
+    font-size: 14.5px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
   .run-phases {
     display: flex;
     flex-wrap: wrap;
@@ -296,6 +307,12 @@
     flex: none;
     max-height: 88px;
     overflow-y: auto;
+  }
+  .run-dialog .document-error {
+    margin-bottom: 9px;
+  }
+  .run-dialog .document-error .form-error {
+    margin: 0 0 6px;
   }
   .run-title {
     font-family: var(--mono);

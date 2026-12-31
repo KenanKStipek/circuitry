@@ -11,20 +11,26 @@ import sys
 import sysconfig
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner, Result
 
 from circuitry.ask.folder import (
     VERSION,
+    Outcome,
     QuestionsOfRun,
     WaitingQuestion,
     WaitingRun,
     all_runs,
+    forget,
+    remove_question,
 )
 from circuitry.ask.form import read_form
-from circuitry.cli.answer import _command
+from circuitry.ask.terminal import Asked, Terminal, Typed
+from circuitry.cli.answer import _ask, _command
 from circuitry.cli.app import app
 from circuitry.core.prompt_compose import document_content_digest
 
@@ -173,10 +179,11 @@ def test_an_answer_can_be_left_without_a_start(leaves: Leaves, started: list[lis
     if no_start == "--json":
         told = json.loads(result.output)
         assert told == {
-            "ok": True, "outcome": "waits", "run_id": "aaaa-1", "path": "prime.go", "goes_on_with": goes_on("aaaa-1"),
+            "ok": True, "outcome": "waits", "run_id": "aaaa-1", "document": "doc.yml", "path": "prime.go",
+            "goes_on_with": goes_on("aaaa-1"),
         }  # fmt: skip
     else:
-        assert "The run goes on with: cof run --resume aaaa-1" in said(result)
+        assert "doc.yml (aaaa-1) goes on with: cof run --resume aaaa-1" in said(result)
 
 
 def test_an_answer_that_does_not_fit_starts_nothing(leaves: Leaves, started: list[list[str]]) -> None:
@@ -217,14 +224,28 @@ def test_why_a_run_cannot_go_on_is_said_before_the_answer(
     elif what == "folder":
         shutil.rmtree(tmp_path / "work")
     assert why in said(answer())
-    assert why in json.loads(answer("--json").output)[0]["cannot_go_on"]
+    whole = json.loads(answer("--json").output)[0]["cannot_go_on"]
+    assert why in whole
+    why = whole
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
-    assert f"this run can't go on: {why}" in said(result) or why in said(result)
+    assert f"this run can't go on: {why}" in said(result)
     assert not (folder / "1" / "answer.json").exists()
     # It can still be left for a run that is started in another way.
-    assert answer("aaaa", "stop", "--no-start").exit_code == 0
+    result = answer("aaaa", "stop", "--no-start")
+    assert result.exit_code == 0
+    assert f"doc.yml (aaaa-1) can't go on: {why}" in said(result)
+    assert "goes on with" not in said(result)
     assert (folder / "1" / "answer.json").exists()
+    # Now it waits for no answer any more.
+    lines = said(answer()).splitlines()
+    assert lines[0] == "1. doc.yml waits for no answer any more"
+    assert f"It can't go on: {why}" in lines[2]
+    refused = said(answer("aaaa", "stop"))
+    assert f"doc.yml (aaaa-1) waits for no answer any more. It can't go on: {why}" in refused
+    (folder / "1" / "answer.json").unlink()
+    told = json.loads(answer("aaaa", "stop", "--no-start", "--json").output)
+    assert (told["ok"], why in told["cannot_go_on"], "goes_on_with" in told) == (True, True, False)
 
 
 def test_a_run_is_only_forgotten_by_whoever_says_so(leaves: Leaves, questions: Path) -> None:
@@ -253,18 +274,160 @@ def test_a_run_that_is_there_is_not_forgotten(questions: Path) -> None:
     run.close()
 
 
+def _ask_again(run: QuestionsOfRun, earlier: WaitingRun, *, goes_on: bool = True, form: Any = None) -> None:
+    """The step begins that had asked the first question of *earlier*. Unless it *goes_on*, that
+    question goes, as :meth:`.waiting.People.step_begins` lets it."""
+    before = earlier.questions[0].data
+    for gone in run.step_begins(before["path"], goes_on=goes_on, asked=None):
+        remove_question(gone.folder)
+    run.ask({"path": before["path"], "asked_at": "", "form": form or before["form"]})
+
+
 def test_somebody_else_goes_on_with_the_run_meanwhile(
     leaves: Leaves, started: list[list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     leaves("aaaa-1", "prime.go")
     [paused] = all_runs()
     monkeypatch.setattr("circuitry.ask.folder.all_runs", lambda: [paused])
-    other = QuestionsOfRun("cccc-3", dict)
+    other = QuestionsOfRun("cccc-3", lambda: {"document": "doc.yml"})
     other.take_over(paused)
+    is_with = "Somebody else goes on with this run already, as doc.yml (cccc-3)."
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
-    assert "Somebody else goes on with this run already" in said(result)
+    assert f"{is_with} It hasn't asked at prime.go again yet." in said(result)
+    _ask_again(other, paused)
+    result = answer("aaaa", "stop")
+    assert (result.exit_code, started) == (1, [])
+    assert f"{is_with} The question is open there: cof answer cccc-3 --step prime.go" in said(result)
     other.close()
+
+
+class _TypesPublish(Terminal):
+    """Somebody who answers in each turn, after *does* has got the number of the turn."""
+
+    def __init__(self, does: Callable[[int], None]) -> None:
+        super().__init__(None, lambda _text: None)  # type: ignore[arg-type]
+        self._does = does
+        self.turns = 0
+        self.why: list[str] = []
+
+    def turn(self, asked: Asked) -> Typed:
+        self.turns += 1
+        assert self.turns < 200, "cof answer never sends the answer"
+        self._does(self.turns)
+        return Typed(is_answered=True, answer="publish")
+
+    def refused(self, asked: Asked, why: str) -> None:
+        self.why.append(why)
+
+
+def test_an_answer_that_is_sent_before_the_run_that_goes_on_asks_again_is_kept(
+    leaves: Leaves, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    leaves("aaaa-1", "prime.go")
+    [paused] = all_runs()
+    other = QuestionsOfRun("cccc-3", lambda: {"document": "doc.yml"})
+
+    def goes_on(turn: int) -> None:
+        if turn == 1:
+            other.take_over(paused)
+        elif turn == 3:
+            _ask_again(other, paused)
+
+    terminal = _TypesPublish(goes_on)
+    monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: terminal)
+    sent = []
+
+    def send(run: WaitingRun, _question: WaitingQuestion, answer: str, *, source: str) -> Outcome:
+        sent.append((run.data["run_id"], answer, source))
+        return Outcome("taken")
+
+    monkeypatch.setattr("circuitry.ask.folder.send", send)
+    assert _ask([(paused, paused.questions[0])]) is None
+    other.close()
+    assert sent == [("cccc-3", "publish", "cof answer")]
+    assert set(terminal.why) == {"somebody else goes on with this run just now. Send it again in a moment"}
+    assert re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out) == "doc.yml (cccc-3): prime.go has its answer: publish\n"
+
+
+_GOES_ON = "Somebody else goes on with this run already, as doc.yml (cccc-3). "
+
+
+@pytest.mark.parametrize(
+    ("happens", "told"),
+    [
+        ("asks something else", _GOES_ON + "It has asked at prime.go again: cof answer cccc-3 --step prime.go"),
+        ("asks it anew", _GOES_ON + "It has asked at prime.go again: cof answer cccc-3 --step prime.go"),
+        ("asks two", _GOES_ON + "It has asked at prime.go again: cof answer cccc-3 --step 'prime.go#3'"),
+        ("asks nothing", _GOES_ON + "prime.go doesn't wait for this answer any more."),
+        ("is forgotten", "doc.yml (aaaa-1): prime.go doesn't wait for this answer any more."),
+    ],
+)
+def test_a_form_ends_if_nobody_waits_for_its_answer_any_more(
+    leaves: Leaves, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], happens: str, told: str
+) -> None:
+    leaves("aaaa-1", "prime.go")
+    [paused] = all_runs()
+    other = QuestionsOfRun("cccc-3", lambda: {"document": "doc.yml"})
+
+    def does(_turn: int) -> None:
+        if happens == "is forgotten":
+            forget(paused)
+        else:
+            other.take_over(paused)
+            for gone in other.step_begins("prime.go", goes_on=False, asked=None):
+                remove_question(gone.folder)
+            if happens in ("asks something else", "asks two"):
+                _ask_again(other, paused, goes_on=False, form={"title": "Really?"})
+            if happens == "asks it anew":
+                _ask_again(other, paused, goes_on=False)
+
+    now = 0.0
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        # The other branch is a little slower.
+        if happens == "asks two" and now == 0:
+            _ask_again(other, paused, goes_on=False)
+        now += seconds
+
+    monkeypatch.setattr("circuitry.cli.answer.time", SimpleNamespace(sleep=sleep, monotonic=lambda: now))
+    monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: _TypesPublish(does))
+    with pytest.raises(typer.Exit) as ended:
+        _ask([(paused, paused.questions[0])])
+    other.close()
+    assert ended.value.exit_code == 1
+    said = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err)
+    assert said == f"{told}\n"
+
+
+@pytest.mark.parametrize("has_changed", [False, True])
+def test_ctrl_c_leaves_a_paused_run_as_it_is(
+    leaves: Leaves,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    has_changed: bool,
+) -> None:
+    folder = leaves("aaaa-1", "prime.go")
+    if has_changed:
+        (tmp_path / "work" / "doc.yml").write_text(DOCUMENT + "# more\n")
+    [paused] = all_runs()
+
+    def interrupted(_turn: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: _TypesPublish(interrupted))
+    with pytest.raises(KeyboardInterrupt):
+        # As with `--no-start`: else the form of one that can't go on doesn't open.
+        _ask([(paused, paused.questions[0])], starts=False)
+    said = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err)
+    if has_changed:
+        assert said.startswith("doc.yml (aaaa-1) still waits, but it can't go on: ")
+        assert said.endswith("doc.yml has changed since. To go on all the same: cof run --resume aaaa-1 --force\n")
+    else:
+        assert said == "doc.yml (aaaa-1) still waits. It is paused, and goes on once it has an answer.\n"
+    assert not (folder / "1" / "answer.json").exists()
 
 
 def test_a_run_that_dies_before_it_looks_at_the_answer_is_paused(leaves: Leaves, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,7 +439,8 @@ def test_a_run_that_dies_before_it_looks_at_the_answer_is_paused(leaves: Leaves,
         patched.setattr("circuitry.cli.answer._found", lambda _name, _step: [(there, there.questions[0])])
         result = answer("aaaa", "stop")
     assert result.exit_code == 1
-    assert "The run isn't there any more, but it has the answer. It goes on with: cof answer aaaa-1" in said(result)
+    has_it = "doc.yml (aaaa-1) isn't there any more, but it has the answer."
+    assert f"{has_it} It goes on with: cof answer aaaa-1" in said(result)
     assert "doc.yml waits for no answer any more, and can go on" in said(answer())
 
 

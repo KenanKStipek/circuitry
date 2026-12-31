@@ -3,7 +3,18 @@ import { openSearchPanel } from "@codemirror/search";
 import { EditorSelection, Transaction, type EditorState, type Text, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createSignal } from "solid-js";
-import type { Core, FileKind, FileText, Folder, Inspection, LastRun, OpenedFolder, Version, Vocabulary } from "../core/core";
+import type {
+  Core,
+  FileKind,
+  FileText,
+  Folder,
+  Inspection,
+  LastRun,
+  OpenedFolder,
+  Position,
+  Version,
+  Vocabulary,
+} from "../core/core";
 import type { StepId } from "../drawing/overlay";
 import { applyFix, fixHere, foundIn, nextProblem, selectStep, setInspection } from "./found";
 import { editorFor, noFile, readAt } from "./editor";
@@ -265,6 +276,14 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
     show(file);
   };
 
+  /** Opens a file with the keys in its text, at this place if there is one. */
+  const openAt = async (path: string, place: Position | undefined) => {
+    await openFile(path);
+    if (shown?.path !== path) return;
+    if (place) change(shown, { selection: { anchor: placeOf(shown.state.doc, place) }, scrollIntoView: true });
+    view?.focus();
+  };
+
   /** Puts what is on the disk in place of the text. It can be undone. */
   const takeFromDisk = (file: OpenFile, now: FileText) => {
     file.version = now.version;
@@ -409,12 +428,10 @@ export function createWriting({ core, failed, lastRun }: WritingStart) {
     async enter(id: StepId) {
       const step = stepOf(id);
       if (step?.file && theFolder?.files.some(({ path }) => path === step.file)) {
-        await openFile(step.file);
-        if (shown?.path !== step.file) return;
-        change(shown, { selection: { anchor: placeOf(shown.state.doc, step.span.start) }, scrollIntoView: true });
-      }
-      view?.focus();
+        await openAt(step.file, step.span.start);
+      } else view?.focus();
     },
+    openAt,
     saveShown: () => (shown ? save(shown) : Promise.resolve(true)),
     /** Saves a file. If the disk has something else by now, it is shown with that, and isn't saved. */
     async savePath(path: string) {

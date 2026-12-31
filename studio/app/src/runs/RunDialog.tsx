@@ -9,6 +9,7 @@ import { ModelLine } from "../models/ModelLine";
 import { ModelList } from "../models/ModelList";
 import { useStudio } from "../studio";
 import { RunsWithCof } from "./RunsWithCof";
+import { ErrorInDocument } from "./WhyRefused";
 import type { Asked } from "./watching";
 
 /** What a document needs and takes, before it runs. */
@@ -72,6 +73,18 @@ function Names(props: { all: string[] }) {
         </>
       )}
     </For>
+  );
+}
+
+/** The files in the editors that a run gets as they are on the disk, should it read them. */
+export function NotSaved(props: { all: string[] }) {
+  return (
+    <Show when={props.all.length > 0}>
+      <p>
+        ▲ Not saved: <Names all={props.all} />. If the run reads {props.all.length === 1 ? "it" : "one of them"}, it gets what is
+        on the disk.
+      </p>
+    </Show>
   );
 }
 
@@ -152,6 +165,9 @@ export function WhatItNeeds(props: { before: BeforeRun }) {
   );
 }
 
+/** The height of a field for an input that has more than one line. */
+const SEVERAL_LINES = 6;
+
 const fieldId = (name: string) => `run-input-${name}`;
 
 function RunForm(props: { asked: Asked }) {
@@ -206,7 +222,10 @@ function RunForm(props: { asked: Asked }) {
       setError(wordsOf(problem));
     }
   };
+  let isStarting = false;
   const run = async () => {
+    // The native menu and the page can both hear the same key press.
+    if (isStarting) return;
     // What the fields have, also when it was only just typed. One that is left empty has its default.
     const texts = new Map(
       before().inputs.map(({ name }) => [name, form.querySelector<HTMLTextAreaElement>(`#${CSS.escape(fieldId(name))}`)!.value]),
@@ -221,10 +240,13 @@ function RunForm(props: { asked: Asked }) {
       const value = texts.get(name)!;
       return value === "" && !required ? [] : [{ name, value }];
     });
+    isStarting = true;
     try {
       await studio.startAsked(inputs, isUnsupported() ? "cof" : null);
     } catch (problem) {
       setError(wordsOf(problem));
+    } finally {
+      isStarting = false;
     }
   };
   return (
@@ -232,11 +254,19 @@ function RunForm(props: { asked: Asked }) {
       ref={(element) => (form = element)}
       class={{ wanted: props.asked.isWanted }}
       onKeyDown={(event) => {
-        // Enter is a new line in a field, and with the key for running it runs. In the list of models it chooses one.
-        const isRun = event.key === "Enter" && (event.metaKey || event.ctrlKey);
-        if (!isRun || (event.target as Element).closest(".models")) return;
-        event.preventDefault();
-        if (canRun()) void run();
+        // In the list of models Enter chooses one, and an input method has it for its word: in WebKit it comes after the
+        // word is done, and only this code tells.
+        const isOfTheWord = event.isComposing || event.keyCode === 229;
+        if (event.key !== "Enter" || isOfTheWord || (event.target as Element).closest(".models")) return;
+        if (event.metaKey || event.ctrlKey) {
+          event.preventDefault();
+          if (canRun()) void run();
+        } else if (event.target instanceof HTMLTextAreaElement && event.target.rows === 1 && !event.shiftKey) {
+          // In a field of one line it goes on to the next one, and at last to the button: it says yes to nothing by itself.
+          event.preventDefault();
+          const all = [...form.querySelectorAll<HTMLElement>(".run-input textarea, button[type=submit]")];
+          all[all.indexOf(event.target) + 1]?.focus();
+        }
       }}
       onSubmit={(event) => {
         event.preventDefault();
@@ -279,6 +309,8 @@ function RunForm(props: { asked: Asked }) {
         <Show when={isUnsupported()}>
           <RunsWithCof all={unsupported()} cof={cof()} />
         </Show>
+        <ErrorInDocument document={props.asked.document} before={before()} />
+        <NotSaved all={props.asked.unsaved} />
         <Show when={before().not_fetched.length > 0}>
           <section aria-label="What must be fetched">
             <h3 class="sub">Not fetched yet</h3>
@@ -321,12 +353,16 @@ function RunForm(props: { asked: Asked }) {
                   <textarea
                     id={fieldId(input.name)}
                     class="palette-input"
-                    rows={(before().last[input.name] ?? defaultOf(input.default)).includes("\n") ? 6 : 1}
+                    rows={(before().last[input.name] ?? defaultOf(input.default)).includes("\n") ? SEVERAL_LINES : 1}
                     spellcheck="false"
                     placeholder={input.description ?? undefined}
                     aria-description={input.description ?? undefined}
                     value={before().last[input.name] ?? defaultOf(input.default)}
-                    onInput={() => setError(null)}
+                    onInput={(event) => {
+                      setError(null);
+                      // Shift+Enter, or a text that was put in: from then on it is a field of several lines.
+                      if (event.currentTarget.value.includes("\n")) event.currentTarget.rows = SEVERAL_LINES;
+                    }}
                   />
                 </div>
               )}
