@@ -39,12 +39,12 @@ def find_paused(run_id: str) -> WaitingRun | None:
     runs = [run for run in runs if str(run.data["run_id"]).startswith(run_id)]
     named = [run for run in runs if run.is_paused]
     exact = [run for run in named if run.data["run_id"] == run_id]
-    if len(exact or named) > 1:
+    if len(exact or named or runs) > 1:
         raise CannotGoOn(f"Several runs begin with '{run_id}': give more of the id.")
     if named:
         return (exact or named)[0]
     if runs:
-        raise CannotGoOn(f"This run is still there, and waits: answer it with cof answer {run_id}")
+        raise CannotGoOn(f"This run is still there, and waits: answer it with cof answer {str(runs[0].data['run_id'])[:8]}")
     return None
 
 

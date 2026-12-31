@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -37,6 +38,12 @@ err_console = ResilientConsole(stderr=True)
 
 _SOURCE = "cof answer"
 _POLL_S = 0.05
+#: Fewer characters could be a number of the list, and are the beginning of many ids.
+_SHORTEST_BEGINNING = 4
+_MAX_TITLE = 40
+#: How long a step takes at most, as a rule, from when it begins until it has asked.
+_ASKS_WITHIN_S = 3.0
+_GOES_ON_ELSEWHERE = "somebody else goes on with this run just now. Send it again in a moment"
 
 
 class CannotAnswer(Exception):
@@ -45,7 +52,7 @@ class CannotAnswer(Exception):
 
 def answer_cmd(
     run: str | None = typer.Argument(
-        None, help="The run: its id or the beginning of it, its label, or the name of its document."
+        None, help="The run: its label, the name of its document, or its id or at least the first 4 characters of it."
     ),
     answer: str | None = typer.Argument(
         None, help="The answer to a question, or a JSON object with a value for each field of a form. One that begins with - goes behind --."
@@ -54,7 +61,7 @@ def answer_cmd(
         None, "--set", metavar="NAME=VALUE", help="The answer to one field of a form. Repeat it for others."
     ),
     step: str | None = typer.Option(
-        None, "--step", metavar="PATH", help="The step that asks, if several do. Without pass numbers, it is any pass."
+        None, "--step", metavar="PATH", help="The step that asks, if several do. Without pass numbers, it is any pass. PATH#2 is one of several questions at one path, as the list has them."
     ),
     no_start: bool = typer.Option(
         False, "--no-start", help="Leave the answer of a paused run beside its question, and don't let the run go on now."
@@ -104,8 +111,11 @@ def answer_cmd(
             err_console.print(f"[red]Error:[/red] {escape(str(exc))}", highlight=False, soft_wrap=True)
         raise typer.Exit(1) from None
     if goes_on is not None and no_start:
-        engine = goes_on.data.get("engine", "cof")
-        console.print(f"The run goes on with: {engine} run --resume {_id(goes_on)}", highlight=False)
+        from .paused_run import why_not
+
+        engine, why = goes_on.data.get("engine", "cof"), why_not(goes_on)
+        how = f"goes on with: {engine} run --resume {_id(goes_on)}" if why is None else f"can't go on: {why}"
+        console.print(escape(f"{_which(goes_on)} {how}"), highlight=False, soft_wrap=True)
     elif goes_on is not None:
         _go_on(goes_on)
 
@@ -113,16 +123,15 @@ def answer_cmd(
 def _found(name: str | None, step: str | None) -> list[Waiting]:
     """The questions of the runs that *name* means, the oldest first."""
     from ..ask.folder import all_runs
-    from ..ask.sources import is_path_of
 
     runs = all_runs()
     if name is not None:
-        for names in (_id_is, _id_begins, _is_called):
+        for names in (_id_is, _is_called, _id_begins):
             named = [run for run in runs if names(run, name)]
             if named:
                 break
         else:
-            raise CannotAnswer(f"no run that is called '{name}' waits for an answer")
+            raise CannotAnswer(_why_none_is_called(name, runs))
         runs = named
     found: list[Waiting] = []
     for run in runs:
@@ -130,7 +139,7 @@ def _found(name: str | None, step: str | None) -> list[Waiting]:
         waits = [it for it in run.questions if not (run.is_paused and it.is_answered)]
         found += [(run, question) for question in waits] or [(run, None)]
     if step is not None:
-        found = [(run, it) for run, it in found if it is not None and is_path_of(step, str(it.data.get("path")))]
+        found = [(run, it) for run, it in found if it is not None and _is_asked_by(it, step)]
         if not found:
             raise CannotAnswer(f"no step '{step}' waits for an answer")
     return sorted(found, key=_since)
@@ -146,12 +155,42 @@ def _id_is(run: WaitingRun, name: str) -> bool:
 
 
 def _id_begins(run: WaitingRun, name: str) -> bool:
-    return bool(name) and str(run.data.get("run_id")).startswith(name)
+    return len(name) >= _SHORTEST_BEGINNING and str(run.data.get("run_id")).startswith(name)
 
 
 def _is_called(run: WaitingRun, name: str) -> bool:
     document = Path(str(run.data.get("document")))
     return name in (run.data.get("label"), run.data.get("name"), document.name, document.stem, str(document))
+
+
+def _why_none_is_called(name: str, runs: list[WaitingRun]) -> str:
+    if len(name) >= _SHORTEST_BEGINNING or not runs:
+        return f"no run that is called '{name}' waits for an answer"
+    why = (
+        "a number of the list doesn't name a run, because the list can have changed"
+        if name.isdecimal()
+        else f"no label, name or document of a run is '{name}'"
+    )
+    return (
+        f"{why}. Name the run by its label, its document, or at least {_SHORTEST_BEGINNING} characters "
+        f"of its id. There is: {', '.join(map(_which, runs))}"
+    )
+
+
+def _is_asked_by(question: WaitingQuestion, step: str) -> bool:
+    """*step* is a path, or one of the questions at it, as :func:`_step` has them."""
+    from ..ask.sources import is_path_of
+
+    path, mark, number = step.partition("#")
+    return is_path_of(path, str(question.data.get("path"))) and (not mark or number == question.folder.name)
+
+
+def _step(run: WaitingRun, question: WaitingQuestion) -> str:
+    """The path of the step that asks. If several ask there, each has the number that its
+    folder has, which stays the same as long as the question is open."""
+    path = str(question.data.get("path"))
+    is_one_of_several = sum(it.data.get("path") == path for it in run.questions) > 1
+    return f"{path}#{question.folder.name}" if is_one_of_several else path
 
 
 def _given(answer: str | None, set_values: list[str]) -> str | dict[str, str] | None:
@@ -172,13 +211,30 @@ def _only_one(found: list[Waiting]) -> tuple[WaitingRun, WaitingQuestion]:
     asked = [(run, question) for run, question in found if question is not None]
     if not asked and found:
         run = found[0][0]
-        raise CannotAnswer(f"{_id(run)} waits for no answer any more. It goes on with: cof answer {_id(run)}")
+        raise CannotAnswer(f"{_which(run)} waits for no answer any more. {_how_it_goes_on(run)}")
     if not asked:
         raise CannotAnswer("no run waits for an answer")
     if len(asked) > 1:
-        several = "; ".join(f"{_id(run)} {question.data['path']}" for run, question in asked)
+        several = "; ".join(f"{_which(run)} {_step_and_title(run, question)}" for run, question in asked)
         raise CannotAnswer(f"several questions wait: name one by its run and with --step ({several})")
     return asked[0]
+
+
+def _step_and_title(run: WaitingRun, question: WaitingQuestion) -> str:
+    """The title only if the path doesn't tell which question it is."""
+    step = _step(run, question)
+    if step == question.data.get("path"):
+        return step
+    title = str((question.data.get("form") or {}).get("title"))
+    shown = title if len(title) <= _MAX_TITLE else f"{title[:_MAX_TITLE]}…"
+    return f'{step} "{shown}"'
+
+
+def _how_it_goes_on(run: WaitingRun) -> str:
+    from .paused_run import why_not
+
+    why = why_not(run)
+    return f"It goes on with: cof answer {_id(run)}" if why is None else f"It can't go on: {why}"
 
 
 def _checked(run: WaitingRun) -> WaitingRun:
@@ -196,7 +252,7 @@ def _answer(
 ) -> WaitingRun | None:
     """The run, if it is a paused one that goes on now."""
     from ..ask.folder import leave_answer, send
-    from ..ask.plain import has_its_answer
+    from .paused_run import why_not
 
     given, value = _valid(run, question, given)
     if not run.is_paused:
@@ -209,11 +265,11 @@ def _answer(
     if outcome.kind != "waits":
         _tell(run, question, outcome, value, json_out=json_out)
     if json_out:
-        told = {"ok": True, "outcome": "waits", "run_id": run.data["run_id"], "path": question.data["path"]}
-        console.print_json(json.dumps({**told, "goes_on_with": _command(run)[0]}))
+        why = why_not(run)
+        how = {"goes_on_with": _command(run)[0]} if why is None else {"cannot_go_on": why}
+        console.print_json(json.dumps({"ok": True, "outcome": "waits", **_names_of(run, question), **how}))
         return None
-    said = has_its_answer(question.data["path"], question.data["form"], value)
-    err_console.print(escape(said), highlight=False, soft_wrap=True)
+    err_console.print(escape(_has_its_answer(run, question, value)), highlight=False, soft_wrap=True)
     return run
 
 
@@ -270,7 +326,8 @@ def _forget(name: str | None, found: list[Waiting], *, yes: bool, json_out: bool
 
     runs = {str(run.folder): run for run, _question in found}
     if name is None or len(runs) != 1:
-        raise CannotAnswer("--forget needs the id of one run")
+        several = f": {', '.join(map(_which, runs.values()))}" if name is not None else ""
+        raise CannotAnswer(f"--forget needs the id of one run{several}")
     [run] = runs.values()
     if not run.is_paused:
         raise CannotAnswer("this run is still there: Ctrl-C in its terminal stops it")
@@ -298,6 +355,21 @@ def _id(run: WaitingRun) -> str:
 
 def _document(run: WaitingRun) -> str:
     return Path(str(run.data.get("document"))).name
+
+
+def _which(run: WaitingRun) -> str:
+    return f"{_document(run)} ({_id(run)})"
+
+
+def _names_of(run: WaitingRun, question: WaitingQuestion) -> dict[str, Any]:
+    """For a program."""
+    return {"run_id": run.data.get("run_id"), "document": _document(run), "path": question.data["path"]}
+
+
+def _has_its_answer(run: WaitingRun, question: WaitingQuestion, value: Any) -> str:
+    from ..ask.plain import has_its_answer
+
+    return has_its_answer(f"{_which(run)}: {_step(run, question)}", question.data["form"], value)
 
 
 def _places(run: WaitingRun) -> PlacesOfRun:
@@ -330,29 +402,98 @@ def _valid(run: WaitingRun, question: WaitingQuestion, given: Any) -> tuple[Any,
 
 
 def _tell(run: WaitingRun, question: WaitingQuestion, outcome: Outcome, value: Any, *, json_out: bool) -> None:
-    from ..ask.form import joined
-    from ..ask.plain import has_its_answer
-
-    path = question.data["path"]
     is_taken = outcome.kind == "taken"
     # Only an answer that was taken has a value to show.
-    said = has_its_answer(path, question.data["form"], value) if is_taken else {
-        "refused": f"The run hasn't taken the answer: {joined(outcome.errors or ['it gave no reason'])}",
-        "another": f"{path} has an answer from somebody else already.",
-        "gone": "Somebody else goes on with this run already, and the question isn't open there."
-        if run.is_paused
-        else f"The run isn't there any more, but it has the answer. It goes on with: cof answer {_id(run)}"
-        if question.is_answered and _is_paused_now(run)
-        else "The run has ended, and hasn't taken the answer.",
-        "waits": "The run hasn't looked at the answer yet. It will once it goes on.",
-    }[outcome.kind]
+    said = _has_its_answer(run, question, value) if is_taken else _why_not_taken(run, question, outcome)
     if json_out:
-        told = {"ok": is_taken, "outcome": outcome.kind, "run_id": run.data.get("run_id"), "path": path}
+        told = {"ok": is_taken, "outcome": outcome.kind, **_names_of(run, question)}
         console.print_json(json.dumps({**told, **({} if is_taken else {"error": said})}))
     else:
         (console if is_taken else err_console).print(escape(said), highlight=False, soft_wrap=True)
     if not is_taken:
         raise typer.Exit(1)
+
+
+def _why_not_taken(run: WaitingRun, question: WaitingQuestion, outcome: Outcome) -> str:
+    from ..ask.form import joined
+
+    which = _which(run)
+    if outcome.kind == "refused":
+        return f"{which} hasn't taken the answer: {joined(outcome.errors or ['it gave no reason'])}"
+    if outcome.kind == "another":
+        return f"{which}: {_step(run, question)} has an answer from somebody else already."
+    if outcome.kind == "waits":
+        return f"{which} hasn't looked at the answer yet. It will once it goes on."
+    if run.is_paused or _who_goes_on_with(run) is not None:
+        return _why_not_there(run, question)
+    if question.is_answered and _is_paused_now(run):
+        return f"{which} isn't there any more, but it has the answer. {_how_it_goes_on(run)}"
+    return f"{which} has ended, and hasn't taken the answer."
+
+
+def _why_not_there(run: WaitingRun, question: WaitingQuestion) -> str:
+    """Of a run that isn't there, and whose questions have gone, too."""
+    path = question.data["path"]
+    now, goes_on = _where_it_is_now(run, question), _who_goes_on_with(run)
+    if goes_on is None:
+        return f"{_which(run)}: {path} doesn't wait for this answer any more."
+    said = f"Somebody else goes on with this run already, as {_which(goes_on)}."
+    if now is None:
+        return f"{said} {_what_it_asks_instead(run, question)}"
+    goes_on, asked = now
+    if asked is None:
+        return f"{said} It hasn't asked at {path} again yet."
+    return f"{said} The question is open there: {_command_for(goes_on, asked)}"
+
+
+def _what_it_asks_instead(run: WaitingRun, question: WaitingQuestion) -> str:
+    """Of a question that nobody goes on with, because what is around its step has begun
+    again. The new one has another number, and can be about something else."""
+    path = question.data["path"]
+    deadline = time.monotonic() + _ASKS_WITHIN_S
+    while True:
+        goes_on = _who_goes_on_with(run)
+        there = [] if goes_on is None else [it for it in goes_on.questions if it.data.get("path") == path]
+        same = [it for it in there if _is_the_same(it, question)]
+        if goes_on is None or same or time.monotonic() >= deadline:
+            break
+        time.sleep(_POLL_S)
+    if goes_on is None or not there:
+        return f"{path} doesn't wait for this answer any more."
+    if len(same or there) > 1:
+        return f"It has asked at {path} again: cof answer {_id(goes_on)}"
+    return f"It has asked at {path} again: {_command_for(goes_on, *(same or there))}"
+
+
+def _command_for(run: WaitingRun, question: WaitingQuestion) -> str:
+    step = _step(run, question)
+    # A shell can take what is behind a # for a comment.
+    return f"cof answer {_id(run)} --step " + (f"'{step}'" if "#" in step else step)
+
+
+def _who_goes_on_with(run: WaitingRun) -> WaitingRun | None:
+    from ..ask.folder import run_that_goes_on_with
+
+    return run_that_goes_on_with(run)
+
+
+def _where_it_is_now(
+    run: WaitingRun, question: WaitingQuestion
+) -> tuple[WaitingRun, WaitingQuestion | None] | None:
+    """The run that goes on with *run*, and the same question there: it keeps its number.
+    None for the question if that run hasn't asked it again yet, and None if nobody will
+    ask it."""
+    goes_on = _who_goes_on_with(run)
+    if goes_on is None or not (goes_on.folder / question.folder.name).exists():
+        return None
+    for asked in goes_on.questions:
+        if asked.folder.name == question.folder.name and _is_the_same(asked, question):
+            return goes_on, asked
+    return goes_on, None
+
+
+def _is_the_same(asked: WaitingQuestion, before: WaitingQuestion) -> bool:
+    return all(asked.data.get(key) == before.data.get(key) for key in ("path", "form"))
 
 
 def _is_paused_now(run: WaitingRun) -> bool:
@@ -385,19 +526,20 @@ def _list(found: list[Waiting]) -> None:
         about = [f"Run {_id(run)}{f' ({label})' if label else ''}"]
         if run.is_paused:
             about.append("paused, not running")
+        why = why_not(run) if run.is_paused else None
         if question is None:
-            lines = [f"{number}. {_document(run)} waits for no answer any more, and can go on: cof answer {_id(run)}"]
+            how = f", and can go on: cof answer {_id(run)}" if why is None else ""
+            lines = [f"{number}. {_document(run)} waits for no answer any more{how}"]
             about.append(f"started at {_time(run.data.get('started_at'))}")
         else:
             form = question.data.get("form") or {}
-            asks = f"{question.data.get('document')} asks at {question.data.get('path')}"
+            asks = f"{question.data.get('document')} asks at {_step(run, question)}"
             lines = [f"{number}. {asks}: {form.get('title')}"]
             about.append(f"asked at {_time(question.data.get('asked_at'))}")
             left = question.remaining_ms()
             if left is not None:
                 about.append("the countdown stands" if left[1] else f"{duration(left[0])} left")
         lines.append(f"   {', '.join(about)}")
-        why = why_not(run) if run.is_paused else None
         if why is not None:
             lines.append(f"   It can't go on: {why}")
         for line in lines:
@@ -428,13 +570,28 @@ def _end_with_cleanup() -> dict[signal.Signals, Any]:
     """A signal that would end this program at once ends it with its ``finally:``: the
     terminal has the settings of the form. And Ctrl-C in an editor is for the editor.
     What the signals did before."""
-    from ..core.cancellation import process_token
+    from ..core.cancellation import (
+        defer_first_signal_exception,
+        is_deferring_first_signal,
+        process_token,
+    )
+
+    interrupts = 0
 
     def end(signum: int, _frame: Any) -> None:
         raise SystemExit(128 + signum)
 
     def interrupt(signum: int, frame: Any) -> None:
-        if not process_token().leaves_alone(signum):
+        nonlocal interrupts
+        if process_token().leaves_alone(signum):
+            return
+        interrupts += 1
+        if interrupts == 1 and is_deferring_first_signal():
+            # Else the terminal doesn't know what it has just written.
+            defer_first_signal_exception(KeyboardInterrupt())
+        elif interrupts != 2:
+            # The second one comes while this program says its last line. A third one is
+            # for one that hangs.
             signal.default_int_handler(signum, frame)
 
     signums = [signal.SIGINT, signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
@@ -449,18 +606,7 @@ def _end_with_cleanup() -> dict[signal.Signals, Any]:
 def _ask(found: list[Waiting], *, starts: bool = True) -> WaitingRun | None:
     """Show the form of one of them in this terminal, until it has an answer. The run, if
     it is a paused one that goes on now."""
-    from ..ask.folder import (
-        NEWER_VERSION,
-        FolderError,
-        Outcome,
-        hold,
-        leave_answer,
-        let_go,
-        send,
-    )
-    from ..ask.form import check_answer, joined
-    from ..ask.plain import PlainForm, has_its_answer, introduction
-    from ..ask.terminal import LATER_KEY, Asked, own_terminal
+    from ..ask.folder import NEWER_VERSION, FolderError
 
     # Nothing goes on that nobody has named.
     if len(found) > 1 or found[0][1] is None:
@@ -478,13 +624,23 @@ def _ask(found: list[Waiting], *, starts: bool = True) -> WaitingRun | None:
         return run
     if question.is_of_a_newer_version:
         raise FolderError(NEWER_VERSION)
+    return _fill_in(run, question)
+
+
+def _fill_in(run: WaitingRun, question: WaitingQuestion) -> WaitingRun | None:
+    """The form of *question*. It goes along with it if another run goes on with *run*."""
+    from ..ask.folder import Outcome, hold, leave_answer, let_go, send
+    from ..ask.form import check_answer, joined
+    from ..ask.plain import PlainForm, introduction
+    from ..ask.terminal import LATER_KEY, Asked, own_terminal
+
     terminal = own_terminal()
     if terminal is None:
         raise CannotAnswer("this terminal can't be used")
     left = question.remaining_ms()
     data = question.data if left is None else {**question.data, "countdown_ms": left[0]}
     form, places = question.data["form"], _places(run)
-    how = f"{LATER_KEY} leaves the question open."
+    how = f"{LATER_KEY} leaves the question open, and so does Ctrl-C."
     asked = Asked(
         path=data["path"],
         title=form["title"],
@@ -495,31 +651,49 @@ def _ask(found: list[Waiting], *, starts: bool = True) -> WaitingRun | None:
         question=data,
         places=places,
         clock=lambda: _clock(question),
+        ctrl_c="Quit",
     )
     terminal.ask(asked)
-    is_held = False
+    # A paused run has no countdown that could stand: that of the one that goes on has to.
+    has_to_hold = is_held = False
     before = _end_with_cleanup()
     try:
-        while os.path.exists(question.folder / "question.json"):
+        while True:
+            is_open = os.path.exists(question.folder / "question.json")
+            if not is_open:
+                now = _where_it_is_now(run, question)
+                if now is None:
+                    break
+                if now[1] is not None:
+                    run, question = now[0], now[1]
+                    is_open = True
             typed_now = terminal.turn(asked)
+            has_to_hold = has_to_hold or typed_now is not None
             if typed_now is not None and typed_now.is_put_off:
-                err_console.print("The question stays open." if run.is_paused else "The run waits on.")
+                _say_that_it_waits(run, question, was_held=is_held)
                 return None
             if typed_now is not None and typed_now.is_answered:
-                if run.is_paused:
+                value, _problems = check_answer(form, typed_now.answer, places=places)
+                if not is_open:
+                    outcome = Outcome("gone")
+                elif run.is_paused:
                     outcome = leave_answer(question, typed_now.answer, source=_SOURCE)
                     if outcome.kind == "waits":
-                        value, _problems = check_answer(form, typed_now.answer, places=places)
-                        terminal.close(asked, has_its_answer(data["path"], form, value))
+                        terminal.close(asked, _has_its_answer(run, question, value))
                         return run
                 else:
                     outcome = send(run, question, typed_now.answer, source=_SOURCE)
-                if outcome.kind != "refused":
-                    value, _problems = check_answer(form, typed_now.answer, places=places)
+                if outcome.kind == "refused":
+                    terminal.refused(asked, joined(outcome.errors or ["it gave no reason"]))
+                elif outcome.kind == "gone" and _where_it_is_now(run, question) is not None:
+                    # The next look says where the question is now. What was typed stays.
+                    terminal.refused(asked, _GOES_ON_ELSEWHERE)
+                else:
+                    terminal.close(asked, None)
                     _tell(run, question, outcome, value, json_out=False)
                     return None
-                terminal.refused(asked, joined(outcome.errors or ["it gave no reason"]))
-            elif typed_now is not None and left is not None and not run.is_paused:
+            elif has_to_hold and is_open and not run.is_paused and question.remaining_ms() is not None:
+                has_to_hold = False
                 is_held = True  # First, because Ctrl-C can come in between.
                 hold(question, by=_SOURCE)
             terminal.wait(asked, _POLL_S)
@@ -527,9 +701,51 @@ def _ask(found: list[Waiting], *, starts: bool = True) -> WaitingRun | None:
         gone = Outcome("another" if run.is_there() else "gone")
         _tell(run, question, gone, None, json_out=False)
         return None
+    except KeyboardInterrupt:
+        terminal.close(asked, None)
+        _say_that_it_waits(run, question, was_held=is_held)
+        raise
     finally:
         terminal.stop()
         if is_held:
             let_go(question)
         for signum, handler in before.items():
             signal.signal(signum, handler)
+
+
+def _say_that_it_waits(run: WaitingRun, question: WaitingQuestion, *, was_held: bool) -> None:
+    """The question is left open. *was_held* if its countdown stood because of this program."""
+    err_console.print(escape(_waits_on(run, question, was_held=was_held)), highlight=False, soft_wrap=True)
+
+
+def _waits_on(run: WaitingRun, question: WaitingQuestion, *, was_held: bool) -> str:
+    from ..ask.form import default_answer
+    from ..ask.plain import duration, shown_value
+    from .paused_run import why_not
+
+    which = _which(run)
+    if question.is_answered:
+        return f"{which} has an answer already."
+    if not os.path.exists(question.folder / "question.json"):
+        return _why_not_there(run, question)
+    if not run.is_there():
+        why = why_not(run)
+        if why is not None:
+            return f"{which} still waits, but it can't go on: {why}"
+        return f"{which} still waits. It is paused, and goes on once it has an answer."
+    left = question.remaining_ms()
+    if left is None:
+        return f"{which} still waits."
+    if left[1] and not was_held:
+        return f"{which} still waits. Its countdown stands still while somebody types."
+    form = question.data["form"]
+    value, problems = default_answer(form, places=_places(run))
+    if problems:
+        ends = "this step fails"
+    elif not form["single"]:
+        ends = "the defaults count"
+    elif value in (None, []):
+        ends = "it goes on without an answer"
+    else:
+        ends = f'"{shown_value(form["fields"][0], value)}" counts'
+    return f"{which} still waits: {ends} in {duration(left[0])}."

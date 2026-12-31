@@ -503,12 +503,14 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
     "answer": PageExtra(
         description=(
             "Shows the questions of your runs that wait for an answer, whichever engine "
-            "runs them, and answers one. RUN is the id of a run or the beginning of it, "
-            "its label, or the name of its document.\n\n"
+            "runs them, and answers one. RUN is the label of a run, the name of its "
+            "document, or its id. At least 4 characters of the id are enough, if nothing "
+            "else is called that. A number of the list doesn't name a run.\n\n"
             "Without ANSWER and --set, this lists the questions. In a terminal it then "
-            "shows the form of one, and its last line says which keys work. With an answer "
-            "it says whether the run has taken it: the first valid answer counts, wherever "
-            "it comes from.\n\n"
+            "shows the form of one, and its last line says which keys work. Ctrl-C only "
+            "leaves the form: the run waits on, and its countdown goes on. With an answer "
+            "it says which run has taken it: the first valid answer counts, wherever "
+            "it comes from. If several questions fit, it lists them, and answers none.\n\n"
             "A run that isn't there any more, because the computer has restarted or the run "
             "was killed, is listed as paused. Once it has an answer, it goes on in this "
             "terminal, right after the question, and this command ends with its exit code. "
@@ -524,6 +526,7 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
             ("cof answer", "Lists what waits, and shows the form of one of them."),
             ("cof answer release.yml publish", "Answers the question of the run of that document."),
             ("cof answer 1a2b3c4d --set what=change --set 'change=Shorter, please'", "Answers a form."),
+            ("cof answer 1a2b pay --step 'prime.both.ok#2'", "Answers one of several questions at one path."),
             ("cof answer notes.yml -- -5", "Answers with a number below zero."),
             ("cof answer 1a2b3c4d publish --no-start", "Answers a paused run, which goes on later."),
             ("cof answer 1a2b3c4d --forget", "Removes a paused run, after a question."),

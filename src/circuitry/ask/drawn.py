@@ -150,6 +150,7 @@ class DrawnForm:
             self._pages[-1].append(at)
         self._has_review = len(self._pages) > 1
         self._ctrl_c = "Stop the Run"
+        self._ctrl_c_is_as_esc = False
         #: The fields whose mistakes are shown, and the pages that were gone through.
         self._judged: set[int] = set()
         self._gone_through: set[int] = set()
@@ -165,9 +166,11 @@ class DrawnForm:
     def resize(self, size: tuple[int, int]) -> None:
         self._size = size
 
-    def ctrl_c_does(self, verb: str) -> None:
-        """What ``ctrl+c`` is said to do, if it doesn't stop the run."""
+    def ctrl_c_does(self, verb: str, *, as_esc: bool = False) -> None:
+        """What ``ctrl+c`` is said to do, if it doesn't stop the run. If ``esc`` does the
+        same, as in ``cof answer``, which electricity doesn't have, only one is shown."""
         self._ctrl_c = verb
+        self._ctrl_c_is_as_esc = as_esc
 
     def text_to_edit(self) -> str:
         """What ``ctrl+g`` opens in an editor."""
@@ -720,7 +723,7 @@ class DrawnForm:
         stop = ("ctrl+c", self._ctrl_c)
         if self._reader is not None:
             return [("↑↓", "Scroll"), ("space", "Next Part"), ("v", "Back"), stop]
-        ends = [("esc", "Later"), stop]
+        ends = [stop] if self._ctrl_c_is_as_esc else [("esc", "Later"), stop]
         at = self._focus
         if at is None:
             back = [("shift+tab", "Back")] if self._asked else []
