@@ -942,10 +942,13 @@ exit 1
         assert_eq!(of(&run).went_on_in.as_ref(), Some(&of("f1a57000-run").name));
     }
 
-    /// As `cof answer` does it, with the arguments that the run had.
+    /// As `cof answer` does it, with the arguments that the run had. Whoever goes on empties the
+    /// events of the run before its own first line is there, and the Studio can look just then.
     #[test]
     fn a_run_that_goes_on_in_a_terminal_in_the_same_files_stays_in_its_place() {
-        for (engine, path) in engines() {
+        let engines =
+            engines().flat_map(|(engine, path)| [false, true].map(|it| (engine, path.clone(), it)));
+        for (engine, path, is_slow) in engines {
             let desk = Desk::new();
             let document = ship(&desk);
             let mut page = desk.open();
@@ -960,6 +963,11 @@ exit 1
             let sent =
                 r#"{"v": 1, "answer": "now", "from": "terminal", "at": "2026-12-29T10:00:00Z"}"#;
             std::fs::write(answer, sent).unwrap();
+            if is_slow {
+                let folder = desk.places.studio_state.join("runs").join(&run);
+                std::fs::File::create(folder.join("events.jsonl")).unwrap();
+                std::thread::sleep(Duration::from_millis(1500));
+            }
             let run_id = there.folder.file_name().unwrap();
             let mut command = Command::new(&path);
             command
@@ -977,6 +985,45 @@ exit 1
                     && page.status_of(&run) == Some(RunStatus::Ended)
             });
             assert_eq!(steps(&document), "one\nnow\n");
+            assert_eq!(page.list.lines.len(), 1, "{:?}", page.list.lines);
+        }
+    }
+
+    /// electricity takes the run over before it empties the file of the events, and `cof` after it.
+    #[test]
+    fn a_run_is_waited_for_that_has_taken_over_and_written_nothing_yet() {
+        for (engine, _) in engines() {
+            let desk = Desk::new();
+            let document = ship(&desk);
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.runs.show_list(true);
+            page.wait_for_a_question();
+            let there = asking(&desk);
+            end(&there, libc::SIGKILL);
+            page.wait_for_a_paused_question();
+            let folder = desk.places.studio_state.join("runs").join(&run);
+            let events = folder.join("events.jsonl");
+            let begun = std::fs::read_to_string(&events).unwrap();
+            let mut begun: serde_json::Value =
+                serde_json::from_str(begun.lines().next().unwrap()).unwrap();
+
+            // It has the arguments of the run before, and so the same files.
+            let mut about = there.data.clone();
+            about.shift_remove(&Value::from("run_id"));
+            let mut next = QuestionsOfRun::new("f1a57000-run", about);
+            next = next.within(desk.places.questions.clone());
+            next.take_over(&asking(&desk)).unwrap();
+            std::fs::File::create(&events).unwrap();
+            // The Studio looks into the folder of the questions once in a second.
+            std::thread::sleep(Duration::from_millis(2500));
+            begun["run_id"] = "f1a57000-run".into();
+            begun["pid"] = std::process::id().into();
+            let ended = serde_json::json!({"ev": "run_end", "ts": begun["ts"], "ok": true});
+            std::fs::write(&events, format!("{begun}\n{ended}\n")).unwrap();
+            page.wait("its end", |page| {
+                page.status_of(&run) == Some(RunStatus::Ended)
+            });
             assert_eq!(page.list.lines.len(), 1, "{:?}", page.list.lines);
         }
     }
