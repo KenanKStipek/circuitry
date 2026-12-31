@@ -66,9 +66,44 @@ _DOCUMENTS = {
     "a use whose try fails": f"effects: [{{type: use, name: child, path: failing-then-asks.yml, retries: {{max_attempts: 2, backoff_ms: 10}}}}, {_does('last')}]",
     "a use whose check says no": f"effects: [{{type: use, name: child, path: asks.yml, retries: {{max_attempts: 2, backoff_ms: 10}}, expect: {{mode: cel, expr: 'false'}}}}, {_does('last')}]",
 }  # fmt: skip
+
+#: Steps that fail, each in a way of its own. The run ends with what their nodes say.
+_FAILURES = {
+    "an exit code": _fails("bad"),
+    "a program that isn't there": "{type: tool, name: bad, provider: shell, params: {command: no-such-program, allowed_commands: [no-such-program]}}",
+    "a program that isn't allowed": "{type: tool, name: bad, provider: shell, params: {command: rm, allowed_commands: [sh]}}",
+    "too slow": "{type: tool, name: bad, timeout_ms: 1000, provider: shell, params: {command: sleep, args: ['30'], allowed_commands: [sleep]}}",
+    "no JSON": "{type: tool, name: bad, provider: shell, params: {command: echo, args: [no], parse: json, allowed_commands: [echo]}}",
+    "too much": "{type: tool, name: bad, provider: shell, params: {command: head, args: ['-c', '3000000', /dev/zero], max_output_mb: 1, allowed_commands: [head]}}",
+    "params that aren't JSON": _NO_JSON,
+    "a check that says no": "{type: tool, name: bad, provider: json, params: {input: '{\"a\": 1}'}, expect: {mode: cel, expr: 'value.a == 2'}}",
+    "a check that can't be made": "{type: tool, name: bad, provider: json, params: {input: '{\"a\": 1}'}, expect: {mode: cel, expr: 'value.b.c == 2'}}",
+    "each of its tries": _writes("bad", "bad", then="; exit 3").replace("{type: tool,", "{type: tool, retries: {max_attempts: 2, backoff_ms: 10},"),
+    "nobody answers there": "{type: tool, name: bad, provider: http, params: {url: 'http://127.0.0.1:9/', method: GET, allow_private: true}}",
+    "a file that isn't there": "{type: tool, name: bad, provider: fs, params: {operation: read, path: nothing.txt}}",
+    "each try of a prompt": "{type: prompt, name: unfit, prompt_type: json, template: hi, schema: {type: object, required: [a]}, retries: {max_attempts: 2, backoff_ms: 10}}",
+    "an adapter's error": "{type: prompt, name: bad, template: hi}",
+    "a reply that doesn't fit": "{type: prompt, name: unfit, prompt_type: json, template: hi, schema: {type: object, required: [a]}}",
+    "a document that isn't there": "{type: use, name: bad, path: '{{input.nothing}}nothing.yml'}",
+    "an input that a document needs": "{type: use, name: bad, path: needs.yml}",
+    "a document that fails": "{type: use, name: bad, path: failing.yml}",
+    "a plan that isn't one": "{type: use, name: bad, inline: '{{input.items}}'}",
+    "a question that can't be answered": f"{{type: if, name: bad, if: {_BROKEN}, then: [{_does('never')}]}}",
+    "one without a name": f"{{type: if, if: {_BROKEN}, then: [{_does('never')}]}}",
+    "a branch of it": f"{{type: if, name: bad, if: {_YES}, then: [{_fails('two')}]}}",
+    "a while": f"{{type: loop, name: bad, max_iterations: 3, while: {_BROKEN}, body: [{_does('never')}]}}",
+    "too many passes": f"{{type: loop, name: bad, max_iterations: 2, each: {{in: input.items, as: it}}, body: [{_does('never')}]}}",
+    "a pass": f"{{type: loop, name: bad, each: {{in: input.items, as: it}}, body: [{_fails('two')}]}}",
+    "a pass beside others": f"{{type: loop, name: bad, flow: tree, each: {{in: input.items, as: it}}, body: [{_fails('two')}]}}",
+    "two branches": f"{{type: dynamic, name: bad, flow: tree, effects: [{_writes('two', 'two', then='; sleep 0.5; exit 3')}, {_NO_JSON.replace('bad', 'three')}]}}",
+    "a finally": f"{{type: dynamic, name: bad, effects: [{_does('one')}], finally: [{_fails('two')}]}}",
+    "both of them": f"{{type: dynamic, name: bad, effects: [{_fails('one')}], finally: [{_fails('two')}]}}",
+}  # fmt: skip
 _CHILDREN = {
     "failing.yml": f"effects: [{_does('one')}, {_fails('two')}]",
     "failing-then-asks.yml": f"effects: [{_does('one')}, {_fails('two')}]\nfinally: [{_asks()}]",
+    "needs.yml": f"interface: {{inputs: {{who: {{type: string, required: true}}}}}}\neffects: [{_does('never')}]",
+    "scripted-replies.yaml": "{prime.all.bad: [error: {kind: unauthorized}], prime.bad: [error: {kind: unauthorized}], prime.all.unfit: [text: 'no'], prime.unfit: [text: 'no']}",
     "asks.yml": f"effects: [{_fails('one', 'skip')}, {_asks()}, {_does('two')}]",
 }
 
@@ -147,6 +182,24 @@ def test_a_run_that_was_killed_ends_as_one_in_one_go(folders: Any, what: str, fi
     assert gone_on == in_one_go
 
 
+@pytest.mark.parametrize("what", _FAILURES)
+@pytest.mark.parametrize(("first", "second"), [("cof", "electricity"), ("electricity", "cof")])
+def test_a_failure_from_before_the_restart_is_the_one_in_one_go(folders: Any, what: str, first: str, second: str) -> None:
+    """At the end of the run, and in the text of a group in which another branch fails as well."""
+    other = f"{{type: dynamic, name: b, effects: [{_asks()}, {_fails('other')}]}}"
+    group = f"{{type: dynamic, name: all, flow: tree, effects: [{_FAILURES[what]}, {other}]}}"
+    ends = []
+    for document in (f"effects: [{_FAILURES[what]}]\nfinally: [{_asks()}]", f"effects: [{group}]"):
+        for killed_at_each in ([], [second, first]):
+            folder = folders(f"{document}\nadapter: scripted\nmodel: m")
+            process = folder.start(first, "doc.yml", "--state", "input.json")
+            ends.append(_answers_until_the_end(folder, process, killed_at_each))
+            ends[-1]["log"].sort()
+    assert ends[0]["code"] == ends[2]["code"] == 1
+    assert ends[0]["error"] and "failed in parallel" in ends[2]["error"]
+    assert ends[1::2] == ends[::2]
+
+
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_a_step_that_a_shutdown_ends_before_the_run_begins_again(folders: Any, first: str, second: str) -> None:
     """A computer that shuts down ends every program, in any order."""
@@ -168,3 +221,35 @@ def test_a_step_that_a_shutdown_ends_before_the_run_begins_again(folders: Any, f
     runs.answer()
     ended = folder.ends(folder.start(second, "--resume", runs.folder().name))
     assert (ended["code"], ended["error"], ended["log"]) == (0, None, ["sent", "last"])
+
+
+def test_what_electricity_cant_run_isnt_passed_over_after_a_restart(folders: Any) -> None:
+    """It ends the run, whatever `on_error` says, so nothing after it runs. Cof can run it."""
+    group = f"{{type: dynamic, name: all, on_error: skip, effects: [{{type: use, name: child, inline: '{{{{input.plan}}}}', on_error: skip}}, {_does('after')}]}}"
+    document = f"effects: [{group}, {_does('last')}]\nfinally: [{_asks()}]"
+    ends = {}
+    for second in ("electricity", "cof"):
+        folder = folders(document)
+        plan = "effects: [{type: tool, name: encoded, provider: base64, params: {mode: encode, input: a}}]"
+        (folder.runs.work / "input.json").write_text(json.dumps({"input": {"plan": plan}}))
+        process = folder.start("electricity", "doc.yml", "--state", "input.json")
+        folder.runs.asked()
+        folder.runs.dies(process)
+        process = folder.start(second, "--resume", folder.runs.folder().name)
+        ends[second] = _answers_until_the_end(folder, process, [])
+    assert (ends["electricity"]["code"], ends["electricity"]["log"]) == (1, [])
+    assert "can't run this orchestration" in ends["electricity"]["error"]
+    assert (ends["cof"]["code"], ends["cof"]["log"]) == (0, ["after", "last"])
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_run_that_has_ended_is_tried_again_from_its_first_failure(folders: Any, first: str, second: str) -> None:
+    """Somebody asks for another try with `--resume`, also of what `on_error` had passed over."""
+    steps = f"{_does('one')}, {_fails('lint', 'skip')}, {_does('two')}, {_fails('bad')}"
+    folder = folders(f"effects: [{steps}]\nfinally: [{_does('clean')}]")
+    assert folder.ends(folder.start(first, "doc.yml"))["code"] == 1
+    begins = ["one", "lint", "two", "bad", "clean"]
+    assert folder.runs.log() == begins
+    (folder.runs.work / "ended.json").write_text(folder.out.read_text())
+    again = folder.ends(folder.start(second, "doc.yml", "--state", "ended.json", "--resume", "it"))
+    assert (again["code"], again["log"]) == (1, [*begins, "lint", "two", "bad", "clean"])

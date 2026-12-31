@@ -212,6 +212,7 @@ pub fn ended_somehow(meta: Option<&Dict>) -> bool {
     meta.is_some_and(|meta| {
         is_truthy(get(meta, "completed_at"))
             && (!has(meta, "attempts") || has(meta, "retries_used"))
+            && !has(meta, crate::exec::ended::REFUSED)
     })
 }
 

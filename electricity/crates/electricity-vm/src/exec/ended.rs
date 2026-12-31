@@ -2,11 +2,27 @@
 //! (`core/resume.py`).
 
 use super::resume::Resume;
+use super::unnamed::{self, RecordPlace};
 use super::{ExecOutcome, is_truthy, key};
 use crate::{NodeRef, Slot, Store, VmError};
 use electricity_bytecode::effects::UseSource;
 use electricity_bytecode::{LeafKind, NodeKind, OnError, Op, Region};
 use electricity_value::Value;
+
+/// In the `meta` of a step that electricity can't run, and of the groups around it: no
+/// `on_error` has taken that, so after a restart it hasn't ended. Cof can run it.
+pub(crate) const REFUSED: &str = "refused";
+
+pub(crate) fn note_refusal(store: &Store, parent: &NodeRef, op: &Op, place: Option<&RecordPlace>) {
+    let child = |node: &NodeRef, name: &str| store.child(node, &key(name)).ok().flatten();
+    let meta = match &op.name {
+        Some(name) => child(parent, name).and_then(|node| child(&node, "meta")),
+        None => place.and_then(|place| unnamed::saved_record(store, place, op)),
+    };
+    if let Some(meta) = meta {
+        store.set_leaf(&meta, key(REFUSED), Value::Bool(true));
+    }
+}
 
 fn is_set(store: &Store, meta: &NodeRef, field: &str) -> bool {
     match store.peek(meta, &key(field)) {
@@ -21,7 +37,9 @@ fn is_set(store: &Store, meta: &NodeRef, field: &str) -> bool {
 pub(crate) fn has_ended(store: &Store, meta: &NodeRef) -> bool {
     let has = |field: &str| meta.borrow().contains_key(&key(field));
     // In the pause before its next try, a tool has the end of the one before.
-    is_set(store, meta, "completed_at") && (!has("attempts") || has("retries_used"))
+    is_set(store, meta, "completed_at")
+        && (!has("attempts") || has("retries_used"))
+        && !has(REFUSED)
 }
 
 /// Whether what is there of a step counts for a run that was told *resume*: the one place
@@ -29,7 +47,7 @@ pub(crate) fn has_ended(store: &Store, meta: &NodeRef) -> bool {
 pub(crate) fn counts(store: &Store, meta: &NodeRef, resume: &Resume) -> bool {
     match resume.is_after_restart() {
         true => has_ended(store, meta),
-        false => super::unnamed::record_completed_ok(store, meta),
+        false => unnamed::record_completed_ok(store, meta),
     }
 }
 

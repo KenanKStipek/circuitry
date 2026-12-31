@@ -122,8 +122,8 @@ _PLACE = re.compile(
 _MAX_N = 2**53
 
 #: What a node's ``meta`` says of a step that didn't run: a profile had disabled it, or
-#: ``--set`` gave it its value.
-_MARKS = ("disabled", "edited")
+#: ``--set`` gave it its value. Or that electricity couldn't run it.
+_MARKS = ("disabled", "edited", "refused")
 
 #: The node of a step that had ended when a later one of the same name began, and that
 #: no step has seen since (``own_node``).
@@ -314,7 +314,10 @@ def has_ended(node: Any) -> bool:
     if not isinstance(meta, dict) or not meta.get("completed_at"):
         return False
     # In the pause before its next try, a tool has the end of the one before.
-    return "attempts" not in meta or "retries_used" in meta
+    if "attempts" in meta and "retries_used" not in meta:
+        return False
+    # What electricity can't run stopped its run, whatever `on_error` said.
+    return "refused" not in meta
 
 
 def failure_to_hand_on(effect: Any, node: Any) -> EndedBefore | None:

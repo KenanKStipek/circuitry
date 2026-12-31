@@ -35,6 +35,7 @@ use crate::{
 };
 use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
 use electricity_value::Value;
+use ended::REFUSED;
 use indexmap::IndexMap;
 use resume::Resume;
 use std::future::Future;
@@ -655,6 +656,7 @@ pub(crate) fn execute_op<'a>(
     Box::pin(async move {
         let reused = resume == Resume::Reused;
         observer.step_begins();
+        let own_place = place.clone();
         let outcome = dispatch_op(
             op,
             store,
@@ -671,6 +673,9 @@ pub(crate) fn execute_op<'a>(
             list,
         )
         .await;
+        if matches!(outcome, Err(VmError::Refused { .. })) {
+            ended::note_refusal(store, parent, op, own_place.as_ref());
+        }
         // As cof hands the state over after each step, whether it failed or not: also the
         // end of an `if` or a loop without a name. One that is reused has changed nothing.
         if !matches!(outcome, Ok(ExecOutcome::NotRan | ExecOutcome::HadFailed(_))) {
@@ -846,6 +851,7 @@ fn dispatch_op<'a>(
             if let Some(meta) = meta {
                 pop_leaf(&meta, "disabled");
                 pop_leaf(&meta, "edited");
+                pop_leaf(&meta, REFUSED);
             }
         }
         // Only an `if` or a loop without a name keeps a record of its own.
