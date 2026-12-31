@@ -39,6 +39,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import re2
+
 from circuitry.core.cel_eval import (
     MAX_CEL_NESTING_DEPTH,
     CelEvaluationError,
@@ -66,6 +68,18 @@ _UNSET = object()
 # ---------------------------------------------------------------------
 # Tagged encoding (see generate_value_corpus.py for the same scheme)
 # ---------------------------------------------------------------------
+
+
+def _matched(texts: list[str], pattern: str) -> dict[str, Any]:
+    """The state for a case of ``matches()``: with how many of *texts* cof finds a
+    match in, so that a wrong pick in the other engine makes the case false."""
+    options = re2.Options()
+    options.log_errors = False
+    try:
+        many = sum(re2.compile(pattern, options).search(text) is not None for text in texts)
+    except re2.error:
+        many = -1  # Never read: matches() fails.
+    return {"texts": texts, "pattern": pattern, "many": many}
 
 
 def encode(value: object) -> dict:
@@ -410,6 +424,33 @@ def build_corpus() -> list[dict]:
         condition("'a' in state.input.items", {"input": {"items": ["a", "b"]}}),
     ]
 
+    # --- matches(), whose patterns are RE2's (issue #1264) -----------------
+    texts = ["Zo\u00eb", "\u0661\u0662", "\u00a0", "a\u00e9b", "k", "\u212a", "a{,2}", "[&]", "<a", "\n", "\v", ""]
+    patterns = [
+        # ASCII only, by themselves and in a class, and their opposites.
+        r"^\w+$", r"^\W+$", r"\W", r"^\d+$", r"^\D+$", r"\s", r"^\S+$", r"o\b", r"o\B", r"a\b", r"b\B", r"\B",
+        r"^[\w]+$", r"[^\w]", r"^[\W]+$", r"[^\W]", r"^[\d-]+$", r"[^\d]", r"[\D]", r"[\s]", r"[^\s]", r"^[^\S]$",
+        r"(?i)^\w$", r"(?i)^\W$", r"(?i)^[^\W\d]$", r"^[[:alpha:]]+$", r"[[:^alpha:]]", r"[[:space:]]",
+        # The rest of a pattern goes by characters.
+        r"^Zo.$", r"^Zo\C\C$", r"(?i)zo\u00cb".replace(r"\u00cb", "\u00cb"), r"(?i)^k$", r"^\pL+$", r"^\p{L}+$",
+        r"^\p{^L}+$", r"\p{Nd}", r"\p{Arabic}|\p{Lu}", r"^[\w\p{L}]+$",
+        # What looks like something else in another syntax.
+        r"a{,2}", r"^a{$|{", r"\Q{,\E", r"\Q{,", r"\<a", r"[a-z&&[&]]", r"[&&k]", r"[[a]", r"[]&]", r"\x{6b}|\x6B", r"\153",
+        r"(?P<n>k)|(?<m>Z)", r"a||b", r"(|x)", r"^(?i:K)$", r"(?s).", r"(?m)^$", r"(?U)a+", r"k(?i)*", r"^(k{2}){0}$",
+        # What RE2 refuses.
+        r"(k", r"k)", r"[k", r"*", r"k**", r"k{2}{2}", r"k{1001}", r"(k{100}){11}", r"k{2,1}", r"(?x)k", r"(?=k)", r"(k)\1",
+        r"\Z", r"\h", r"\u006b", r"\p{Letter}", r"\p{Grek}", r"\p{greek}", r"[z-a]", r"[[:foo:]]", r"[\b]", r"\x{110000}", "\\",
+    ]
+    cases += [
+        condition("size(state.texts.filter(t, t.matches(state.pattern))) == state.many", state)
+        for pattern in patterns
+        for state in (_matched(texts, pattern),)
+    ]
+    cases += [
+        condition("matches(state.text, state.pattern)", {"text": text, "pattern": r"\w"})
+        for text in texts
+    ]
+
     # --- Whole and decimal numbers, and what isn't one (#1237) ------------
     seven = {"input": {"passed": 7, "f": 2.5, "zero": 0.0}}
     cases += [
@@ -438,6 +479,19 @@ def build_corpus() -> list[dict]:
         condition("string(duration('-0.25s')) == '-0.25s'", {}),
         condition("string(duration('1h30m')) == '5400s'", {}),
         condition("string(duration('0s')) == '0s'", {}),
+        # Seconds since 1970, and the forms of a time and of a duration (#1268).
+        condition("timestamp(0) == timestamp('1970-01-01T00:00:00Z')", {}),
+        condition("string(timestamp(-1)) == '1969-12-31T23:59:59Z'", {}),
+        condition("string(timestamp(253402300799)) == '9999-12-31T23:59:59Z'", {}),
+        condition("timestamp(253402300800) == timestamp(0)", {}),
+        condition("timestamp(-62135596801) == timestamp(0)", {}),
+        condition("timestamp(state.at) == timestamp('2026-01-02T03:04:05Z')", {"at": 1767323045}),
+        condition("timestamp(5u) == timestamp(5)", {}),
+        condition("timestamp(5.0) == timestamp(5)", {}),
+        condition("timestamp(true) == timestamp(1)", {}),
+        condition("timestamp('2026-01-02t03:04:05z') == timestamp('2026-01-02 03:04:05Z')", {}),
+        condition("timestamp('0001-01-01T00:00:00+01:00') < timestamp(0)", {}),
+        condition("duration('0') == duration('0s') && duration('-0') == duration('0s')", {}),
         condition(
             "string(timestamp('2026-01-02T03:04:05.5Z')) == '2026-01-02T03:04:05.5Z'", {}
         ),
@@ -520,12 +574,7 @@ def build_corpus() -> list[dict]:
         condition("state.input.ok == true", {"n": huge, "input": {"ok": True}}),
     ]
 
-    # --- numeric ordering: celpy's `IntType` alone decorates `<`/`<=`/
-    # `>`/`>=` with `@type_matched` (same concrete type only);
-    # `UintType`/`DoubleType` never override ordering, so crossing
-    # numeric types is fine when *they* are the left operand -- the
-    # restriction is asymmetric, unlike `==`/`!=`'s spec-mandated
-    # heterogeneous exemption (issue #379) ------------------------
+    # --- numbers of two kinds compare on the number line, in either order ------------------------
     cases += [
         condition("state.n < 1.5", {"n": 1}),
         condition("state.n > 1.5", {"n": 1}),
@@ -535,6 +584,43 @@ def build_corpus() -> list[dict]:
         condition("state.n < 2u", {"n": 1}),
         condition("2 < 1u", {}),
         condition("1u < 2", {}),
+    ]
+    # Two different numbers that are the same double, the largest ones, and what
+    # has no place on the line or is at its ends (issue #1263).
+    two_kinds = [
+        ("9007199254740993", "9007199254740992.0"),
+        ("9007199254740992", "9007199254740992.0"),
+        ("9007199254740993u", "9007199254740992.0"),
+        ("-9007199254740993", "-9007199254740992.0"),
+        ("9223372036854775807", "9223372036854775808.0"),
+        ("-9223372036854775808", "-9223372036854775808.0"),
+        ("18446744073709551615u", "18446744073709551616.0"),
+        ("9223372036854775807", "9223372036854775808u"),
+        ("-1", "18446744073709551615u"),
+        ("0", "-0.0"),
+        ("1", "0.0 / 0.0"),
+        ("1u", "0.0 / 0.0"),
+        ("9223372036854775807", "1.0 / 0.0"),
+        ("-9223372036854775808", "-1.0 / 0.0"),
+        ("18446744073709551615u", "1.0 / 0.0"),
+    ]
+    cases += [
+        condition(f"{left} {operator} {right}", {})
+        for one, other in two_kinds
+        for left, right in ((one, other), (other, one))
+        for operator in ("<", "<=", ">", ">=", "==", "!=")
+    ]
+    cases += [
+        condition("state.score >= 0.8", {"score": 1}),
+        condition("state.score >= 0.8", {"score": 0}),
+        condition("[0.9, 1, 2u].all(x, x >= 0.8) && [0.9, 1, 2u].all(x, 0.8 <= x)", {}),
+        condition("1 in [1.0]", {}),
+        condition("state.n in [0.5, 1, 2.0]", {"n": 2}),
+        condition("2.5 in [1, 2]", {}),
+        condition("1.0 in {1: 'a'}", {}),
+        condition("1 in ['a', 2.0]", {}, exact_error=True),
+        condition("[1] in [[1.0]]", {}, exact_error=True),
+        condition("1 < true", {}, exact_error=True),
     ]
 
     # --- bytes -------------------------------------------------------------
@@ -1195,7 +1281,7 @@ def build_corpus() -> list[dict]:
         condition("{[1]: 2} == {}", {}, exact_error=True),
         condition("[1, 2].zz == 1", {}, exact_error=True),
         condition("5 in 5", {}, exact_error=True),
-        condition("1 in [1.0]", {}, exact_error=True),
+        condition("1 in ['a']", {}, exact_error=True),
         condition("state.n + state.l == 1", {"n": 5, "l": [1, 2, 3]}, exact_error=True),
         condition("state.n * state.l == 1", {"n": 5, "l": [1, 2, 3]}, exact_error=True),
         condition("1.5 % 2.0 == 1", {}, exact_error=True),

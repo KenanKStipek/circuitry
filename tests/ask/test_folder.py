@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -589,20 +590,146 @@ def test_the_run_that_goes_on_has_the_folder_and_its_questions(run: QuestionsOfR
     paused = _paused(questions)
     form = paused.questions[0].data["form"]
     run.take_over(paused)
-    [taken] = waiting_runs()
-    assert (taken.folder, taken.data["run_id"], taken.data["continues"]) == (questions / "run-1", "run-1", "dead")
     assert [path.name for path in questions.iterdir()] == ["run-1"]
+    # Nobody waits for an answer to them yet.
+    assert waiting_runs() == []
+    assert not run.has_answer("prime.b", form)
+    assert _goes_on_at(run, "prime.b") == _goes_on_at(run, "prime.go") == []
     assert run.has_answer("prime.b", form)
     assert not run.has_answer("prime.go", form)
     assert not run.has_answer("prime.b", {**form, "title": "Another"})
+    assert waiting_runs() == []
 
     again = run.ask({"path": "prime.go", "form": form, "asked_at": "now"})
+    [taken] = waiting_runs()
+    assert (taken.folder, taken.data["run_id"], taken.data["continues"]) == (questions / "run-1", "run-1", "dead")
+    assert [question.data["path"] for question in taken.questions] == ["prime.go"]
     assert (again.id, again.data["asked_at"], again.remaining_ms) == ("run-1/1", "then", 5000)
     # Its number is one that no question has had.
     assert run.ask({"path": "prime.new", "form": form, "asked_at": "now"}).id == "run-1/4"
 
     other = run.ask({"path": "prime.b", "form": {**form, "title": "Another"}, "asked_at": "now"})
     assert (other.data["asked_at"], other.data["filled_in"], other.answer()) == ("now", "yes", None)
+
+
+def _goes_on_at(run: QuestionsOfRun, path: str, asked: str | None = None) -> list[str]:
+    """The numbers of the questions that count for no step any more."""
+    return [question.folder.name for question in run.step_begins(path, goes_on=True, asked=asked)]
+
+
+@pytest.mark.parametrize("asked", [None, "dead/2"])
+def test_a_step_that_begins_anew_has_no_answer_from_before(
+    run: QuestionsOfRun, questions: Path, asked: str | None
+) -> None:
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    run.take_over(paused)
+    [gone] = run.step_begins("prime.b", goes_on=False, asked=asked)
+    assert gone.is_answered
+    assert not run.has_answer("prime.b", form)
+    asks = run.ask({"path": "prime.b", "form": form, "asked_at": "now"})
+    assert (asks.id, asks.data["asked_at"], asks.answer()) == ("run-1/4", "now", None)
+    assert "filled_in" not in asks.data
+
+
+class _Killed(BaseException):
+    """The run is gone, and does nothing any more."""
+
+
+@pytest.mark.parametrize("nth", range(30))
+def test_a_run_that_is_killed_while_questions_go_leaves_nothing_for_good(
+    questions: Path, monkeypatch: pytest.MonkeyPatch, nth: int
+) -> None:
+    """At each file that it removes or renames."""
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    left = nth
+
+    def dies_at(name: str) -> None:
+        does = getattr(Path, name)
+
+        def one(self: Path, *args: object, **more: object) -> object:
+            nonlocal left
+            if left == 0:
+                raise _Killed
+            left -= 1
+            return does(self, *args, **more)
+
+        patched.setattr(Path, name, one)
+
+    def begins_anew(run: QuestionsOfRun) -> OpenQuestion:
+        for path in ("prime.b", "prime.go"):
+            for gone in run.step_begins(path, goes_on=False, asked=None):
+                remove_question(gone.folder)
+        return run.ask({"path": "prime.b", "form": form, "asked_at": "now"})
+
+    first = _run("run-1")
+    first.take_over(paused)
+    with monkeypatch.context() as patched:
+        for name in ("unlink", "rename", "rmdir"):
+            dies_at(name)
+        with contextlib.suppress(_Killed):
+            begins_anew(first)
+    assert first._lock is not None
+    first._lock.release()
+
+    [found] = all_runs()
+    # Nobody sees a question that isn't whole.
+    assert all(question.data["form"] == form for question in found.questions)
+    second = _run("run-2")
+    second.take_over(found)
+    asked = begins_anew(second)
+    assert asked.answer() is None
+    asked.close()
+    second.close()
+    assert _tree(questions) == []
+
+
+@pytest.mark.parametrize("name", ["7", ".7"])
+@pytest.mark.parametrize("files", [[], ["answer.json"], ["answer.json", "refused.json", "clock.json"]])
+def test_what_is_left_of_half_a_question_goes_when_the_run_goes_on(
+    run: QuestionsOfRun, questions: Path, name: str, files: list[str]
+) -> None:
+    paused = _paused(questions)
+    (paused.folder / name).mkdir()
+    _written(paused.folder, {f"{name}/{file}": {"v": VERSION, "answer": "typed", "from": "osi", "at": "now"} for file in files})
+    run.take_over(paused)
+    assert {path.name for path in (questions / "run-1").iterdir()} & {"7", ".7"} == set()
+    # Its number isn't given again.
+    assert run.ask({"path": "prime.new", "form": {}, "asked_at": "now"}).id == "run-1/8"
+    run.close()
+    assert _tree(questions) == []
+
+
+def test_a_step_that_says_nothing_of_itself_has_no_answer_from_before(run: QuestionsOfRun, questions: Path) -> None:
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    run.take_over(paused)
+    assert not run.has_answer("prime.b", form)
+    asks = run.ask({"path": "prime.b", "form": form, "asked_at": "now"})
+    assert (asks.id, asks.answer()) == ("run-1/4", None)
+    run.close()
+    assert _tree(questions) == []
+
+
+def test_a_step_that_goes_on_and_then_begins_anew_has_no_answer_from_before(
+    run: QuestionsOfRun, questions: Path
+) -> None:
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    run.take_over(paused)
+    assert _goes_on_at(run, "prime.b", "dead/2") == []
+    # Another attempt of what is around it, for example.
+    [gone] = run.step_begins("prime.b", goes_on=False, asked=None)
+    assert gone.is_answered and not run.has_answer("prime.b", form)
+
+
+def test_a_question_goes_that_was_answered_from_elsewhere(run: QuestionsOfRun, questions: Path) -> None:
+    run.take_over(_paused(questions))
+    _goes_on_at(run, "prime.go")
+    run.needs_no_person("prime.go")
+    run.needs_no_person("prime.b")  # Whose step hasn't begun.
+    assert [path.parent.name for path in questions.glob("*/*/question.json")] == ["2"]
 
 
 def _has_taken(paused: WaitingRun, *, ended: bool, source: str = "osi", **about: object) -> None:
@@ -631,6 +758,7 @@ def test_a_run_that_dies_once_it_has_an_answer_does_not_ask_again(questions: Pat
     [found] = all_runs()
     assert (found.is_paused, found.questions) == (True, [])
     run = _goes_on_with(found)
+    assert _goes_on_at(run, "prime.go", "dead/1") == []
     # If its step has ended, nobody needs the answer any more, and nobody sees it.
     assert run.has_answer("prime.go", form) is not ended
     names = {path.name for path in (questions / "run-1").iterdir()}
@@ -653,14 +781,20 @@ def test_a_question_that_nobody_waited_for_any_more_is_no_answer(questions: Path
     assert _tree(questions) == []
 
 
-def test_an_open_question_goes_before_one_at_the_same_path_that_has_its_answer(questions: Path) -> None:
+@pytest.mark.parametrize(
+    ("asked", "goes"),
+    [("dead/5", ["1"]), ("dead/1", ["5"]), ("run-0/1", ["5"]), ("dead/7", ["5", "1"]), (None, ["5", "1"])],
+)
+def test_of_two_questions_at_one_path_the_state_says_which_is_the_one_of_the_step(
+    questions: Path, asked: str | None, goes: list[str]
+) -> None:
     paused = _paused(questions)
     form = paused.questions[0].data["form"]
     _has_taken(paused, ended=False)
     _written(paused.folder, {"5/question.json": {"v": VERSION, "id": "dead/5", "path": "prime.go", "form": form}})
     run = _goes_on_with(paused)
-    assert not run.has_answer("prime.go", form)
-    assert run.has_answer("prime.b", form)
+    assert _goes_on_at(run, "prime.go", asked) == goes
+    assert run.has_answer("prime.go", form) is (goes == ["5"])
     # Its number isn't given again.
     assert run.ask({"path": "prime.new", "form": form, "asked_at": "now"}).id == "run-1/6"
     run.close()
@@ -681,8 +815,7 @@ def test_of_many_that_go_on_with_a_run_one_does(questions: Path) -> None:
 
     with ThreadPoolExecutor(len(runs)) as pool:
         assert sorted(pool.map(takes_over, runs)) == [False] * 7 + [True]
-    [there] = waiting_runs()
-    assert len(there.questions) == 2
+    assert {path.parent.name for path in questions.glob("*/*/question.json")} == {"1", "2"}
     for run in runs:
         run.close()
 
@@ -734,6 +867,8 @@ def test_a_paused_run_can_be_forgotten_but_not_one_that_is_there(run: QuestionsO
     assert leave_answer(paused.questions[0], "late", source="osi").kind == "gone"
     paused = _paused(questions)
     run.take_over(paused)
+    _goes_on_at(run, "prime.go")
+    run.ask({"path": "prime.go", "form": paused.questions[0].data["form"], "asked_at": "now"})
     [there] = waiting_runs()
     with pytest.raises(GoesOnAlready):
         forget(there)

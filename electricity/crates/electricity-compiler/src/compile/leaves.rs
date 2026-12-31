@@ -778,7 +778,7 @@ pub(crate) fn compile_tool(
         check_systemone_confinement(
             params,
             params_json.is_some(),
-            !matches!(origin, DocumentOrigin::Generated),
+            origin.may_name_files(),
             limited,
             confine_to.as_deref(),
             name,

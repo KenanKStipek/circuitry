@@ -27,6 +27,7 @@ from .folder import (
     Sent,
     hold,
     let_go,
+    remove_question,
     timestamp,
     unusable,
 )
@@ -167,6 +168,7 @@ class People:
         paused: PausedTime,
         terminal: Terminal | DrawnTerminal | None = None,
         on_ask: Callable[[str, int | None], None] = lambda path, countdown_ms: None,
+        on_warning: Callable[[str], None] = lambda text: None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
         self._folder = folder
@@ -174,7 +176,25 @@ class People:
         self._paused = paused
         self._terminal = terminal
         self._on_ask = on_ask
+        self._on_warning = on_warning
         self._now = now
+
+    def step_begins(self, path: str, *, goes_on: bool, asked: str | None, began_again: str) -> None:
+        """The step at *path* begins, before anything of that is saved. An answer from before
+        the restart counts only if it *goes_on* there. If not, *began_again* says why."""
+        gone = self._folder.step_begins(path, goes_on=goes_on, asked=asked)
+        if any(question.is_answered for question in gone):
+            text = (
+                f"{path}: the answer from before the restart isn't used, because {began_again}. "
+                "The question is asked again."
+            )
+            say(f"Warning: {text}\n")
+            self._on_warning(text)
+        for question in gone:
+            remove_question(question.folder)
+
+    def needs_no_person(self, path: str) -> None:
+        self._folder.needs_no_person(path)
 
     def has_answer(self, path: str, question: Question) -> bool:
         """Whether the question was answered while no run was there."""

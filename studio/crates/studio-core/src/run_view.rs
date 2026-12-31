@@ -586,6 +586,10 @@ impl<'a> Moment<'a> {
         }
     }
 
+    pub(crate) fn is_paused(&self) -> bool {
+        self.known.status == RunStatus::Paused
+    }
+
     pub fn state(&self) -> &'a Value {
         self.reader.state.as_ref().unwrap_or(&NOTHING)
     }

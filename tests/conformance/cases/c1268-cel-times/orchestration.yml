@@ -1,0 +1,33 @@
+name: c1268-cel-times
+interface:
+  inputs:
+    day: {type: string}
+    seconds: {type: integer, default: 1767323045}
+effects:
+  - type: tool
+    name: times
+    provider: cel
+    params:
+      expr: >-
+        [timestamp(0), timestamp(-1), timestamp(state.input.seconds), timestamp('2026-01-02t03:04:05.5z'),
+        timestamp(state.input.day + 'T00:00:00Z'), timestamp(timestamp(1))]
+  - type: tool
+    name: too_far
+    provider: cel
+    on_error: continue
+    params: {expr: "timestamp(253402300800)"}
+  - type: if
+    name: is_over
+    if: {mode: cel, expr: "timestamp(state.input.seconds) > timestamp(state.input.day + 'T00:00:00Z') + duration('24h')"}
+    then: []
+    else:
+      - {type: tool, name: way, provider: cel, params: {expr: "'else'"}}
+  - type: tool
+    name: instead
+    provider: cel
+    params:
+      expr: >-
+        {'day': duration('24h'), 'seconds': duration(string(90) + 's'), 'none': duration('0'),
+        'filled': ['a', ''].filter(i, i != ''), 'one': [0, 3].exists_one(i, i != 0),
+        'date': timestamp(state.input.seconds).getDate(), 'in': 2 in [1, 2],
+        'smallest': [2, 1.5, 3].filter(a, [2, 1.5, 3].all(b, a <= b))[0]}

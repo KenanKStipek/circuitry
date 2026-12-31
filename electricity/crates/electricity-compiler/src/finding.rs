@@ -65,6 +65,7 @@ codes! {
     LoopReference,
     SiblingReference,
     WholeStep,
+    AsksAgain,
     NoEffect,
     NotAString,
     MissingMergeTemplate,

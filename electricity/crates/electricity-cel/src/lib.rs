@@ -161,6 +161,7 @@ mod macros;
 mod nesting;
 mod ordering;
 mod paths;
+mod re2;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -662,12 +663,12 @@ fn evaluation_error_text(err: &cel::ExecutionError) -> String {
         // and the `_+_`/`_-_` overrides alike) names neither the
         // operator nor the operands, so this doesn't either.
         cel::ExecutionError::Overflow(..) => "return error for overflow".to_string(),
-        // `in`'s own two mismatch errors (`equality::strict_in_fn`),
-        // carried as this function's own `FunctionError` specifically
-        // so they surface verbatim here rather than through `cel`'s
-        // generic `"Error executing function '...': ..."` wrapping.
+        // `in`'s own two mismatch errors (`equality::strict_in_fn`) and
+        // `matches()`'s, carried as this function's own `FunctionError`
+        // specifically so they surface verbatim here rather than through
+        // `cel`'s generic `"Error executing function '...': ..."` wrapping.
         cel::ExecutionError::FunctionError { function, message }
-            if function == equality::STRICT_IN =>
+            if function == equality::STRICT_IN || function == re2::MATCHES =>
         {
             message.clone()
         }
@@ -1762,9 +1763,9 @@ mod tests {
     }
 
     #[test]
-    fn cross_numeric_type_ordering_raises() {
+    fn a_whole_and_a_decimal_number_compare() {
         let state = dict(vec![("n", Value::from(1_i64))]);
-        assert!(evaluate_condition("state.n < 1.5", &state, false).is_err());
+        assert_eq!(evaluate_condition("state.n < 1.5", &state, false), Ok(true));
     }
 
     #[test]
@@ -2129,7 +2130,7 @@ mod tests {
     #[test]
     fn in_with_a_mismatched_element_type_keeps_cofs_own_bare_text() {
         let state = Value::Dict(Dict::new());
-        let err = evaluate_condition("1 in [1.0]", &state, false).unwrap_err();
+        let err = evaluate_condition("1 in ['a']", &state, false).unwrap_err();
         assert!(err.to_string().ends_with("no such overload"));
     }
 

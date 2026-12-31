@@ -283,7 +283,7 @@ def _start(
     root_path: Document | None,
     came_in: Path | None,
     *,
-    registry: LibraryRegistry,
+    registry: LibraryRegistry | None,
     runtime: dict[str, Any] | None,
 ) -> tuple[Path | None, Path | None]:
     """The folder that a walk of the document at *root_path* starts in, links
@@ -296,7 +296,7 @@ def _start(
         return None, came_in
     if isinstance(root_path, DocumentText):
         return document_folder(root_path.stands_for), came_in
-    if came_in is None and registry.is_cache_path(root_path):
+    if came_in is None and registry is not None and registry.is_cache_path(root_path):
         came_in = library_root(root_path, runtime=runtime)
     return document_folder(root_path), came_in
 

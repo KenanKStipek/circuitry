@@ -1134,7 +1134,9 @@ that of a run that has died while a question was open (#1052, `electricity::paus
 is in the folder of its questions (`electricity_ask::kept_state`), written at the beginning of a
 step and at the end of the document of a `use` (`RunObserver::step_begins`), and between two polls
 of the run, so never while a node is borrowed. A question that has its answer goes with the first state that has the end of its step
-(#1250): a run that dies in between has the answer, or the end. Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
+(#1250): a run that dies in between has the answer, or the end. A run that goes on uses the
+answer to an earlier question only for a step that goes on itself (`noted::begin_step`, #1255): what begins
+again asks again, and until its step has begun nobody sees an earlier question. Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
 scope row); the rest of
 this section otherwise describes the full reference behavior, including the parts (persistence
 auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:
@@ -1787,10 +1789,14 @@ regardless of which underlying crate is used:
   subtype at the top level (`1.0 == 1` → `True`). This is the opposite of Rust's/Python's native
   `==` and must be implemented as custom `_==_`/`_!=_` overrides regardless of what the
   underlying crate's default equality does. The numeric family does **not** cross subtype a
-  second time, inside a `list`/`map` or `in`'s own scan (`[1, 2] == [1.0, 2.0]` is `False`,
+  second time inside a `list`/`map` (`[1, 2] == [1.0, 2.0]` is `False`,
   matching cel-python's own, stricter, exact-type-inside-a-container `ListType`/`MapType.__eq__`
   rather than `cel`'s more permissive native one) — the two levels disagree in cel-python itself,
-  and both must be reproduced, not just the outer one.
+  and both must be reproduced, not just the outer one. `in` compares a number with each element
+  or key as the top level does (`1 in [1.0]` is `True`, `[1] in [[1.0]]` an error).
+- **Ordering** (#1263): `<`, `<=`, `>` and `>=` compare any two numbers on the number line, exactly
+  and in either order: `9007199254740993 > 9007199254740992.0`. Nothing is smaller or larger than
+  `NaN`. `==` doesn't do that: it makes a `double` of both numbers, so it holds for those two.
 - **Indexing** is cel-python's own `__getitem__`, not `cel`'s native one: on a `list`, a
   negative index wraps from the end, a `bool` index is `0`/`1`, and a `double` index (even a
   whole-number one) is rejected — `cel`'s own native indexing instead rejects negative and
@@ -1962,7 +1968,11 @@ Two engines, chosen for two different jobs (rust-ecosystem.md items 25–26):
 
 - **`regex`** (RE2-like, linear-time, no lookaround/backreferences) for CEL's `matches()` — a
   good parity fit, since cel-python 0.5 (the version Circuitry's floor targets) itself uses RE2
-  for `matches()`, having removed its earlier `re`-fallback.
+  for `matches()`, having removed its earlier `re`-fallback. The two don't read every pattern
+  alike (#1264): RE2's `\w`, `\d`, `\s` and `\b` are ASCII only, and `a{,2}`, `\Q...\E`, `[a&&b]`,
+  `(?x)` or `a{1001}` mean something else or nothing. So `electricity-cel::re2` reads a pattern
+  as RE2 does and writes it for `regex`, each part in a form that both read alike, and refuses
+  what RE2 refuses. `cel`'s own `matches()` isn't compiled in.
 - **`fancy-regex`** for the `regex` tool plugin and JSON Schema `pattern` validation — Python's
   `re` exposes lookahead/lookbehind/backreferences/named groups, none of which `regex` supports;
   `fancy-regex` covers most of them, behind a validator that rejects constructs Python itself

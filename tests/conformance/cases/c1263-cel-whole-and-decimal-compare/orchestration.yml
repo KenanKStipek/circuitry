@@ -1,0 +1,75 @@
+name: c1263-cel-whole-and-decimal-compare
+adapter: scripted
+model: m
+interface:
+  inputs:
+    count: {type: integer, default: 2}
+    limit: {type: number}
+effects:
+  - {type: prompt, name: rating, prompt_type: number, template: "Rate it from 0 to 1"}
+  - type: tool
+    name: score
+    provider: json
+    params: {input: "1"}
+  - type: if
+    name: gate
+    if: {mode: cel, strict: true, expr: "state.prime.score.value >= 0.8 && 0.8 <= state.prime.rating.value"}
+    then:
+      - {type: tool, name: way, provider: cel, params: {expr: "'then'"}}
+    else:
+      - {type: tool, name: way, provider: cel, params: {expr: "'else'"}}
+  - type: loop
+    name: rounds
+    while: {mode: cel, strict: true, expr: "state.iter.count < state.input.limit"}
+    max_iterations: 9
+    body:
+      - {type: tool, name: round, provider: cel, params: {expr: "state.iter.index"}, expect: "value < 2.5"}
+  - type: tool
+    name: either_order
+    provider: cel
+    params:
+      expr: >-
+        [state.input.count < 2.5, 2.5 > state.input.count, state.input.count >= 2.0, 2.0 >= state.input.count,
+        state.input.count > 1.5, 1 < 2u, 2u > 1, 3 <= 2u, -1 < 0u, 0u < 0.5, -0.5 < 0u]
+  - type: tool
+    name: not_as_decimals
+    provider: cel
+    params:
+      expr: >-
+        [9007199254740993 > 9007199254740992.0, 9007199254740992.0 < 9007199254740993,
+        9007199254740993 <= 9007199254740992.0, 9007199254740993u > 9007199254740992.0,
+        9223372036854775807 < 9223372036854775808.0, -9223372036854775808 >= -9223372036854775808.0,
+        18446744073709551615u < 18446744073709551616.0, 9223372036854775807 < 9223372036854775808u]
+  - type: tool
+    name: ends_of_the_line
+    provider: cel
+    params:
+      expr: >-
+        [9223372036854775807 < 1.0 / 0.0, -9223372036854775808 > -1.0 / 0.0, 1 < 0.0 / 0.0, 1 >= 0.0 / 0.0,
+        0.0 / 0.0 <= 1, 0.0 / 0.0 > 1, 0 <= -0.0, 0 < -0.0]
+  - type: tool
+    name: equal
+    provider: cel
+    params:
+      expr: >-
+        [1 == 1.0, 1 != 1.0, 1.0 == 1u, 1 == 1.5, 9007199254740993 == 9007199254740992.0, 1 == 0.0 / 0.0,
+        [1] == [1.0], 1 in [0.5, 1.0], 1.0 in [2, 1u], 1.5 in [1, 2], 1 in [2.0, 3], 1.0 in {1: 'a'}]
+  - type: tool
+    name: in_a_macro
+    provider: cel
+    params: {expr: "[1, 0.5, 2u, 0].filter(x, x >= 0.5)"}
+  - type: tool
+    name: a_truth
+    provider: cel
+    on_error: continue
+    params: {expr: "1 < true"}
+  - type: tool
+    name: a_text
+    provider: cel
+    on_error: continue
+    params: {expr: "1 < '1.5'"}
+  - type: tool
+    name: in_lists
+    provider: cel
+    on_error: continue
+    params: {expr: "[1] in [[1.0]]"}

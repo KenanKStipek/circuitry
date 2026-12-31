@@ -1,0 +1,60 @@
+name: c1264-cel-matches-re2
+interface:
+  inputs:
+    name: {type: string}
+effects:
+  - type: if
+    name: only_letters
+    if: {mode: cel, expr: "state.input.name.matches('^\\\\w+$')"}
+    then:
+      - {type: tool, name: way, provider: cel, params: {expr: "'then'"}}
+    else:
+      - {type: tool, name: way, provider: cel, params: {expr: "'else'"}}
+  - type: tool
+    name: word
+    provider: cel
+    expect: "value.w[0] && !value.w[1]"
+    params:
+      expr: >-
+        {'w': ['Zoe', state.input.name].map(t, t.matches('^\\w+$')), 'not_w': state.input.name.matches('\\W'),
+        'in_brackets': state.input.name.matches('^[\\w-]+$'), 'not_in_brackets': state.input.name.matches('[^\\w]'),
+        'letters': state.input.name.matches('^\\p{L}+$'), 'any_case': 'ZOË'.matches('(?i)^zoë$'), 'dot': state.input.name.matches('^Zo.$')}
+  - type: tool
+    name: digits
+    provider: cel
+    params:
+      expr: >-
+        ['12', '١٢'].map(t, [t.matches('^\\d+$'), t.matches('\\D'), t.matches('^[\\d.]+$'), t.matches('[^\\d]'), t.matches('^\\p{Nd}+$')])
+  - type: tool
+    name: spaces
+    provider: cel
+    params:
+      expr: >-
+        [' ', ' ', '\v'].map(t, [t.matches('\\s'), t.matches('\\S'), t.matches('[\\s]'), t.matches('[^\\s]')])
+  - type: tool
+    name: ends_of_words
+    provider: cel
+    params:
+      expr: "['cafe au', 'café au'].map(t, [t.matches('caf.\\\\b'), t.matches('caf.\\\\B')])"
+  - type: tool
+    name: texts
+    provider: cel
+    params:
+      expr: >-
+        ['a{,2}'.matches('^a{,2}$'), 'aa'.matches('^a{,2}$'), '{'.matches('{'), 'a+b'.matches('\\Qa+b\\E'), '<a'.matches('\\<a'),
+        'a'.matches('[a-z&&[b]'), '&'.matches('[a&&b]')]
+  - type: tool
+    name: no_pattern
+    provider: cel
+    on_error: continue
+    params: {expr: "'abc'.matches('(foo')"}
+  - type: tool
+    name: not_in_re2
+    provider: cel
+    on_error: continue
+    params: {expr: "'abc'.matches('(?x)a')"}
+  - type: tool
+    name: looks_behind
+    provider: cel
+    on_error: continue
+    params: {expr: "'abc'.matches('(?<=a)b')"}

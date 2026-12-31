@@ -189,13 +189,18 @@ impl ToolPlugin for FfmpegPlugin {
         };
 
         let flags = get("flags").filter(|flags| crate::subprocess_tool::is_truthy(flags));
-        let flags = py_strip(&flags.map(Value::py_str).unwrap_or_default()).to_string();
+        let words: Option<Vec<String>> = match flags {
+            Some(Value::List(words)) => Some(words.iter().map(Value::py_str).collect()),
+            _ => None,
+        };
+        let flags = match &words {
+            Some(words) => words.join(" "),
+            None => py_strip(&flags.map(Value::py_str).unwrap_or_default()).to_string(),
+        };
 
         let extra_inputs: Vec<String> = match get("extra_inputs") {
             Some(value) if crate::subprocess_tool::is_truthy(value) => match value {
                 Value::List(items) => items.iter().map(Value::py_str).collect(),
-                Value::Str(s) => s.chars().map(|c| c.to_string()).collect(),
-                Value::Dict(d) => d.keys().map(Value::py_str).collect(),
                 other => vec![other.py_str()],
             },
             _ => Vec::new(),
@@ -246,7 +251,10 @@ impl ToolPlugin for FfmpegPlugin {
             cmd.push(extra.clone());
         }
 
-        let args = shlex_split(&flags).map_err(value_error)?;
+        let args = match words {
+            Some(words) => words,
+            None => shlex_split(&flags).map_err(value_error)?,
+        };
         let filter = match (&filter_complex, vf_drawtext_dict) {
             (Some(graph), _) => Some(("filter_complex", "-filter_complex", graph.clone())),
             (None, Some(cfg)) => Some(("vf_drawtext", "-vf", build_drawtext_filter(cfg))),

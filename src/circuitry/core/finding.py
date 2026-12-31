@@ -67,6 +67,7 @@ PROBLEM_CODES: dict[str, str] = {
     "loop-reference": "a path into a loop that doesn't mean what it looks like",
     "sibling-reference": "a step reads another that runs at the same time",
     "whole-step": "a text takes a whole step, not its value",
+    "asks-again": "a question in a loop without a name, which begins again after a restart",
     "no-effect": "the setting does nothing here",
     "not-a-string": "YAML reads an argument as something other than text",
     "missing-merge-template": "a prompt that may be split can't be merged",

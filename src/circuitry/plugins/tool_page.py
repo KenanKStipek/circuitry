@@ -47,6 +47,10 @@ def _param_json(param: Param) -> dict[str, Any]:
         shown["takes_too"] = list(param.also_takes)
     if param.leaves_out:
         shown["leaves_out"] = True
+    if param.strict:
+        shown["strict"] = True
+    if param.or_json:
+        shown["or_json"] = True
     if param.any_entries:
         shown["any_entries"] = True
     if param.only_with is not None:

@@ -34,7 +34,7 @@
 
 use crate::{CancellationToken, StopAfter};
 use electricity_ask::Answers;
-use electricity_bytecode::{EffectPath, LoopId};
+use electricity_bytecode::{EffectPath, LoopId, ResumeMode};
 use electricity_value::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -213,6 +213,9 @@ pub struct Frame {
     stopped_by: Option<CancellationToken>,
     /// The prompt that writes the plan of the reflector that is running.
     plan_question: Option<Rc<PlanQuestion>>,
+    /// `core/resume.py::BEGAN_AGAIN_KEY`: in a container that a resumed run always begins
+    /// again, why.
+    began_again: Option<Rc<str>>,
 }
 
 /// `core/prompt.py::PLAN_QUESTIONS_KEY`: what the prompt at *path* asked, as it
@@ -345,6 +348,7 @@ impl Frame {
             answers: None,
             stopped_by: None,
             plan_question: None,
+            began_again: None,
         }
     }
 
@@ -391,6 +395,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -430,6 +435,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -599,6 +605,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -640,6 +647,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -671,6 +679,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -703,6 +712,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -785,6 +795,7 @@ impl Frame {
             answers: self.answers.clone(),
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
+            began_again: self.began_again.clone(),
         }
     }
 
@@ -851,6 +862,29 @@ impl Frame {
     /// In a `finally:`, the token that says if the run was stopped.
     pub(crate) fn stopped_by(&self) -> Option<&CancellationToken> {
         self.stopped_by.as_ref()
+    }
+
+    /// `core/resume.py::beginning_again`: this frame, for what is in a container that a
+    /// resumed run always begins again. The outermost one says *why*.
+    pub(crate) fn beginning_again(mut self, why: impl FnOnce() -> String) -> Frame {
+        self.began_again.get_or_insert_with(|| why().into());
+        self
+    }
+
+    /// `core/resume.py::restarting`: the same for the group or the `use` *name*, if it has
+    /// `resume: restart`.
+    pub(crate) fn restarting(self, name: &str, mode: ResumeMode) -> Frame {
+        match mode {
+            ResumeMode::Continue => self,
+            ResumeMode::Restart => {
+                self.beginning_again(|| format!("'{name}' has 'resume: restart' and began again"))
+            }
+        }
+    }
+
+    pub(crate) fn began_again(&self) -> &str {
+        let unknown = "what is around it began again";
+        self.began_again.as_deref().unwrap_or(unknown)
     }
 
     /// This frame, for the planning of a reflector.
