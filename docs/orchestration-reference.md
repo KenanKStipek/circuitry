@@ -1836,7 +1836,9 @@ An entry of `options` can be a mapping, with:
   `runtime.max_concurrency` or a group. Ctrl-C stops the run at once. A
   [hangup](#resuming-a-run-cof-run---resume) doesn't: the question stays open for `cof
   answer`. SIGTERM, a crash and a restart of the computer [put the run
-  aside](./plugins/ask.md#after-a-restart): it goes on once somebody has answered.
+  aside](./plugins/ask.md#after-a-restart): it goes on once somebody has answered. The
+  answer counts only if the run goes on in the very step that asked. In a loop without a
+  name it doesn't, because that begins again: give a loop that asks a name.
 - **Who can answer.** The questions are files in a folder that only you can open:
   `CIRCUITRY_QUESTIONS_DIR`, else `circuitry/questions` in `XDG_STATE_HOME`, else
   `~/.local/state/circuitry/questions`. If others can open it, the step fails. A step of
@@ -3994,6 +3996,7 @@ as well. The kept passes take no place in `max_concurrency`, and `collect:`, `la
 
 An **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
 last at the same path), so it reruns whole when it didn't finish, in chain and in tree flow.
+An `ask` in it asks again then, whatever was answered, and `cof check` warns of it.
 A finished one is skipped whole, named or not.
 
 An `if` whose node already finished without error is skipped whole. One

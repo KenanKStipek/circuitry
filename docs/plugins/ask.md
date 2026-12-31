@@ -428,10 +428,22 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.
-- **An answer that you have given counts,** also if the run dies in the moment in which it takes
-  it. The run that goes on uses it, and doesn't ask you again.
-- **If a question isn't the same any more,** because a step before it ran again, you are asked
-  again, and your answer is filled in where it still fits.
+- **An answer counts for the question that you have seen,** and for no other. It counts if the
+  run goes on in the very step that asked, also if the run dies in the moment in which it takes
+  the answer. If what is around that step begins again, the next question can be about another
+  draft or another item, although it reads the same. Then your answer isn't used, a warning says
+  so, and you are asked again. This begins again:
+  - a loop without a name, also if there is a group, an `if` or another loop between it and the
+    question. Give the loop a name, and the run goes on in the pass in which it was. `cof check`
+    warns of such a loop. (After a loop with a name, its last pass is
+    `prime.<loop>.last.<step>`.)
+  - a group or a `use` with [`resume: restart`](../orchestration-reference.md#resume-restart);
+  - a reflector's own steps, and a `finally:`;
+  - the document of a `use`, if it has changed or gets other inputs now.
+- **Until its step asks again,** a question from before the restart isn't in any list, and
+  nobody can answer it.
+- **If the form isn't the same any more,** because you have changed the document and go on with
+  `--force`, you are asked again, and your answer is filled in where it still fits.
 - **A countdown stands still** while the run isn't there.
 - **The run works in the folder in which it began,** with the environment of the terminal in
   which it goes on. If a key is missing there, it says so before its first step, and nothing
