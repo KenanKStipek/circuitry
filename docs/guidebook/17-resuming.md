@@ -60,7 +60,7 @@ cof run labels.yml --state labels.json --resume file
 
 `--state` alone doesn't do this. It takes the inputs from the file, and all the steps run again.
 
-If you want to see first what is left to do, add `--dry-run`. Nothing runs then, and nothing is saved, so you can go on afterwards as if you hadn't looked.
+If you want to see first what is left to do, add `--dry-run --verbose`. You get the names of those steps. Nothing runs, and nothing is saved, so you can go on afterwards as if you hadn't looked.
 
 ## What is kept, and what runs
 

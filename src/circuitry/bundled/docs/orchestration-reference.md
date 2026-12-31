@@ -4145,8 +4145,8 @@ be the run that you mean: one that was killed has saved nothing.
 run for `--last` and `--resume last`, saves nothing in `runtime.persistence`, and writes
 its state only to an `--out` that is named with it: not to a profile's `out:`, and not to
 the file that it goes on with, which `--out` and `--live-state` can't name either. So `cof
-run doc.yml --resume last --dry-run` is a look at what is left to do: those are the steps
-with `meta.dry_run: true` in the state that it prints. Runtime plugins, such as
+run doc.yml --resume last --dry-run --verbose` is a look at what is left to do: it names
+those steps, and in the state that `--json` prints they have `meta.dry_run: true`. Runtime plugins, such as
 `jsonl-file`, hear of a dry run as of any other. If a run goes on with the state of a dry
 run, or with one that a dry run of version 0.4.1 or earlier has written over, a step that
 was only dry-run counts as not done, for `--resume` and for `--from`, and so do the groups
