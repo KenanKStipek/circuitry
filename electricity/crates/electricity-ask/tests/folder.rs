@@ -743,11 +743,14 @@ fn whoever_was_faster_has_the_folder() {
     assert!(electricity_platform::private_files::try_lock(&held).unwrap());
     let (from, to) = (before.folder.clone(), questions.join("run-7"));
     let faster = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(100));
         std::fs::rename(from, to).unwrap();
     });
+    let since = Instant::now();
     let taken = place.run().take_over(&before);
     assert_eq!(taken, Err(goes_on_already()));
+    // It doesn't wait for the whole second that somebody may look.
+    assert!(since.elapsed() < Duration::from_millis(900));
     faster.join().unwrap();
     drop(held);
 }

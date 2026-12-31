@@ -824,7 +824,8 @@ def test_a_run_goes_on_although_somebody_lists_the_runs_just_then(runs: _Runs, e
     looks = os.open(runs.folder() / "lock", os.O_RDWR)
     fcntl.flock(looks, fcntl.LOCK_SH)
     run = runs.start(engine, "--resume", runs.folder().name)
-    time.sleep(0.6)
+    # `cof` takes that long to get there. electricity has tried in vain by then, and waits a second.
+    time.sleep(0.6 if engine == "cof" else 0.3)
     os.close(looks)
     code, said = runs.end(run)
     assert code == 0, said
