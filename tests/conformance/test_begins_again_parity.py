@@ -276,6 +276,23 @@ def test_what_was_there_before_the_run_stays_for_the_steps_that_run_again(
     assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, given))
 
 
+@pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
+def test_a_value_that_somebody_gave_stays_for_the_steps_that_run_again(
+    ends: str, goes_on: str, runs: _Runs  # noqa: F811
+) -> None:
+    case = _Case(runs, [_step("first", more="on_error: skip, "), _step("reads", "{{old.value}}"), _step("old"), _step("last")])
+    (case.work / "broken-first").touch()
+    state = case.fails(ends, {}, "last")
+    (case.work / "broken-last").unlink()
+    (case.work / "saved.json").write_text(json.dumps(state))
+    log, state, _ = case.goes_on(ends, "doc.yml", "--state", "saved.json", "--set", "prime.old.value=mine")
+    assert log == ["last"]
+    case.is_mended()
+    log, state, _ = case.resumes(goes_on, state)
+    assert log == ["first", "reads", "old", "last"]
+    assert state["prime"]["reads"]["value"] == "mine"
+
+
 _UP = _loop(
     "each: {in: input.files, as: file}", _step("upload", "url-of-{{file}}", "-{{file}}"),
     _step("link", "{{file}}: {{upload.value}}", "-{{file}}"), name="up", more="collect: link, label: 'of {{file}}', ",
