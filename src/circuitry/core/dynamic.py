@@ -5,6 +5,7 @@ import re
 import signal
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
@@ -649,6 +650,7 @@ class DynamicRuntime:
                     # earlier run's children) before dispatch.
                     placed = self.resume if isinstance(self.resume, Cursor) else None
                     kept_branches: frozenset[int] = frozenset()
+                    begin_again: set[int] = set()
                     if placed:
                         # `cof run --from`: the place says which branches are
                         # reused; the one that holds the step gets its nodes.
@@ -663,6 +665,7 @@ class DynamicRuntime:
                                         child_store.state[region_name]
                                     )
                     elif self.resume:
+                        begin_again = self._forget_shared_names(child_store)
                         for idx, effect in enumerate(self.defn.effects):
                             branch_name = getattr(effect, "name", None)
                             if not isinstance(branch_name, str):
@@ -685,11 +688,7 @@ class DynamicRuntime:
                             existing = child_store.state.get(branch_name)
                             if effect_completed_ok(existing):
                                 isolated_stores[idx].state[branch_name] = existing
-                            elif (
-                                existing is not None
-                                and can_go_on(effect)
-                                and self._is_only_branch_with(branch_name)
-                            ):
+                            elif existing is not None and can_go_on(effect):
                                 # It goes on inside, as in a chain. A copy: the other
                                 # branches show the state with this node in it meanwhile.
                                 isolated_stores[idx].state[branch_name] = deepcopy(existing)
@@ -798,7 +797,7 @@ class DynamicRuntime:
                                             region=(
                                                 _TreeResume(placed, kept_branches)
                                                 if placed
-                                                else RegionResume(self.resume)
+                                                else RegionResume(self.resume and idx not in begin_again)
                                             ),
                                             tree_stopped=tree_stopped,
                                             stop_event=stop_event,
@@ -917,7 +916,6 @@ class DynamicRuntime:
             stopped = body_exc if isinstance(body_exc, RunStopped) else None
             if stopped is not None:
                 body_exc = None
-            self._forget_shared_names(body_exc, child_store)
             finally_exc: BaseException | None = None
             if self.defn.finally_effects:
                 # Read before `finally:` starts (#796): a real signal handler
@@ -983,7 +981,6 @@ class DynamicRuntime:
                         # interrupt uses.
                         finally_exc = RunCancelledBySignal()
 
-            self._forget_shared_names(finally_exc, child_store)
             if stopped is not None and finally_exc is None:
                 # `--until`: unfinished and without an error, so that `--resume`
                 # goes on from here.
@@ -1245,38 +1242,32 @@ class DynamicRuntime:
                 if store.on_write:
                     store.on_write(store.root_state)
 
-    def _is_only_branch_with(self, name: str) -> bool:
-        """Whether what is saved under *name* is surely of the branch with that name."""
-        return sum(name in region_effect_names([effect]) for effect in self.defn.effects) == 1
-
-    def _forget_shared_names(self, ended_by: BaseException | None, store: Store) -> None:
-        """After a stop, a tree in which two branches have a step of one name begins again as
-        a whole: its node has only one of the two, so *store* keeps nothing of the branches."""
-        is_stop = ended_by is not None and not isinstance(ended_by, Exception)
-        if not is_stop or self.defn.flow != "tree":
-            return
-        names = [name for effect in self.defn.effects for name in region_effect_names([effect])]
-        if len(names) == len(set(names)):
-            return
+    def _forget_shared_names(self, store: Store) -> set[int]:
+        """The branches of a tree that a resumed run begins again, finished or not: those
+        that have a step's name in common with another branch. The tree's node has only one
+        of the two steps, so *store* keeps nothing of any of these branches."""
+        names = [region_effect_names([effect]) for effect in self.defn.effects]
+        count = Counter(name for of_branch in names for name in of_branch)
+        begin_again = {
+            i for i, of_branch in enumerate(names) if any(count[name] > 1 for name in of_branch)
+        }
         node = store.record_node
         with store._lock:
-            for name in names:
-                store.state.pop(name, None)
-            forget_unnamed_records(node)
-            if has_writes(node):
-                node["meta"]["writes"].clear()
+            for idx in begin_again:
+                forget_unnamed_record(node, str(idx))
+                for name in names[idx]:
+                    store.state.pop(name, None)
+                    if has_writes(node):
+                        node["meta"]["writes"].pop(name, None)
+        return begin_again
 
-    def _goes_on_without_a_name(self, effect: EffectDef, saved: Any) -> bool:
+    @staticmethod
+    def _goes_on_without_a_name(effect: EffectDef, saved: Any) -> bool:
         """Whether a resumed run goes on in the branch *effect*, which has no name: in an
-        ``if`` that had begun, whose steps no other branch has. *saved* is as
-        ``saved_effect_node`` has it."""
+        ``if`` that had begun. *saved* is as ``saved_effect_node`` has it."""
         from .conditional import ConditionalDefinition
 
-        return (
-            isinstance(effect, ConditionalDefinition)
-            and bool(saved and saved["meta"])
-            and all(map(self._is_only_branch_with, region_effect_names([effect])))
-        )
+        return isinstance(effect, ConditionalDefinition) and bool(saved and saved["meta"])
 
     def _execute_branch(
         self,

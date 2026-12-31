@@ -45,7 +45,7 @@ use electricity_bytecode::{LoopFlow, NodeKind, OnError, Op, Region};
 use electricity_value::Value;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// `datetime.now(timezone.utc).isoformat()` -- always includes a
 /// fractional-second component (unlike Python's own `isoformat`, which
@@ -64,10 +64,7 @@ pub(crate) fn now_iso() -> String {
 /// present) -- issue #778's own bare-sibling-reference fallback reads
 /// this as one container's own effect names, body and `finally:`
 /// together.
-pub(super) fn region_effect_names(
-    body: &Region,
-    finally: Option<&Region>,
-) -> std::collections::BTreeSet<String> {
+pub(super) fn region_effect_names(body: &Region, finally: Option<&Region>) -> BTreeSet<String> {
     let mut names = names_of_ops(region_ops(body));
     if let Some(finally) = finally {
         names.extend(names_of_ops(region_ops(finally)));
@@ -77,7 +74,7 @@ pub(super) fn region_effect_names(
 
 /// The names that *op* itself writes: its own, or for an unnamed `if` or loop
 /// the ones in it.
-pub(super) fn op_effect_names(op: &Op) -> std::collections::BTreeSet<String> {
+pub(super) fn op_effect_names(op: &Op) -> BTreeSet<String> {
     names_of_ops(std::slice::from_ref(op))
 }
 
@@ -98,8 +95,8 @@ pub(crate) fn region_ops(region: &Region) -> &[Op] {
 /// nesting. A named `if`/loop, like a nested `dynamic`/`use`/
 /// `reflector`, owns its own node and its children's names stay out
 /// of this set.
-pub(crate) fn names_of_ops(ops: &[Op]) -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
+pub(crate) fn names_of_ops(ops: &[Op]) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
     for op in ops {
         if let Some(name) = &op.name {
             names.insert(name.clone());
@@ -380,23 +377,6 @@ pub(crate) fn execute_dynamic<'a>(
             Ok(()) | Err(VmError::Stopped) if was_set_before_finally => Err(VmError::Cancelled),
             result => result,
         };
-        let forget_shared_names = |ended_by: Option<&VmError>| {
-            let is_stop = matches!(
-                ended_by,
-                Some(VmError::Cancelled | VmError::ChildChanged(_))
-            );
-            if let (true, Region::Parallel { branches, .. }) = (is_stop, body) {
-                if share_a_name(branches) {
-                    for name in names_of_ops(branches) {
-                        super::pop_leaf(&dyn_node, &name);
-                    }
-                    super::unnamed::forget_records(store, &dyn_node, None);
-                    super::noted::restart(store, &dyn_node);
-                    observer.write();
-                }
-            }
-        };
-        forget_shared_names(body_result.as_ref().err());
         let finally_result = match finally {
             Some(Region::Block { ops, .. }) => {
                 // Connected to no other token, so no signal cuts it short. A
@@ -460,7 +440,6 @@ pub(crate) fn execute_dynamic<'a>(
             Some(Ok(())) => None,
         };
 
-        forget_shared_names(finally_exc.as_ref());
         if stopped && finally_exc.is_none() {
             // `--until`: unfinished and without an error, so that `--resume` goes on
             // from here.
@@ -852,7 +831,9 @@ fn execute_tree<'a>(
                 }
             }
         }
+        let mut begin_again = BTreeSet::new();
         if resume.is_saved() {
+            begin_again = forget_shared_names(store, dyn_node, branch_ops);
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
                     let saved = super::unnamed::saved_record(store, &records.place(idx), branch_op);
@@ -861,12 +842,7 @@ fn execute_tree<'a>(
                         .is_some_and(|record| super::unnamed::record_completed_ok(store, record));
                     let names = op_effect_names(branch_op);
                     let is_if = matches!(branch_op.kind, NodeKind::Control(Region::If { .. }));
-                    // As with a name, below.
-                    let goes_on = saved.is_some()
-                        && is_if
-                        && names
-                            .iter()
-                            .all(|name| is_only_branch_with(branch_ops, name));
+                    let goes_on = saved.is_some() && is_if;
                     if is_completed || goes_on {
                         for name in names {
                             let saved = dyn_node.borrow().get(&key(&name)).cloned();
@@ -896,10 +872,7 @@ fn execute_tree<'a>(
                         existing if is_completed => Some(existing),
                         // It goes on inside, as in a chain. A copy: the group's own node
                         // stays as it was until its branches come together.
-                        crate::Slot::Node(n)
-                            if super::noted::can_go_on(branch_op)
-                                && is_only_branch_with(branch_ops, branch_name) =>
-                        {
+                        crate::Slot::Node(n) if super::noted::can_go_on(branch_op) => {
                             Some(crate::store::hydrate_slot(store.saved(&n)))
                         }
                         _ => None,
@@ -936,7 +909,10 @@ fn execute_tree<'a>(
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
                 let records = &records;
-                let region = &region;
+                let resume = match begin_again.contains(&idx) {
+                    true => Resume::No,
+                    false => region.goes_into(idx),
+                };
                 async move {
                     if token.is_set() {
                         return (idx, (false, Err(VmError::Cancelled)));
@@ -950,7 +926,7 @@ fn execute_tree<'a>(
                         run_ctx,
                         observer,
                         token,
-                        region.goes_into(idx),
+                        resume,
                         false,
                         Some(records.place(idx)),
                         false,
@@ -1075,18 +1051,25 @@ fn execute_tree<'a>(
     })
 }
 
-/// `core/dynamic.py::DynamicRuntime._forget_shared_names`: whether two branches have a step
-/// of one name. After a stop, such a tree begins again as a whole: its node has only one of
-/// the two, so it keeps nothing of its branches.
-fn share_a_name(branches: &[Op]) -> bool {
-    let named: usize = branches.iter().map(|op| op_effect_names(op).len()).sum();
-    named > names_of_ops(branches).len()
-}
-
-/// Whether what is saved under *name* is surely of the branch with that name.
-fn is_only_branch_with(branches: &[Op], name: &str) -> bool {
-    let has_it = |branch: &&Op| op_effect_names(branch).contains(name);
-    branches.iter().filter(has_it).count() == 1
+/// `core/dynamic.py::DynamicRuntime._forget_shared_names`: the branches of a tree that a
+/// resumed run begins again, finished or not: those that have a step's name in common with
+/// another branch. *dyn_node* has only one of the two steps, so it keeps nothing of any of
+/// these branches.
+fn forget_shared_names(store: &Store, dyn_node: &NodeRef, branches: &[Op]) -> BTreeSet<usize> {
+    let names: Vec<_> = branches.iter().map(op_effect_names).collect();
+    let is_shared = |name: &String| names.iter().filter(|of| of.contains(name)).count() > 1;
+    let begin_again: BTreeSet<usize> = (0..names.len())
+        .filter(|&idx| names[idx].iter().any(is_shared))
+        .collect();
+    for &idx in &begin_again {
+        let place = idx.to_string();
+        super::unnamed::forget_record(store, dyn_node, &place);
+        for name in &names[idx] {
+            super::pop_leaf(dyn_node, name);
+            super::noted::forget_writer(store, dyn_node, &place, name);
+        }
+    }
+    begin_again
 }
 
 /// `core/dynamic.py::TreeExecutionError._format` -- a single branch
