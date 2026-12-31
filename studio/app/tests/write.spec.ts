@@ -193,6 +193,10 @@ test("a file that another program changes is read again, or asked about when it 
   const difference = page.getByRole("dialog", { name: /The Difference/ });
   await expect(difference.getByRole("textbox", { name: "On the disk" })).toContainText("# theirs again");
   await expect(difference.getByRole("textbox", { name: "Yours" })).toContainText("# mine");
+  // The texts have the most of the window, and all of it is in sight.
+  const box = (await difference.boundingBox())!;
+  expect((await difference.locator(".difference-texts").boundingBox())!.height).toBeGreaterThan(box.height * 0.6);
+  await expect(difference.getByRole("button", { name: "Not Now" })).toBeInViewport({ ratio: 1 });
   await difference.getByRole("button", { name: "Keep Mine" }).click();
   await expect(bar).toHaveCount(0);
   await expect.poll(() => onDisk(page)).toMatch(/^# mine\n# theirs\n/);

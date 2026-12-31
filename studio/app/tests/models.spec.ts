@@ -71,6 +71,20 @@ test("a name that isn't there is typed with the adapter that has it", async ({ p
   await expect(model(page)).toContainText("gpt-9 OpenAI, your choice for this document");
 });
 
+test("Enter in the search takes a model with that name, and not one of an adapter whose name has these letters", async ({
+  page,
+}) => {
+  await openDocument(page);
+  await page.getByRole("button", { name: "Run With…" }).click();
+  await page.getByRole("button", { name: "Change…" }).click();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type("llama");
+  await expect(page.getByRole("option").filter({ hasText: "qwen4" })).toHaveCount(0);
+  await expect(page.getByRole("option", { selected: true })).toHaveText("groq/llama-4-scoutpi");
+  await page.keyboard.press("Enter");
+  await expect(model(page)).toContainText("groq/llama-4-scout");
+});
+
 test("the Studio has a model of its own, also after the next start and in the smallest window", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await openDocument(page);

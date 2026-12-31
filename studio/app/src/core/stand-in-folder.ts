@@ -15,6 +15,7 @@ type FolderCore = Pick<
   | "createDocument"
   | "documentExamples"
   | "vocabulary"
+  | "unsavedUsed"
 >;
 
 /** The files of the folder that the stand-in opens, and the recorded documents that are in them. */
@@ -103,6 +104,27 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
       if (text === undefined) throw new Error(`There is no example “${example}”`);
       now.set(name, text);
       return name;
+    },
+    /** By what the texts look like: a real document is read by the core. */
+    async unsavedUsed(of, names) {
+      const now = await files();
+      const found = { used: [] as string[], reads_more: false };
+      const read = (path: string, isText: boolean): string | null => {
+        if (names.includes(path) && !isText) return path;
+        const text = now.get(path) ?? "";
+        const named = (key: string) => Array.from(text.matchAll(new RegExp(`\\b${key}: ([\\w./-]+)`, "g")), ([, name]) => name!);
+        const folder = path.slice(0, path.lastIndexOf("/") + 1);
+        found.reads_more ||= /\bfile: \{from:|\bpath: .*\{\{/.test(text);
+        found.used.push(...named("file").flatMap((file) => names.filter((name) => name === folder + file)));
+        for (const part of named("path")) {
+          const first = now.has(part) || names.includes(part) ? read(part, false) : null;
+          if (first !== null) return first;
+        }
+        return null;
+      };
+      // Each recorded run is of the document with its name, and the text that ran stands for it in a try.
+      const first = read(of.document ?? `${of.go_on ?? of.try!.run}.yml`, of.try !== undefined);
+      return first === null ? found : { used: [first], reads_more: false };
     },
     documentExamples: async () => recorded.examples as Example[],
     vocabulary: async () => recorded.vocabulary as Vocabulary,

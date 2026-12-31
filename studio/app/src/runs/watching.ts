@@ -43,6 +43,8 @@ export type Asked = {
   problem: string | null;
   /** Somebody wanted to see this before the run, to choose its model. */
   isWanted: boolean;
+  /** The files that the run may read and that aren't saved. */
+  unsaved: string[];
 };
 
 export type WatchingStart = {
@@ -436,15 +438,16 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     },
     /**
      * Runs a document, or asks first what there is to ask or to say, which there is `always` if somebody wants to see
-     * it. Answers whether a run was started.
+     * it. The run may read the files *unsaved*, which is said. Answers whether a run was started.
      */
-    async beginRun(path: string, always = false): Promise<boolean> {
+    async beginRun(path: string, always = false, unsaved: string[] = []): Promise<boolean> {
       try {
         const before = await core.beforeRun(path);
         const asks = before.asks.length > 0 || before.inputs.length > 0;
-        const says = before.unsupported.length > 0 || before.not_fetched.length > 0 || before.model.leaves !== null;
+        const says =
+          before.unsupported.length > 0 || before.not_fetched.length > 0 || before.model.leaves !== null || unsaved.length > 0;
         if (always || asks || says) {
-          setAsked({ document: path, before, problem: null, isWanted: always });
+          setAsked({ document: path, before, problem: null, isWanted: always, unsaved });
           return false;
         }
         return await start(path, [], { label: null, engine: null, allow: [] });
@@ -461,7 +464,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
     async startAsked(inputs: RunInput[], engine: "cof" | null): Promise<boolean> {
       const about = asked();
       if (!about) return false;
-      const { document, before, isWanted } = about;
+      const { document, before } = about;
       try {
         return await start(document, inputs, { label: null, engine, allow: before.asks });
       } catch (error) {
@@ -469,7 +472,7 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
         if (!now?.asks.some((need) => !before.asks.includes(need))) throw error;
         const given = [...before.inputs.map(({ name }) => ({ name, value: "" })), ...inputs];
         const last = { ...now.last, ...Object.fromEntries(given.map(({ name, value }) => [name, value])) };
-        setAsked({ document, before: { ...now, last }, problem: wordsOf(error), isWanted });
+        setAsked({ ...about, before: { ...now, last }, problem: wordsOf(error) });
         return false;
       }
     },
