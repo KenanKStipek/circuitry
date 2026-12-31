@@ -1814,6 +1814,10 @@ async fn run_each_chain<'a>(
                 return Ok(());
             }
         }
+        if let (Some(meta), None) = (meta, &state.stopping) {
+            // Also for a pass that a limit stops before its first step, as in cof.
+            super::tree_passes::next_begins(meta, item);
+        }
         if token.stops_before_next(state.stopping.is_some()) {
             return Err(VmError::Cancelled);
         }
@@ -1822,9 +1826,6 @@ async fn run_each_chain<'a>(
             return Err(VmError::Stopped);
         }
         state.pass_starts(store, idx);
-        if let Some(meta) = meta {
-            super::tree_passes::next_begins(meta, item);
-        }
         let local = index_overlay(Some(as_name), Some(item), idx);
         let prev_arg = if is_named {
             prev_writes
