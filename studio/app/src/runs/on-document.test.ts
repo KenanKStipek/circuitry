@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EXAMPLE_RUNS } from "../drawing/example-runs";
 import { recordedMoment } from "../test/recorded-moment";
-import { overlayOf, placeOfWork } from "./on-document";
+import { overlayOf, placeOfRow, placeOfWork } from "./on-document";
 
 const at = async (name: string, now?: number) => {
   const { outline, view } = await recordedMoment(name, now);
@@ -51,6 +51,43 @@ describe("a run on its document", () => {
     const { overlay } = await at("nested");
     expect(overlay.steps["effects[0].body[0].body[1]"]).toEqual({ status: "done", line: "if", answer: "true" });
     expect(overlay.steps["effects[0].while"]).toEqual({ status: "done", answer: "false" });
+  });
+});
+
+describe("the steps of a used document", () => {
+  /** `goal` uses a document with one step, `ask`, which the drawing may not know. */
+  const used = async (now?: number) => {
+    const { outline, view } = await recordedMoment("issue", now);
+    const [goal, ...others] = outline.steps;
+    const ask = { ...goal!, document_path: "effects[0].use.effects[0]", state_path: null, uses: null, steps: [] };
+    const uses = { by: "path" as const, document: goal!.name! };
+    const row = view.steps.find(({ id }) => id === "prime.goal")!;
+    const inside = { ...row, id: "prime.goal.ask", name: "ask", depth: row.depth + 1, step: null };
+    return { outline: { ...outline, steps: [{ ...goal!, uses, steps: [ask] }, ...others] }, view, row, ask, inside };
+  };
+
+  it("are at the nearest step that the drawing has", async () => {
+    const { view, row, inside } = await used();
+    const deeper = { ...inside, id: "prime.goal.ask.iter_0.which" };
+    const all = { ...view, steps: [row, inside, deeper] };
+    for (const id of [inside.id, deeper.id]) expect(placeOfRow(all, id)).toEqual({ step: "effects[0]", row: id });
+    expect(placeOfRow(all, "prime.gone")).toBeNull();
+    const asks = {
+      ...view,
+      steps: [
+        { ...row, status: "running" as const },
+        { ...inside, status: "asks" as const },
+      ],
+    };
+    expect(placeOfWork(asks)).toEqual({ step: "effects[0]", row: inside.id });
+  });
+
+  it("have the state of their row, and are said to be the earlier run's where only that has them", async () => {
+    const { outline, view, row, ask, inside } = await used();
+    const look = (steps: typeof view.steps) => overlayOf(outline, { ...view, steps }, 0).steps[ask.document_path];
+    expect(look([row, { ...inside, step: ask.document_path, status: "done" }])?.status).toBe("done");
+    expect(look([{ ...row, is_reused: true }])).toEqual({ status: "skipped", line: "in the earlier run" });
+    expect(look([row])).toBeUndefined();
   });
 });
 

@@ -18,7 +18,7 @@ use studio_core::questions::{AnswerSent, Became, QuestionLine, Questions};
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
 use studio_core::run_view::{RunStatus, RunView, StepStatus};
-use studio_core::runs::{News, RunInput, RunOptions, Runs};
+use studio_core::runs::{GoOnWith, News, RunInput, RunOptions, Runs, TryWith};
 use studio_core::settings::SettingsFile;
 use studio_core::shell::Environment;
 
@@ -1277,6 +1277,19 @@ exit 1
             ];
             assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
 
+            // A run starts from one only as long as the state has it, and else it is said where.
+            let from = |step: &str| {
+                let going_on = page.runs.before_go_on(&run, step, &GoOnWith::Nothing);
+                let a_try = page.runs.before_try(&run, step, &TryWith::default());
+                let (going_on, a_try) = (going_on.unwrap().cannot, a_try.unwrap().cannot);
+                assert_eq!(going_on, a_try, "{engine:?}: {step}");
+                going_on
+            };
+            assert_eq!(from("prime.each.iter_1.part.hello"), None, "{engine:?}");
+            let cannot = from("prime.last.all").unwrap();
+            assert_eq!(cannot.start_at.as_deref(), Some("prime.last"));
+            assert!(cannot.text.contains("Start at last"), "{cannot:?}");
+
             // It is the run of these texts, whatever becomes of the files.
             for name in ["parts/person.yml", "parts/sure.yml", "library/end.yml"] {
                 let file = document.with_file_name(name);
@@ -1288,6 +1301,39 @@ exit 1
             page.runs.open(&run).unwrap();
             page.wait("its view", |page| page.view.is_some());
             assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
+        }
+    }
+
+    /// The page then shows it at the nearest step that the drawing has.
+    #[test]
+    fn a_question_in_a_text_that_no_document_has_is_one_of_the_run_all_the_same() {
+        for (engine, _) in engines() {
+            let desk = Desk::new();
+            let document = desk.places.home.join("inline.yml");
+            let inside = "effects: [{type: tool, name: sure, provider: ask, \
+                          params: {question: Now?, options: [now, later]}}]";
+            let text = format!("effects:\n- {{type: use, name: part, inline: {inside:?}}}\n");
+            std::fs::write(&document, text).unwrap();
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.runs.open(&run).unwrap();
+            let row = |page: &Page, id: &str| {
+                let view = page.view.as_ref()?;
+                view.steps.iter().find(|row| row.id == id).cloned()
+            };
+            page.wait("its question", |page| {
+                let row = row(page, "prime.part.sure");
+                let id = row.and_then(|row| row.question?.id);
+                id.is_some_and(|id| page.questions.questions.iter().any(|it| it.id == id))
+            });
+            let asks = row(&page, "prime.part.sure").unwrap();
+            assert_eq!((asks.status, asks.step), (StepStatus::Asks, None));
+            let around = row(&page, "prime.part").unwrap();
+            assert_eq!(around.step.as_deref(), Some("effects[0]"));
+            let id = asks.question.unwrap().id.unwrap();
+            let sent = page.runs.answer(&id, &[chosen(0)]);
+            assert_eq!(sent, Ok(AnswerSent::Taken));
+            page.wait("its end", |page| page.status() == Some(RunStatus::Ended));
         }
     }
 }
