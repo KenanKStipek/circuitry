@@ -3296,11 +3296,16 @@ CEL rules that surprise people coming from Python:
 
 - **Equality is typed.** `1 == true` is `false`, and `'1' == 1` is `false`. Only
   `int`/`uint`/`double` compare across types (`1 == 1.0` is `true`).
-- **Whole and decimal numbers don't mix.** `7 / 10.0` is an error, and so is
-  `state.input.n / 10.0` for a whole `n`. Write `double(state.input.n) / 10.0`: see
-  [What is a number, what is a text](#cel-conversions).
+- **Whole and decimal numbers compare, but don't count with each other.** `1 >= 0.8` is
+  `true`. `7 / 10.0` is an error, and so is `state.input.n / 10.0` for a whole `n`. Write
+  `double(state.input.n) / 10.0`: see [What is a number, what is a text](#cel-conversions).
 - **The text of true is `true`**, and not `True`: see the same section.
 - **`&&` / `||` / `!`, not `and` / `or` / `not`.** Python spellings do not parse.
+- **`matches()` has the patterns of [RE2](https://github.com/google/re2/wiki/Syntax)**, and is
+  true if one is anywhere in the text: write `^...$` for the whole text. `\w`, `\d`, `\s` and
+  `\b` know only ASCII, so `'Zoë'.matches('^\\w+$')` is `false`; `\\p{L}` is a letter of any
+  script. There is no lookahead, no lookbehind and no `\1`. The [`regex` tool](#tool) and
+  `pattern` in a schema have the patterns of Python instead, where `\w` takes every letter.
 
 Expressions are capped at 4096 characters and parsed once, then cached — a
 loop's `while` expression pays the parser cost on its first iteration only.
@@ -3332,6 +3337,7 @@ values `cof` and electricity give the same:
 | `string(null)`, `string([1, 2])`, `string({'a': 1})` | an error. For a value that can be null, write `x == null ? '' : string(x)`; for a list, `size(x)` or a template |
 | `string(duration('1.5s'))` | `1.5s`: always in seconds |
 | `string(timestamp('2026-01-02T05:04:05.5+02:00'))` | `2026-01-02T03:04:05.5Z`: always in UTC |
+| `timestamp(0)`, `timestamp(1767323045)` | the time that is so many seconds after the start of 1970, in UTC |
 | `int('12')`, `double('1.5')` | `12`, `1.5` |
 | `type(state.input.b)` as the result of a `cel` step | the name of the type, such as `bool` |
 
@@ -3339,6 +3345,16 @@ A type isn't a text: `type(x) == 'int'` is never true. Write `type(x) == int`.
 
 A whole number goes from -9223372036854775808 to 9223372036854775807. A larger
 one in an expression is an error of `cof check`.
+
+**A whole and a decimal number compare with each other**, in either order:
+
+| You write | You get |
+|-----------|---------|
+| `1 >= 0.8`, `0.8 <= 1`, `2 <= 2.0`, `1 < 2u` | `true` |
+| `9007199254740993 > 9007199254740992.0` | `true`: `<`, `<=`, `>` and `>=` compare all digits |
+| `1 == 1.0`, `1 in [0.5, 1.0]` | `true` |
+| `9007199254740993 == 9007199254740992.0` | `true`, too: `==`, `!=` and `in` make both decimal, and beyond 9007199254740992 a decimal number doesn't have every whole one |
+| `[1] == [1.0]`, `{'a': 1} == {'a': 1.0}` | `false`: in lists and maps the numbers must be of the same kind |
 
 **CEL counts whole and decimal numbers only with their own kind.** A number with
 a point or an exponent is decimal, also if it is `2.0`, and every other one is
@@ -3378,11 +3394,25 @@ CEL has no answer to them, and in electricity they are an error now:
 | `string(1, 2)`, `x.string()`; also with the other functions that make one value of another | `string(x)` |
 | `duration('90s') * 2`; also `/`, `%`, and a minus before it | `duration(string(x.getSeconds() * 2) + 's')`, `duration('0s') - x` |
 | `'%5d' % x` | `'a text ' + string(x)`, or a template |
+| `timestamp('2026-01-02')`, `timestamp('2026-01-02T03:04:05')`; every text that isn't a date with a time and a zone | `timestamp('2026-01-02T00:00:00Z')`, `timestamp(state.input.day + 'T00:00:00Z')` |
+| `duration('1d')`; also `duration(90)`, and more than 292 years | `duration('24h')`, `duration(string(90) + 's')` |
+| `l.filter(i, i.name)`, `l.exists_one(i, i.name)`, where that isn't true or false, and counts as true if it isn't empty, 0 or null | `l.filter(i, i.name != '')`, `l.filter(i, i.count != 0)` |
+| `getDate(t)`, `contains(s, 'a')`; also the other functions that belong to a value | `t.getDate()`, `s.contains('a')` |
+| `l.contains('a')` for a list or a map | `'a' in l` |
+| `l.min()` | `l.filter(a, l.all(b, a <= b))[0]` |
+| `list(l)`, `map(m)`, `uint(t)` for a time `t` | `l`, `m`, `uint(int(t))` |
 
 They still give the same result, with a warning. A run says it once for each
 expression, however many passes a loop has, and names the step. `cof check` says
 it before, where the expression shows it: with a literal, a comparison, or an
 input that is declared as `boolean`, `string`, `integer` or `number`.
+
+**In a few places the two engines aren't the same.** `string()` of a time or a duration
+has at most six digits after the point in `cof`, and nine in electricity. Only electricity
+takes a comma at the end of a list or a map (`[1, 2,]`), and a 60th second in a time.
+`duration('1h 30m')` is an error in `cof` and one hour in electricity, which leaves out
+everything from the first part that it can't read: write `duration('1h30m')`. And each
+has its own limit for a very large pattern in `matches()`, such as `\\p{L}{500}`.
 
 **`string(state.input.b) == 'True'` is never true.** It was in earlier releases
 of `cof`, so a document that compares with `'True'` or `'False'` can take another
