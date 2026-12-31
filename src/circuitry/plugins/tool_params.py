@@ -113,7 +113,8 @@ class Param:
     leaves_out: bool = False
     #: Whether a value of another kind is refused just before the tool is called,
     #: too, whatever way it came: the tool itself would do something else with it.
-    #: Where only a text will do, an empty list, ``false`` and 0 are no text either.
+    #: For a text, an empty list or mapping, ``false`` and 0 are what they are, too:
+    #: only an empty text counts as if the parameter weren't there.
     strict: bool = False
     #: Whether a list or a mapping can be meant as JSON text here.
     or_json: bool = False

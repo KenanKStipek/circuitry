@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -138,10 +139,13 @@ def misspelled_params_of_used_documents(
     another, each once and with its path. The place is that of the step of
     *document* that leads there. What a template names isn't known yet. *came_in*
     as in :func:`circuitry.core.cycle_check.iter_use_children`."""
+    from ..cli.library_sources import LibraryRegistry, LibrarySourceError
     from .cycle_check import _start, _text_in, follow_use, load_orch
     from .library_ref import build_registry
 
-    registry = build_registry(runtime)
+    registry: LibraryRegistry | None = None
+    with suppress(LibrarySourceError):  # Not this check's to say.
+        registry = build_registry(runtime)
     root_folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
     seen: set[tuple[Path, Path | None]] = set()
     found: list[Finding] = []
@@ -290,7 +294,9 @@ class _Step:
                 continue
             elif not param.counts_in(mode.name):
                 self._not_in_this_mode(param, mode)
-            elif _counts_as_nothing(param, value) or not self._is_beside_what_it_needs(param):
+            elif _counts_as_nothing(param, value) or not self._is_beside_what_it_needs(
+                param, value
+            ):
                 continue
             else:
                 self._value(param, value)
@@ -411,10 +417,12 @@ class _Step:
             param.name,
         )
 
-    def _is_beside_what_it_needs(self, param: Param) -> bool:
+    def _is_beside_what_it_needs(self, param: Param, value: Any) -> bool:
         when = param.only_with
         if when is None or self._holds(when) is not False:
             return True
+        if _is_nothing(value):
+            return False
         ignored = "" if when.refused else ": it is ignored"
         self._add(
             f"the tool {self.tool!r} takes {param.name!r} only{self._with(when)}{ignored}.",
@@ -587,8 +595,10 @@ def _is_nothing(value: Any) -> bool:
 
 
 def _counts_as_nothing(param: Param, value: Any) -> bool:
-    """Whether the tool takes *value* as if *param* weren't there."""
-    return _is_nothing(value) and (isinstance(value, str) or not param.takes_only_text)
+    """Whether the tool takes *value* as if *param* weren't there. For a strict
+    text, only an empty text can be that."""
+    is_strict_text = param.strict and param.kind == "text"
+    return _is_nothing(value) and (isinstance(value, str) or not is_strict_text)
 
 
 def _kind_of(value: Any) -> str:

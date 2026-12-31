@@ -797,8 +797,11 @@ def test_the_check_says_what_the_tool_does_with_a_value_of_another_kind(
             assert outcome.seen == run(left_out).seen, what
 
 
-#: What no tool gets that takes only a text, not even an empty one.
-NO_TEXT: tuple[Any, ...] = (["zz"], [], {"zz": "1"}, {}, {"secret": "zz"}, 3, 0, True, False)
+#: What isn't a text, not even where it is empty, `false` or 0.
+NO_TEXT: tuple[tuple[str, Any], ...] = (
+    ("list", ["zz"]), ("list", []), ("mapping", {"zz": "1"}), ("mapping", {}),
+    ("mapping", {"secret": "zz"}), ("number", 3), ("number", 0), ("bool", True), ("bool", False),
+)  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -820,9 +823,10 @@ def test_a_value_of_another_kind_from_the_run_never_gets_to_the_tool(
 
     monkeypatch.setattr("circuitry.plugins.factory.build_plugin", build)
     params = _with(tool, mode, param) | {name: {"from": "input.given"}}
-    values = NO_TEXT if param.takes_only_text else (["zz"], {"zz": "1"}, "zz", 3)
+    is_text = param.kind == "text"
+    values = [value for kind, value in NO_TEXT if kind not in param.also_takes]
     refused = 0
-    for value in values:
+    for value in values if is_text else (["zz"], {"zz": "1"}, "zz", 3):
         if not any(problem.key == name for problem in _said(tool, params | {name: value})):
             continue
         step = ToolDefinition(name="step", provider=tool, params=params)
@@ -830,7 +834,7 @@ def test_a_value_of_another_kind_from_the_run_never_gets_to_the_tool(
         with pytest.raises(ValueError, match=f"^Tool effect 'step': '{name}' of the tool '{tool}' has to be "):
             ToolRuntime(step).execute(store=store, ctx=store.state)
         refused += 1
-    assert refused == len(values) if param.takes_only_text else refused
+    assert refused == len(values) if is_text else refused
 
 
 @pytest.mark.parametrize(("tool", "mode"), TOOLS_AND_MODES)

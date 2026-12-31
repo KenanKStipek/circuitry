@@ -143,7 +143,7 @@
         },
         "strict": {
           "const": true,
-          "description": "A value of any other kind is refused before the tool begins, also one that is only known when the step runs, as the tool would do something else with it. A text that takes nothing beside texts (no takes_too) refuses an empty list or mapping, false and 0 too."
+          "description": "A value of any other kind is refused before the tool begins, also one that is only known when the step runs, as the tool would do something else with it. For a text, an empty list or mapping, false and 0 are values of another kind too: only an empty text counts as if the parameter weren't there."
         },
         "or_json": {
           "const": true,

@@ -63,8 +63,12 @@ impl Param {
     }
 
     /// An empty list, `false` and 0 are no text either.
+    pub fn is_strict_text(&self) -> bool {
+        self.strict && self.kinds == ["text"]
+    }
+
     pub fn takes_only_text(&self) -> bool {
-        self.strict && self.kinds == ["text"] && self.takes_too.is_empty()
+        self.is_strict_text() && self.takes_too.is_empty()
     }
 
     pub fn is_bool(&self) -> bool {

@@ -498,6 +498,12 @@ REFUSED = [
     ("ffmpeg", "input: a, output: b, flags: {a: 1}"),
     ("ffmpeg", "input: a, output: b, extra_inputs: 3"),
     ("http", "url: x, body: 5"),
+    ("http", "url: x, body: 0"),
+    ("http", "url: x, body: {}"),
+    ("s3", "mode: put, bucket: a, key: b, content: false"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: []"),
+    ("clock", "format: {}"),
+    ("web_search", "query: x, query_param: []"),
     ("s3", "mode: put, bucket: a, key: b, content: 5"),
     ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: [a]"),
     ("fs", "mode: open, file: notes.txt"),
@@ -611,6 +617,10 @@ NOT_WRONG = [
     ("shell", "command: cat, stdin: {from: input.rows, as: json}, cwd: ''"),
     ("csv", "mode: write, input: [[1]], header: ''"),
     ("ffmpeg", "input: a, output: b, flags: [-crf, 23], extra_inputs: a, map: 0"),
+    ("http", "url: x, body: []"),
+    ("web_search", "query: x, engine: brave, query_param: []"),
+    ("http", "url: x, body: ''"),
+    ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: 0"),
     ("email_smtp", "host: a, from_addr: b, to: c, body: d, subject: 2026-01-02"),
     ("slack", "mode: false, channel: a, text: b"),
     ("github", "mode: 0, repo: a/b"),
@@ -649,6 +659,7 @@ interface: {inputs: {rows: {type: array}, tool: {type: string}}}
 NO_TOOL = "effects:\n  - {type: tool, name: a, provider: rigrep, params: {args: [x]}}\n"
 TYPO = "effects:\n  - {type: yield, name: a, templat: x}\n"
 GROUPS = "runtime: {concurrency_groups: {gpu: 1}}\n"
+WRONG_SOURCES = "runtime: {library: {sources: [{type: nope}]}}\n"
 
 #: Of a parameter that the tool needs, where the run goes on without the step.
 MISSPELLED = tool("fs", "mode: read, pth: a").replace("name: a", "name: a, on_error: skip")
@@ -694,6 +705,10 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
          "b.yml": MISSPELLED + "  - {type: use, name: u, path: sub/c.yml}\n",
          "sub/c.yml": tool("json", "input: '[1]', indent: 2, zz: 1"),
          "d.yml": tool("hash", "input: a, algoritm: md5")},
+        "a.yml",
+    ),
+    "library sources that are wrong, and nothing from a library": (
+        {"a.yml": WRONG_SOURCES + tool("hash", "input: a")},
         "a.yml",
     ),
     "parameters that tools refuse, or leave out": ({"a.yml": steps(REFUSED)}, "a.yml"),

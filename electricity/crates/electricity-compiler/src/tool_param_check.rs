@@ -399,7 +399,7 @@ impl Step<'_> {
                 self.not_in_this_mode(param, mode);
             } else if counts_as_nothing(param, value) {
                 continue;
-            } else if self.is_beside_what_it_needs(param) {
+            } else if self.is_beside_what_it_needs(param, value) {
                 self.value(param, value);
             }
         }
@@ -590,11 +590,14 @@ impl Step<'_> {
         self.about(param, sentence, Code::NoEffect, false);
     }
 
-    fn is_beside_what_it_needs(&mut self, param: &Param) -> bool {
+    fn is_beside_what_it_needs(&mut self, param: &Param, value: &Value) -> bool {
         let when = param.only_with.as_ref();
         let Some(when) = when.filter(|when| self.holds(when) == Some(false)) else {
             return true;
         };
+        if is_nothing(value) {
+            return false;
+        }
         let ignored = if when.refused { "" } else { ": it is ignored" };
         let sentence = format!(
             "the tool {} takes {} only{}{ignored}.",
@@ -913,9 +916,10 @@ fn is_nothing(value: &Value) -> bool {
     }
 }
 
-/// Whether the tool takes *value* as if *param* weren't there.
+/// Whether the tool takes *value* as if *param* weren't there. For a strict
+/// text, only an empty text can be that.
 fn counts_as_nothing(param: &Param, value: &Value) -> bool {
-    is_nothing(value) && (value.as_str().is_some() || !param.takes_only_text())
+    is_nothing(value) && (value.as_str().is_some() || !param.is_strict_text())
 }
 
 /// What makes a text of a value of *kind*, for a *param* that takes nothing else.
