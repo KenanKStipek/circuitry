@@ -1,0 +1,19 @@
+name: c1262-ffmpeg-list-or-text
+effects:
+  - {type: tool, name: names, provider: json, params: {input: '["a.wav", "b c.wav"]'}}
+  - type: tool
+    name: result
+    provider: ffmpeg
+    params:
+      input: in.mp4
+      output: out.mp4
+      extra_inputs: sound.wav
+      flags: ["-b:a", 192, "-metadata", "title=My film"]
+  - type: tool
+    name: from_a_step
+    provider: ffmpeg
+    params:
+      input: in.mp4
+      output: out.mp4
+      extra_inputs: {from: prime.names.value}
+      flags: "-metadata 'title=My film'"
