@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use electricity_compiler::inspect::{Format, InspectOptions, Outline, Read, Step, inspect};
+use oscilloscope_core::plan::UsedText;
 use serde_json::Value;
 
 #[derive(Default)]
@@ -18,6 +19,8 @@ pub struct RunDocument {
     unnamed: HashMap<String, Vec<String>>,
     /// Which step comes first, by its `document_path`.
     order: HashMap<String, usize>,
+    /// Of each step of a used document, by its `document_path`, where the `use` step is that runs it.
+    used_by: HashMap<String, String>,
 }
 
 /// A value that something read.
@@ -31,10 +34,50 @@ pub struct Found<'a> {
 }
 
 impl RunDocument {
+    /// The document alone: a `use` has no steps in it.
     pub fn read(text: &str, path: &Path) -> Self {
+        Self::read_with(text, path, &[])
+    }
+
+    /// The document with the steps of those in *used*, each in the `use` step that runs it.
+    pub fn read_with(text: &str, path: &Path, used: &[UsedText]) -> Self {
         let mut document = RunDocument::default();
-        document.add(&outline(text, path).steps, "prime");
+        let mut steps = outline(text, path).steps;
+        document.fold_in(&mut steps, used);
+        document.add(&steps, "prime");
         document
+    }
+
+    fn fold_in(&mut self, steps: &mut [Step], used: &[UsedText]) {
+        for step in steps {
+            let place = step.state_path.as_ref();
+            if let Some((place, document)) = place.zip(step.uses.as_ref())
+                && let Some(text) = text_that_ran(used, place, &document.document.text)
+            {
+                step.steps = outline(&text.text, &text.file).steps;
+                for inside in &mut step.steps {
+                    self.move_into(inside, &step.document_path, place);
+                }
+            }
+            self.fold_in(&mut step.steps, used);
+        }
+    }
+
+    /// *step* is one of the document that the `use` step *user* runs, whose place in the state is
+    /// *place*.
+    fn move_into(&mut self, step: &mut Step, user: &str, place: &str) {
+        let moved = |id: &str| format!("{user}.use.{id}");
+        step.document_path = moved(&step.document_path);
+        step.state_path = step.state_path.as_deref().map(|own| place_in(place, own));
+        for read in &mut step.reads {
+            read.step = read.step.as_deref().map(moved);
+            read.document_path = moved(&read.document_path);
+        }
+        let id = step.document_path.clone();
+        self.used_by.insert(id, place.to_string());
+        for inside in &mut step.steps {
+            self.move_into(inside, user, place);
+        }
     }
 
     fn add(&mut self, steps: &[Step], around: &str) {
@@ -252,16 +295,37 @@ impl RunDocument {
             if found.iter().any(|known| known.reference == read.path) {
                 continue;
             }
-            found.extend(self.find(read, path, state));
+            let used_by = self.used_by.get(&step.document_path);
+            found.extend(self.find(read, used_by, path, state));
         }
         found
     }
 
-    fn find<'a>(&self, read: &'a Read, path: &str, state: &'a Value) -> Option<Found<'a>> {
+    /// *used_by* is the place of the `use` step whose document reads it.
+    fn find<'a>(
+        &self,
+        read: &'a Read,
+        used_by: Option<&String>,
+        path: &str,
+        state: &'a Value,
+    ) -> Option<Found<'a>> {
         let reference = read.path.as_str();
         let parts: Vec<&str> = reference.split('.').collect();
         let written_by = read.step.as_ref().and_then(|step| self.steps.get(step));
         let Some(place) = written_by.and_then(|step| step.state_path.as_deref()) else {
+            if let Some(user) = used_by {
+                // The inputs of the run aren't those of a document that it uses.
+                let ("input", name) = (parts[0], &parts[1..]) else {
+                    return None;
+                };
+                let user = in_the_same_pass(user, path, false, state)?;
+                let user = inside(state, &user.split('.').collect::<Vec<_>>())?;
+                return Some(Found {
+                    reference,
+                    step: None,
+                    value: inside(user.pointer("/meta/inputs")?, name)?,
+                });
+            }
             return Some(Found {
                 reference,
                 step: None,
@@ -279,6 +343,23 @@ impl RunDocument {
             step: Some(step),
         })
     }
+}
+
+/// What the `use` step at *place* in the state, which names *document*, has run.
+pub fn text_that_ran<'a>(
+    used: &'a [UsedText],
+    place: &str,
+    document: &str,
+) -> Option<&'a UsedText> {
+    let path = place.replace("iter_<N>", "iter_*");
+    let mut used = used.iter();
+    used.find(|used| used.path == path && used.document == document.trim())
+}
+
+/// Where the state has a step that is at *own* in its document, when the `use` step at *place* runs
+/// that.
+pub fn place_in(place: &str, own: &str) -> String {
+    format!("{place}{}", own.strip_prefix("prime").unwrap_or(own))
 }
 
 /// The steps of a plan that a model wrote: each one's name and type.

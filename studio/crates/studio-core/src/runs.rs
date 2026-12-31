@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use oscilloscope_core::format::ClockZone;
 use oscilloscope_core::history::{self, HistoryRecord};
 use oscilloscope_core::observe::now_rfc3339;
+use oscilloscope_core::plan::{self, RunInputs};
 use oscilloscope_core::registry::{self, RegistryEntry};
 use oscilloscope_core::system;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use specta::Type;
 
 use crate::before_run::{self, Needed};
 pub use crate::before_run::{BeforeRun, FromLibrary, InUsed, Need, OnlyInCof, Setting};
-use crate::document::{self, Inspection, Outline};
+use crate::document::{self, Inspection, Outline, Problem, Severity};
 use crate::earlier::{Beginning, Earlier};
 pub use crate::earlier::{CannotStart, Reused, StartNote, StartNoteKind};
 use crate::engine::{self, Engine, EngineName};
@@ -27,13 +28,13 @@ use crate::models::{ModelGroup, NamedModel};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::questions::{Asking, Questions};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
-use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, Tried};
+use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, TextsAtStart, Tried};
 use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_model::ForRun;
 use crate::run_reader::Computer;
 use crate::run_view::{Bar, LastStep, LocalZone, Moment, RunChange, RunStatus, RunView};
 use crate::run_watch::{self, Process, PutAside, Source, Watched};
-use crate::settings::{SettingsFile, short_path};
+use crate::settings::{SettingsFile, short_path, with_short_paths};
 use crate::shell;
 use goes_on::After;
 use tries::Trying;
@@ -145,6 +146,9 @@ pub struct RanDocument {
     /// Where it is, or was.
     pub path: Option<PathBuf>,
     pub outline: Outline,
+    /// The documents that it uses, as its steps write them, whose steps aren't in the outline: the
+    /// files have changed since the run, or are gone, and nobody has kept what ran.
+    pub left_out: Vec<String>,
 }
 
 /// The earlier run beside the one that goes on in it.
@@ -414,6 +418,10 @@ impl Runs {
             not_fetched: needed.not_fetched(),
             must_fetch: needed.must_fetch(),
             unsupported: OnlyInCof::of_run(&inspection, needed, &run),
+            error: error_in(document, text, started_in, &run).map(|error| Problem {
+                message: with_short_paths(&error.message, Some(started_in), &places.home),
+                ..error
+            }),
             model: run.shown,
             inputs: inspection.inputs,
             last: before_run::last_inputs(places, document),
@@ -638,6 +646,17 @@ impl Runs {
                 value: begins.value,
                 is_changed,
             }),
+            // A try has a text of its own.
+            texts: match tried {
+                Some(_) => TextsAtStart::default(),
+                None => {
+                    let inputs = match from {
+                        Some((earlier, _)) => inputs_in(&earlier.state),
+                        None => inputs.iter().cloned().collect(),
+                    };
+                    TextsAtStart::of(&self.computer, &document, &started_in, &inputs)
+                }
+            },
             model: model.chosen.as_ref(),
             variables: Vec::from_iter(variables),
             goes_on_with: None,
@@ -802,6 +821,8 @@ impl Runs {
         let open = open.filter(|open| open.run.source.id == run);
         let reader = &open.ok_or("This run isn't open")?.run.reader;
         let (text, files) = (reader.document_text(), reader.files.clone());
+        let used = (reader.document_reads > 0).then(|| reader.used.clone());
+        let left_out = BTreeSet::from_iter(reader.plan.left_out().map(str::to_string));
         // The rest takes a moment, and the run goes on meanwhile.
         drop(state);
         let path = files.document.as_ref().or(files.document_copy.as_ref());
@@ -810,8 +831,13 @@ impl Runs {
         };
         let (folder, name) = folder_and_name(path);
         Ok(Some(RanDocument {
-            outline: document::check(folder, &name, &text, None).outline,
+            outline: match used {
+                Some(used) => document::outline_of_run(folder, &name, &text, &used),
+                // Nothing of it has run yet, or ever will.
+                None => document::check(folder, &name, &text, None).outline,
+            },
             path: files.document,
+            left_out: Vec::from_iter(left_out),
         }))
     }
 
@@ -1239,6 +1265,11 @@ fn starts_in(document: &Path, folder: Option<&Path>) -> PathBuf {
     folder.unwrap_or_else(|| document.parent().unwrap_or(document).to_path_buf())
 }
 
+/// The inputs of the run with this *state*.
+fn inputs_in(state: &serde_json::Value) -> RunInputs {
+    plan::watched_run_inputs(state, &[]).unwrap_or_default()
+}
+
 /// Where the document is, and its text.
 fn read_whole(document: &Path) -> Result<(PathBuf, String), String> {
     let shown = document.file_name().unwrap_or(document.as_os_str());
@@ -1260,6 +1291,19 @@ fn folder_and_name(document: &Path) -> (&Path, String) {
 fn inspected(path: &Path, text: &str, run: &ForRun) -> Inspection {
     let (folder, name) = folder_and_name(path);
     document::inspect(folder, &name, text, run.runtime.clone())
+}
+
+/// The first error of the document, in the words that are below its line in Write.
+fn error_in(path: &Path, text: &str, started_in: &Path, run: &ForRun) -> Option<Problem> {
+    let name = path.strip_prefix(started_in).unwrap_or(path);
+    let found = document::check(
+        started_in,
+        &name.to_string_lossy(),
+        text,
+        run.runtime.clone(),
+    );
+    let mut problems = found.problems.into_iter();
+    problems.find(|problem| problem.severity == Severity::Error)
 }
 
 #[cfg(test)]
@@ -1303,6 +1347,7 @@ mod tests {
                     tried: None,
                     variables: Vec::new(),
                     went_on_in: None,
+                    texts: Vec::new(),
                 },
             };
             let scan = ("OSI_PROCESS_SCAN".into(), "0".into());
@@ -1566,7 +1611,7 @@ mod tests {
             /// Which electricity made the run, once it says so.
             fn version_of(&self, run: &str) -> String {
                 let places = &self.runs.computer.places;
-                wait_for(|| RunFolder::named(places, run)?.printed())
+                wait_for(|| RunFolder::named(places, run)?.printed(&places.home))
             }
 
             fn end_the_runs(&self) {

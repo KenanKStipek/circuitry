@@ -4,7 +4,7 @@ import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
 import { Button } from "../kit/button";
-import { Quoted, visible } from "../kit/quoted";
+import { inOneLine, Quoted, visible } from "../kit/quoted";
 import { takeFocus } from "../kit/take-focus";
 import { shortName } from "../models/short-name";
 import { QuestionPane } from "../questions/QuestionPane";
@@ -324,6 +324,7 @@ function Line(props: { line: RunLine }) {
           {lastWords(line())}
         </span>
       </div>
+      <Show when={line().error}>{(error) => <p class="run-error">{visible(inOneLine(error()))}</p>}</Show>
       <Show when={["running", "paused"].includes(line().group) && line().phases.length > 0}>
         <ol class="run-phases">
           <For each={line().phases} keyed={(phase) => phase.id}>

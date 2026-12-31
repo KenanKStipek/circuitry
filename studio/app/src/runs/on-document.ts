@@ -102,6 +102,14 @@ export function overlayOf(outline: Outline, view: RunView, now: number): Overlay
   const lastDecision = (id: StepId, kind: Decision["kind"]) =>
     view.decisions.findLast((decision) => decision.step === id && decision.kind === kind);
 
+  // What ran in a document that is used can be in the earlier run alone.
+  for (const [user, row] of standing) {
+    if (!row.is_reused || steps.get(user)?.uses == null) continue;
+    for (const { step } of allSteps(steps.get(user)!.steps)) {
+      looks[step.document_path] ??= { status: "skipped", line: "in the earlier run" };
+    }
+  }
+
   for (const [id, step] of steps) {
     const row = standing.get(id);
     if (step.condition?.field === "if") {
@@ -155,6 +163,20 @@ export function overlayOf(outline: Outline, view: RunView, now: number): Overlay
 /** A step of the document, and the row of the run that it is about. */
 export type Place = { step: StepId; row: string };
 
+/**
+ * Where a row is on the document. For a step that the drawing doesn't have, such as one in the document that a step in a
+ * model's plan uses, that is the nearest step around it.
+ */
+export function placeOfRow(view: RunView, id: string): Place | null {
+  const steps = new Map(view.steps.map(({ id, step }) => [id, step]));
+  if (!steps.has(id)) return null;
+  for (let at: string | undefined = id; at; at = /^(.*)\.[^.]+$/.exec(at)?.[1]) {
+    const step = steps.get(at);
+    if (step) return { step, row: id };
+  }
+  return null;
+}
+
 /** The open question of the row at a place. */
 export const questionAt = (view: RunView, place: Place | null): string | null =>
   view.steps.find(({ id, status }) => id === place?.row && status === "asks")?.question?.id ?? null;
@@ -162,9 +184,11 @@ export const questionAt = (view: RunView, place: Place | null): string | null =>
 /** Where the work is: what began last of all that runs. When it is over, where it failed or ended. */
 export function placeOfWork(view: RunView): Place | null {
   const holdsOthers = (at: number) => (view.steps[at + 1]?.depth ?? 0) > view.steps[at]!.depth;
-  const placeOf = (row: StepRow | undefined): Place | null =>
-    row?.step ? { step: row.step + (row.kind === "loop" && row.line === DECIDING ? WHILE : ""), row: row.id } : null;
-  const own = view.steps.filter((row, at) => row.step !== null && (!holdsOthers(at) || row.line === DECIDING));
+  const placeOf = (row: StepRow | undefined): Place | null => {
+    const place = row ? placeOfRow(view, row.id) : null;
+    return place && row?.step && row.kind === "loop" && row.line === DECIDING ? { ...place, step: place.step + WHILE } : place;
+  };
+  const own = view.steps.filter((row, at) => !["pass", "plan"].includes(row.kind) && (!holdsOthers(at) || row.line === DECIDING));
   const latest = (rows: StepRow[], at: "started" | "ended") =>
     rows.reduce<StepRow | undefined>((last, row) => (last && (last[at] ?? 0) > (row[at] ?? 0) ? last : row), undefined);
   const running = latest(

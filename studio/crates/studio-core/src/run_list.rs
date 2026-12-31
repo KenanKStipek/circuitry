@@ -86,6 +86,8 @@ pub struct RunLine {
     pub eta: Option<String>,
     /// `check › coverage`: the step that failed.
     pub failed_in: Option<String>,
+    /// Why it failed, when none of its steps did: the engine refused the document.
+    pub error: Option<String>,
     /// The document's own steps, one after the other. An earlier run has none.
     pub phases: Vec<Phase>,
     /// Its files are still there.
@@ -210,6 +212,9 @@ impl Moment<'_> {
             cost: head.totals.cost,
             effects: head.totals.effects,
             eta: head.totals.eta,
+            error: head
+                .error
+                .filter(|_| head.status == RunStatus::Failed && failed_in.is_none()),
             failed_in: failed_in.filter(|_| head.status == RunStatus::Failed),
             can_open: true,
             can_stop: false,
@@ -230,6 +235,8 @@ pub struct Listing {
     found: Vec<Source>,
     records: Vec<HistoryRecord>,
     records_of: Option<SystemTime>,
+    /// Why the engine refused the ones in the history whose document never began, by their run_id.
+    refused: HashMap<String, String>,
     looked: Option<Instant>,
     read: Option<Instant>,
     /// What the page has.
@@ -396,6 +403,9 @@ impl Listing {
         if changed != self.records_of {
             self.records_of = changed;
             self.records = history::read_all_records(&places.history);
+            let records = self.records.iter();
+            let refused = records.filter_map(|it| Some((it.run_id.clone(), refusal(it, places)?)));
+            self.refused = refused.collect();
         }
     }
 
@@ -495,7 +505,11 @@ impl Listing {
         records.truncate(EARLIER);
         let mut earlier: Vec<Entry> = records
             .into_iter()
-            .map(|record| of_record(record, places, zone, now))
+            .map(|record| {
+                let mut entry = of_record(record, places, zone, now);
+                entry.line.error = self.refused.get(&record.run_id).cloned();
+                entry
+            })
             .collect();
         // Two of the history can be in one folder, and a line needs an id of its own.
         let mut ids: HashSet<String> = lately.iter().map(|run| run.line.id.clone()).collect();
@@ -518,6 +532,16 @@ impl Listing {
             lines: entries.map(|entry| entry.line).collect(),
         }
     }
+}
+
+/// Why the engine refused the document of a run that the Studio started and that never began.
+fn refusal(record: &HistoryRecord, places: &Places) -> Option<String> {
+    if record.outcome != Outcome::Failed || record.effects_run > 0 {
+        return None;
+    }
+    let run = RunFolder::named(places, &id_of_record(record, places))?;
+    let never_began = !run.files().events.exists();
+    never_began.then(|| run.printed(&places.home)).flatten()
 }
 
 fn id_of_record(record: &HistoryRecord, places: &Places) -> String {
@@ -612,6 +636,15 @@ fn without_files(
     let took = started.zip(ended_at.as_deref());
     let took = took.and_then(|(from, to)| observe::duration_seconds(from, to));
     let document = source.files.document.as_ref();
+    let status = match end.is_some_and(|end| end.ok) {
+        true => RunStatus::Ended,
+        false if note.is_some_and(|note| note.stop_asked) => RunStatus::Stopped,
+        false => RunStatus::Failed,
+    };
+    let folder = source.files.folder.clone().zip(note.cloned());
+    let folder = folder.filter(|_| status == RunStatus::Failed);
+    let folder = folder.map(|(path, note)| RunFolder { path, note });
+    let error = folder.and_then(|folder| folder.printed(&places.home));
     Entry {
         line: RunLine {
             id: source.id,
@@ -620,11 +653,7 @@ fn without_files(
             document: String::new(),
             engine: source.files.engine.unwrap_or_default(),
             model: None,
-            status: match end.is_some_and(|end| end.ok) {
-                true => RunStatus::Ended,
-                false if note.is_some_and(|note| note.stop_asked) => RunStatus::Stopped,
-                false => RunStatus::Failed,
-            },
+            status,
             started: source.started_at.clone(),
             ended: ended_at.as_deref().and_then(|at| clock(at, zone, now)),
             time: took.map(format::format_duration),
@@ -633,6 +662,7 @@ fn without_files(
             effects: "—".to_string(),
             eta: None,
             failed_in: None,
+            error,
             phases: Vec::new(),
             can_open: note.is_some(),
             can_stop: false,
@@ -674,6 +704,7 @@ fn of_record(record: &HistoryRecord, places: &Places, zone: &dyn ClockZone, now:
             effects: record.effects_run.to_string(),
             eta: None,
             failed_in: None,
+            error: None,
             phases: Vec::new(),
             can_open: folder.is_some_and(Path::is_dir),
             can_stop: false,

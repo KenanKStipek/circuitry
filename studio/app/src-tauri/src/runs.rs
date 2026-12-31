@@ -285,6 +285,9 @@ pub struct RunDocument {
     outline: Outline,
     /// Its path in the open folder, if it is there: what runs it again.
     file: Option<String>,
+    /// The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+    /// files have changed since the run or are gone, and what ran isn't known.
+    left_out: Vec<String>,
 }
 
 #[tauri::command(async)]
@@ -300,6 +303,7 @@ pub fn run_document(
         let file = folder.zip(document.path);
         RunDocument {
             outline: document.outline,
+            left_out: document.left_out,
             file: file.and_then(|(folder, path)| files::name_in(&folder, &path)),
         }
     }))
