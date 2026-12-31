@@ -3251,10 +3251,10 @@ export type UnsavedUsed = {
 	 */
 	used: string[],
 	/**
-	 *  Whether it can read others that only the run itself knows: by a path with a tag in it, or
+	 *  The others, if it can read files that only the run itself knows: by a path with a tag in it, or
 	 *  with a tool.
 	 */
-	reads_more: boolean,
+	may_read: string[],
 };
 
 export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;

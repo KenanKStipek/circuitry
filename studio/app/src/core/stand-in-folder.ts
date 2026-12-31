@@ -108,14 +108,16 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
     /** By what the texts look like: a real document is read by the core. */
     async unsavedUsed(of, names) {
       const now = await files();
-      const found = { used: [] as string[], reads_more: false };
+      const used: string[] = [];
+      let readsMore = false;
+      /** Answers with the first document that isn't saved. */
       const read = (path: string, isText: boolean): string | null => {
         if (names.includes(path) && !isText) return path;
         const text = now.get(path) ?? "";
         const named = (key: string) => Array.from(text.matchAll(new RegExp(`\\b${key}: ([\\w./-]+)`, "g")), ([, name]) => name!);
         const folder = path.slice(0, path.lastIndexOf("/") + 1);
-        found.reads_more ||= /\bfile: \{from:|\bpath: .*\{\{/.test(text);
-        found.used.push(...named("file").flatMap((file) => names.filter((name) => name === folder + file)));
+        readsMore ||= /\bfile: \{from:|\bpath: .*\{\{/.test(text);
+        used.push(...named("file").flatMap((file) => names.filter((name) => name === folder + file)));
         for (const part of named("path")) {
           const first = now.has(part) || names.includes(part) ? read(part, false) : null;
           if (first !== null) return first;
@@ -124,7 +126,8 @@ export function standInFolder(documents: () => Promise<{ name: string; text: str
       };
       // Each recorded run is of the document with its name, and the text that ran stands for it in a try.
       const first = read(of.document ?? `${of.go_on ?? of.try!.run}.yml`, of.try !== undefined);
-      return first === null ? found : { used: [first], reads_more: false };
+      if (first !== null) return { used: [first], may_read: [] };
+      return { used, may_read: readsMore ? names.filter((name) => !used.includes(name)) : [] };
     },
     documentExamples: async () => recorded.examples as Example[],
     vocabulary: async () => recorded.vocabulary as Vocabulary,

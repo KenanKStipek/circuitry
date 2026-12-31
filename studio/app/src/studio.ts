@@ -113,8 +113,8 @@ export function createStudio({ core, themes, settings: saved, info, systemDark }
     while (true) {
       const names = writing.unsaved().flatMap(({ path }) => (saved.has(path) ? [] : path));
       if (names.length === 0) return [];
-      const { used, reads_more } = await core.unsavedUsed(of, names).catch(() => ({ used: [], reads_more: true }));
-      if (used.length === 0) return reads_more ? names : [];
+      const { used, may_read } = await core.unsavedUsed(of, names).catch(() => ({ used: [], may_read: names }));
+      if (used.length === 0) return may_read;
       for (const path of used) {
         if (!(await writing.savePath(path))) {
           // The question about a file that changed on the disk is in the text.

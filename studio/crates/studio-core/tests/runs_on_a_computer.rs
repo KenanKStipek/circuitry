@@ -957,11 +957,16 @@ impl Desk {
     }
 }
 
-/// The files that aren't saved and that what starts reads for sure, and whether it can read others.
-fn read_by(page: &Page, of: &StartOf, folder: &Path, unsaved: &[&str]) -> (Vec<String>, bool) {
+/// The files that aren't saved and that what starts reads for sure, and the others that it may read.
+fn read_by(
+    page: &Page,
+    of: &StartOf,
+    folder: &Path,
+    unsaved: &[&str],
+) -> (Vec<String>, Vec<String>) {
     let names: Vec<String> = unsaved.iter().map(|name| name.to_string()).collect();
     let found = page.runs.unsaved_used(of, folder, &names).unwrap();
-    (found.used, found.reads_more)
+    (found.used, found.may_read)
 }
 
 #[test]
@@ -997,7 +1002,7 @@ effects:
     let page = desk.open();
     let of = StartOf::Document("main.yml".to_string());
     let read = |unsaved: &[&str]| read_by(&page, &of, folder, unsaved);
-    let only = |names: &[&str]| (names.iter().map(|it| it.to_string()).collect(), false);
+    let only = |names: &[&str]| (names.iter().map(|it| it.to_string()).collect(), vec![]);
     let prompts = [
         "prompts/other.md",
         "prompts/draft.md",
@@ -1077,7 +1082,8 @@ fn a_document_that_can_read_more_files_than_it_names_says_so() {
         desk.document("main.yml", &text);
         let of = StartOf::Document("main.yml".to_string());
         let found = read_by(&page, &of, folder, &["a.md"]);
-        assert_eq!(found, (vec![], reads_more), "{text}");
+        let others = Vec::from_iter(reads_more.then(|| "a.md".to_string()));
+        assert_eq!(found, (vec![], others), "{text}");
     }
 }
 
@@ -1088,7 +1094,8 @@ fn a_new_run_and_a_try_read_the_files_of_their_document() {
     }
     let desk = Desk::new();
     let replies = "prime.a: [{text: one}]\nprime.b: [{text: two}]\n";
-    let document = desk.scripted("ask.yml", &with_replies(ASK), replies);
+    let list = "  - {type: tool, name: ls, provider: shell, params: {command: ls}}\n";
+    let document = desk.scripted("ask.yml", &with_replies(&format!("{ASK}{list}")), replies);
     let folder = document.parent().unwrap();
     std::fs::write(folder.join("ask.md"), "Say one.\n").unwrap();
     std::fs::write(folder.join("more.md"), "Say two.\n").unwrap();
@@ -1113,6 +1120,17 @@ fn a_new_run_and_a_try_read_the_files_of_their_document() {
     found.sort();
     assert_eq!(found, ["ask.md", "more.md"]);
     assert_eq!(read(&try_with(Some("Say it.")), &both), ["more.md"]);
+    // The new run comes to `ls`, which can read any file, and a try of another step doesn't.
+    let others = |of: &StartOf| read_by(&page, of, folder, &["other.md"]).1;
+    assert_eq!(others(&go_on), ["other.md"]);
+    assert_eq!(others(&try_with(None)), [""; 0]);
+    let list = StartOf::Try {
+        run: first.clone(),
+        step: "prime.ls".to_string(),
+        changed: TryWith::default(),
+    };
+    let found = read_by(&page, &list, folder, &["other.md", "ask.yml"]);
+    assert_eq!(found, (vec![], vec!["other.md".to_string()]));
 }
 
 /// What a question about a library document says, without its digest.
