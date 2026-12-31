@@ -10,7 +10,6 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +25,6 @@ from circuitry.ask.folder import (
     WaitingRun,
     all_runs,
     forget,
-    run_that_goes_on_with,
 )
 from circuitry.ask.form import read_form
 from circuitry.ask.terminal import Asked, Terminal, Typed
@@ -282,12 +280,14 @@ def test_somebody_else_goes_on_with_the_run_meanwhile(
     monkeypatch.setattr("circuitry.ask.folder.all_runs", lambda: [paused])
     other = QuestionsOfRun("cccc-3", lambda: {"document": "doc.yml"})
     other.take_over(paused)
+    is_with = "Somebody else goes on with this run already, as doc.yml (cccc-3)."
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
-    assert (
-        "Somebody else goes on with this run already, as doc.yml (cccc-3). "
-        "The question is open there: cof answer cccc-3 --step prime.go"
-    ) in said(result)
+    assert f"{is_with} It hasn't asked at prime.go again yet." in said(result)
+    other.ask({"path": "prime.go", "asked_at": "", "form": paused.questions[0].data["form"]})
+    result = answer("aaaa", "stop")
+    assert (result.exit_code, started) == (1, [])
+    assert f"{is_with} The question is open there: cof answer cccc-3 --step prime.go" in said(result)
     other.close()
 
 
@@ -316,22 +316,15 @@ def test_an_answer_that_is_sent_before_the_run_that_goes_on_asks_again_is_kept(
     leaves("aaaa-1", "prime.go")
     [paused] = all_runs()
     other = QuestionsOfRun("cccc-3", lambda: {"document": "doc.yml"})
-    has_asked = False
 
     def goes_on(turn: int) -> None:
-        nonlocal has_asked
         if turn == 1:
             other.take_over(paused)
-        has_asked = turn >= 3
-
-    def found(earlier: WaitingRun) -> WaitingRun:
-        now = run_that_goes_on_with(earlier)
-        assert now is not None
-        return now if has_asked else replace(now, questions=[])
+        elif turn == 3:
+            other.ask({"path": "prime.go", "asked_at": "", "form": paused.questions[0].data["form"]})
 
     terminal = _TypesPublish(goes_on)
     monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: terminal)
-    monkeypatch.setattr("circuitry.ask.folder.run_that_goes_on_with", found)
     sent = []
 
     def send(run: WaitingRun, _question: WaitingQuestion, answer: str, *, source: str) -> Outcome:

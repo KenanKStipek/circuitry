@@ -453,7 +453,9 @@ def _where_it_is_now(
     if goes_on is None or not (goes_on.folder / question.folder.name).exists():
         return None
     for asked in goes_on.questions:
-        if asked.folder.name == question.folder.name and _is_the_same(asked, question):
+        # Until it is asked again, it has the id that the run before gave it.
+        is_asked = goes_on.is_paused or str(asked.data.get("id")).startswith(f"{goes_on.data['run_id']}/")
+        if is_asked and asked.folder.name == question.folder.name and _is_the_same(asked, question):
             return goes_on, asked
     return goes_on, None
 
@@ -536,13 +538,28 @@ def _end_with_cleanup() -> dict[signal.Signals, Any]:
     """A signal that would end this program at once ends it with its ``finally:``: the
     terminal has the settings of the form. And Ctrl-C in an editor is for the editor.
     What the signals did before."""
-    from ..core.cancellation import process_token
+    from ..core.cancellation import (
+        defer_first_signal_exception,
+        is_deferring_first_signal,
+        process_token,
+    )
+
+    interrupts = 0
 
     def end(signum: int, _frame: Any) -> None:
         raise SystemExit(128 + signum)
 
     def interrupt(signum: int, frame: Any) -> None:
-        if not process_token().leaves_alone(signum):
+        nonlocal interrupts
+        if process_token().leaves_alone(signum):
+            return
+        interrupts += 1
+        if interrupts == 1 and is_deferring_first_signal():
+            # Else the terminal doesn't know what it has just written.
+            defer_first_signal_exception(KeyboardInterrupt())
+        elif interrupts != 2:
+            # The second one comes while this program says its last line. A third one is
+            # for one that hangs.
             signal.default_int_handler(signum, frame)
 
     signums = [signal.SIGINT, signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
@@ -605,7 +622,8 @@ def _fill_in(run: WaitingRun, question: WaitingQuestion) -> WaitingRun | None:
         ctrl_c="Quit",
     )
     terminal.ask(asked)
-    has_typed = is_held = False
+    # A paused run has no countdown that could stand: that of the one that goes on has to.
+    has_to_hold = is_held = False
     before = _end_with_cleanup()
     try:
         while True:
@@ -617,11 +635,8 @@ def _fill_in(run: WaitingRun, question: WaitingQuestion) -> WaitingRun | None:
                 if now[1] is not None:
                     run, question = now[0], now[1]
                     is_open = True
-                    if has_typed and left is not None and not run.is_paused:
-                        is_held = True
-                        hold(question, by=_SOURCE)
             typed_now = terminal.turn(asked)
-            has_typed = has_typed or typed_now is not None
+            has_to_hold = has_to_hold or typed_now is not None
             if typed_now is not None and typed_now.is_put_off:
                 _say_that_it_waits(run, question, was_held=is_held)
                 return None
@@ -645,7 +660,8 @@ def _fill_in(run: WaitingRun, question: WaitingQuestion) -> WaitingRun | None:
                     terminal.close(asked, None)
                     _tell(run, question, outcome, value, json_out=False)
                     return None
-            elif typed_now is not None and left is not None and is_open and not run.is_paused:
+            elif has_to_hold and is_open and not run.is_paused and question.remaining_ms() is not None:
+                has_to_hold = False
                 is_held = True  # First, because Ctrl-C can come in between.
                 hold(question, by=_SOURCE)
             terminal.wait(asked, _POLL_S)
