@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -629,6 +630,75 @@ def test_a_step_that_begins_anew_has_no_answer_from_before(
     asks = run.ask({"path": "prime.b", "form": form, "asked_at": "now"})
     assert (asks.id, asks.data["asked_at"], asks.answer()) == ("run-1/4", "now", None)
     assert "filled_in" not in asks.data
+
+
+class _Killed(BaseException):
+    """The run is gone, and does nothing any more."""
+
+
+@pytest.mark.parametrize("nth", range(30))
+def test_a_run_that_is_killed_while_questions_go_leaves_nothing_for_good(
+    questions: Path, monkeypatch: pytest.MonkeyPatch, nth: int
+) -> None:
+    """At each file that it removes or renames."""
+    paused = _paused(questions)
+    form = paused.questions[0].data["form"]
+    left = nth
+
+    def dies_at(name: str) -> None:
+        does = getattr(Path, name)
+
+        def one(self: Path, *args: object, **more: object) -> object:
+            nonlocal left
+            if left == 0:
+                raise _Killed
+            left -= 1
+            return does(self, *args, **more)
+
+        patched.setattr(Path, name, one)
+
+    def begins_anew(run: QuestionsOfRun) -> OpenQuestion:
+        for path in ("prime.b", "prime.go"):
+            for gone in run.step_begins(path, goes_on=False, asked=None):
+                remove_question(gone.folder)
+        return run.ask({"path": "prime.b", "form": form, "asked_at": "now"})
+
+    first = _run("run-1")
+    first.take_over(paused)
+    with monkeypatch.context() as patched:
+        for name in ("unlink", "rename", "rmdir"):
+            dies_at(name)
+        with contextlib.suppress(_Killed):
+            begins_anew(first)
+    assert first._lock is not None
+    first._lock.release()
+
+    [found] = all_runs()
+    # Nobody sees a question that isn't whole.
+    assert all(question.data["form"] == form for question in found.questions)
+    second = _run("run-2")
+    second.take_over(found)
+    asked = begins_anew(second)
+    assert asked.answer() is None
+    asked.close()
+    second.close()
+    assert _tree(questions) == []
+
+
+@pytest.mark.parametrize("name", ["7", ".7"])
+@pytest.mark.parametrize("files", [[], ["answer.json"], ["answer.json", "refused.json", "clock.json"]])
+def test_what_is_left_of_half_a_question_goes_when_the_run_goes_on(
+    run: QuestionsOfRun, questions: Path, name: str, files: list[str]
+) -> None:
+    paused = _paused(questions)
+    (paused.folder / name).mkdir()
+    _written(paused.folder, {f"{name}/{file}": {"v": VERSION, "answer": "typed", "from": "osi", "at": "now"} for file in files})
+    run.take_over(paused)
+    assert {path.name for path in (questions / "run-1").iterdir()} & {"7", ".7"} == set()
+    # Its number isn't given again.
+    assert run.ask({"path": "prime.new", "form": {}, "asked_at": "now"}).id == "run-1/8"
+    run.close()
+    assert _tree(questions) == []
 
 
 def test_a_step_that_says_nothing_of_itself_has_no_answer_from_before(run: QuestionsOfRun, questions: Path) -> None:

@@ -439,9 +439,11 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
     `prime.<loop>.last.<step>`.)
   - a group or a `use` with [`resume: restart`](../orchestration-reference.md#resume-restart);
   - a reflector's own steps, and a `finally:`;
+  - the branches of a `flow: tree` group that have a step of the same name, because the state
+    can't say whose it is;
   - the document of a `use`, if it has changed or gets other inputs now.
-- **Until its step asks again,** a question from before the restart isn't in any list, and
-  nobody can answer it.
+- **Once the run goes on,** a question from before the restart isn't in any list until its step
+  asks it again, and nobody can answer it meanwhile.
 - **If the form isn't the same any more,** because you have changed the document and go on with
   `--force`, you are asked again, and your answer is filled in where it still fits.
 - **A countdown stands still** while the run isn't there.

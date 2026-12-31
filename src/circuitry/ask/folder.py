@@ -172,12 +172,23 @@ def _remove(folder: Path, names: Sequence[str]) -> None:
 
 
 def remove_question(folder: Path) -> None:
-    _remove(folder, _FILES_OF_QUESTION)
+    """It is put away first. If the run is killed in between, or somebody answers just then,
+    nothing is left that looks like an open question and has only half of its files. What
+    somebody else has put there stays where it was."""
+    if not _is_folder(folder):
+        return
+    away = _put_away(folder)
+    _remove(away, _FILES_OF_QUESTION)
+    if away != folder and _is_folder(away):
+        with contextlib.suppress(OSError):
+            away.rename(folder)
 
 
 def _put_away(question: Path) -> Path:
     """In one step: nobody sees it any more, or puts an answer into it. Gives the place
     where it is then."""
+    if _PUT_AWAY.fullmatch(question.name):
+        return question
     away = question.with_name(f".{question.name}")
     try:
         patiently(lambda: question.rename(away))
@@ -408,7 +419,8 @@ class QuestionsOfRun:
         """The questions that wait for their steps to begin, by the paths of these. The
         passes of a loop without a name can have several at one path. One that was answered,
         and whose step has ended, goes: the run before this one has died before it could
-        remove it."""
+        remove it. So does what isn't a whole question: that run has died while it made or
+        removed it."""
         left: dict[str, list[WaitingQuestion]] = {}
         for question in [*_questions_in(own, is_paused=True), *_answered_in(own)]:
             path = str(question.data.get("path"))
@@ -416,8 +428,9 @@ class QuestionsOfRun:
                 remove_question(question.folder)
             else:
                 left.setdefault(path, []).append(_put_back(question))
+        whole = {question.folder for here in left.values() for question in here}
         for child in _children(own):
-            if _PUT_AWAY.fullmatch(child.name):
+            if _NUMBERED.fullmatch(child.name.removeprefix(".")) and child not in whole:
                 remove_question(child)
         return left
 

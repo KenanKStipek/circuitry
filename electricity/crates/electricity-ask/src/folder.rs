@@ -183,13 +183,26 @@ fn remove(folder: &Path, names: &[&str]) {
     let _ = std::fs::remove_dir(folder);
 }
 
+/// It is put away first. If the run is killed in between, or somebody answers just then,
+/// nothing is left that looks like an open question and has only half of its files. What
+/// somebody else has put there stays where it was.
 pub(crate) fn remove_question(folder: &Path) {
-    remove(folder, FILES_OF_QUESTION);
+    if !is_folder(folder) {
+        return;
+    }
+    let away = put_away(folder);
+    remove(&away, FILES_OF_QUESTION);
+    if away != folder && is_folder(&away) {
+        let _ = std::fs::rename(&away, folder);
+    }
 }
 
 /// In one step: nobody sees the question any more, or puts an answer into it. Gives the
 /// place where it is then.
 fn put_away(question: &Path) -> PathBuf {
+    if is_put_away(name_of(question)) {
+        return question.to_path_buf();
+    }
     let away = question.with_file_name(format!(".{}", name_of(question)));
     match replace(question, &away) {
         Ok(()) => away,
@@ -519,7 +532,8 @@ impl QuestionsOfRun {
 
     /// The questions that wait for their steps to begin, by the paths of these. The passes of
     /// a loop without a name can have several at one path. One that was answered, and whose
-    /// step has ended, goes: the run before this one has died before it could remove it.
+    /// step has ended, goes: the run before this one has died before it could remove it. So
+    /// does what isn't a whole question: that run has died while it made or removed it.
     fn left_in(&self, own: &Path) -> std::io::Result<Vec<(String, WaitingQuestion)>> {
         let mut left: Vec<(String, WaitingQuestion)> = Vec::new();
         let kept = self.kept.as_ref();
@@ -532,7 +546,9 @@ impl QuestionsOfRun {
             }
         }
         for child in children(own) {
-            if is_put_away(name_of(&child)) {
+            let name = name_of(&child);
+            let is_of_a_question = number_of(name.strip_prefix('.').unwrap_or(name)).is_some();
+            if is_of_a_question && left.iter().all(|(_, whole)| whole.folder != child) {
                 remove_question(&child);
             }
         }

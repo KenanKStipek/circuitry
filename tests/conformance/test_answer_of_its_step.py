@@ -30,10 +30,11 @@ from .test_paused_run_parity import (  # noqa: F401
 _ENDED = [
     (first, second, signal.SIGKILL if first == second else signal.SIGTERM) for first, second in _PAIRS
 ]
-#: Each draft is another one: `draft-1`, `draft-2` and so on.
+#: Each draft is another one: `draft-1`, `draft-2` and so on. The shell itself makes the file, if
+#: there is none. Not `mkdir`: that of Ubuntu 26.04 (uutils before 0.11) can succeed for two at once.
 _DRAFT = (
     "{type: tool, name: draft, provider: shell, params: {command: sh, allowed_commands: [sh], "
-    "args: [-c, 'n=1; until mkdir drafts-$n 2>/dev/null; do n=$((n+1)); done; printf draft-$n']}}"
+    "args: [-c, 'n=1; until (set -C; echo > drafts-$n) 2>/dev/null; do n=$((n+1)); done; printf draft-$n']}}"
 )
 #: What was shown, and what was answered.
 _ACT = _writes("act", "{{draft.value}}:{{go.value}}")

@@ -814,6 +814,30 @@ fn of_two_questions_at_one_path_the_state_says_which_is_the_one_of_the_step() {
 }
 
 #[test]
+fn what_is_left_of_half_a_question_goes_when_the_run_goes_on() {
+    let answer = r#"{"v": 1, "answer": "typed", "from": "osi", "at": "now"}"#;
+    for name in ["7", ".7"] {
+        for files in [&[][..], &["answer.json"], &["answer.json", "refused.json"]] {
+            let (place, questions) = made();
+            let before = paused(&place);
+            std::fs::create_dir(before.folder.join(name)).unwrap();
+            for file in files {
+                written(&before.folder, &[(&format!("{name}/{file}"), answer)]);
+            }
+            let mut run = place.run();
+            run.take_over(&before).unwrap();
+            let is_there = |name: &str| questions.join("run-1").join(name).exists();
+            assert!(!is_there("7") && !is_there(".7"), "{name} {files:?}");
+            // Its number isn't given again.
+            let new = run.ask(asks("prime.new", form(None))).unwrap();
+            assert_eq!(new.id, "run-1/8");
+            drop((new, run));
+            assert!(place.is_empty());
+        }
+    }
+}
+
+#[test]
 fn a_question_goes_that_was_answered_from_elsewhere() {
     let (place, questions) = made();
     let mut run = place.run();
