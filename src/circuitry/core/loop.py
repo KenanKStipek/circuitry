@@ -745,7 +745,7 @@ class LoopRuntime:
                             self.defn.name, effective_concurrency, running
                         )
 
-                    seen = SeenFromBranches(child_store._lock, child_store.own_path)
+                    seen = SeenFromBranches(child_store._lock, call_path(child_store, None))
                     seen.now(ctx)  # Before any pass makes its notes.
                     iter_ctxs: list[tuple[int, dict[str, Any]]] = []
                     for idx, item in enumerate(capped):
@@ -773,16 +773,14 @@ class LoopRuntime:
                     #: them that it left unfinished.
                     tree_stopped: list[int] = []
                     unfinished: list[int] = []
-                    if placed and meta is not None:
+                    if placed and meta is not None and passes is not None:
                         kept_failed = [i for i in meta.get("failed_passes") or [] if i < total]
                         for i in kept - {*kept_failed}:
                             if i < total:
                                 results[i] = self._kept_record(node, i)
                         at = placed.level["pass"]
                         if at < total:
-                            isolated_stores[at].state[f"iter_{at}"] = child_store.state[
-                                f"iter_{at}"
-                            ]
+                            isolated_stores[at].state[f"iter_{at}"] = passes.node_to_go_on_in(at)
                     elif passes is not None:
                         results.update((i, self._kept_record(node, i)) for i in passes.kept)
                         for i in passes.begun:

@@ -21,8 +21,10 @@ class SeenFromBranches:
     and shares all that is in them, which nobody writes to. That costs the same however
     much the state holds.
 
-    *path* is that of the innermost container around. Whatever adds something to these notes
-    or takes it away holds *lock*, the store's.
+    *path* is the full one of the innermost container around (``effect_identity.call_path``):
+    ``Store.own_path`` begins at the branch, and leaves out what is around that.
+
+    Whatever adds something to these notes or takes it away holds *lock*, the store's.
     """
 
     def __init__(self, lock: threading.RLock, path: str) -> None:

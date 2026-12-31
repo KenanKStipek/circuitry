@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import textwrap
 import threading
 import types
 from collections.abc import Iterator
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from run_from_cases import saved, start
 
 from circuitry.adapters.base import GenerateResult
 from circuitry.cli.config import CircuitryConfig
@@ -119,7 +121,44 @@ effects:
 )
 
 
-@pytest.mark.parametrize("document", [LOOP, GROUP], ids=["loop", "group"])
+def _in_a_branch(document: str) -> str:
+    """*document*, with its effects in a branch of the group ``top``."""
+    effects = document.split("effects:\n", 1)[1]
+    return f"""
+name: nested
+effects:
+  - type: dynamic
+    name: top
+    flow: tree
+    effects:
+{textwrap.indent(effects, "    ")}
+"""
+
+
+def _in_a_loop(document: str) -> str:
+    """*document*, with its effects in the passes of the loop ``rounds``, one after the other."""
+    effects = document.split("effects:\n", 1)[1]
+    return f"""
+name: rounds
+effects:
+  - type: loop
+    name: rounds
+    each: {{in: input.rounds, as: round}}
+    body:
+{textwrap.indent(effects, "    ")}
+"""
+
+
+#: In a branch, the path of a container begins at the branch. Its full one is needed.
+LOOP_IN_A_BRANCH = _in_a_branch(LOOP).replace("prime.all", "prime.top.all")
+GROUP_IN_A_LOOP_IN_A_BRANCH = _in_a_branch(_in_a_loop(GROUP))
+
+
+@pytest.mark.parametrize(
+    "document",
+    [LOOP, GROUP, LOOP_IN_A_BRANCH, GROUP_IN_A_LOOP_IN_A_BRANCH],
+    ids=["loop", "group", "loop-in-a-branch", "group-in-a-loop-in-a-branch"],
+)
 def test_no_step_fails_because_another_one_writes(
     document: str, tmp_path: Path, threads_that_take_turns_all_the_time: None
 ) -> None:
@@ -127,14 +166,16 @@ def test_no_step_fails_because_another_one_writes(
     prime = _run(
         tmp_path,
         document,
-        inputs={"one": 1, "items": list(range(48)), "few": [1, 2, 3]},
+        inputs={"one": 1, "items": list(range(48)), "few": [1, 2, 3], "rounds": [1]},
         live_state_path=tmp_path / "live.json",
         events_path=tmp_path / "events.jsonl",
     )
-    if document is LOOP:
-        assert len(prime["all"]["collected"]["value"]) == 48
+    outermost = "top" if "top" in prime else "all"
+    if document in (LOOP, LOOP_IN_A_BRANCH):
+        loop = prime["all"] if document is LOOP else prime["top"]["all"]
+        assert len(loop["collected"]["value"]) == 48
     live = json.loads((tmp_path / "live.json").read_text(encoding="utf-8"))
-    assert list(live["prime"]["all"]) == list(prime["all"])
+    assert list(live["prime"][outermost]) == list(prime[outermost])
 
 
 def test_what_the_others_note_does_not_reach_a_branch_that_has_begun() -> None:
@@ -186,6 +227,80 @@ effects:
         inputs={"items": [5, 6, 7]},
     )
     assert prime["all"]["collected"]["value"] == [[1, 1, 0], [2, 2, 1], [3, 3, 2]]
+
+
+STEPS_BEFORE_AND_AFTER = """
+effects:
+  - type: dynamic
+    name: all
+    flow: tree
+    effects:
+      - type: dynamic
+        name: other
+        effects:
+          - {type: prompt, name: one, template: "other one"}
+          - {type: prompt, name: two, template: "other sees {{{prime.all.start}}}"}
+      - type: dynamic
+        name: start
+        effects:
+          - {type: prompt, name: one, template: "start one"}
+          - {type: prompt, name: two, template: "start two"}
+          - {type: prompt, name: three, template: "start three"}
+"""
+PASSES_BEFORE_AND_AFTER = """
+effects:
+  - type: loop
+    name: all
+    flow: tree
+    each: {in: input.items, as: x}
+    body:
+      - {type: prompt, name: one, template: "{{x}} one"}
+      - {type: prompt, name: two, template: "{{x}} {{^iter.index}}sees {{{prime.all.iter_1}}}{{/iter.index}}{{#iter.index}}two{{/iter.index}}"}
+      - {type: prompt, name: three, template: "{{x}} three"}
+"""
+
+
+class _OtherReadsLate:
+    """Answers. In the second run, ``other`` goes on when ``start`` has written ``two``."""
+
+    name = "other-reads-late"
+
+    def __init__(self, *, is_first_run: bool) -> None:
+        self._is_first_run = is_first_run
+        self._has_written = threading.Event()
+        self.seen = ""
+
+    def generate(self, *, prompt: str, **_: Any) -> GenerateResult:
+        if self._is_first_run and not prompt.endswith("one"):
+            raise RuntimeError("no reply")
+        if prompt == "start three":
+            self._has_written.set()
+        elif prompt == "other one" and not self._is_first_run:
+            assert self._has_written.wait(DEADLINE), "`start` never got to its third step"
+        elif prompt.startswith("other sees "):
+            self.seen = prompt.removeprefix("other sees ")
+        return GenerateResult(text="reply", raw={})
+
+
+@pytest.mark.parametrize(
+    "document, start_at",
+    [(STEPS_BEFORE_AND_AFTER, "prime.all.start"), (PASSES_BEFORE_AND_AFTER, "prime.all.iter_1")],
+    ids=["group", "loop"],
+)
+def test_what_a_run_from_a_step_writes_does_not_reach_the_other_branches(
+    document: str, start_at: str, tmp_path: Path
+) -> None:
+    inputs = {"input": {"items": ["other", "start"]}}
+    earlier, _ = start(tmp_path, document, inputs, _OtherReadsLate(is_first_run=True))
+    assert not earlier.ok
+
+    adapter = _OtherReadsLate(is_first_run=False)
+    again, _ = start(tmp_path, document, saved(earlier), adapter, from_path=f"{start_at}.two")
+    assert again.ok, again.error
+    seen = json.loads(adapter.seen)
+    assert "one" in seen
+    assert "two" not in seen
+    assert "three" in again.state["prime"]["all"][start_at.rpartition(".")[2]]
 
 
 class _SlowReader:

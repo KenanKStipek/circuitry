@@ -34,7 +34,7 @@ from .cancellation import (
     wait_for_cancelled_branches,
 )
 from .disabled import is_enabled, write_disabled_node
-from .effect_identity import nested_container
+from .effect_identity import call_path, nested_container
 from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
@@ -649,8 +649,11 @@ class DynamicRuntime:
                         for idx in {*kept_branches, at}:
                             for region_name in region_effect_names([self.defn.effects[idx]]):
                                 if region_name in child_store.state:
+                                    node = child_store.state[region_name]
+                                    # A copy where it goes on: the other branches read
+                                    # the state with this node in it.
                                     isolated_stores[idx].state[region_name] = (
-                                        child_store.state[region_name]
+                                        node if idx in kept_branches else deepcopy(node)
                                     )
                     elif self.resume:
                         sharing = self._branches_that_share_a_name()
@@ -723,7 +726,9 @@ class DynamicRuntime:
                     # round-trips it through json.loads). See
                     # tests/core/test_dynamic_tree_shallow_overlay.py for the
                     # isolation this relies on.
-                    tree_ctx = SeenFromBranches(child_store._lock, child_store.own_path).now(ctx)
+                    tree_ctx = SeenFromBranches(
+                        child_store._lock, call_path(child_store, None)
+                    ).now(ctx)
 
                     # Set by a worker that just failed, before it re-raises
                     # (see _execute_branch), so the *same* worker thread checks
