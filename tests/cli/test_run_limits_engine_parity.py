@@ -584,7 +584,8 @@ def test_a_last_program_that_was_ended_is_not_done(
     else:
         ended = engines.run_alike()
         assert ended.code == 143, ended.output
-    assert "hangs" not in ended.state["prime"]["all"]
+    left = ended.state["prime"]["all"]["hangs"]["meta"]
+    assert left["created_at"] and not left["completed_at"]
     for engine in ENGINES:
         child = engines.folder(engine) / "hangs.pid"
         assert wait_until_dead(int(child.read_text(encoding="utf-8"))), engine
@@ -942,6 +943,28 @@ def test_an_error_before_the_limit_stays_the_runs_own(engines: _Engines) -> None
     ended = engines.run_alike("--max-tokens", "1")
     assert ended.code == 1, ended.output
     assert "limit" not in ended.end and "limit" not in ended.error
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["", "in a branch"])
+def test_the_limit_is_the_error_of_a_tree_in_which_a_branch_had_failed(
+    engines: _Engines, nested: bool
+) -> None:
+    """The tree waits for the step that hangs, and takes no other branch by then."""
+    fails = _sh("fails", "after", "hangs.pid")
+    fails["params"]["args"] = ["-c", "sh step.sh after hangs.pid; exit 3"]
+    tree = {
+        "type": "dynamic", "name": "all", "flow": "tree", "stop_on_error": True,
+        "effects": [_HANG, fails],
+    }
+    around = {"type": "dynamic", "name": "around", "flow": "tree", "effects": [tree]}
+    engines.setup(_document(around if nested else tree, _LATER), replies={})
+    path = "prime.around.all" if nested else "prime.all"
+    ended = engines.run_alike_until([f"{path}.hangs", f"{path}.fails"], "--max-time", "2s")
+    assert ended.code == 124, ended.output
+    prime = ended.state["prime"]
+    left = prime["around"]["all"] if nested else prime["all"]
+    assert left["meta"]["error"].startswith("The run reached its limit: 2s of time")
+    assert left["fails"]["meta"]["error"] and not left["hangs"]["meta"]["completed_at"]
 
 
 def test_a_signal_after_the_limit_counts(engines: _Engines) -> None:
