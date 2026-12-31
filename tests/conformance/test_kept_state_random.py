@@ -20,15 +20,22 @@ it has written with ``--out``. Everything in it is in a group with ``flow: tree`
 A third kind of document has steps that fail once or twice, each time with the run. The next
 run goes on from what that one has written, until one gets to the end.
 
-In all three, branches of a group can have a step of one name (``_Case._shared``). As long as the
+A fourth one runs with another list first. The run that goes on has the right one, and does everything
+again, because the first step had failed (#1276).
+
+Many steps read what another step has left, or what they themselves had left in the pass before, and
+there are conditions that depend on it (#1273). So a run that finds something of the run before it
+that a run in one go wouldn't find has another state at the end, or does other steps.
+
+In all of them, branches of a group can have a step of one name (``_Case._shared``). As long as the
 group isn't over, those branches begin again, and only those. A `finally:` always does after a stop
 or a failure, unless its group is over. After a kill, it only does from the first step on whose name
 is also that of one in the group, or that has no name. If only the `finally:` has a step of the name
 of one in a branch, what that branch did can be done again after some more stops.
 
 ``python -m tests.conformance.test_kept_state_random <electricity> <first seed> <how many>
-<engine that is killed> <engine that goes on>`` runs more of them, and with ``stopped`` or
-``failed`` after that, more of those that are stopped or fail.
+<engine that is killed> <engine that goes on>`` runs more of them, and with ``stopped``,
+``failed`` or ``changed`` after that, more of the others.
 """
 
 from __future__ import annotations
@@ -73,7 +80,7 @@ Node = dict[str, Any]
 
 class _Case:
     """What one seed makes up, unless it is given its *nodes*. *how* its run ends: it is "killed",
-    "stopped" or has "failed". Only one that is killed has a `use` that tries again: after a stop
+    "stopped" or has "failed", or the next one has a "changed" list. Only one that is killed has a `use` that tries again: after a stop
     or a failure, it counts its tries from the start. *shares*: some branches share a name."""
 
     def __init__(
@@ -962,7 +969,7 @@ def test_a_run_goes_on_from_what_is_saved_when_a_step_begins(
     _play(tmp_path, electricity_binary, seed, killed, goes_on, shares=False)
 
 
-@pytest.mark.parametrize("seed", range(2))
+@pytest.mark.parametrize("seed", [0, 4])
 @pytest.mark.parametrize(("killed", "goes_on"), _PAIRS)
 def test_a_run_goes_on_from_there_when_branches_share_a_name(
     seed: int, killed: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
@@ -970,7 +977,7 @@ def test_a_run_goes_on_from_there_when_branches_share_a_name(
     _play(tmp_path, electricity_binary, seed, killed, goes_on)
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", [0, 4, 5, 7])
 @pytest.mark.parametrize(("stopped", "goes_on"), _PAIRS)
 def test_a_run_goes_on_from_what_it_has_when_it_is_stopped(
     seed: int, stopped: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
@@ -978,7 +985,7 @@ def test_a_run_goes_on_from_what_it_has_when_it_is_stopped(
     _play(tmp_path, electricity_binary, seed, stopped, goes_on, "stopped")
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", [0, 4, 5, 7])
 @pytest.mark.parametrize(("failed", "goes_on"), _PAIRS)
 def test_a_run_goes_on_from_what_it_has_when_a_step_fails(
     seed: int, failed: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
@@ -986,7 +993,7 @@ def test_a_run_goes_on_from_what_it_has_when_a_step_fails(
     _play(tmp_path, electricity_binary, seed, failed, goes_on, "failed")
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", [0, 4, 5, 7])
 @pytest.mark.parametrize(("stopped", "goes_on"), _PAIRS)
 def test_what_a_run_with_another_list_has_left_is_not_there_any_more(
     seed: int, stopped: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811

@@ -361,6 +361,20 @@ def test_a_reflector_that_reads_its_last_plan(
         assert refused or told["error"] is None, (name, path, told["error"])
 
 
+def test_a_reflector_that_begins_again_finds_no_plan_of_the_run_before(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    """Its first planning reads the last plan, and there is none yet (#1276)."""
+    document = REFLECTOR_READS_ITS_LAST_PLAN.replace("max_iterations: 2", "max_iterations: 1")
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    whole = engines.both({"input": {}})["state"]
+    for fails_at in ("p1", "p2"):
+        broken = _broken(engines, {"input": {}}, fails_at)
+        assert broken["error"] is not None
+        resumed = engines.both(broken["state"], "--resume", "x", resume=True)["state"]
+        assert settled(resumed["prime"]) == settled(whole["prime"]), fails_at
+
+
 @pytest.mark.parametrize("on_error", ["continue", "break"])
 def test_a_pass_whose_failure_was_passed_over(
     tmp_path: Path, electricity_binary: Path, ollama: str, on_error: str
