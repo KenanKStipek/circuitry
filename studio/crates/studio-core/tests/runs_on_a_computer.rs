@@ -1072,6 +1072,18 @@ fn a_document_that_can_read_more_files_than_it_names_says_so() {
             true,
         ),
         (step("type: reflector, name: a, template: Plan it"), true),
+        (
+            step("type: tool, name: a, provider: mcp, params: {server: files, tool: read}"),
+            true,
+        ),
+        (
+            step("type: tool, name: a, provider: http, params: {url: 'http://127.0.0.1:9/'}"),
+            false,
+        ),
+        (
+            step("type: use, name: a, inline: '{{input.steps}}: 1', allow_tools: [mcp]"),
+            true,
+        ),
         (step("type: use, name: a, path: part.yml"), true),
     ];
     let part = step("type: tool, name: a, provider: fs, params: {op: read, path: a.md}");

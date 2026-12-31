@@ -43,7 +43,7 @@ export function FormView(props: FormViewProps) {
     within?.scrollIntoView({ block: "nearest" });
   });
 
-  /** `1` to `9` choose, in the field that has the focus or in the first one with options. */
+  /** `1` to `9` choose, in the field that has the focus or in the first one with options. `0` chooses nothing. */
   const chooseBy = (key: string, target: Element): boolean => {
     const at = Number(target.closest("[data-field]")?.getAttribute("data-field") ?? -1);
     const canChoose = (field: number) => (form.fields[field]?.options?.length ?? Infinity) <= FEW + 1;
@@ -61,7 +61,7 @@ export function FormView(props: FormViewProps) {
       if (event.key === "Enter" && props.isMod(event) && !event.shiftKey) props.onAnswer?.();
       else if (event.metaKey || event.ctrlKey || event.altKey) return;
       else if (event.key === "Escape") props.onLater?.();
-      else if (!/^[1-9]$/.test(event.key) || isWriting(target)) return;
+      else if (!/^[0-9]$/.test(event.key) || isWriting(target)) return;
       // At an option a number that it doesn't have leads nowhere: elsewhere these are the keys of the screens.
       else if (!chooseBy(event.key, target) && !target.matches("input")) return;
       event.preventDefault();

@@ -119,3 +119,31 @@ test("a new run from a step has the document as the editor shows it", async ({ p
   await expect(page.getByRole("dialog", { name: "Go On from Here" })).toBeVisible();
   expect(await onDisk(page, "issue.yml")).toMatch(/^# mine\n/);
 });
+
+test("a prompt that is kept in its file is what Run Again runs", async ({ page }) => {
+  const [file, then, now] = ["prompts/review.md", "Ask for one change.\n", "Approve it.\n"];
+  await run(page, 90_000, "&prompt=file");
+  await writeOnDisk(page, file, then);
+  const document = (await onDisk(page, "issue.yml"))!;
+  const inFile = document.replace(/(name: review\n +template: )\|\n( {14}.*\n)+/, `$1{file: ${file}}\n`);
+  expect(inFile).toContain(`{file: ${file}}`);
+  await writeOnDisk(page, "issue.yml", inFile);
+  // The page looks at the disk once a second.
+  await page.clock.runFor(2_000);
+  await pane(page, "Timeline")
+    .getByRole("button", { name: /^pass 2 · review/ })
+    .click();
+  await page.clock.runFor(100);
+  await page.keyboard.press("r");
+  await expect(page.getByRole("textbox", { name: "The prompt" })).toHaveText(then.trim());
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(now.trim());
+  await page.keyboard.press("Control+s");
+  await expect(page.getByText(`Kept in ${file}. It isn’t saved yet`)).toBeVisible();
+  expect(await onDisk(page, file)).toBe(then);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "▶ Run Again" }).click();
+  await expect(page.getByRole("dialog", { name: "Run" })).toBeVisible();
+  expect(await onDisk(page, file)).toBe(now);
+});

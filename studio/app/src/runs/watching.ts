@@ -226,9 +226,13 @@ export function createWatching({ core, failed, heardTry, heardQuestions }: Watch
   let shownQuestions = new Set<string>();
   /** The one that came up last, while the run was watched. */
   let newQuestion: string | null = null;
-  /** Goes to a question that is new, but not while somebody types: then it is looked at again with the next news. */
+  /**
+   * Goes to a question that is new, but not while somebody types or is at an option of a form: then it is looked at again
+   * with the next news.
+   */
   const goToQuestion = (isWatched: boolean) => {
-    if (!view || isTyping(globalThis.document.activeElement)) return;
+    const at = globalThis.document.activeElement;
+    if (!view || isTyping(at) || at?.matches("input")) return;
     const asks = view.steps.filter(
       ({ status, question }) => status === "asks" && question?.id && !shownQuestions.has(question.id),
     );

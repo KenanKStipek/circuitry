@@ -290,10 +290,12 @@ test("a number that an option doesn't have leads to no other screen", async ({ p
   await page.keyboard.press("1");
   const options = await page.locator("[data-field]").first().getByRole("radio").count();
   expect(options).toBeLessThan(4);
-  await page.locator("[data-field] input:checked").focus();
-  await page.keyboard.press("4");
-  await expect(page.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
-  await expect(question(page)).toBeVisible();
+  for (const number of ["4", "0"]) {
+    await page.locator("[data-field] input:checked").focus();
+    await page.keyboard.press(number);
+    await expect(page.getByRole("tab", { name: "Flow" }), number).toHaveAttribute("aria-selected", "true");
+    await expect(question(page)).toBeVisible();
+  }
 });
 
 /** The document in Write, with the cursor in the step that asks. */

@@ -253,8 +253,10 @@ function RunForm(props: { asked: Asked }) {
       ref={(element) => (form = element)}
       class={{ wanted: props.asked.isWanted }}
       onKeyDown={(event) => {
-        // In the list of models Enter chooses one.
-        if (event.key !== "Enter" || event.isComposing || (event.target as Element).closest(".models")) return;
+        // In the list of models Enter chooses one, and an input method has it for its word: in WebKit it comes after the
+        // word is done, and only this code tells.
+        const isOfTheWord = event.isComposing || event.keyCode === 229;
+        if (event.key !== "Enter" || isOfTheWord || (event.target as Element).closest(".models")) return;
         if (event.metaKey || event.ctrlKey) {
           event.preventDefault();
           if (canRun()) void run();

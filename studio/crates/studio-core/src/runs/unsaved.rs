@@ -13,9 +13,13 @@ use electricity_platform::paths::file_id;
 use electricity_value::Value;
 
 use super::*;
-use crate::before_run::has_a_step_that_plans;
+use crate::before_run::{has_a_step_that_plans, has_one_of};
 use crate::keep_prompt::at_place;
 use crate::library_consent::run_place;
+
+/// Tools that can read a file and need only the network by what they are marked with: a server of
+/// `mcp` can be a program here, and `systemone` has its `state_file`.
+const READ_FILES_TOO: [&str; 2] = ["mcp", "systemone"];
 
 /// What is about to start.
 #[derive(Debug, Clone, PartialEq, Deserialize, Type)]
@@ -182,6 +186,7 @@ fn reads_what_only_it_knows(document: &Value, entry: Entry<'_>, runtime: Option<
         || all.any(|document| {
             let needs = required_capabilities(document);
             reads.iter().any(|word| needs.contains(*word))
+                || has_one_of(document, &READ_FILES_TOO)
                 || has_a_step_that_plans(document)
                 || has_a_file_of_the_run(document)
         })
