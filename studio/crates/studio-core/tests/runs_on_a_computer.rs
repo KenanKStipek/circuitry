@@ -4,6 +4,8 @@
 //! The ones that start a run need an electricity: `STUDIO_TEST_ELECTRICITY=<its path>`. Without it
 //! they do nothing.
 
+#[cfg(unix)]
+mod ending;
 mod playback;
 
 use std::collections::BTreeMap;
@@ -37,6 +39,14 @@ struct Desk {
     places: Places,
 }
 
+/// No engine runs in these tests on Windows.
+#[cfg(unix)]
+impl Drop for Desk {
+    fn drop(&mut self) {
+        ending::end_runs(&self.places);
+    }
+}
+
 /// The Studio's runs, and what the page would know of them.
 struct Page {
     runs: Runs,
@@ -51,6 +61,8 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().canonicalize().unwrap().join("home");
         std::fs::create_dir(&home).unwrap();
+        #[cfg(unix)]
+        ending::also_from_outside(folder.path());
         Desk {
             places: Places::new(&home, |_| None),
             folder,
@@ -2163,20 +2175,60 @@ fn a_try_that_fails_says_why_and_a_decision_and_a_loop_can_be_tried() {
     assert_eq!(refused.unwrap_err(), "This try has no reply to go on with");
 }
 
+/// Runs the test *name* once more, in a process whose `ps` shows only what has the folder in its
+/// command line that it makes its own folders in. True in that process, which has to do the test.
+fn sees_only_its_own_runs(name: &str) -> bool {
+    const IS_THE_ONE: &str = "STUDIO_TEST_SEES_ONLY_ITS_OWN";
+    if std::env::var_os(IS_THE_ONE).is_some() {
+        return true;
+    }
+    let ps = "#!/bin/sh
+PATH=${PATH#*:}
+case \"$*\" in
+  *-axo*) ps \"$@\" | grep -F -e \"$TMPDIR\" ;;
+  *) exec ps \"$@\" ;;
+esac
+";
+    let folder = tempfile::tempdir().unwrap();
+    let bin = folder.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // Another process writes it: a fork of another test can't hold it open then.
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+        .args([ps.as_ref(), bin.join("ps").as_os_str()])
+        .status();
+    assert!(written.unwrap().success());
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::iter::once(bin).chain(std::env::split_paths(&path));
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(IS_THE_ONE, "1")
+        .env("TMPDIR", folder.path())
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .output()
+        .unwrap();
+    let said = [done.stdout, done.stderr].map(|it| String::from_utf8_lossy(&it).into_owned());
+    assert!(done.status.success(), "{}{}", said[0], said[1]);
+    assert!(said[0].contains("1 passed"), "no test {name}: {}", said[0]);
+    false
+}
+
 #[test]
 fn a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list() {
     if electricity().is_none() {
         return;
     }
+    // osi's own look at the processes is on this time. It would read every run that goes on this
+    // computer, and the longer that takes, the sooner the ones of this test are over.
+    if !sees_only_its_own_runs("a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list") {
+        return;
+    }
     let desk = Desk::new();
     let text = with_replies(
         "effects:\n  - {type: prompt, name: a, template: Say one}\n  - type: tool\n    name: b\n    \
-         provider: shell\n    params: {command: sleep, args: ['20'], allowed_commands: [sleep]}\n",
+         provider: shell\n    params: {command: sleep, args: ['600'], allowed_commands: [sleep]}\n",
     );
-    // A name of its own: the run of an earlier time can still go.
-    let name = format!("tried-while-it-goes-{}.yml", std::process::id());
-    let document = desk.scripted(&name, &text, "prime.a: [{text: one}]\n");
-    // This time osi's own look at the processes is on, too.
+    let document = desk.scripted("goes.yml", &text, "prime.a: [{text: one}]\n");
     let mut page = desk.open_with(&[("OSI_PROCESS_SCAN", "1")]);
     let first = page.start(&document);
     page.runs.open(&first).unwrap();
@@ -2201,7 +2253,7 @@ fn a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list() {
     let id = page.try_step(&first, "prime.a", &two);
     let tried = page.end_of_try(&id);
     assert_eq!(tried.status, TryStatus::Done, "{tried:?}");
-    let does = "b does this again: sleep 20".to_string();
+    let does = "b does this again: sleep 600".to_string();
     let notes = before_a_try(&page, &first, "prime.b");
     assert_eq!(notes, [(StartNoteKind::Does, does)]);
     let slow = page.try_step(&first, "prime.b", &TryWith::default());
@@ -2221,10 +2273,8 @@ fn a_step_of_a_run_that_still_goes_is_tried_and_a_try_is_in_no_list() {
     }
     page.runs.show_list(true);
     page.wait("line", |page| page.line(&first).is_some());
-    // The list has this computer's other runs, too.
-    let of_it = page.list.lines.iter().filter(|line| line.document == name);
-    let of_it: Vec<_> = of_it.map(|line| &line.id).collect();
-    assert_eq!(of_it, [&first]);
+    let listed: Vec<_> = page.list.lines.iter().map(|line| &line.id).collect();
+    assert_eq!(listed, [&first]);
     assert_eq!(page.runs.going(), [&*first]);
     // Quitting asks about it. The one that is done isn't told.
     assert_eq!(page.runs.going_tries(), [&*slow]);
