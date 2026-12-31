@@ -963,7 +963,11 @@ fn execute_tree<'a>(
                     } else if !resume.is_after_restart() {
                         // It begins again. (After a restart, its node says that it had begun.)
                         let ops = std::slice::from_ref(branch_op);
-                        Nodes::of_group(store, frame, dyn_node).forget_names([branch_name], &idx.to_string(), ops);
+                        Nodes::of_group(store, frame, dyn_node).forget_names(
+                            [branch_name],
+                            &idx.to_string(),
+                            ops,
+                        );
                     }
                 }
             }

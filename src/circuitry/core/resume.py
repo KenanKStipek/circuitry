@@ -673,9 +673,9 @@ def _begins_again(
             return False
         if isinstance(effect, ReflectorDefinition) and goes_on_in_a_plan(effect, node):
             return False
-        # There is no step of this name in what runs now but this one: a later one is
-        # forgotten already, and an earlier one counts.
         since = first_started_at(runtime_config)
+        if since is None and not has_writes(store.record_node):
+            return False  # Nothing says what is the run's own.
         _put_back(store, place, effect.name, lambda entry: entry["by"] == place, since)
         return True
     if not isinstance(effect, LoopDefinition) or effect.name or place is None:
@@ -1229,9 +1229,9 @@ def forget_what_runs_again(
         if index == first:
             forget_ends(effects, index, store=store, prefix=prefix, since=since)
             return
-        name, place = getattr(effect, "name", None), f"{prefix}{index}"
-        if not is_enabled(effect) or (isinstance(effect, ReportDefinition) and not name):
-            continue
+        place = f"{prefix}{index}"
+        if not is_enabled(effect) or isinstance(effect, ReportDefinition):
+            continue  # Neither makes what comes after it run again.
         node = saved_effect_node(effect, store=store, record_key=place)
         if is_over(node, tried_since):
             if tried_since is not None and failure_to_hand_on(effect, node, tried_since):

@@ -452,8 +452,8 @@ pub(super) fn forget_what_runs_again(
         }
         let is_report =
             matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(**leaf, LeafKind::Report(_)));
-        if !op.enabled || (is_report && op.name.is_none()) {
-            continue;
+        if !op.enabled || is_report {
+            continue; // Neither makes what comes after it run again.
         }
         let place = records.place(index);
         let meta = match &op.name {

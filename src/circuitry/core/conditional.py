@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import logging
 import time
 from collections.abc import Mapping, Sequence
@@ -24,7 +25,7 @@ from .decision import (
     probability_inputs,
 )
 from .disabled import is_disabled_node, is_enabled
-from .effect_identity import model_call, step_label
+from .effect_identity import call_path, model_call, step_label
 from .label import render_effect_label
 from .resume import (
     Cursor,
@@ -45,7 +46,7 @@ from .resume import (
     start_unnamed_record,
     start_writes,
 )
-from .scope import enter_container, local_writes, step_ctx
+from .scope import enter_container, local_writes, step_ctx, with_other_nodes
 from .stop_after import RegionStop, RunStopped
 from .store import Store
 from .templates import render_template
@@ -303,6 +304,46 @@ class ConditionalRuntime:
             else:
                 record["completed_at"] = _now_iso()
 
+    def _without_its_own(self, ctx: dict[str, Any], store: Store, around: str) -> dict[str, Any]:
+        """*ctx* without what an earlier try had left in the branches: the question is asked
+        again, and finds what it found then. The nodes stay where they are, since the branch may
+        go on with them, or the run may be killed before there is an answer."""
+        from .dynamic import region_effect_names
+
+        since, record_node = first_started_at(self.runtime_config), store.record_node
+        with store._lock:
+            left = {
+                name: store.state[name]
+                for name in sorted(region_effect_names([*self.defn.then_effects, *self.defn.else_effects]))
+                if name in store.state
+            }
+            if not left or (since is None and not has_writes(record_node)):
+                return ctx
+            notes = {"writes": dict(record_node["meta"]["writes"])} if has_writes(record_node) else {}
+            before = Store(
+                state=copy.deepcopy(left),
+                _record_node={"meta": notes},
+                _path_prefix=store.own_path,
+            )
+        self._forget_branches(before, around, since)
+        others = {name: (node, before.state.get(name)) for name, node in left.items()}
+        return self._with_others(ctx, store, others)
+
+    @staticmethod
+    def _with_others(
+        ctx: dict[str, Any], store: Store, others: dict[str, tuple[Any, Any]]
+    ) -> dict[str, Any]:
+        return with_other_nodes(ctx, {"prime", *call_path(store, None).split(".")}, others)
+
+    def _forget_branches(self, store: Store, around: str, since: str | None) -> None:
+        """What an earlier try had left in the branches goes."""
+        from .dynamic import region_effect_names
+
+        for part, effects in (("then", self.defn.then_effects), ("else", self.defn.else_effects)):
+            place = f"{around}{part}"
+            forget_names(region_effect_names(effects), place, store=store, since=since)
+            forget_unnamed_records(store.record_node, under=place)
+
     def _decide_and_run(
         self,
         *,
@@ -359,6 +400,11 @@ class ConditionalRuntime:
         # `cof run --from` a step in here: the decision is taken as it was
         # recorded, and nothing is asked.
         placed = self.resume if isinstance(self.resume, Cursor) else None
+        # Where the effects of the branches are in the ``meta`` that tells about them.
+        around = "" if node is not None else f"{self.record_key}."
+        branches_ctx = ctx
+        if self.resume is True:
+            ctx = self._without_its_own(ctx, child_store, around)
         try:
             result = (
                 placed.level["branch"] == "then"
@@ -429,16 +475,14 @@ class ConditionalRuntime:
             """Nothing that is saved of the branch counts from the effect at *first* on."""
             forget_ends(effects_to_run, first, store=child_store, prefix=prefix, since=since)
 
-        # Where the branch's effects are in the ``meta`` that tells about them.
-        prefix = f"{branch}." if node is not None else f"{self.record_key}.{branch}."
+        prefix = f"{around}{branch}."
         if self.resume is True and saved_branch != branch:
             # An earlier try took the other one, or none: what it left there goes, too.
-            around = "" if node is not None else f"{self.record_key}."
-            for part, effects in (("then", self.defn.then_effects), ("else", self.defn.else_effects)):
-                forget_names(
-                    region_effect_names(effects), f"{around}{part}", store=child_store, since=since
-                )
-                forget_unnamed_records(child_store.record_node, under=f"{around}{part}")
+            names = region_effect_names([*self.defn.then_effects, *self.defn.else_effects])
+            left = {name: child_store.state.get(name) for name in names}
+            self._forget_branches(child_store, around, since)
+            now = {name: (there, child_store.state.get(name)) for name, there in left.items()}
+            branches_ctx = self._with_others(branches_ctx, child_store, now)
         if meta:
             if "condition_result" not in meta:
                 # An earlier run's is there already. It comes after the new answer.
@@ -467,6 +511,7 @@ class ConditionalRuntime:
         # After the event: its values are the state that the condition read.
         if record is not None:
             took(branch)
+        ctx = branches_ctx
 
         if self.question_only:
             goes_on = saved_branch == branch
