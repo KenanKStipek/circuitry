@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use oscilloscope_core::format::ClockZone;
 use oscilloscope_core::history::{self, HistoryRecord};
 use oscilloscope_core::observe::now_rfc3339;
+use oscilloscope_core::plan::{self, RunInputs};
 use oscilloscope_core::registry::{self, RegistryEntry};
 use oscilloscope_core::system;
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ use crate::models::{ModelGroup, NamedModel};
 use crate::own_electricity::{Desk, ElectricityReport, OlderElectricity};
 use crate::questions::{Asking, Questions};
 use crate::run_detail::{StepDetail, ValueDetail, Values};
-use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, Tried};
+use crate::run_folder::{self, Launch, LaunchFrom, RunFolder, TextsAtStart, Tried};
 use crate::run_list::{self, Listing, RunList, RunListChange};
 use crate::run_model::ForRun;
 use crate::run_reader::Computer;
@@ -636,6 +637,17 @@ impl Runs {
                 value: begins.value,
                 is_changed,
             }),
+            // A try has a text of its own.
+            texts: match tried {
+                Some(_) => TextsAtStart::default(),
+                None => {
+                    let inputs = match from {
+                        Some((earlier, _)) => inputs_in(&earlier.state),
+                        None => inputs.iter().cloned().collect(),
+                    };
+                    TextsAtStart::of(&self.computer, &document, &started_in, &inputs)
+                }
+            },
             model: model.chosen.as_ref(),
             variables: Vec::from_iter(variables),
             goes_on_with: None,
@@ -800,6 +812,7 @@ impl Runs {
         let open = open.filter(|open| open.run.source.id == run);
         let reader = &open.ok_or("This run isn't open")?.run.reader;
         let (text, files) = (reader.document_text(), reader.files.clone());
+        let used = (reader.document_reads > 0).then(|| reader.used.clone());
         // The rest takes a moment, and the run goes on meanwhile.
         drop(state);
         let path = files.document.as_ref().or(files.document_copy.as_ref());
@@ -808,7 +821,11 @@ impl Runs {
         };
         let (folder, name) = folder_and_name(path);
         Ok(Some(RanDocument {
-            outline: document::check(folder, &name, &text, None).outline,
+            outline: match used {
+                Some(used) => document::outline_of_run(folder, &name, &text, &used),
+                // Nothing of it has run yet, or ever will.
+                None => document::check(folder, &name, &text, None).outline,
+            },
             path: files.document,
         }))
     }
@@ -1237,6 +1254,11 @@ fn starts_in(document: &Path, folder: Option<&Path>) -> PathBuf {
     folder.unwrap_or_else(|| document.parent().unwrap_or(document).to_path_buf())
 }
 
+/// The inputs of the run with this *state*.
+fn inputs_in(state: &serde_json::Value) -> RunInputs {
+    plan::watched_run_inputs(state, &[]).unwrap_or_default()
+}
+
 /// Where the document is, and its text.
 fn read_whole(document: &Path) -> Result<(PathBuf, String), String> {
     let shown = document.file_name().unwrap_or(document.as_os_str());
@@ -1301,6 +1323,7 @@ mod tests {
                     tried: None,
                     variables: Vec::new(),
                     went_on_in: None,
+                    texts: Vec::new(),
                 },
             };
             let scan = ("OSI_PROCESS_SCAN".into(), "0".into());

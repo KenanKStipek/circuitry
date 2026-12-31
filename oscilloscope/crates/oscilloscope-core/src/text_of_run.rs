@@ -22,6 +22,21 @@ pub struct DocumentOfRun {
     pub is_from_the_user: bool,
     /// The run's folder, which can have a copy of the text ([`copy_in`]).
     pub run_dir: Option<PathBuf>,
+    /// What else is known of the texts that the run began with. They count also when a
+    /// file with a prompt of theirs is another one by now, so it is only for a plan
+    /// whose prompts nobody is shown.
+    pub kept: Vec<KeptText>,
+}
+
+/// A text of a run that somebody kept: the document's own, or that of one it uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptText {
+    /// The document that it is the text of.
+    pub file: PathBuf,
+    /// The hash that a run of it has in its state ([`crate::plan::PlanTree::used_hashes`]).
+    pub hash: String,
+    /// Where the text is.
+    pub copy: PathBuf,
 }
 
 /// The copy of a run's text in its own folder. Circuitry Studio and
@@ -143,6 +158,15 @@ pub(crate) fn text_of_run(
     // `--as` runs the text of another file than the document's.
     let run_as = state.pointer("/runtime/last_run/text_path");
     let run_as = run_as.and_then(Value::as_str).map(Path::new);
+
+    let mut kept = document.kept.iter();
+    let is_it = |kept: &&KeptText| kept.hash == ran && kept.copy.is_file();
+    if let Some(kept) = kept.find(is_it) {
+        return TextOfRun {
+            text: Some(text_in(&kept.copy)),
+            not_the_text: None,
+        };
+    }
 
     // First what the run is said to be of, then where else its text can be.
     let (said, name) = if document.is_from_the_user {
@@ -322,6 +346,7 @@ mod tests {
                 file: self.at("release.yml"),
                 is_from_the_user: false,
                 run_dir: Some(self.at("run")),
+                kept: Vec::new(),
             }
         }
 
@@ -529,6 +554,7 @@ mod tests {
             file: folder.at(name),
             is_from_the_user: true,
             run_dir: None,
+            kept: Vec::new(),
         };
         // An older version, saved beside it.
         let before = plan(&named("before.yml"), &state);
@@ -908,5 +934,83 @@ mod tests {
                  a.yml has changed since this run began"
             )
         );
+    }
+
+    /// The document `release.yml`, with the texts that it and `part.yml` have now
+    /// kept as the run's.
+    fn with_kept_texts(folder: &Folder) -> DocumentOfRun {
+        let began = plan(&folder.release(), &json!({}));
+        let own = folder.at("release.yml");
+        let own = (own.as_path(), began.document_hash().unwrap());
+        let used = began.used_hashes().into_iter();
+        let texts = used.chain([own]).enumerate();
+        let kept = texts.map(|(nth, (file, hash))| {
+            let copy = folder.at("run").join(format!("{nth}.yml"));
+            std::fs::copy(file, &copy).unwrap();
+            KeptText {
+                file: file.to_path_buf(),
+                hash: hash.to_string(),
+                copy,
+            }
+        });
+        DocumentOfRun {
+            kept: kept.collect(),
+            ..folder.release()
+        }
+    }
+
+    #[test]
+    fn a_kept_text_of_a_used_document_stands_for_its_file() {
+        let folder = Folder::new();
+        folder.write("release.yml", &steps(&["use:part.yml"]));
+        folder.write("part.yml", &steps(&["old"]));
+        let document = with_kept_texts(&folder);
+        let began = folder.ran(None);
+        let ran = folder.ran(Some("part.yml"));
+        folder.write("part.yml", &steps(&["new"]));
+        // A step that hasn't begun, or that a state has no word of any more, too.
+        for state in [&ran, &began] {
+            let plan = plan(&document, state);
+            assert!(has(&plan, "part.old") && !has(&plan, "part.new"));
+            assert!(plan.is_of(state));
+            assert_eq!(plan.left_out().count(), 0);
+            let [used] = &plan.used_texts()[..] else {
+                panic!("not one");
+            };
+            assert_eq!((&*used.path, &*used.document), ("prime.part", "part.yml"));
+            let whole = |path: &Path| path.canonicalize().unwrap();
+            assert_eq!(whole(&used.file), whole(&folder.at("part.yml")));
+            assert_eq!(used.text, steps(&["old"]));
+        }
+        // It was written before the step began: then that is what ran.
+        let before = plan(&document, &began);
+        let ran = folder.ran(Some("part.yml"));
+        assert!(!before.is_of(&ran));
+        let plan = plan_after(&document, &ran, Some(&before));
+        assert!(has(&plan, "part.new") && !has(&plan, "part.old"));
+        // And once more since.
+        folder.write("part.yml", &steps(&["newest"]));
+        let plan = plan_after(&document, &ran, Some(&before));
+        assert_eq!(plan.left_out().collect::<Vec<_>>(), ["part.yml"]);
+        assert!(plan.used_texts().is_empty() && !has(&plan, "part.old"));
+    }
+
+    #[test]
+    fn a_kept_text_counts_also_with_another_file_of_a_prompt() {
+        let folder = Folder::new();
+        let asks = "  - {name: ask, type: prompt, template: {file: ask.md}}\n";
+        folder.write(
+            "release.yml",
+            &format!("{}{asks}", steps(&["use:part.yml"])),
+        );
+        folder.write("part.yml", &format!("effects:\n{asks}"));
+        folder.write("ask.md", "Which?");
+        let document = with_kept_texts(&folder);
+        let state = folder.ran(Some("part.yml"));
+        folder.write("ask.md", "Who?");
+        let kept = plan(&document, &state);
+        assert!(has(&kept, "ask") && has(&kept, "part.ask"));
+        assert!(kept.is_of(&state));
+        assert!(plan(&folder.release(), &state).lacks_a_text());
     }
 }

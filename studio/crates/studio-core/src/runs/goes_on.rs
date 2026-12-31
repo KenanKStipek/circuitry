@@ -54,6 +54,10 @@ impl Runs {
         let its = about.live_state.as_deref();
         let its = its.and_then(|live_state| run_folder::own_name(places, live_state));
         let its = its.and_then(|name| RunFolder::named(places, &name));
+        let state = about.live_state.as_ref();
+        let state = state.and_then(|state| std::fs::read(state).ok());
+        let state = state.and_then(|state| serde_json::from_slice(&state).ok());
+        let inputs = inputs_in(&state.unwrap_or_default());
         let variables = its.as_ref().map(|its| its.note.variables.clone());
         let launch = Launch {
             document: &document,
@@ -63,6 +67,7 @@ impl Runs {
             label: about.label.as_deref(),
             engine: &engine,
             from: None,
+            texts: TextsAtStart::of(&self.computer, &document, &about.works_in, &inputs),
             model: None,
             variables: variables.unwrap_or_default(),
             goes_on_with: Some(&about.run_id),

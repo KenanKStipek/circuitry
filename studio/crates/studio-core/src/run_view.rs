@@ -57,6 +57,8 @@ pub struct RunHead {
     pub label: Option<String>,
     /// The document's file name.
     pub document: String,
+    /// Another number when there is more to know of the steps in the document: `run_document` has them.
+    pub document_reads: u32,
     pub engine: String,
     /// What its steps have asked so far, `qwen3:8b`, or `3 models`.
     pub model: Option<String>,
@@ -711,6 +713,7 @@ impl<'a> Moment<'a> {
             name: self.known.name.clone(),
             label: self.header.label.clone(),
             document: self.header.document.clone(),
+            document_reads: self.reader.document_reads,
             engine: self.header.engine.clone(),
             model: self.model_asked(),
             status,
