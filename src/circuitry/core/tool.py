@@ -55,7 +55,7 @@ from ..secrets import (
     secret_ref,
     secret_ref_error,
 )
-from .cancellation import RunCancelledBySignal, get_token
+from .cancellation import RunCancelledBySignal, get_token, process_token
 from .concurrency import RUNTIME_CONFIG_KEY as _CONCURRENCY_LIMITER_KEY
 from .effect_identity import model_call, step_label
 from .expect import ExpectDef, evaluate_expect, expect_failure_summary
@@ -1441,6 +1441,9 @@ class ToolRuntime:
             # A program that was ended also gives a result, not a failure, where
             # any exit code will do: `allow_nonzero`, and `gpg`'s `verify`.
             ended_badly = failure is not None or (result is not None and bool(result.exit_code))
+            exit_code = result.exit_code if result is not None else failed_exit_code
+            if ended_badly and exit_code is not None:
+                process_token().wait_for_shutdown(exit_code)
             if ended_badly and get_token().is_set() and not get_token().in_cleanup():
                 # A real signal never reaches a tree-flow branch's own
                 # worker thread directly (`core.cancellation`'s own module

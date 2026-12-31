@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -144,3 +145,26 @@ def test_a_run_that_was_killed_ends_as_one_in_one_go(folders: Any, what: str, fi
         for each in (in_one_go, gone_on):
             each["log"].sort()
     assert gone_on == in_one_go
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_step_that_a_shutdown_ends_before_the_run_begins_again(folders: Any, first: str, second: str) -> None:
+    """A computer that shuts down ends every program, in any order."""
+    waits = "echo $$ > pid; test -e again || exec sleep 60; echo sent >> log"
+    long = _writes("long", "long").replace("echo long >> log", waits)
+    folder = folders(f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_asks()}, {long}]}}, {_does('last')}]")
+    runs = folder.runs
+    process = folder.start(first, "doc.yml")
+    runs.asked()
+    until = time.monotonic() + 60
+    while not (pid := runs.work / "pid").exists() or not pid.read_text().strip():
+        assert time.monotonic() < until, "the step didn't begin"
+        time.sleep(0.02)
+    os.kill(int(pid.read_text()), signal.SIGTERM)
+    time.sleep(0.3)
+    code, said = runs.dies(process, signal.SIGTERM)
+    assert code == 143, said
+    (runs.work / "again").touch()
+    runs.answer()
+    ended = folder.ends(folder.start(second, "--resume", runs.folder().name))
+    assert (ended["code"], ended["error"], ended["log"]) == (0, None, ["sent", "last"])

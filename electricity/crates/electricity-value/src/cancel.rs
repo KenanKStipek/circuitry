@@ -244,6 +244,22 @@ impl CancellationToken {
             && self.inner.signum.load(Ordering::SeqCst) == UNSET
     }
 
+    /// Whether a step's program with this *exit_code* can have been ended by a computer
+    /// that shuts down. That ends every program, and one can get its signal before this
+    /// process does. Then its step was cut off, and hasn't failed: a run that goes on
+    /// begins it again. So whoever asks this waits a moment for the signal that puts the
+    /// run aside (`core/cancellation.py::CancellationToken.wait_for_shutdown`).
+    pub fn may_be_shutdown(&self, exit_code: i32) -> bool {
+        const SIGKILL: i32 = 9;
+        let of_shell = exit_code - 128;
+        let ended_by = if exit_code < 0 { -exit_code } else { of_shell };
+        let run = CancellationToken {
+            inner: self.of_run(),
+            parent: None,
+        };
+        matches!(ended_by, SIGKILL | SIGTERM) && run.puts_aside(SIGTERM)
+    }
+
     /// If *signum* puts the run aside, *end* has to end this process, and gets what
     /// there is to say. Meanwhile no question closes: whoever wants to waits here for
     /// the end. Returns if the signal is one for the run.
