@@ -1027,7 +1027,7 @@ def test_resume_of_a_run_that_is_there_names_it_as_cof_answer_takes_it(runs: _Ru
     assert f"Several runs begin with '{run_id[:3]}': give more of the id." in said
 
 
-_TWO = "\n".join(
+_PAY_ANN_AND_BOB = "\n".join(
     f"      - {{type: if, if: {{mode: cel, expr: 'true'}}, then: [{{type: tool, name: ok, provider: ask, "
     f"params: {{question: Pay {who}?}}}}]}}"
     for who in ("Ann", "Bob")
@@ -1038,7 +1038,7 @@ _TWO = "\n".join(
 def test_a_form_for_one_of_two_questions_at_one_path_names_the_new_one(
     runs: _Runs, engine: str, tmp_path: Path
 ) -> None:
-    document = f"effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n{_TWO}\n"
+    document = f"effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n{_PAY_ANN_AND_BOB}\n"
     (runs.work / "doc.yml").write_text(document)
 
     def asks_both() -> dict[str, str]:
