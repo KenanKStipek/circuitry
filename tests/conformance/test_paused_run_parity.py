@@ -148,7 +148,9 @@ class _Runs:
     def waiting(self) -> list[Path]:
         """The folders of the questions that wait for an answer, as `cof answer` finds them."""
         with patch.dict(os.environ, {"CIRCUITRY_QUESTIONS_DIR": str(self.questions)}):
-            return [it.folder for run in all_runs() for it in run.questions if not it.is_answered]
+            found = [it for run in all_runs() for it in run.questions if not it.is_answered]
+        # The whole folder can go in between, when the run takes the answer.
+        return [it.folder for it in found if (it.folder / "question.json").exists()]
 
     def asked(self) -> Path:
         """The folder of the question that waits, once one does."""
