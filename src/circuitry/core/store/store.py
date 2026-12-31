@@ -161,7 +161,7 @@ def _prefixed_progress_cb(
 def _prefixed_query(
     callback: Callable[..., _T] | None, prefix: str
 ) -> Callable[..., _T] | None:
-    """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_prefixed_progress_cb`
+    """Wrap ``open_instance_id``, ``take_answer`` or ``ask_begins`` as :func:`_prefixed_progress_cb`
     wraps ``progress`` -- a query, not a notification, so this returns the
     parent's own answer for the nested path rather than forwarding void.
     """
@@ -296,6 +296,10 @@ class Store:
     #: The answer that the run has for the ``ask`` step at a path. ``None`` if it
     #: has no answers at all.
     take_answer: Callable[[str, Question], Answer | None] | None = None
+    #: Called when the ``ask`` step at a path begins, before anything of that is saved:
+    #: whether it goes on where an earlier run left it, the id of the question that it had
+    #: open then, and why it didn't go on (``core.resume.begin_step``).
+    ask_begins: Callable[[str, bool, str | None, str], None] | None = None
     #: Fired by a labelled loop (#861) at the start of every pass, before
     #: that pass's first effect -- ``(path, iteration, label)``, where
     #: ``path`` is the loop's own path (the same fallback :meth:`fire_report`
@@ -441,6 +445,7 @@ class Store:
             decision=self.decision,
             open_instance_id=self.open_instance_id,
             take_answer=self.take_answer,
+            ask_begins=self.ask_begins,
             pass_started=self.pass_started,
             _path_prefix=new_prefix,
             scope_names=(*self.scope_names, path),
@@ -521,6 +526,7 @@ class Store:
                 decision=_prefixed_decision_cb(self.decision, self._path_prefix),
                 open_instance_id=_prefixed_query(self.open_instance_id, self._path_prefix),
                 take_answer=_prefixed_query(self.take_answer, self._path_prefix),
+                ask_begins=_prefixed_query(self.ask_begins, self._path_prefix),
                 pass_started=_prefixed_pass_started_cb(self.pass_started, self._path_prefix),
                 scope_names=self.scope_names,
                 _record_node=self.record_node,
@@ -547,6 +553,13 @@ class Store:
         if self.take_answer is None:
             return None
         return self.take_answer(self.effect_path(name), question)
+
+    def ask_begins_at(
+        self, name: str, *, goes_on: bool, asked: str | None, began_again: str
+    ) -> None:
+        """The ``ask`` step *name* in this store begins: see :attr:`ask_begins`."""
+        if self.ask_begins is not None:
+            self.ask_begins(self.effect_path(name), goes_on, asked, began_again)
 
     def fire_effect_start(self, name: str, effect_node: dict[str, Any]) -> None:
         """Notify ``effect_start`` (if set) that *name* is about to dispatch,

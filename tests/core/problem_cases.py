@@ -15,6 +15,9 @@ TREE = (
 INPUT = "interface: {inputs: {topic: {type: string}}}\n"
 
 
+ASK = "{type: tool, name: go, provider: ask, params: {question: Go on?}}\n"
+
+
 def file_name(text: str) -> str:
     return "doc.json" if text.lstrip("\ufeff").startswith("{") else "doc.yml"
 
@@ -323,6 +326,11 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
     "a whole step, in a parameter": (
         "effects:\n" + STEP + "  - {type: tool, name: a, provider: json, params: {mode: parse, input: '{{&prime.look}}'}}\n",
         "whole-step", "effects[1].params.input", "'{{&prime.look}}'", "prime.look.value",
+    ),
+    "a question in a loop without a name": (
+        "effects:\n  - type: loop\n    while: {mode: cel, expr: 'true'}\n    max_iterations: 2\n    body:\n"
+        "      - type: dynamic\n        name: page\n        effects:\n          - " + ASK,
+        "asks-again", "effects[0].type", "type", None,
     ),
     "near miss of a type": (
         "effects:\n  - {type: promt, name: a, template: x}\n",

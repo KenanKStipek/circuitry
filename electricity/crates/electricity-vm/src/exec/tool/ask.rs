@@ -6,10 +6,20 @@ use crate::Frame;
 use electricity_ask::{
     Answer, PlacesOfRun, Question, ReadOptions, joined, read_form, refused_step_keys, value_of,
 };
-use electricity_bytecode::ToolOp;
+use electricity_bytecode::{LeafKind, NodeKind, Op, ToolOp};
 use electricity_tools::output_limit::MAX_OUTPUT_MB;
 use electricity_tools::{ErrorCause, PyExc, ToolError, ToolResult};
 use electricity_value::{Dict, Value};
+
+/// `core/resume.py::is_question`.
+pub(crate) fn is_question(op: &Op) -> bool {
+    match &op.kind {
+        NodeKind::Leaf(leaf) => {
+            matches!(leaf.as_ref(), LeafKind::Tool(tool) if is_ask(&tool.provider))
+        }
+        NodeKind::Control(_) => false,
+    }
+}
 
 pub(super) fn is_ask(provider: &str) -> bool {
     electricity_value::pycompat::py_strip(provider).to_lowercase()
