@@ -265,7 +265,7 @@ The last line always says which keys work where you are:
 | `ctrl+j` | A new line, in a text with `lines`. |
 | `ctrl+g` | Opens a text with `lines` in your editor: `$VISUAL`, else `$EDITOR`, else `vi`. |
 | `esc` | Later: the form goes away, and the run goes on waiting. `enter` shows it again, with what you had filled in. |
-| `ctrl+c` | Stops the run. In your editor, it is for the editor. |
+| `ctrl+c` | Stops the run. In your editor, it is for the editor. In [`cof answer`](#from-elsewhere), it only leaves that, as `esc` does there, and the last line says `ctrl+c Quit`. |
 
 - **A form shows all fields of a page.** If the fields are on several pages
   (`page`), you see all your answers at the end, before they are sent.
@@ -337,12 +337,26 @@ cof answer 1f0c --set what=change --set change=Shorter
 cof answer release '{"what": "stop"}' --step prime.approve --json
 ```
 
-The run is named by its id or the beginning of it, its label, its `name` or its
-document. The command says whether the run has taken the answer, and ends with exit
-code 1 if not. The first answer counts, wherever it is from. A file in it is looked
-up from the folder of the run. A step of a run can't answer: there, `cof answer` is
-an error. An answer that begins with `-` goes behind `--`, because it would be an
-option: `cof answer notes.yml -- -5`.
+```
+$ cof answer release publish
+release.yml (1f0c2a9b): prime.publish has its answer: publish
+```
+
+- **The run is named** by its label, its `name`, its document or its id. At least four
+  characters of the id are enough, if nothing else is called that. The number that a
+  question has in the list doesn't name a run, because the list can have changed.
+- **If several questions fit,** nothing is answered, and the error lists them. `--step` names
+  one by the path of its step. Two branches can ask at the same path. Each question there has
+  a number, which it keeps as long as it is open: `--step 'prime.both.ok#2'`.
+- **The command says** which run has taken the answer, and ends with exit code 1 if none has.
+  The first answer counts, wherever it is from.
+- **In the form, `esc` and Ctrl-C** leave the question open. The run goes on waiting, and a
+  countdown goes on. The last line says what counts then, and when:
+  `release.yml (1f0c2a9b) still waits: "stop" counts in 7s.`
+- **A file** in an answer is looked up from the folder of the run.
+- **A step of a run** can't answer: there, `cof answer` is an error.
+- **An answer that begins with `-`** goes behind `--`, because it would be an option:
+  `cof answer notes.yml -- -5`.
 
 **Without a terminal,** for instance in `cron` or in a pipe, a line on stderr says
 that a question waits. The run then waits as long as it takes, so give a run that
@@ -384,7 +398,7 @@ $ cof answer
 1. release.yml asks at prime.approve: Release notes for 1.2
    Run 1f0c2a9b, paused, not running, asked at 2026-12-30 09:12
 $ cof answer 1f0c publish
-prime.approve has its answer: publish
+release.yml (1f0c2a9b): prime.approve has its answer: publish
 release.yml goes on in this terminal.
 ```
 
@@ -403,7 +417,9 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   ends with the exit code of the run. It uses the engine that the run had, or `cof` if
   electricity isn't installed. A run that has all its answers goes on with `cof answer
   <run>`. `--no-start` only leaves the answer there, and so does `--json`, which gives
-  the command that goes on as `goes_on_with`.
+  the command that goes on as `goes_on_with`, or says why the run can't as `cannot_go_on`.
+- **If somebody else lets the run go on** while you fill in its form in `cof answer`, the form
+  goes along, with what you have typed. Your answer goes to the run that goes on.
 - **`osi`** lists such a run as `paused, not running`. `a` opens the form, and the answer starts
   the run again, which is then `osi`'s own. `x` forgets it. One that can't go on is listed as
   `can't go on`, and the status line says why.
