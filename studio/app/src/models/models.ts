@@ -18,6 +18,14 @@ export type RowGroup = { name: string; rows: ModelRow[]; problem: string | null 
 /** An address inside the page: it has no spaces. */
 export const keyOf = ({ provider, model }: NamedModel) => `${encodeURIComponent(provider)}/${encodeURIComponent(model)}`;
 
+/** Whether a word in *text* begins with *part*. */
+function beginsAWord(text: string, part: string): boolean {
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) {
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]!)) return true;
+  }
+  return false;
+}
+
 /**
  * What the list shows for what was typed: each group with the models that have all of its words in them, and at
  * the end the typed name itself, for each adapter. Nothing is there twice: the first group has it.
@@ -44,8 +52,9 @@ export function groupsFor(list: ModelList, agents: ModelGroup[], current: NamedM
     if (isNew(own)) groups.unshift({ name: "Chosen Now", rows: [own], problem: null });
   }
   const has = ({ provider, model, through }: ModelRow) => {
-    const text = `${model} ${provider} ${through}`.toLowerCase();
-    return words.every((word) => text.includes(word));
+    const [name, adapter] = [model.toLowerCase(), `${provider} ${through}`.toLowerCase()];
+    // Of an adapter only the start of a word counts, or `llama` would find every model of Ollama.
+    return words.every((word) => name.includes(word) || beginsAWord(adapter, word));
   };
   const found = groups.map((group) => ({ ...group, rows: group.rows.filter(has) }));
   const name = typed.trim();

@@ -50,6 +50,7 @@ const COMMANDS: &[&str] = &[
     "dismiss_run",
     "run_document",
     "last_run",
+    "unsaved_used",
     "before_go_on",
     "go_on",
     "earlier_line",

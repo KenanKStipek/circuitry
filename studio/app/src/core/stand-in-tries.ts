@@ -57,6 +57,9 @@ const NOTES: StartNote[] = [
 
 const AT_ONCE = 4;
 
+/** Where the prompt of `review` is with `?prompt=file`. */
+const IN_FILE = "prompts/review.md";
+
 type Tries = Pick<
   Core,
   | "beforeGoOn"
@@ -100,7 +103,8 @@ const isGoing = ({ status }: TryView) => status === "waits" || status === "runs"
 /**
  * Stands in for the app's tries of `review` in pass 2 of the run `issue`, and for the run that goes
  * on there. The other passes say the same. Any model but `qwen4` says what `molmo3:8b` said. With `?tries=yes` both are over, as in
- * `design/try.png`, with `?failed=yes` that of `qwen4` fails, and with `?notes=yes` there is something to say yes to before a start.
+ * `design/try.png`, with `?failed=yes` that of `qwen4` fails, and with `?notes=yes` there is something to say yes to before a start. With
+ * `?prompt=file` its prompt is in `prompts/review.md`, which a test puts there.
  */
 export function standInTries({ address, speed, tell, begin, readFile, runModel }: Around): Tries {
   const all: { view: TryView; timer?: ReturnType<typeof setTimeout> }[] = [];
@@ -124,13 +128,15 @@ export function standInTries({ address, speed, tell, begin, readFile, runModel }
     const untold = before.notes.find(({ key }) => !allow.includes(key));
     if (untold) throw new Error(untold.text);
   };
+  const isInFile = address.get("prompt") === "file";
   const stepOf = async (run: string, step: string): Promise<TryStep> => {
     const recorded = (await recordedTries()).step;
     const pass = /^(.*)\.iter_(\d+)\.review$/.exec(step);
     if (run !== recorded.run || !pass || !recorded.step.startsWith(`${pass[1]}.iter_`))
       throw new Error("There is no recording of this step");
     const names = recorded.names.map((name) => (name === "pass 2" ? `pass ${Number(pass[2]) + 1}` : name));
-    return { ...recorded, step, names };
+    if (!isInFile) return { ...recorded, step, names };
+    return { ...recorded, step, names, prompt: { file: IN_FILE, line: 1, text: await readFile(IN_FILE) } };
   };
   const beforeTry = async (run: string, step: string): Promise<BeforeStart> => {
     await stepOf(run, step);
@@ -208,6 +214,7 @@ export function standInTries({ address, speed, tell, begin, readFile, runModel }
     earlierLine: async (run) => (run === WENT_ON ? (await recordedTries()).earlier_line : null),
     async keep(run, step, changed: TryWith, open) {
       const { prompt, document } = await stepOf(run, step);
+      if (isInFile) return { files: changed.prompt === null ? [] : [{ path: IN_FILE, text: changed.prompt }], notes: [] };
       const before = open.find(({ path }) => path === document)?.text ?? (await readFile(document));
       const lines = (text: string, indent: string) => text.replace(/^(?=.)/gm, indent);
       const indent = " ".repeat(14);

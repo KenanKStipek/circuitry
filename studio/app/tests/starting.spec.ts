@@ -24,6 +24,43 @@ test("a document that needs more than a model is asked about before its first ru
   await expect(page.getByRole("banner")).toContainText("Running");
 });
 
+test("in the window before a run the keys of the menu run it, once", async ({ page }) => {
+  await page.goto("/?platform=linux&menu=first");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("textbox", { name: "issue" })).toBeFocused();
+  await page.keyboard.type("90m is read as 90 seconds");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("banner")).toContainText("Running");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Enter in a field of one line goes on to the button, and Shift+Enter begins another line", async ({ page }) => {
+  await page.goto("/?platform=linux");
+  await page.waitForSelector("html[data-ready]");
+  await page.keyboard.press("Control+o");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("issue.yml");
+  await page.keyboard.press("Control+Enter");
+  const dialog = page.getByRole("dialog");
+  const issue = dialog.getByRole("textbox", { name: "issue" });
+  await expect(issue).toBeFocused();
+  await page.keyboard.type("typed");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Run" })).toBeFocused();
+  await expect(issue).toHaveValue("typed");
+  const height = (await issue.boundingBox())!.height;
+  await issue.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("more");
+  await page.keyboard.press("Enter");
+  await expect(issue).toHaveValue("typed\nmore\n");
+  expect((await issue.boundingBox())!.height).toBeGreaterThan(3 * height);
+});
+
 test("a question about electricity waits for the one before the run, and nothing is on top of it", async ({ page }) => {
   await page.goto("/?platform=linux&needs=yes&electricity=older&looks=3000");
   await page.waitForSelector("html[data-ready]");

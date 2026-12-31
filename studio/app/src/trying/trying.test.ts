@@ -4,7 +4,7 @@ import { toast } from "../kit/toast";
 import type { BeforeStart, Core, OpenText, TryView } from "../core/core";
 import { standInCore } from "../core/stand-in-core";
 import { recordedTries } from "../core/stand-in-tries";
-import { AS_IT_RAN, createTrying, withoutEnd } from "./trying";
+import { AS_IT_RAN, createTrying, withoutEnd, type TryingStart } from "./trying";
 
 const RUN = "issue";
 const REVIEW = "prime.triage.fix.iter_1.review";
@@ -16,12 +16,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function open(address = "", answers: Partial<Core> = {}) {
+async function open(address = "", answers: Partial<Core> = {}, saveUsed: TryingStart["saveUsed"] = async () => []) {
   await recordedTries();
   const core: Core = { ...standInCore(new URLSearchParams(address)), ...answers };
   const failed = vi.fn<(error: unknown) => void>();
   const change = vi.fn<(files: OpenText[]) => Promise<void>>(async () => {});
-  const trying = createTrying({ core, failed, openTexts: () => [], change });
+  const trying = createTrying({ core, failed, openTexts: () => [], saveUsed, change });
   await core.onRunNews(trying.hear);
   const pass = async (milliseconds = 0) => {
     await vi.advanceTimersByTimeAsync(milliseconds);
@@ -65,6 +65,35 @@ describe("a try", () => {
     trying.chooseBeside(-5);
     await pass();
     expect([trying.chosen(), trying.changed().model]).toEqual([AS_IT_RAN, null]);
+  });
+
+  it("sends a prompt that has a file whole, for the file can be another one by now", async () => {
+    const { step } = await recordedTries();
+    const prompt = { ...step.prompt!, file: "prompts/review.md" };
+    const { trying } = await open("", { tryStepOf: async () => ({ ...step, prompt }) });
+    expect([trying.changed().prompt, trying.isEdited()]).toEqual([prompt.text, false]);
+  });
+
+  it("saves the files that it reads, and names those that aren't", async () => {
+    const saveUsed = vi.fn<TryingStart["saveUsed"]>(async () => []);
+    const tryStep = vi.fn<Core["tryStep"]>(async () => "try-1");
+    const { trying } = await open("", { tryStep }, saveUsed);
+    const nothing = { prompt: null, model: null };
+    // Before it is opened, too: a prompt can be in a file.
+    expect(saveUsed.mock.calls).toEqual([[{ try: { run: RUN, step: REVIEW, changed: nothing } }]]);
+    trying.setText(NEWER);
+    const changed = trying.changed();
+    saveUsed.mockResolvedValueOnce(null);
+    await trying.try();
+    expect(saveUsed).toHaveBeenLastCalledWith({ try: { run: RUN, step: REVIEW, changed } });
+    expect([tryStep.mock.calls.length, trying.asked()]).toEqual([0, null]);
+    saveUsed.mockResolvedValueOnce(["prompts/tone.md"]);
+    await trying.try();
+    flush();
+    expect(tryStep).not.toHaveBeenCalled();
+    expect(trying.asked()).toMatchObject({ what: "try", unsaved: ["prompts/tone.md"] });
+    await trying.startAsked();
+    expect(tryStep).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the text of each step until the app is closed", async () => {
@@ -140,6 +169,7 @@ describe("a try", () => {
       core: { ...standInCore(new URLSearchParams()), tryStepOf: async () => step },
       failed: () => {},
       openTexts: () => [],
+      saveUsed: async () => [],
       change: async () => {},
     });
     expect(await other.open(RUN, REVIEW)).toBe(false);
@@ -155,6 +185,24 @@ describe("a run that goes on", () => {
     expect(trying.chosen()).toBe(second!.id);
     expect(await trying.goOnWithReply(first!.id)).toBe("new");
     expect(goOn.mock.calls[0]![2]).toEqual({ try: first!.id });
+  });
+
+  it("saves the files that it reads before anything is said of it", async () => {
+    const saveUsed = vi.fn<TryingStart["saveUsed"]>(async () => []);
+    const beforeGoOn = vi.fn<Core["beforeGoOn"]>(async () => (await recordedTries()).before_go_on);
+    const goOn = vi.fn<Core["goOn"]>(async () => "new");
+    const { trying } = await open("tries=yes", { beforeGoOn, goOn }, saveUsed);
+    saveUsed.mockResolvedValue(null);
+    await trying.askGoOn(RUN, REVIEW, "review", null);
+    expect(await trying.goOnWithReply(trying.chosen())).toBeNull();
+    expect(saveUsed.mock.calls.slice(1)).toEqual([[{ go_on: RUN }], [{ go_on: RUN }]]);
+    expect(beforeGoOn).not.toHaveBeenCalled();
+    saveUsed.mockResolvedValue(["prompts/tone.md"]);
+    expect(await trying.goOnWithReply(trying.chosen())).toBeNull();
+    flush();
+    expect(goOn).not.toHaveBeenCalled();
+    expect(trying.asked()).toMatchObject({ what: "go-on", unsaved: ["prompts/tone.md"] });
+    expect(await trying.startAsked()).toBe("new");
   });
 
   it("is told of what fits the latest choice, also when an earlier answer comes later", async () => {

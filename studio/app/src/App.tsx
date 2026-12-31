@@ -3,7 +3,7 @@ import { createEffect, For, onSettled, Show } from "solid-js";
 import { canRun, COMMANDS, hereFor, isAvailable, menuCommands, runCommand } from "./commands/commands";
 import { CommandPalette } from "./commands/CommandPalette";
 import { HelpSheet } from "./commands/HelpSheet";
-import { isFunctionKey, isTyping, matchesKeys } from "./commands/keys";
+import { isFunctionKey, isTyping, matchesKeys, pressOfKeys } from "./commands/keys";
 import type { Core } from "./core/core";
 import { ElectricityDialogs, ElectricityLine } from "./electricity/ElectricityLine";
 import { FlowScreen } from "./flow/FlowScreen";
@@ -50,7 +50,13 @@ export function App(props: AppProps) {
     const again = last.id === id && last.from !== from && performance.now() - last.at < SAME_PRESS_MS;
     if (again) return;
     last = { id, from, at: performance.now() };
-    if (!ignored) runCommand(id, studio);
+    if (ignored) return;
+    const command = COMMANDS.find((command) => command.id === id);
+    if (from === "menu" && command?.keys?.startsWith("mod+") && studio.asks() && !canRun(command, studio)) {
+      // The menu takes its keys before the page hears them, but the window that is open can have the same ones.
+      const press = pressOfKeys(command.keys, studio.info.platform);
+      (document.activeElement ?? document.body).dispatchEvent(press);
+    } else runCommand(id, studio);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
