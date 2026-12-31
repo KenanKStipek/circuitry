@@ -67,6 +67,24 @@ it("asks for the inputs, with those of the last time, and not without one that i
   expect(startRun).toHaveBeenCalledWith("issue.yml", given, { label: null, engine: null, allow: [] });
 });
 
+it("leaves Enter to an input method that ends a word with it", async () => {
+  const span = { start: { line: 0, column: 0, offset: 0 }, end: { line: 0, column: 0, offset: 0 } };
+  const input = { declared: true, type: "string", default: null, description: null, document_path: "", span };
+  const { key, press, openFolder } = await open("", {
+    beforeRun: async () => before({ inputs: [{ ...input, name: "issue", required: true }] }),
+  });
+  await openFolder();
+  await press("▶ Run");
+  const field = await screen.findByRole("textbox", { name: "issue string" });
+  field.focus();
+  for (const word of [{ isComposing: true }, { keyCode: 229 }]) {
+    await key("Enter", word);
+    expect(document.activeElement, JSON.stringify(word)).toBe(field);
+  }
+  await key("Enter", { keyCode: 13 });
+  expect(document.activeElement?.textContent).toBe("Run");
+});
+
 it("asks once more when the document needs something else than was shown, with the inputs as they were given", async () => {
   const span = { start: { line: 0, column: 0, offset: 0 }, end: { line: 0, column: 0, offset: 0 } };
   const input = { declared: true, type: "string", default: null, description: null, document_path: "", span };

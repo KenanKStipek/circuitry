@@ -56,10 +56,10 @@ Show the questions that wait for a person, and answer one.
 
 | Option | What it does |
 | --- | --- |
-| `RUN` | The run: its id or the beginning of it, its label, or the name of its document. |
+| `RUN` | The run: its label, the name of its document, or its id or at least the first 4 characters of it. |
 | `ANSWER` | The answer to a question, or a JSON object with a value for each field of a form. One that begins with - goes behind --. |
 | `--set` NAME=VALUE | The answer to one field of a form. Repeat it for others. |
-| `--step` PATH | The step that asks, if several do. Without pass numbers, it is any pass. |
+| `--step` PATH | The step that asks, if several do. Without pass numbers, it is any pass. PATH#2 is one of several questions at one path, as the list has them. |
 | `--no-start` | Leave the answer of a paused run beside its question, and don't let the run go on now. |
 | `--forget` | Remove a paused run, with its questions and what it has done so far. |
 | `--yes` | With `--forget`: don't ask first. |

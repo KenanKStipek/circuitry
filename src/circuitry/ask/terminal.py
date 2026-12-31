@@ -74,6 +74,8 @@ class Asked:
     places: Places | None = None
     clock: Callable[[], Clock] = lambda: Clock(0)
     command: str | None = None
+    #: What Ctrl-C does, as ``esc`` does, if it doesn't stop the run.
+    ctrl_c: str | None = None
 
 
 @dataclass(frozen=True)
