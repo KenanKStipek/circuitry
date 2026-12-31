@@ -34,12 +34,14 @@ pub(super) fn has_finished_passes(store: &Store, meta: &NodeRef) -> bool {
 }
 
 /// The loop has no passes that a later run could keep, or none yet: which of the two lists in
-/// its *meta* go.
+/// its *meta* go. `progress` comes after the digests, as in a loop that is new.
 pub(super) fn forget(meta: &NodeRef, finished: bool, digests: bool) {
-    for (goes, field) in [(finished, FINISHED), (digests, DIGESTS)] {
-        if goes {
-            super::pop_leaf(meta, field);
-        }
+    if finished {
+        super::pop_leaf(meta, FINISHED);
+    }
+    if digests && meta.borrow().contains_key(&key(DIGESTS)) {
+        super::pop_leaf(meta, DIGESTS);
+        super::pop_leaf(meta, "progress");
     }
 }
 

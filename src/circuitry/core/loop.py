@@ -604,8 +604,10 @@ class LoopRuntime:
                 meta.pop("failed_passes", None)
             if not self.resume or not is_parallel(self.defn):
                 meta.pop("finished_passes", None)
-            if not self.resume or self.defn.each_def is None:
-                meta.pop("item_digests", None)
+            if (not self.resume or self.defn.each_def is None) and "item_digests" in meta:
+                # `progress` comes after them, as in a loop that is new.
+                del meta["item_digests"]
+                meta.pop("progress", None)
             if self.resume is True:
                 # A run in one go has them only at the loop's end.
                 node.pop("last", None)

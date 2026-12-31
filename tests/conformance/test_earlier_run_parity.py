@@ -61,6 +61,7 @@ FIELDS: dict[str, set[str]] = {
     "report": {"created_at", "completed_at", "dry_run"},
     "conditional": {
         *_ENDS, "label", *_NOTES, *_TOKENS, *_ANSWER, "labels", "condition_result", "branch",
+        "branch_failed",
     },
     "loop": {
         *_ENDS, *_NOTES, *_TOKENS, *_ANSWER, "labels", "min_iterations", "max_iterations",
@@ -271,7 +272,7 @@ STAYS: dict[tuple[str, str], dict[str, str]] = {
         "unnamed": "",
         # The next `--resume` still keeps those passes, if the loop runs then.
         "finished_passes": "with too long a list, tree",
-        "item_digests": "with too long a list, tree",
+        "item_digests": "with too long a list",
         "pass_labels": "with too long a list, tree",
     },
 }

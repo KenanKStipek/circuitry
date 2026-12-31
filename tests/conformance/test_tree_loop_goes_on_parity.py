@@ -248,16 +248,23 @@ _IN_A_PASS = _loop(_loop(*_AB, of="outer.parts"), name="outer", flow="chain")
 
 
 @pytest.mark.parametrize(
-    ("document", "path", "items", "others"),
+    ("document", "path", "items", "others", "then"),
     [
-        (_loop(*_AB), "prime.files.iter_1", ["0", "1"], ["0", "new"]),
-        (_USED, "prime.it.files.iter_1", ["0", "1"], None),
-        (_IN_A_PASS, "prime.outer.iter_0.files.iter_1", [{"parts": ["0", "1"]}], [{"parts": ["0", "new"]}]),
+        (_loop(*_AB), "prime.files.iter_1", ["0", "1"], ["0", "new"], ["a-new"]),
+        (_USED, "prime.it.files.iter_1", ["0", "1"], None, []),
+        (
+            _IN_A_PASS,
+            "prime.outer.iter_0.files.iter_1",
+            [{"parts": ["0", "1"]}],
+            [{"parts": ["0", "new"]}],
+            # The pass of the loop around it has another item, too.
+            ["a-0", "a-new", "b-0"],
+        ),
     ],
     ids=["a loop", "in a used document", "in a pass"],
 )
 def test_resume_until_a_step_in_a_pass(
-    two: _Two, document: str, path: str, items: list[Any], others: list[Any] | None
+    two: _Two, document: str, path: str, items: list[Any], others: list[Any] | None, then: list[str]
 ) -> None:
     """It is refused if the pass is kept, and not if another item is there now."""
     (two.runs.work / "child.yml").write_text(f"effects:\n  - {_loop(*_AB)}\n")
@@ -270,7 +277,7 @@ def test_resume_until_a_step_in_a_pass(
     assert "--resume doesn't run it again" in " ".join(said.split())
     if others is not None:
         log, _ = two.goes_on(state, *until, "-e", f"items={json.dumps(others)}")
-        assert log == ["a-new"]
+        assert sorted(log) == then
 
 
 def test_from_a_step_in_a_pass_and_then_resume(two: _Two) -> None:
