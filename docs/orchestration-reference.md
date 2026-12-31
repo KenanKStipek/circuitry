@@ -3937,10 +3937,14 @@ redoing differently — neither is safe to reuse. Until such a node reruns, it k
 its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
 have no "later in the chain" to protect. A branch that didn't finish goes on
-inside, by the same rules as anywhere else, if it has a name or is an `if`. It begins again
-if another branch has a step with its name, or with a name of a step in that `if`, because
-both write the same node. After a stop (Ctrl-C, SIGTERM, a closed terminal or a limit of
-the run), the whole dynamic begins again if two of its branches have a step of the same name.
+inside, by the same rules as anywhere else, if it has a name or is an `if`.
+
+<a id="branches-that-share-a-name"></a>
+In a `flow: tree` group, branches that have a step's name in common begin again, also one
+that had finished, because the state has only one of the two steps. That counts for steps
+in an `if` or a loop without a name, too, also in the part of an `if` that didn't run. A
+question that was answered in such a branch is asked again. Give the steps different
+names, and each branch is kept.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished
@@ -4249,10 +4253,9 @@ there whole, and one that was stopped has its finished steps. The step that was
 stopped in it has a `meta.created_at` and no `meta.completed_at`, and a branch
 that never started isn't there. The `dynamic` itself has the stop as its
 `meta.error`, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume).
-If two of its branches have a step of the same name, it keeps nothing of its
-branches and begins again as a whole, because the state has only one of the
-two. That counts for steps in an `if` or a loop without a name, too, also in
-the part of an `if` that didn't run. If only its `finally:` has a step of the
+Branches that have a step's name in common
+[begin again](#branches-that-share-a-name), because the state has only one of the
+two. If only its `finally:` has a step of the
 same name as one in a branch, what that branch did is kept, but after several
 stops in a row it can run again.
 A **named** `loop` with `flow: tree` keeps what its passes did in the same
@@ -4416,8 +4419,8 @@ run then starts at the first step of the group, and a warning says so:
   second pass of a loop without a name around it. A branch begins with nothing in it, so
   the state doesn't say what each of them had found;
 - a `flow: tree` group in which more than one branch has a step of the same name. The state
-  has only one of the two. After Ctrl-C or SIGTERM, `--resume` starts such a group again as a
-  whole, too.
+  has only one of the two. `--resume` begins [only those branches](#branches-that-share-a-name)
+  again. Give the steps different names, and each branch is kept.
 
 The step that you name has to be in the group all the same. `--set` in such a group is an
 error, since its value would be lost.

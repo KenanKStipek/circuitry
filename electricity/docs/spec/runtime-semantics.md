@@ -2055,11 +2055,14 @@ the document, once each one that had started has returned: `core/dynamic.py`'s `
 `exec/dynamic.rs`. So its node is that of a chain that was stopped: a finished branch whole, a
 cut-off leaf with `created_at` and `completed_at: null`, nothing of a branch that never started,
 and the interrupt text as its own `meta.error`. The merge comes before its `finally:`, which reads
-what the branches did. If two branches have a step of one name (in an unnamed `if` or loop, too,
-and whether or not it ran), the group has only one of the two nodes. Then nothing of its branches
-is kept, nor what `meta.unnamed` and `meta.writes` have of them, and the group begins again as a
-whole (`_forget_shared_names`, `share_a_name`). So it is, too, if the signal comes in its `finally:`.
-If only the `finally:` has a step of the name of one in a branch, the branches are kept. But each
+what the branches did.
+
+When `--resume` enters an unfinished `flow: tree` group, after a stop, a failure or a kill, the
+branches that have a step's name in common with another one begin again, finished or not: the group
+has only one of the two nodes. The names in an unnamed `if` or loop count, whether or not they ran.
+Before any branch begins, the group drops its nodes under all names of those branches, their records
+in `meta.unnamed` and their entries in `meta.writes` (`_forget_shared_names`,
+`forget_shared_names`). The other branches are kept, and can have none of the names that go. If only the `finally:` has a step of the name of one in a branch, the branches are kept. But each
 `finally:` writes over that node once more, and `before` keeps the branch's version only for the
 first two times (the rule for `before`, below). After that the branch's step runs again.
 
@@ -2134,8 +2137,8 @@ run in an `if`, its record has `next`, too (see below).
   unnamed loop starts from its first pass.
 - In a `flow: tree` group, a branch writes its record to the group's node
   directly, not to its isolated state. A finished unnamed branch gives the
-  nodes of its steps to the merge. An unfinished `if` goes on inside with a copy of them, if
-  no other branch has a step with one of their names (`_goes_on_without_a_name`). Any other
+  nodes of its steps to the merge. An unfinished `if` goes on inside with a copy of them
+  (`_goes_on_without_a_name`). Any other
   unfinished one starts without them, and its record and those under its key are dropped.
 - Nothing is recorded in a `finally:`, or in the passes of an unnamed
   `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a

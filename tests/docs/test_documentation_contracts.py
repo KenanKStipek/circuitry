@@ -82,6 +82,9 @@ def test_the_reference_says_everywhere_that_a_resume_keeps_the_passes_and_branch
     assert "A `dynamic` with `flow: tree` keeps what its branches have done" in stopping
     assert "A **named** `loop` with `flow: tree` keeps what its passes did in the same way." in stopping
     assert "One without a name begins again as a whole." in stopping
+    [shared] = [p for p in paragraphs if "branches that have a step's name in common begin again, also one" in p]
+    assert "That counts for steps in an `if` or a loop without a name, too" in shared
+    assert "[begin again](#branches-that-share-a-name)" in stopping
     [after_until] = [p for p in paragraphs if p.startswith("**To go on after `--until`**")]
     assert "a loop without a name begins again" in after_until
     assert "flow: tree" not in after_until
