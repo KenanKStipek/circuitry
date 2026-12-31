@@ -407,6 +407,8 @@ class _Expected:
         }
         #: The run was killed when a step began. What has just ended can be in the state, or not.
         self._can_be_late = copy.by is not None
+        #: The branches that share a name, in a group that isn't over.
+        self._begin_again: set[int] = set()
         self.must: list[_Run] = []
         self.may: list[_Run] = []
         #: What has failed before the copy and fails once more, because all of it begins again.
@@ -422,18 +424,20 @@ class _Expected:
     def _is_over(self, run: _Run) -> bool:
         return all(id(step) in self.known for step in run.steps())
 
-    def _go_on(self, run: _Run, *, in_try: bool = False, sharing: list[_Run] | None = None) -> None:
+    def _go_on(self, run: _Run, *, in_try: bool = False) -> None:
         """*in_try*: in a try that isn't over. A step that has failed there runs again, and
-        so does all of a `use` that has failed with it: its steps leave the state then. *sharing*:
-        where the steps go of the branches around which the group isn't over."""
+        so does all of a `use` that has failed with it: its steps leave the state then."""
         steps = list(run.steps())
         if run.is_shared and any(id(step) not in self.done_before for step in steps):
             if self._is_over(run):
                 raise _Unsure
             is_over = all(id(step) in self.done for step in steps)
-            sharing = self.may if is_over and self._can_be_late else self.must
-        if run.is_sharing and sharing is not None:
-            sharing += steps
+            body = run.parts[0] if run.parts[-1].is_finally else run
+            for branch in body.parts:
+                if branch.is_sharing:
+                    (self.may if is_over and self._can_be_late else self.must).extend(branch.steps())
+                    self._begin_again.add(id(branch))
+        if id(run) in self._begin_again:
             return
         if run.is_finally:
             is_over = all(id(step) in self.done for step in steps)
@@ -474,7 +478,7 @@ class _Expected:
                 self.must.append(run)
         else:
             for part in run.parts:
-                self._go_on(part, in_try=in_try or run.is_try, sharing=None if run.is_sharing else sharing)
+                self._go_on(part, in_try=in_try or run.is_try)
 
 
 def _counted(log: list[str], what: str) -> Counter[str]:
