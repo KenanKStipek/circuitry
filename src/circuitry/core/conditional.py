@@ -225,6 +225,7 @@ class ConditionalRuntime:
             # again, fresh, if *this* call's own condition eval fails.
             meta["completed_at"] = None
             meta["error"] = None
+            meta.pop("branch_failed", None)
             meta["mode"] = self.defn.condition.mode
             decision = self.defn.condition.decision
             meta["threshold"] = decision.threshold if decision else self.defn.threshold
@@ -292,6 +293,7 @@ class ConditionalRuntime:
             except BaseException as e:
                 from .dynamic import _error_text
 
+                self._note_branch_failure(record, e)
                 record["error"] = _error_text(e)
                 record["completed_at"] = _now_iso()
                 raise
@@ -405,6 +407,8 @@ class ConditionalRuntime:
                 self.defn.name or "<unnamed>",
                 e,
             )
+            if meta:
+                meta["completed_at"] = None  # The branch is yet to come.
             result = False
             condition_error: str | None = str(e)
         else:
@@ -483,8 +487,10 @@ class ConditionalRuntime:
         region = RegionResume(
             placed.rest
             if placed
-            else saved_branch is not None and saved_branch == branch
+            else saved_branch is not None and saved_branch == branch,
+            self.runtime_config,
         )
+
         def stops_before(index: int) -> None:
             if record is not None:
                 record["next"] = index
@@ -565,7 +571,7 @@ class ConditionalRuntime:
                 use_inputs_changed = False
                 if (
                     is_use
-                    and region.asks_nodes
+                    and region.asks_inputs
                     and effect_completed_ok(existing_node)
                 ):
                     from .use import use_rerun_for_changed_inputs
@@ -582,6 +588,7 @@ class ConditionalRuntime:
                         timeout_seconds=self.timeout_seconds,
                     )
 
+                region.raise_if_failed(effect, existing_node, by_name=True)
                 if region.reuses(idx, existing_node) and not use_inputs_changed:
                     if self.verbose and not is_prompt and not is_report:
                         _console.print(
@@ -830,6 +837,7 @@ class ConditionalRuntime:
                     "effects": executed_effects,
                 }
             if meta:
+                self._note_branch_failure(meta, e)
                 meta["error"] = str(e)
                 meta["completed_at"] = _now_iso()
             raise
@@ -855,6 +863,12 @@ class ConditionalRuntime:
                 meta["error"] = _error_text(e)
                 meta["completed_at"] = _now_iso()
             raise
+
+    def _note_branch_failure(self, meta: dict[str, Any], exc: BaseException) -> None:
+        """Its ``on_error`` only takes a failure of the condition, and ``meta.error`` can be
+        that of either. So *meta* says if the branch failed (``failure_to_hand_on``)."""
+        if self.defn.on_error != "fail" and isinstance(exc, Exception):
+            meta["branch_failed"] = True
 
     def _effect_record(self, *, effect: EffectDef, index: int) -> dict[str, Any]:
         effect_name = getattr(effect, "name", None)

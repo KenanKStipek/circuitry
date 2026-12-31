@@ -40,6 +40,7 @@ from .document_check import structural_errors
 from .effect_identity import call_path, model_call, nested_container, step_label
 from .expect import (
     ExpectDef,
+    ExpectResult,
     evaluate_expect,
     expect_failure_summary,
     only_later_attempts,
@@ -65,6 +66,7 @@ from .prompt_files import (
 )
 from .provider_names import unknown_tool_errors
 from .resume import (
+    AFTER_RESTART_KEY,
     WRITTEN_OVER,
     Cursor,
     Resume,
@@ -662,11 +664,15 @@ class _SavedChildRun:
     inputs: Any
     orchestration_sha256: Any
     expect_failed: bool = False
+    #: After a restart: what the ``expect:`` of this try had said already.
+    expect: dict[str, Any] | None = None
     #: Those that had failed before the one in which the run ended.
     attempts: Sequence[dict[str, Any]] = ()
 
     @classmethod
-    def of(cls, node: dict[str, Any], *, record_children: bool) -> _SavedChildRun | None:
+    def of(
+        cls, node: dict[str, Any], *, record_children: bool, after_restart: bool
+    ) -> _SavedChildRun | None:
         """None if nothing in *node* can be gone on with. A ``use`` that has ended keeps
         its child's steps only with *record_children* (or as its output). While it runs,
         the state has them in any case (#1230)."""
@@ -681,12 +687,15 @@ class _SavedChildRun:
         if has_ended or not isinstance(attempts, list):
             attempts = []
         expect = meta.get("expect")
+        has_said = isinstance(expect, dict) and "result" in expect and not waited_for_next_attempt
         return cls(
             inputs=meta.get("inputs"),
             orchestration_sha256=meta.get("orchestration_sha256"),
             expect_failed=isinstance(expect, dict)
             and not expect.get("result")
-            and not waited_for_next_attempt,
+            and not waited_for_next_attempt
+            and not after_restart,
+            expect=copy.deepcopy(expect) if after_restart and has_said else None,
             attempts=[each for each in attempts if isinstance(each, dict)],
         )
 
@@ -1901,7 +1910,11 @@ class UseRuntime:
         saved_child_run: _SavedChildRun | None = None
         placed = self.resume if isinstance(self.resume, Cursor) else None
         if self.resume is True:
-            saved_child_run = _SavedChildRun.of(node, record_children=record_children)
+            saved_child_run = _SavedChildRun.of(
+                node,
+                record_children=record_children,
+                after_restart=bool(self.runtime_config.get(AFTER_RESTART_KEY)),
+            )
         meta["created_at"] = _now_iso()
         meta["completed_at"] = None
         meta["orchestration"] = legacy_ref
@@ -2403,22 +2416,26 @@ class UseRuntime:
                     # A false or unreadable expectation fails this attempt —
                     # retries/on_error apply exactly like any other failure.
                     if self.defn.expect is not None:
-                        with (
-                            model_call(store, self.defn.name),
-                            without_the_users_addresses(self.runtime_config),
-                        ):
-                            outcome = evaluate_expect(
-                                self.defn.expect,
-                                value=node["value"],
-                                meta=meta,
-                                ctx=ctx,
-                                adapter=self.adapter,
-                                model=self.model
-                    and model_argument(self.adapter, self.model, self.runtime_config),
-                                timeout_seconds=self.timeout_seconds,
-                                effect_label=f"use '{self.defn.name}'",
-                                where=step_label("expect of use", store, self.defn.name),
-                            )
+                        said_before = saved_child_run.expect if resume_child is True and saved_child_run else None
+                        if said_before is not None:
+                            outcome = ExpectResult(bool(said_before["result"]), said_before)
+                        else:
+                            with (
+                                model_call(store, self.defn.name),
+                                without_the_users_addresses(self.runtime_config),
+                            ):
+                                outcome = evaluate_expect(
+                                    self.defn.expect,
+                                    value=node["value"],
+                                    meta=meta,
+                                    ctx=ctx,
+                                    adapter=self.adapter,
+                                    model=self.model
+                        and model_argument(self.adapter, self.model, self.runtime_config),
+                                    timeout_seconds=self.timeout_seconds,
+                                    effect_label=f"use '{self.defn.name}'",
+                                    where=step_label("expect of use", store, self.defn.name),
+                                )
                         meta["expect"] = outcome.meta
                         if not outcome.passed:
                             raise RuntimeError(

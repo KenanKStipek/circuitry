@@ -1,0 +1,144 @@
+"""After a restart, a run goes on exactly where it was (#1258, #1259).
+
+What had ended, well or not, doesn't run again: a run that was killed while a question was
+open ends as one that nobody has killed, with the same steps, state, error and exit code.
+Each step writes its name into a file when it runs, so one that is done twice is there twice.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
+from .test_kept_state_random import _comparable
+from .test_paused_run_parity import _ASKS, _PAIRS, _Runs, _writes
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
+
+
+def _fails(name: str, on_error: str = "fail") -> str:
+    return _writes(name, name, then="; exit 3").replace("{type: tool,", f"{{type: tool, on_error: {on_error},")
+
+
+def _does(*names: str) -> str:
+    return ", ".join(_writes(name, name) for name in names)
+
+
+def _asks(name: str = "go") -> str:
+    return _ASKS.replace("name: go", f"name: {name}")
+
+
+_YES = "{mode: cel, expr: 'true'}"
+_BROKEN = "{mode: cel, expr: 'state.prime.nothing.here > 1', strict: true}"
+#: Fails with another type of exception, which the text of a group names.
+_NO_JSON = "{type: tool, name: bad, provider: json, params_json: '[{{input.nothing}}'}"
+
+#: The question is `go`, and a second one `again`.
+_DOCUMENTS = {
+    "a step was passed over": f"effects: [{_fails('lint', 'skip')}, {_does('upload')}, {_asks()}, {_does('announce')}]",
+    "two questions": f"effects: [{_fails('lint', 'continue')}, {_asks()}, {_does('pay')}, {_asks('again')}, {_does('receipt')}]",
+    "a group was passed over": f"effects: [{{type: dynamic, name: all, on_error: skip, effects: [{_does('one')}, {_fails('two')}]}}, {_asks()}, {_asks('again')}, {_does('last')}]",
+    "a use was passed over": f"effects: [{{type: use, name: child, path: failing.yml, on_error: skip}}, {_asks()}, {_does('last')}]",
+    "the question of an if was passed over": f"effects: [{{type: if, name: gate, on_error: skip, if: {_BROKEN}, then: [{_does('one')}]}}, {{type: if, on_error: skip, if: {_BROKEN}, then: [{_does('two')}]}}, {_asks()}, {_does('last')}]",
+    "an if goes on in its else": f"effects: [{{type: if, name: gate, on_error: continue, if: {_BROKEN}, then: [], else: [{_does('one')}, {_asks()}, {_does('two')}]}}, {_does('last')}]",
+    "an else had failed": f"effects: [{{type: dynamic, name: all, effects: [{{type: if, on_error: continue, if: {_BROKEN}, then: [], else: [{_fails('one')}]}}, {_does('never')}], finally: [{_asks()}]}}, {_does('last')}]",
+    "a while that couldn't be asked": f"effects: [{{type: loop, name: some, on_error: continue, max_iterations: 3, while: {_BROKEN}, body: [{_does('one')}]}}, {_asks()}, {_does('last')}]",
+    "a pass was passed over": f"effects: [{{type: loop, name: some, on_error: continue, each: {{in: input.items, as: it}}, body: [{_does('draft')}, {{type: if, if: {{mode: cel, expr: 'state.it != 2'}}, then: [{_fails('bad')}]}}, {_asks()}, {_does('sent')}]}}, {_does('last')}]",
+    "a pass of a while was passed over": f"effects: [{{type: loop, name: some, on_error: continue, max_iterations: 5, while: {{mode: cel, expr: 'state.iter.count < 4'}}, body: [{_does('draft')}, {{type: if, if: {{mode: cel, expr: 'state.iter.index != 2'}}, then: [{_fails('bad')}]}}, {_asks()}, {_does('sent')}]}}, {_does('last')}]",
+    "a step in a pass was passed over": f"effects: [{{type: loop, name: some, each: {{in: input.items, as: it}}, body: [{_fails('lint', 'skip')}, {_does('draft')}, {_asks()}, {_does('sent')}]}}]",
+    "a pass beside others had failed": f"effects: [{{type: loop, name: some, flow: tree, each: {{in: input.items, as: it}}, body: [{{type: if, if: {{mode: cel, expr: 'state.it != 2'}}, then: [{_fails('bad')}]}}, {_asks()}, {_does('sent')}]}}, {_does('last')}]",
+    "a pass beside others was passed over": f"effects: [{{type: loop, name: some, flow: tree, on_error: continue, each: {{in: input.items, as: it}}, body: [{{type: if, if: {{mode: cel, expr: 'state.it != 2'}}, then: [{_fails('bad')}]}}, {_asks()}, {_does('sent')}]}}, {_does('last')}]",
+    "a branch had failed": f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_fails('bad')}, {{type: dynamic, name: b, effects: [{_does('one')}, {_asks()}, {_does('two')}]}}]}}, {_does('last')}]",
+    "a branch had failed, and the other one fails": f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_NO_JSON}, {{type: dynamic, name: b, effects: [{_asks()}, {_fails('two')}]}}]}}, {_does('last')}]",
+    "a branch had failed, and the group stops": f"effects: [{{type: dynamic, name: all, flow: tree, stop_on_error: true, max_concurrency: 2, effects: [{{type: dynamic, name: b, effects: [{_asks()}, {_does('two')}]}}, {_fails('bad')}, {_does('never')}]}}, {_does('last')}]",
+    "both branches had failed before the finally": f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_NO_JSON}, {{type: dynamic, name: b, effects: [{_writes('nap', 'nap', then='; sleep 0.5')}, {_fails('two')}]}}], finally: [{_asks()}]}}, {_does('last')}]",
+    "a finally after a failure": f"effects: [{_fails('deploy')}]\nfinally: [{_does('note')}, {_asks('back')}, {_does('more')}, {_asks()}, {{type: if, if: {{mode: cel, expr: \"state.prime.go.value == 'go' && state.prime.deploy.meta.error != null\"}}, then: [{_does('rollback')}]}}]",
+    "a finally with a step's name": f"effects: [{_does('same')}, {_fails('deploy')}]\nfinally: [{_asks()}, {_does('note')}]",
+    "a finally that fails": f"effects: [{_does('one')}]\nfinally: [{_fails('note', 'skip')}, {_asks()}, {_fails('clean')}]",
+    "a use whose try fails": f"effects: [{{type: use, name: child, path: failing-then-asks.yml, retries: {{max_attempts: 2, backoff_ms: 10}}}}, {_does('last')}]",
+    "a use whose check says no": f"effects: [{{type: use, name: child, path: asks.yml, retries: {{max_attempts: 2, backoff_ms: 10}}, expect: {{mode: cel, expr: 'false'}}}}, {_does('last')}]",
+}  # fmt: skip
+_CHILDREN = {
+    "failing.yml": f"effects: [{_does('one')}, {_fails('two')}]",
+    "failing-then-asks.yml": f"effects: [{_does('one')}, {_fails('two')}]\nfinally: [{_asks()}]",
+    "asks.yml": f"effects: [{_fails('one', 'skip')}, {_asks()}, {_does('two')}]",
+}
+
+
+class _Folder:
+    def __init__(self, folder: Path, electricity: Path, document: str) -> None:
+        folder.mkdir()
+        self.runs = _Runs(folder, electricity)
+        self.out = folder / "out.json"
+        for name, text in {**_CHILDREN, "doc.yml": document}.items():
+            (self.runs.work / name).write_text(text + "\n")
+        (self.runs.work / "input.json").write_text(json.dumps({"input": {"items": [1, 2, 3]}}))
+
+    def start(self, engine: str, *args: str) -> Any:
+        return self.runs.start(engine, *args, "--json", "--out", str(self.out))
+
+    def ends(self, process: Any) -> dict[str, Any]:
+        out, _said = process.communicate(timeout=60)
+        told = json.loads(out)
+        state = _comparable(json.loads(self.out.read_text())["prime"])
+        return {
+            "log": self.runs.log(), "code": process.returncode, "error": told["error"],
+            "warnings": told["warnings"], "state": state,
+        }  # fmt: skip
+
+
+@pytest.fixture
+def folders(tmp_path: Path, electricity_binary: Path) -> Iterator[Any]:  # noqa: F811
+    made: list[_Folder] = []
+
+    def make(document: str) -> _Folder:
+        made.append(_Folder(tmp_path / str(len(made)), electricity_binary, document))
+        return made[-1]
+
+    yield make
+    for folder in made:
+        folder.runs.close()
+
+
+def _answers_until_the_end(folder: _Folder, process: Any, killed_at_each: list[str]) -> dict[str, Any]:
+    """Answers each question. The run is killed at each one, and the next of the engines goes on."""
+    runs, until = folder.runs, time.monotonic() + 120
+    engines = iter(killed_at_each * 20)
+    while process.poll() is None:
+        assert time.monotonic() < until, f"it doesn't end: {runs.log()}"
+        time.sleep(0.05)
+        # Whatever runs beside the question comes to its end.
+        size = len(runs.log())
+        if not runs.waiting():
+            continue
+        time.sleep(0.7)
+        if len(runs.log()) != size or not (waiting := runs.waiting()):
+            continue
+        if killed_at_each:
+            runs.dies(process)
+        for _ in waiting if killed_at_each else waiting[:1]:
+            runs.answer()
+        if killed_at_each:
+            process = folder.start(next(engines), "--resume", runs.folder().name)
+    return folder.ends(process)
+
+
+@pytest.mark.parametrize("what", _DOCUMENTS)
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_run_that_was_killed_ends_as_one_in_one_go(folders: Any, what: str, first: str, second: str) -> None:
+    given = ("doc.yml", "--state", "input.json")
+    whole = folders(_DOCUMENTS[what])
+    in_one_go = _answers_until_the_end(whole, whole.start(first, *given), [])
+    killed = folders(_DOCUMENTS[what])
+    gone_on = _answers_until_the_end(killed, killed.start(first, *given), [second, first])
+    if "flow: tree" in _DOCUMENTS[what]:
+        for each in (in_one_go, gone_on):
+            each["log"].sort()
+    assert gone_on == in_one_go

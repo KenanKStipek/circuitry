@@ -43,6 +43,7 @@ from .disabled import is_disabled_node, is_enabled
 from .effect_identity import call_path, model_call, nested_container, step_label
 from .label import render_effect_label
 from .resume import (
+    AFTER_RESTART_KEY,
     Cursor,
     RegionResume,
     Resume,
@@ -518,20 +519,23 @@ class LoopRuntime:
                 # on the run that produced it, so it is correctly absent here
                 # even though iter_<N> itself holds some finished-looking
                 # children (#270 F5).
-                prior_completed = meta.get("completed_passes")
-                prior_set = (
-                    {i for i in prior_completed if isinstance(i, int)}
-                    if isinstance(prior_completed, list)
-                    else set()
-                )
-                idx = 0
-                while idx in prior_set:
-                    resume_from = idx + 1
-                    idx += 1
-                if resume_from > 0:
-                    completed_indices.extend(range(resume_from))
-                    iteration_count = resume_from
-                    last_completed = resume_from - 1
+                prior = {
+                    field: {i for i in passes if isinstance(i, int)}
+                    for field in ("completed_passes", "failed_passes")
+                    if isinstance(passes := meta.get(field), list)
+                }
+                prior_completed = prior.get("completed_passes", set())
+                prior_failed: set[int] = set()
+                if self.runtime_config.get(AFTER_RESTART_KEY):
+                    # Nobody has asked for another try of these.
+                    prior_failed = prior.get("failed_passes", set())
+                while resume_from in prior_completed or resume_from in prior_failed:
+                    resume_from += 1
+                failed_passes.extend(sorted(i for i in prior_failed if i < resume_from))
+                completed_indices.extend(sorted(i for i in prior_completed if i < resume_from))
+                if completed_indices:
+                    iteration_count = len(completed_indices)
+                    last_completed = completed_indices[-1]
                     prev_writes = _local_writes_state(
                         node[f"iter_{last_completed}"], frozenset(), self._body_names()
                     )
@@ -1209,6 +1213,9 @@ class LoopRuntime:
                                 if self.defn.on_error == "break":
                                     break
                                 # continue: skip this iteration
+                                # As above: a run that is killed goes on after it.
+                                if meta is not None:
+                                    _write_passes(meta, completed_indices, failed_passes)
                         else:
                             termination_reason = "collection_exhausted"
 
@@ -1459,6 +1466,9 @@ class LoopRuntime:
                             if self.defn.on_error == "break":
                                 break
                             # continue: skip this iteration
+                            # As above: a run that is killed goes on after it.
+                            if meta is not None:
+                                _write_passes(meta, completed_indices, failed_passes)
                             iteration_count += 1
                 finally:
                     _progress_cm.__exit__(None, None, None)
@@ -2087,7 +2097,7 @@ Answer (yes/no):"""
 
         body_indent = "  " * (self.depth + 1)
         executed: list[dict[str, Any]] = []
-        region = RegionResume(resume)
+        region = RegionResume(resume, self.runtime_config)
         # A pass of a loop without a name leaves nothing that a resume reuses.
         stop = RegionStop(
             self.runtime_config,
@@ -2178,7 +2188,7 @@ Answer (yes/no):"""
             use_inputs_changed = False
             if (
                 is_use
-                and region.asks_nodes
+                and region.asks_inputs
                 and effect_completed_ok(existing_node)
             ):
                 from .use import use_rerun_for_changed_inputs
@@ -2195,6 +2205,7 @@ Answer (yes/no):"""
                     timeout_seconds=self.timeout_seconds,
                 )
 
+            region.raise_if_failed(effect, existing_node, by_name=True)
             if region.reuses(body_idx, existing_node) and not use_inputs_changed:
                 if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
                     _console.print(

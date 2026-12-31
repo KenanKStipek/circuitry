@@ -89,7 +89,7 @@ from ..core.provider_names import (
 )
 from ..core.reflector import INNER_DOCUMENTS_KEY
 from ..core.report import build_report_payload
-from ..core.resume import Cursor, drop_bad_writes
+from ..core.resume import AFTER_RESTART_KEY, Cursor, drop_bad_writes
 from ..core.rewind import (
     RewindError,
     Rewound,
@@ -1608,6 +1608,7 @@ def run(req: RunRequest) -> RunResult:
                     questions_in(without_disabled(rest, switched_off)),
                     answers,
                     finished=state if req.resume else {},
+                    after_restart=req.goes_on_with is not None,
                 )
                 if warning is not None:
                     warnings.append(warning)
@@ -1796,6 +1797,8 @@ def run(req: RunRequest) -> RunResult:
         if until is not None:
             runtime_config[STOP_AFTER_KEY] = until
         runtime_config[INNER_DOCUMENTS_KEY] = totals_accumulator.documents
+        if req.goes_on_with is not None:
+            runtime_config[AFTER_RESTART_KEY] = True
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,

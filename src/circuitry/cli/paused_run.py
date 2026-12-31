@@ -96,7 +96,8 @@ def _forget_what_ended_before(since: str, node: Any) -> bool:
     if is_older:
         del node["meta"]
     has_begun = bool(meta) and not is_older
-    finished = {*(meta.get("completed_passes") or []), *finished_passes(meta)}
+    ended = (meta.get(field) or [] for field in ("completed_passes", "failed_passes"))
+    finished = {*(number for passes in ended for number in passes), *finished_passes(meta)}
     passes = {f"iter_{number}" for number in finished}
     not_begun = []
     for name, below in node.items():
