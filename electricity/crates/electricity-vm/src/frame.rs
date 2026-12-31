@@ -216,6 +216,8 @@ pub struct Frame {
     /// `core/resume.py::BEGAN_AGAIN_KEY`: in a container that a resumed run always begins
     /// again, why.
     began_again: Option<Rc<str>>,
+    /// `core/resume.py::FIRST_STARTED_KEY`: in a run that goes on, when the first run began.
+    first_started_at: Option<Rc<str>>,
 }
 
 /// `core/prompt.py::PLAN_QUESTIONS_KEY`: what the prompt at *path* asked, as it
@@ -349,6 +351,7 @@ impl Frame {
             stopped_by: None,
             plan_question: None,
             began_again: None,
+            first_started_at: None,
         }
     }
 
@@ -396,6 +399,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -436,6 +440,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -606,6 +611,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -648,6 +654,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -680,6 +687,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -713,6 +721,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -796,6 +805,7 @@ impl Frame {
             stopped_by: self.stopped_by.clone(),
             plan_question: self.plan_question.clone(),
             began_again: self.began_again.clone(),
+            first_started_at: self.first_started_at.clone(),
         }
     }
 
@@ -885,6 +895,17 @@ impl Frame {
     pub(crate) fn began_again(&self) -> &str {
         let unknown = "what is around it began again";
         self.began_again.as_deref().unwrap_or(unknown)
+    }
+
+    /// This frame, for a run that goes on with one that began at *first*.
+    pub(crate) fn first_started_at(mut self, first: Option<&str>) -> Frame {
+        self.first_started_at = first.map(Rc::from);
+        self
+    }
+
+    /// `core/resume.py::first_started_at`.
+    pub(crate) fn since(&self) -> Option<&str> {
+        self.first_started_at.as_deref()
     }
 
     /// This frame, for the planning of a reflector.

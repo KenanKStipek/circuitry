@@ -13,6 +13,10 @@ use std::collections::BTreeSet;
 
 const MAX_N: i64 = 1 << 53;
 
+/// `core/resume.py::_FOR_LOOP`: marks a version in `before` that is only kept for a loop
+/// without a name that hasn't ended.
+const FOR_LOOP: &str = "for_loop";
+
 fn key(name: &str) -> Value {
     Value::Str(name.to_string())
 }
@@ -109,7 +113,7 @@ pub(crate) fn fits(writes: &Dict, effects: &[Op], cleanup: &[Op], prefix: &str) 
 
 /// `core/resume.py::_of_pass`: what the names of the list that *place* is in begin with.
 /// A loop has those of each pass, since a pass has no `meta`.
-fn of_pass(place: &str) -> &str {
+pub(crate) fn of_pass(place: &str) -> &str {
     match place.split_once('.') {
         Some((first, _)) if is_pass(first) => &place[..=first.len()],
         _ => "",
@@ -244,7 +248,8 @@ pub(crate) fn next_number(writes: &Dict, noted: &BTreeSet<String>, place: &str) 
 }
 
 /// `core/resume.py::note_writer`, without what goes on: the effect *name* at *place*
-/// begins, and finds *there*. *noted* are the names of the group.
+/// begins, and finds *there*. *noted* are the names of the group, and *loops* the numbers of
+/// the first steps of the loops without a name that haven't ended.
 pub(crate) fn note(
     writes: &mut Dict,
     noted: &BTreeSet<String>,
@@ -252,6 +257,7 @@ pub(crate) fn note(
     name: &str,
     there: Option<Value>,
     loop_n: &dyn Fn(&str) -> i64,
+    loops: &[i64],
 ) {
     let now = next_number(writes, noted, place);
     let of_others = noted.iter().filter(|other| *other != name);
@@ -287,14 +293,43 @@ pub(crate) fn note(
                 _ => versions.push(Value::Dict(version(Value::None, 0, last_n))),
             }
         }
-        versions.retain(|version| {
-            let version = version.as_dict().expect("a version is a dict");
-            let seen = n(version)..number(version, "to");
-            begun.iter().any(|start| seen.contains(&(start - 1)))
+        versions.retain_mut(|version| {
+            let version = version.as_dict_mut().expect("a version is a dict");
+            if get(version, FOR_LOOP).is_none() && was_there(version, &begun) {
+                return true;
+            }
+            version.insert(key(FOR_LOOP), Value::Bool(true));
+            was_there(version, loops)
         });
         entry.insert(key("before"), Value::List(versions));
     }
     writes.insert(key_at(place, name), Value::Dict(entry));
+}
+
+/// Whether *version* was there when a step with one of the *numbers* began.
+fn was_there(version: &Dict, numbers: &[i64]) -> bool {
+    let seen = n(version)..number(version, "to");
+    numbers.iter().any(|start| seen.contains(&(start - 1)))
+}
+
+/// `core/resume.py::end_loop`: a loop without a name in the list whose names begin with *head*
+/// has ended. What was only kept for it goes, and what one of the other *loops* needs stays.
+pub(crate) fn end_loop(writes: &mut Dict, head: &str, loops: &[i64]) {
+    for (name, entry) in writes.iter_mut() {
+        if name.as_str().map(of_pass) != Some(head) {
+            continue;
+        }
+        let before = entry
+            .as_dict_mut()
+            .and_then(|entry| entry.get_mut(&key("before")));
+        if let Some(Value::List(versions)) = before {
+            versions.retain(|version| {
+                version.as_dict().is_some_and(|version| {
+                    get(version, FOR_LOOP).is_none() || was_there(version, loops)
+                })
+            });
+        }
+    }
 }
 
 /// `core/resume.py::place_order`: for comparing two places of one group.
@@ -315,37 +350,26 @@ pub(crate) fn part_of(place: &str) -> u64 {
     number.parse().unwrap_or(u64::MAX)
 }
 
-/// Which steps of a list wrote a node: those before some place in it, or those from there
-/// on.
-pub(crate) enum WrittenFrom {
-    /// `meta.writes` doesn't tell.
-    Unknown,
-    /// The last one was one before it.
-    Before,
-    /// The last one was one from there on, and one before it wrote it earlier.
-    Both,
-    Here,
-}
-
 /// Whether *by* is *place* or comes after it.
 pub(crate) fn is_from(by: &str, place: &str) -> bool {
     place_order(by) >= place_order(place)
 }
 
-/// Who wrote *name*, seen from *place*.
-pub(crate) fn written_from(writes: &Dict, place: &str, name: &str) -> WrittenFrom {
-    let Some(entry) = last_write(writes, place, name) else {
-        return WrittenFrom::Unknown;
+/// Whether *writes* say what was there before the *is_later* writes to *name*, if there was one.
+fn says_what_was_there(
+    writes: &Dict,
+    place: &str,
+    name: &str,
+    is_later: &dyn Fn(&str, i64) -> bool,
+) -> bool {
+    let later = |version: &Dict| by(version).is_some_and(|by| is_later(by, n(version)));
+    let Some(entry) = last_write(writes, place, name).filter(|entry| later(entry)) else {
+        return true;
     };
-    let is_before = |version: &Dict| by(version).map(|by| !is_from(by, place));
-    if is_before(entry) == Some(true) {
-        return WrittenFrom::Before;
-    }
-    let mut versions = before(entry).filter_map(Value::as_dict);
-    match versions.any(|version| is_before(version) == Some(true)) {
-        true => WrittenFrom::Both,
-        false => WrittenFrom::Here,
-    }
+    get(entry, "before").is_none()
+        || before(entry)
+            .filter_map(Value::as_dict)
+            .any(|version| !later(version))
 }
 
 /// Nobody has written *name* since the group of *place* began.
@@ -406,6 +430,21 @@ pub(crate) fn take_back(
         (key("before"), Value::List(earlier[kept + 1..].to_vec())),
     ]);
     TakenBack::Node(node)
+}
+
+/// `core/resume.py::_take_back_known`: [`take_back`], but nothing changes if it isn't known
+/// any more what was there before.
+pub(crate) fn take_back_known(
+    writes: &mut Dict,
+    place: &str,
+    name: &str,
+    is_later: &dyn Fn(&str, i64) -> bool,
+    begun: Option<i64>,
+) -> TakenBack {
+    if begun.is_none() && !says_what_was_there(writes, place, name, is_later) {
+        return TakenBack::Gone;
+    }
+    take_back(writes, place, name, is_later, begun)
 }
 
 /// `core/resume.py::drop_bad_writes`: removes each `meta.writes` below *node* that no

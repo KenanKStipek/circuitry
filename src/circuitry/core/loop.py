@@ -612,6 +612,8 @@ class LoopRuntime:
             self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
             if self.resume is True and not is_parallel(self.defn):
                 forget_passes_from(resume_from + 1)  # They all run again, too.
+            elif self.resume is True and not has_finished_passes(meta):
+                forget_passes_from(0)  # Of an older version: it begins again as a whole.
             iterations_effects.extend(self._kept_record(node, i) for i in completed_indices)
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list) and not (

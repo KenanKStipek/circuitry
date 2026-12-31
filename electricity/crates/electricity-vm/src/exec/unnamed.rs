@@ -12,7 +12,6 @@
 use super::dynamic::{names_of_ops, op_effect_names};
 use super::noted::{self, Noted};
 use super::{is_truthy, key, store_err};
-use crate::writes::WrittenFrom;
 use crate::{NodeRef, Slot, Store, VmError};
 use electricity_bytecode::{NodeKind, Op, Region};
 use electricity_value::Value;
@@ -86,7 +85,17 @@ impl RecordRegion {
         }
     }
 
-    fn key_of(&self, index: usize) -> String {
+    /// The node whose `meta` tells about the steps here.
+    pub(crate) fn node(&self) -> &NodeRef {
+        &self.node
+    }
+
+    /// In a branch of a tree, whose own nodes begin empty: the nearest around it.
+    pub(crate) fn around(&self) -> Option<&NodeRef> {
+        self.before.first()
+    }
+
+    pub(crate) fn key_of(&self, index: usize) -> String {
         match &self.prefix {
             Some(prefix) => format!("{prefix}.{index}"),
             None => index.to_string(),
@@ -265,41 +274,6 @@ pub(crate) fn forget_effects(
     }
     for index in first..ops.len() {
         forget_record(store, &records.node, &records.key_of(index));
-    }
-}
-
-/// `core/resume.py::forget_ends`: a resumed run has to do *ops* from the one at *first*
-/// on, whatever is saved of them, so their nodes keep only what they produced. The state can
-/// be saved before such a step begins, and the run that goes on with it would take the step
-/// for done (#1052). *nodes* and *records* are as in [`forget_effects`], or those of an
-/// unnamed `if`.
-pub(crate) fn forget_ends(
-    store: &Store,
-    nodes: &NodeRef,
-    ops: &[Op],
-    first: usize,
-    records: &RecordRegion,
-) {
-    let holder = &records.node;
-    let before = names_of_ops(&ops[..first]);
-    let place = records.key_of(first);
-    for name in names_of_ops(&ops[first..]) {
-        let counts = match noted::written_from(store, holder, &place, &name) {
-            WrittenFrom::Unknown => before.contains(&name),
-            WrittenFrom::Before => true,
-            WrittenFrom::Both => noted::take_back_from(store, holder, nodes, &place, &name),
-            WrittenFrom::Here => {
-                noted::forget_writer(store, holder, &place, &name);
-                false
-            }
-        };
-        if counts {
-            continue;
-        }
-        forget_end(store, nodes, &name);
-    }
-    for index in first..ops.len() {
-        forget_record(store, holder, &records.key_of(index));
     }
 }
 

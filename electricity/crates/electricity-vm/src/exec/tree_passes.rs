@@ -33,10 +33,43 @@ pub(super) fn has_finished_passes(store: &Store, meta: &NodeRef) -> bool {
     )
 }
 
-/// The loop has no passes that a later run could keep, or none yet.
-pub(super) fn forget(meta: &NodeRef) {
-    super::pop_leaf(meta, FINISHED);
-    super::pop_leaf(meta, DIGESTS);
+/// The loop has no passes that a later run could keep, or none yet: which of the two lists in
+/// its *meta* go.
+pub(super) fn forget(meta: &NodeRef, finished: bool, digests: bool) {
+    for (goes, field) in [(finished, FINISHED), (digests, DIGESTS)] {
+        if goes {
+            super::pop_leaf(meta, field);
+        }
+    }
+}
+
+/// `core/tree_passes.py::passes_with_the_same_items`: how many passes at the beginning of a loop
+/// whose passes run in turn had the item that is in *items* now. The next one hasn't begun, or
+/// had another. None if the state is from an older version, which didn't note them.
+pub(super) fn passes_with_the_same_items(
+    store: &Store,
+    meta: &NodeRef,
+    items: &[Value],
+) -> Option<u32> {
+    let Some(Slot::Value(Value::List(ref digests))) = store.peek(meta, &key(DIGESTS)) else {
+        return None;
+    };
+    let is_same = |(digest, item): &(&Value, &Value)| {
+        digest.as_str().is_some() && **digest == item_digest(item)
+    };
+    Some(digests.iter().zip(items).take_while(is_same).count() as u32)
+}
+
+/// The passes with *items* have begun, or are kept, in a loop whose passes run in turn.
+pub(super) fn begin_in_turn(store: &Store, meta: &NodeRef, items: &[Value]) {
+    let digests = items.iter().map(item_digest).collect();
+    store.set_leaf(meta, key(DIGESTS), Value::List(digests));
+}
+
+pub(super) fn next_begins(meta: &NodeRef, item: &Value) {
+    if let Some(Slot::Value(Value::List(digests))) = meta.borrow_mut().get_mut(&key(DIGESTS)) {
+        digests.push(item_digest(item));
+    }
 }
 
 /// The passes of the loop with this *node*, one for each of *items*.

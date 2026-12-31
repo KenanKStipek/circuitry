@@ -483,6 +483,9 @@ pub async fn execute_root_until(
             true,
         );
     let get = |from: &Value, key: &str| from.as_dict()?.get(&Value::from(key)).cloned();
+    let last_run = get(ctx, "runtime").and_then(|runtime| get(&runtime, "last_run"));
+    let first = last_run.and_then(|last_run| get(&last_run, "first_started_at"));
+    let frame = frame.first_started_at(first.as_ref().and_then(Value::as_str));
     let saved_pins = get(ctx, "runtime").and_then(|runtime| get(&runtime, "library_refs"));
     let document = program.document.as_ref();
     let frame = frame.with_library_pins(frame::LibraryPins::going_on_from(
