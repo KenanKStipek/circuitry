@@ -428,7 +428,9 @@ class _Expected:
         """*in_try*: in a try that isn't over. A step that has failed there runs again, and
         so does all of a `use` that has failed with it: its steps leave the state then."""
         steps = list(run.steps())
-        if run.is_shared and any(id(step) not in self.done_before for step in steps):
+        # Its last step can have ended without the state knowing it: then it isn't over there.
+        is_late = self._can_be_late and not self._is_over(run)
+        if run.is_shared and (is_late or any(id(step) not in self.done_before for step in steps)):
             if self._is_over(run):
                 raise _Unsure
             is_over = all(id(step) in self.done for step in steps)
