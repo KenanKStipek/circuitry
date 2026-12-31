@@ -292,3 +292,19 @@ def test_what_had_failed_in_an_earlier_try_is_done_again(folders: Any, what: str
     again = folder.start(first, "doc.yml", "--state", "ended.json", "--resume", "it")
     ended = _answers_until_the_end(folder, again, [second, first])
     assert (ended["code"], ended["log"]) == (0, does), ended["error"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+@pytest.mark.parametrize("how", ["skip", "fail"])
+def test_a_step_that_failed_counts_as_ended_for_until_too(folders: Any, engine: str, how: str) -> None:
+    """The run would go past it otherwise. In a pass, after one that was passed over."""
+    body = f"{{type: if, if: {{mode: cel, expr: 'state.it == 1'}}, then: [{_fails('bad')}]}}, {_fails('lint', how)}, {_does('after')}"
+    loop = f"{{type: loop, name: some, on_error: continue, each: {{in: input.items, as: it}}, body: [{body}]}}"
+    folder = folders(f"effects: [{loop}, {_does('last')}]\nfinally: [{_asks()}]")
+    process = folder.start(engine, "doc.yml", "--state", "input.json", "--until", "prime.some.iter_1.lint")
+    folder.runs.asked()
+    folder.runs.dies(process)
+    folder.runs.answer()
+    out, _said = folder.start(engine, "--resume", folder.runs.folder().name).communicate(timeout=60)
+    assert "This step is finished in the saved state" in json.loads(out)["error"]
+    assert folder.runs.log() == ["bad", "lint"]

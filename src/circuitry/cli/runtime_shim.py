@@ -167,6 +167,7 @@ from .interrupts import SigHupInterrupt, SigTermInterrupt, main_thread_waker
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
+from .paused_run import as_finished
 from .profiles import (
     HOST_KEYS,
     ProfileSettings,
@@ -1438,9 +1439,9 @@ def run(req: RunRequest) -> RunResult:
                 req.until_path,
                 cursor=rewound.cursor if rewound is not None else (),
                 from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
-                state=state,
-                resume=req.resume,
-                load_child=load_child,
+                state=state if try_since is None else as_finished(state, try_since),
+                    resume=req.resume,
+                    load_child=load_child,
             )
             if problem is not None:
                 raise RewindError(problem)

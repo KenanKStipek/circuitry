@@ -3,6 +3,7 @@
 //! reads them, and the state is prepared as in `cli/runtime_shim.py::run`; where
 //! the run begins is `electricity_vm::rewind`'s to say.
 
+use crate::paused_run::as_finished;
 use electricity_bytecode::Program;
 use electricity_platform::paths::file_id;
 use electricity_redaction::{REDACTED, names_a_secret};
@@ -223,13 +224,14 @@ pub(crate) fn prepare(
             .ok()
             .flatten()
             .map_or(Value::None, |prime| store.snapshot(&prime));
+        let in_this_try = resume.try_since().map(|since| as_finished(&state, since));
         let start = match (steps.starts_at_a_step(), resume.is_saved()) {
             (true, _) => Start::At {
                 from_path: first_step(steps, set),
                 prime: &prime,
                 cursor: &prepared.cursor,
             },
-            (false, true) => Start::Saved(&state),
+            (false, true) => Start::Saved(in_this_try.as_ref().unwrap_or(&state)),
             (false, false) => Start::Anew,
         };
         if let Some(problem) = until_error(&program.root, until, &start, load.as_ref()) {
