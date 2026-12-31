@@ -2118,10 +2118,10 @@ async fn run_each_tree<'a>(
     }
 
     if interrupted && !is_named {
-        // See `exec::dynamic::
-        // execute_tree`'s own identical comment -- a cancelled tree
-        // loop without a name never merges, but its overlay must still
-        // come down here.
+        // A cancelled tree loop without a name never merges, but its
+        // overlay must still come down here: left in place, a `finally:`
+        // clause's own `--live-state` writes would show passes that never
+        // reach `--out`.
         observer.clear_tree_branches(&dispatch_path, &branches);
         return Err(VmError::Cancelled);
     }

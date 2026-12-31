@@ -45,7 +45,7 @@ use electricity_bytecode::{LoopFlow, NodeKind, OnError, Op, Region};
 use electricity_value::Value;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// `datetime.now(timezone.utc).isoformat()` -- always includes a
 /// fractional-second component (unlike Python's own `isoformat`, which
@@ -64,10 +64,7 @@ pub(crate) fn now_iso() -> String {
 /// present) -- issue #778's own bare-sibling-reference fallback reads
 /// this as one container's own effect names, body and `finally:`
 /// together.
-pub(super) fn region_effect_names(
-    body: &Region,
-    finally: Option<&Region>,
-) -> std::collections::BTreeSet<String> {
+pub(super) fn region_effect_names(body: &Region, finally: Option<&Region>) -> BTreeSet<String> {
     let mut names = names_of_ops(region_ops(body));
     if let Some(finally) = finally {
         names.extend(names_of_ops(region_ops(finally)));
@@ -77,7 +74,7 @@ pub(super) fn region_effect_names(
 
 /// The names that *op* itself writes: its own, or for an unnamed `if` or loop
 /// the ones in it.
-pub(super) fn op_effect_names(op: &Op) -> std::collections::BTreeSet<String> {
+pub(super) fn op_effect_names(op: &Op) -> BTreeSet<String> {
     names_of_ops(std::slice::from_ref(op))
 }
 
@@ -98,8 +95,8 @@ pub(crate) fn region_ops(region: &Region) -> &[Op] {
 /// nesting. A named `if`/loop, like a nested `dynamic`/`use`/
 /// `reflector`, owns its own node and its children's names stay out
 /// of this set.
-pub(crate) fn names_of_ops(ops: &[Op]) -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
+pub(crate) fn names_of_ops(ops: &[Op]) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
     for op in ops {
         if let Some(name) = &op.name {
             names.insert(name.clone());
@@ -224,6 +221,8 @@ pub(crate) fn execute_dynamic<'a>(
         };
         let frame = &scoped_frame.restarting(name, op.resume_mode);
 
+        // Only that of a document: a finished group in one is skipped by what is around it.
+        let had_finished = resume.is_saved() && super::effect_completed_ok(store, &dyn_node);
         store.set_leaf(&dyn_node, key("value"), Value::None);
         let meta_node = store
             .ensure_dict(&dyn_node, key("meta"))
@@ -338,6 +337,7 @@ pub(crate) fn execute_dynamic<'a>(
                     observer,
                     token,
                     resume,
+                    had_finished,
                     records.clone().of_branches(),
                 )
                 .await
@@ -757,11 +757,8 @@ fn execute_chain<'a>(
 /// [`FuturesUnordered`] (issue #431: "run as futures
 /// inside one task", not `tokio::task::spawn_local` -- this function's
 /// own arguments aren't `'static`), merged back into *dyn_node* in index
-/// order only when nothing was ever cancelled (`core/dynamic.py`'s own
-/// merge loop sits *after* the try/except that a `BaseException` skips
-/// entirely -- see this function's own `interrupted` handling, which
-/// reproduces that all-or-nothing rule rather than merging every branch
-/// but the one that got interrupted).
+/// order when all have ended, also after a stop: `--resume` goes on from
+/// what they did (#1238).
 #[allow(clippy::too_many_arguments)]
 fn execute_tree<'a>(
     op: &'a Op,
@@ -782,6 +779,8 @@ fn execute_tree<'a>(
     // saved node already finished is skipped (seeded below, before
     // dispatch); one that didn't finish goes on inside, if it can.
     resume: Resume,
+    // Whether *dyn_node* says that the group had finished.
+    had_finished: bool,
     records: RecordRegion,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
@@ -837,7 +836,18 @@ fn execute_tree<'a>(
                 }
             }
         }
+        let mut sharing = BTreeSet::new();
+        let mut are_kept = false;
         if resume.is_saved() {
+            sharing = sharing_a_name(branch_ops);
+            are_kept = had_finished
+                && sharing.iter().all(|&idx| {
+                    let place = records.place(idx);
+                    has_ended_well(store, dyn_node, &branch_ops[idx], &place)
+                });
+            if !are_kept {
+                forget_branches(store, dyn_node, branch_ops, &sharing);
+            }
             for (idx, branch_op) in branch_ops.iter().enumerate() {
                 let Some(branch_name) = &branch_op.name else {
                     let saved = super::unnamed::saved_record(store, &records.place(idx), branch_op);
@@ -846,12 +856,7 @@ fn execute_tree<'a>(
                         .is_some_and(|record| super::unnamed::record_completed_ok(store, record));
                     let names = op_effect_names(branch_op);
                     let is_if = matches!(branch_op.kind, NodeKind::Control(Region::If { .. }));
-                    // As with a name, below.
-                    let goes_on = saved.is_some()
-                        && is_if
-                        && names
-                            .iter()
-                            .all(|name| is_only_branch_with(branch_ops, name));
+                    let goes_on = saved.is_some() && is_if;
                     if is_completed || goes_on {
                         for name in names {
                             let saved = dyn_node.borrow().get(&key(&name)).cloned();
@@ -883,8 +888,7 @@ fn execute_tree<'a>(
                         // stays as it was until its branches come together.
                         crate::Slot::Node(n)
                             if (super::noted::can_go_on(branch_op)
-                                || super::tool::is_question(branch_op))
-                                && is_only_branch_with(branch_ops, branch_name) =>
+                                || super::tool::is_question(branch_op)) =>
                         {
                             Some(crate::store::hydrate_slot(store.saved(&n)))
                         }
@@ -922,7 +926,11 @@ fn execute_tree<'a>(
                 let branch_node = &branches[idx];
                 let tree_chain = &tree_chain;
                 let records = &records;
-                let region = &region;
+                let resume = match sharing.contains(&idx) {
+                    true if are_kept => Resume::Reused,
+                    true => Resume::No,
+                    false => region.goes_into(idx),
+                };
                 async move {
                     if token.is_set() {
                         return (idx, (false, Err(VmError::Cancelled)));
@@ -936,7 +944,7 @@ fn execute_tree<'a>(
                         run_ctx,
                         observer,
                         token,
-                        region.goes_into(idx),
+                        resume,
                         false,
                         Some(records.place(idx)),
                         false,
@@ -1023,19 +1031,6 @@ fn execute_tree<'a>(
             (tree_errors, refused, interrupted, until)
         };
 
-        if interrupted {
-            // PR #549: a cancelled tree never
-            // merges (cof's own no-state-write cancellation contract,
-            // the comment on `tree_errors`/`refused` above), but the
-            // overlay this call registered must still come down here --
-            // left in place, a `finally:` clause's own still-coalescing
-            // `--live-state` writes would keep showing branch content
-            // that is never going to be merged and never reaches
-            // `--out`, until `close()` finally overwrites it for good.
-            observer.clear_tree_branches(&container_path, &branches);
-            return Err(VmError::Cancelled);
-        }
-
         // Cleared *before* the merge below, which takes *branches* by
         // value -- `clear_tree_branches` only needs a borrow, and no
         // flush can run between these two calls (both synchronous, no
@@ -1053,6 +1048,11 @@ fn execute_tree<'a>(
         // more `store.on_write(...)`, after every branch has landed.
         observer.write();
 
+        if interrupted {
+            // What the branches did is what a `--resume` keeps.
+            return Err(VmError::Cancelled);
+        }
+
         if let Some(refused) = refused {
             return Err(refused);
         }
@@ -1069,10 +1069,50 @@ fn execute_tree<'a>(
     })
 }
 
-/// Whether what is saved under *name* is surely of the branch with that name.
-fn is_only_branch_with(branches: &[Op], name: &str) -> bool {
-    let has_it = |branch: &&Op| op_effect_names(branch).contains(name);
-    branches.iter().filter(has_it).count() == 1
+/// `core/dynamic.py::DynamicRuntime._branches_that_share_a_name`: the tree's node has only
+/// one of the two steps. So a resumed run begins all of these branches again, finished or
+/// not, unless the tree had finished.
+fn sharing_a_name(branches: &[Op]) -> BTreeSet<usize> {
+    let names: Vec<_> = branches.iter().map(op_effect_names).collect();
+    let is_shared = |name: &String| names.iter().filter(|of| of.contains(name)).count() > 1;
+    (0..names.len())
+        .filter(|&idx| names[idx].iter().any(is_shared))
+        .collect()
+}
+
+/// `core/dynamic.py::DynamicRuntime._have_all_ended_well`, for one *branch* at *place*.
+fn has_ended_well(
+    store: &Store,
+    dyn_node: &NodeRef,
+    branch: &Op,
+    place: &super::unnamed::RecordPlace,
+) -> bool {
+    match &branch.name {
+        Some(name) => matches!(
+            dyn_node.borrow().get(&key(name)),
+            Some(crate::Slot::Node(node)) if super::effect_completed_ok(store, node)
+        ),
+        None => super::unnamed::saved_record(store, place, branch)
+            .is_some_and(|record| super::unnamed::record_completed_ok(store, &record)),
+    }
+}
+
+/// `core/dynamic.py::DynamicRuntime._forget_branches`: *dyn_node* keeps nothing of
+/// *begin_again*, some of *branches*.
+fn forget_branches(
+    store: &Store,
+    dyn_node: &NodeRef,
+    branches: &[Op],
+    begin_again: &BTreeSet<usize>,
+) {
+    for &idx in begin_again {
+        let place = idx.to_string();
+        super::unnamed::forget_record(store, dyn_node, &place);
+        for name in op_effect_names(&branches[idx]) {
+            super::pop_leaf(dyn_node, &name);
+            super::noted::forget_writer(store, dyn_node, &place, &name);
+        }
+    }
 }
 
 /// `core/dynamic.py::TreeExecutionError._format` -- a single branch

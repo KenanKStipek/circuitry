@@ -64,7 +64,14 @@ from .prompt_files import (
     path_is_inside,
 )
 from .provider_names import unknown_tool_errors
-from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode, restarting
+from .resume import (
+    WRITTEN_OVER,
+    Cursor,
+    Resume,
+    ResumeMode,
+    effect_completed_ok,
+    restarting,
+)
 from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
 from .store import Store
@@ -306,21 +313,35 @@ def _grafted_snapshot(
     if not mirrored:
         return root_state
     meta = dict(node.get("meta") or {})
-    _put_records(meta, _records_of(child_effects))
+    _put_records(meta, _records_of_child(child_effects))
     return replace_node(root_state, node_path.split("."), {**node, "meta": meta, **mirrored})
 
 
+#: What the ``meta`` of a ``use`` has of its child's root, where the child's effects go
+#: into its node: the records of its effects without a name, who wrote its nodes
+#: (``core.resume``), and that it had finished (``_records_of_child``).
+_CHILD_RECORDS = ("unnamed", "writes", "child_finished")
+
+
 def _records_of(node: Mapping[str, Any]) -> dict[str, Any]:
-    """What a child's root says of its effects without a name, and of who wrote its nodes
-    (``core.resume``). Where the child's effects go, the ``meta`` of the ``use`` has it."""
     meta = node.get("meta")
     if not isinstance(meta, dict):
         return {}
-    return {key: meta[key] for key in ("unnamed", "writes") if key in meta}
+    return {key: meta[key] for key in _CHILD_RECORDS if key in meta}
+
+
+def _records_of_child(root: Mapping[str, Any]) -> dict[str, Any]:
+    """What goes into the ``meta`` of the ``use`` whose child has *root*. Only branches
+    can need to know that the root had finished, if several of them have a step of one
+    name (``DynamicRuntime._branches_that_share_a_name``)."""
+    records = _records_of(root)
+    if "writes" in records and root["meta"].get("flow") == "tree" and effect_completed_ok(root):
+        records["child_finished"] = True
+    return records
 
 
 def _put_records(meta: dict[str, Any], records: Mapping[str, Any]) -> None:
-    for key in ("unnamed", "writes"):
+    for key in _CHILD_RECORDS:
         meta.pop(key, None)
     meta.update(records)
 
@@ -539,7 +560,7 @@ def _graft_child_record(node: dict[str, Any], child_state: Mapping[str, Any]) ->
         if key in ("value", "meta"):
             continue
         node[key] = val
-    _put_records(node["meta"], _records_of(child_prime))
+    _put_records(node["meta"], _records_of_child(child_prime))
 
 
 class ChildChangedError(BaseException):
@@ -554,6 +575,8 @@ def _take_child_record(node: dict[str, Any]) -> dict[str, Any]:
     the form of a child's root."""
     records = _records_of(node)
     _put_records(node["meta"], {})
+    if records.pop("child_finished", None) is True:
+        records["completed_at"] = True
     keys = [key for key in node if key not in ("value", "meta")]
     return {"meta": records, **{key: node.pop(key) for key in keys}}
 
@@ -2343,6 +2366,8 @@ class UseRuntime:
                             label_prefix=child_label_prefix,
                             resume=resume_child,
                         ).execute(store=child_store)
+                        if "child_finished" in _records_of_child(child_state[_CHILD_ROOT]):
+                            child_store.publish()  # A run that dies in the check goes on with that.
 
                     # Surface errors an on_error: skip/continue swallowed inside the
                     # child — without this, a composed failure is indistinguishable

@@ -30,6 +30,7 @@ use crate::out::render_state;
 use electricity_bytecode::EffectPath;
 use electricity_platform::private_files::{self, NewFile, REPLACE_WAIT};
 use electricity_value::{Dict, Value};
+use electricity_vm::exec::use_::{CHILD_RECORDS, child_has_finished};
 use electricity_vm::{NodeRef, Store};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -82,13 +83,16 @@ fn grafted_snapshot(root: &Value, node_path: &str, child_snapshot: &Value) -> Va
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let segments: Vec<&str> = node_path.split('.').collect();
-    // `core/use.py::_records_of`: the `meta` of the `use` has them.
+    // `core/use.py::_records_of_child`: the `meta` of the `use` has them.
     let meta = child_effects.get(&Value::from("meta"));
-    let records: Dict = ["unnamed", "writes"]
+    let meta = meta.and_then(Value::as_dict);
+    let mut records: Dict = CHILD_RECORDS
         .into_iter()
-        .filter_map(|name| Some((Value::from(name), meta?.as_dict()?.get(&Value::from(name))?)))
-        .map(|(name, record)| (name, record.clone()))
+        .filter_map(|name| Some((Value::from(name), meta?.get(&Value::from(name))?.clone())))
         .collect();
+    if meta.is_some_and(|meta| child_has_finished(meta, Value::clone)) {
+        records.insert(Value::from("child_finished"), Value::Bool(true));
+    }
     let root = match mirrored.is_empty() {
         // With `flow: tree` they are in the branches until all of these have ended.
         true => root.clone(),
@@ -912,6 +916,23 @@ mod tests {
             grafted_snapshot(&root, "fetch", &child),
             electricity_json::loads(expected).unwrap()
         );
+    }
+
+    #[test]
+    fn grafted_snapshot_says_that_a_child_with_branches_had_finished() {
+        for (error, finished) in [("null", r#", "child_finished": true"#), (r#""no""#, "")] {
+            let meta = format!(
+                r#"{{"writes": {{}}, "flow": "tree", "completed_at": "t", "error": {error}}}"#
+            );
+            let child =
+                electricity_json::loads(&format!(r#"{{"prime": {{"meta": {meta}}}}}"#)).unwrap();
+            let root = electricity_json::loads(r#"{"fetch": {"meta": {}}}"#).unwrap();
+            let expected = format!(r#"{{"fetch": {{"meta": {{"writes": {{}}{finished}}}}}}}"#);
+            assert_eq!(
+                grafted_snapshot(&root, "fetch", &child),
+                electricity_json::loads(&expected).unwrap()
+            );
+        }
     }
 
     #[test]

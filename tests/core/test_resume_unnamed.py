@@ -160,11 +160,6 @@ def test_an_unfinished_unnamed_if_in_a_tree_continues_where_it_stopped(tmp_path:
     assert _fail_then_resume(tmp_path, [group], "c") == ["c", "d"]
 
 
-def test_it_begins_again_if_another_branch_has_a_step_with_one_of_its_names(tmp_path: Path) -> None:
-    group = _in_a_tree(_if(YES, [_prompt("a"), _prompt("b")]), _if(YES, [_prompt("a", "other")]))
-    assert _fail_then_resume(tmp_path, [group], "b") == ["a", "b"]
-
-
 class _Slow(_Adapter):
     """The prompt *slow* takes long enough for all other branches to begin."""
 
@@ -178,16 +173,22 @@ class _Slow(_Adapter):
         return super().generate(model=model, prompt=prompt, timeout_seconds=timeout_seconds)
 
 
-@pytest.mark.parametrize("slow", ["a", "none"])
-def test_what_another_branch_has_done_stays_done(tmp_path: Path, slow: str) -> None:
-    group = _in_a_tree(_if(YES, [_prompt("a"), _prompt("b")]), _prompt("b", "other"))
-    assert _fail_then_resume(tmp_path, [group], "a", _Slow(slow)) == ["a", "b"]
+_SHARED = {
+    "in an if": ([_if(YES, [_prompt("a"), _prompt("b")]), _prompt("b", "other")], "a", ["a", "b", "other"]),
+    "in two": ([_if(YES, [_prompt("a"), _prompt("b")]), _if(YES, [_prompt("a", "other")])], "b", ["a", "b", "other"]),
+    "in a loop": ([_each([_prompt("b", "b{{item}}")]), _prompt("b", "other")], "other", ["b0", "b1", "other"]),
+    "in the else": ([_if(YES, [_prompt("a")], [_prompt("b")]), _prompt("b", "other")], "other", ["a", "other"]),
+}
 
 
-def test_a_step_counts_as_done_only_by_its_own_end(tmp_path: Path) -> None:
-    """The branch after it has written the same node, and has ended before it."""
-    group = _in_a_tree(_prompt("b", "fails"), _if(YES, [_prompt("b", "other")]))
-    assert _fail_then_resume(tmp_path, [group], "fails", _Slow("fails")) == ["fails"]
+@pytest.mark.parametrize("slow", ["first", "last", "none"])
+@pytest.mark.parametrize("what", _SHARED)
+def test_branches_that_share_a_name_begin_again_and_no_other_one(tmp_path: Path, what: str, slow: str) -> None:
+    """Also one of them that had finished, whichever of them wrote last."""
+    branches, fails, again = _SHARED[what]
+    adapter = _Slow({"first": again[0], "last": again[-1]}.get(slow, "none"))
+    group = _in_a_tree(_prompt("own"), *branches, _if(YES, [_prompt("c")]))
+    assert sorted(_fail_then_resume(tmp_path, [group], fails, adapter)) == again
 
 
 @pytest.mark.parametrize("kind", ["if", "chain loop", "tree loop"])

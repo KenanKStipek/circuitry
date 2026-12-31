@@ -10,7 +10,7 @@ use studio_core::run_view::{
 /// The changes, one after the other, give the page the same as the whole view would.
 #[test]
 fn a_run_that_is_played_changes_the_view_only_where_something_happened() {
-    let more = ["repaired".to_string()];
+    let more = ["repaired", "stopped-branches"].map(str::to_string);
     for name in playback::all().into_iter().chain(more) {
         let mut player = Player::new(&name);
         let mut shown: Option<RunView> = None;
@@ -298,6 +298,26 @@ fn a_run_that_was_stopped_says_what_it_was_doing_and_what_still_ran() {
     assert_eq!(work.status, StepStatus::Cancelled);
     assert_eq!(step(&view, "prime.tidy").status, StepStatus::Done);
     assert_eq!(story(&view), ["run started · wait.yml", "run stopped"]);
+}
+
+#[test]
+fn a_stopped_run_shows_the_branches_that_had_finished() {
+    let mut player = Player::new("stopped-branches");
+    let end = player.end();
+    let summary = end.detail("prime.both.summary").unwrap();
+    assert_eq!(summary.reply.unwrap().text, "Two letters.");
+    let view = end.view();
+    assert_eq!(view.run.status, RunStatus::Stopped);
+    for (id, status) in [
+        ("prime.both.summary", StepStatus::Done),
+        ("prime.both.upload.name", StepStatus::Done),
+        ("prime.both.upload.send", StepStatus::Cancelled),
+        ("prime.both.upload.sent", StepStatus::Skipped),
+        ("prime.both.check", StepStatus::Cancelled),
+        ("prime.both.last", StepStatus::Skipped),
+    ] {
+        assert_eq!(step(&view, id).status, status, "{id}");
+    }
 }
 
 #[test]
