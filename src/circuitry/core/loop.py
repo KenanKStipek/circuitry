@@ -2049,15 +2049,16 @@ Answer (yes/no):"""
         from .use import UseDefinition, UseRuntime
         from .yield_effect import YieldDefinition, YieldRuntime
 
+        live_ctx = ctx
+        if seen is not None:
+            ctx = seen.now(live_ctx)
+
         # This pass's own label (#861), rendered against *ctx* -- the same
         # bindings (``as:``/``iter.index``) its body's own templates see --
         # before anything in it runs, so the `pass` line always precedes
         # that pass's first effect `start` line. Only a labelled loop's
         # `meta.pass_labels` exists at all; a loop with no `label:` leaves
         # this call a no-op and touches neither the node nor --events.
-        live_ctx = ctx
-        if seen is not None:
-            ctx = seen.now(live_ctx)
         if self.defn.label:
             pass_label, pass_label_warning = render_effect_label(self.defn.label, ctx)
             if pass_label_warning:
