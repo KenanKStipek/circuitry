@@ -11,7 +11,9 @@ which the user has other things. While a question is open, the state of the run 
 (:class:`~circuitry.ask.kept_state.KeptState`). So a run that has died can go on
 (:func:`all_runs`): the new one takes the folder over. A question that has its answer is
 put away under a name with a dot, and removed once that state has the end of its step: a
-run that dies in between has the answer still. electricity has a port in
+run that dies in between has the answer still. A run that goes on uses an earlier question,
+and its answer, only for a step that goes on itself (:meth:`QuestionsOfRun.step_begins`).
+Until then nobody sees the question. electricity has a port in
 ``electricity-ask/src/folder.rs``: whatever one of the two writes, the other reads.
 """
 
@@ -360,8 +362,10 @@ class QuestionsOfRun:
         self.run_id = run_id
         self._about = about
         self._kept = kept
-        #: The questions of the run that this one goes on with, by the paths of their steps.
-        self._earlier: dict[str, WaitingQuestion] = {}
+        #: The questions of the run that this one goes on with, by the paths of their steps,
+        #: and those of the steps that have gone on since.
+        self._earlier: dict[str, list[WaitingQuestion]] = {}
+        self._of_its_step: dict[str, WaitingQuestion] = {}
         self._folder: Path | None = None
         self._lock: _Lock | None = None
         self._count = 0
@@ -400,25 +404,49 @@ class QuestionsOfRun:
         if self._kept is not None:
             self._kept.keep_until_the_end(own)
 
-    def _left_in(self, own: Path) -> dict[str, WaitingQuestion]:
-        """The questions that are asked again when their steps begin, by the paths of these.
-        One that was answered, and whose step has ended, goes: the run before this one has
-        died before it could remove it."""
-        left: dict[str, WaitingQuestion] = {}
+    def _left_in(self, own: Path) -> dict[str, list[WaitingQuestion]]:
+        """The questions that wait for their steps to begin, by the paths of these. The
+        passes of a loop without a name can have several at one path. One that was answered,
+        and whose step has ended, goes: the run before this one has died before it could
+        remove it."""
+        left: dict[str, list[WaitingQuestion]] = {}
         for question in [*_questions_in(own, is_paused=True), *_answered_in(own)]:
             path = str(question.data.get("path"))
             if question.is_answered and self._kept is not None and self._kept.has_the_end_of(question):
                 remove_question(question.folder)
-            elif path not in left:
-                left[path] = _put_back(question)
+            else:
+                left.setdefault(path, []).append(_put_back(question))
         for child in _children(own):
             if _PUT_AWAY.fullmatch(child.name):
                 remove_question(child)
         return left
 
+    def step_begins(self, path: str, *, goes_on: bool, asked: str | None) -> list[WaitingQuestion]:
+        """The step at *path* begins. Only if it *goes_on* where the run before this one left
+        it, the question that it had open then counts for it. *asked* is the id of that, if
+        the state had it already. Gives those that count for no step any more: whoever has
+        answered them has seen something else."""
+        with self._making:
+            earlier = self._earlier.pop(path, [])
+            if path in self._of_its_step:
+                earlier.append(self._of_its_step.pop(path))
+            if goes_on:
+                own = [each for each in earlier if asked is None or _number(each.data.get("id")) == _number(asked)]
+                if len(own) == 1:
+                    self._of_its_step[path] = own[0]
+                    earlier.remove(own[0])
+            return earlier
+
+    def needs_no_person(self, path: str) -> None:
+        """The step at *path* has its answer from elsewhere."""
+        with self._making:
+            earlier = self._of_its_step.pop(path, None)
+        if earlier is not None:
+            remove_question(earlier.folder)
+
     def has_answer(self, path: str, form: Mapping[str, Any]) -> bool:
         """Whether somebody has answered this question while no run was there."""
-        earlier = self._earlier.get(path)
+        earlier = self._of_its_step.get(path)
         return earlier is not None and earlier.is_answered and earlier.data.get("form") == form
 
     def ask(
@@ -459,9 +487,9 @@ class QuestionsOfRun:
         return opened
 
     def _ask_again(self, question: dict[str, Any]) -> OpenQuestion | None:
-        """The question that the run before this one had open at the same step. If the
-        form is another one now, that one goes, and its answer is only filled in."""
-        earlier = self._earlier.pop(question["path"], None)
+        """The question that the run before this one had open at the same step, if that goes
+        on. If the form is another one now, that one goes, and its answer is only filled in."""
+        earlier = self._of_its_step.pop(question["path"], None)
         if earlier is None:
             return None
         folder, filled_in = earlier.folder, earlier.data.get("filled_in")
@@ -519,7 +547,7 @@ class QuestionsOfRun:
         # Before the lock: without its state, nobody takes the run for a paused one.
         if self._kept is not None:
             self._kept.close()
-        for question in self._earlier.values():
+        for question in [*self._of_its_step.values(), *(each for left in self._earlier.values() for each in left)]:
             remove_question(question.folder)
         # In this order: whoever has read it removes it, and then looks for the lock.
         if lock is not None:
@@ -529,6 +557,12 @@ class QuestionsOfRun:
 
 def _nothing() -> None:
     pass
+
+
+def _number(question_id: Any) -> str:
+    """Of a question in the folder of its run. It stays the same when another run goes on
+    with it, whose own id is in front of it then."""
+    return str(question_id).rpartition("/")[2]
 
 
 def _make_folder(folder: Path) -> None:
@@ -777,6 +811,7 @@ def all_runs() -> list[WaitingRun]:
         about = _read(folder / "run.json") if _is_folder(folder) else None
         if not isinstance(about, dict) or folder.name not in (about.get("run_id"), about.get("continues")):
             continue
+        asks_as = about.get("run_id")
         # Its new name, if another run has died while it took the folder over.
         about = {**about, "run_id": folder.name}
         run = WaitingRun(folder, about, is_paused=not _is_held(folder / "lock"))
@@ -784,7 +819,11 @@ def all_runs() -> list[WaitingRun]:
             if _is_known(about) and not run.is_there():
                 _remove_run(folder)
             continue
-        run.questions.extend(_questions_in(folder, is_paused=run.is_paused))
+        questions = _questions_in(folder, is_paused=run.is_paused)
+        if "continues" in about and not run.is_paused:
+            # The others are of the run before it. It isn't known yet if a step asks them again.
+            questions = [each for each in questions if str(each.data.get("id")).startswith(f"{asks_as}/")]
+        run.questions.extend(questions)
         if run.questions or run.is_paused:
             runs.append(run)
     return sorted(runs, key=lambda run: (str(run.data.get("started_at")), run.folder.name))

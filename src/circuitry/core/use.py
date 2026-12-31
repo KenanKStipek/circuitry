@@ -64,7 +64,7 @@ from .prompt_files import (
     path_is_inside,
 )
 from .provider_names import unknown_tool_errors
-from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode
+from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode, beginning_again
 from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
 from .store import Store
@@ -245,7 +245,7 @@ def _namespaced_decision_cb(
 def _namespaced_query(
     callback: Callable[..., Any] | None, node_path: str
 ) -> Callable[..., Any] | None:
-    """Wrap ``open_instance_id`` or ``take_answer`` the same way :func:`_namespaced_progress_cb`
+    """Wrap ``open_instance_id``, ``take_answer`` or ``ask_begins`` as :func:`_namespaced_progress_cb`
     wraps ``progress`` (#674) -- a query, not a notification, so this
     returns the parent's own answer for the nested path rather than
     forwarding void.
@@ -2106,6 +2106,9 @@ class UseRuntime:
                             f"use '{self.defn.name}': cycle detected — {cycle_path}"
                         )
                     child_runtime_config = dict(self.runtime_config)
+                    if self.defn.resume == "restart":
+                        why = f"'{self.defn.name}' has 'resume: restart' and began again"
+                        child_runtime_config = beginning_again(child_runtime_config, why)
                     child_runtime_config["_use_call_stack"] = [*parent_stack, identity]
                     # The child becomes the "enclosing document" for any
                     # use/reflector effect of its own (#772). A non-generated
@@ -2312,6 +2315,7 @@ class UseRuntime:
                         decision=_namespaced_decision_cb(store.decision, node_path),
                         open_instance_id=_namespaced_query(store.open_instance_id, node_path),
                         take_answer=_namespaced_query(store.take_answer, node_path),
+                        ask_begins=_namespaced_query(store.ask_begins, node_path),
                         pass_started=_namespaced_pass_started_cb(store.pass_started, node_path),
                         _lock=store._lock,
                     )

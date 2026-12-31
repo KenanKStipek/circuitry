@@ -43,12 +43,14 @@ from .resume import (
     Resume,
     ResumeMode,
     begin_step,
+    beginning_again,
     can_go_on,
     effect_completed_ok,
     forget_effects,
     forget_ends,
     forget_unnamed_record,
     forget_unnamed_records,
+    is_question,
     note_writer,
     own_node,
     saved_unnamed_record,
@@ -382,6 +384,9 @@ class DynamicRuntime:
             # and run it from its first effect, like a fresh run.
             self.resume = False
             store.state.pop(self.defn.name, None)
+        if self.defn.resume == "restart":
+            why = f"'{self.defn.name}' has 'resume: restart' and began again"
+            self.runtime_config = beginning_again(self.runtime_config, why)
         dyn = store.ensure_dict(self.defn.name)
         dyn.setdefault("value", None)
         meta = dyn.get("meta")
@@ -679,7 +684,7 @@ class DynamicRuntime:
                                 isolated_stores[idx].state[branch_name] = existing
                             elif (
                                 existing is not None
-                                and can_go_on(effect)
+                                and (can_go_on(effect) or is_question(effect))
                                 and self._is_only_branch_with(branch_name)
                             ):
                                 # It goes on inside, as in a chain. A copy: the other
@@ -1429,7 +1434,9 @@ class DynamicRuntime:
                 else:
                     _console.print(line)
             return "resumed"
-        effective_resume = begin_step(store, effect, record_key, effective_resume)
+        effective_resume = begin_step(
+            store, effect, record_key, effective_resume, runtime_config=self.runtime_config
+        )
         if region.asks_nodes and self.defn.flow == "chain" and not is_report:
             forget_ends(self.defn.effects, index + 1, store=store)
 
