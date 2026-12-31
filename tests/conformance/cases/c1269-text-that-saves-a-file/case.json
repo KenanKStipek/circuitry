@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1269",
+  "description": "validate_yaml judges its text as a document that is run by its path: it may save a file and name a secret, as for `cof check`. A `{file: ...}` is still refused, as there is no folder to look in.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

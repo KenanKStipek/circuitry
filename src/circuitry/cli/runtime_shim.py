@@ -112,7 +112,11 @@ from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
 from ..core.stop_after import RunStopped, StopAfter
 from ..core.store import Store, build_persistence_backend
 from ..core.store.persistence import PersistenceBackend
-from ..core.tool_param_check import tool_param_findings
+from ..core.tool_param_check import (
+    misspelled_params,
+    misspelled_params_of_used_documents,
+    tool_param_findings,
+)
 from ..core.use import DOCUMENT_PATH_KEY, ChildChangedError, child_loader
 from ..default_models import (
     CONFIG_DEFAULT_MODEL_KEY,
@@ -392,6 +396,9 @@ class RunRequest:
     # `cof run --last --dry-run`: load from the persistence backend, but save no
     # snapshot there. The next run would start from this one's empty values.
     skip_persistence_save: bool = False
+    # Gets what is to be said before the first step (#1267), in that moment.
+    # `RunResult.warnings` has it as well.
+    on_warning: Callable[[str], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -1331,14 +1338,29 @@ def run(req: RunRequest) -> RunResult:
                     root_def, effect_overrides, profile_name=profile.name
                 )
 
-        param_findings = tool_param_findings(
-            orch, is_left_out=partial(_is_left_out, profile.effects if profile is not None else {})
-        )
+        is_left_out = partial(_is_left_out, profile.effects if profile is not None else {})
+        param_findings = tool_param_findings(orch, is_left_out=is_left_out)
         if param_findings.errors:
             raise ValueError(
                 "Orchestration validation failed:\n"
                 + "\n".join(f"  - {error}" for error in param_findings.errors)
             )
+        misspelled = misspelled_params_of_used_documents(
+            orch,
+            root_path=document,
+            runtime=effective.runtime,
+            came_in=came_in,
+            file_cache=file_cache,
+            is_left_out=is_left_out,
+        )
+        if not req.validate_only:
+            # A tool ignores it, so the run goes on with something else than
+            # what was meant: worth to be known before it is done (#1267).
+            misspelled = [*misspelled_params(param_findings.warnings), *misspelled]
+            if req.on_warning is not None:
+                for name in misspelled:
+                    req.on_warning(name)
+        warnings.extend(misspelled)
 
         # The root document is the first "enclosing document" a nested
         # use/reflector effect's generated child is judged against (#772).
@@ -2704,7 +2726,10 @@ def _validate(
             known_groups=frozenset(groups),
             file_cache=file_cache,
         )
-        lint_warnings = [*lint_warnings, *child_check_warnings]
+        misspelled = misspelled_params_of_used_documents(
+            orch, root_path=document, runtime=merged_runtime, file_cache=file_cache
+        )
+        lint_warnings = [*lint_warnings, *child_check_warnings, *misspelled]
         if child_check_errors:
             return {
                 "ok": False,

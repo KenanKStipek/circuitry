@@ -829,8 +829,9 @@ fn render_tool_call<R: ParamsCtx>(
     Ok(rendered)
 }
 
-/// What the tool would refuse of *rendered*, or what it leaves out of it: only
-/// for a step with `params_json`, as a check has looked at the others.
+/// What the tool would refuse of *rendered*, or what it leaves out of it. A step
+/// without `params_json` is only refused for a value that the tool would do
+/// something else with, as a check has looked at the rest.
 fn check_rendered_params(
     tool: &ToolOp,
     name: &str,
@@ -842,10 +843,18 @@ fn check_rendered_params(
     };
     let none = Dict::new();
     let problems = param_problems(&tool.provider, rendered.as_dict().unwrap_or(&none), &given);
-    let (refused, left_out): (Vec<_>, Vec<_>) = problems.into_iter().partition(|it| it.is_error);
+    let has_params_json = tool.params_json.is_some();
+    let (refused, left_out): (Vec<_>, Vec<_>) = problems
+        .into_iter()
+        .filter(|it| has_params_json || (it.is_error && it.is_strict))
+        .partition(|it| it.is_error);
     if !refused.is_empty() {
         let refused: Vec<String> = refused.into_iter().map(|it| it.sentence).collect();
         return Err(format!("Tool effect '{name}': {}", refused.join("; ")));
+    }
+    // `cel` has literal params, and nothing of its own to leave out.
+    if left_out.is_empty() {
+        return Ok(Vec::new());
     }
     // A check has said it of a name that the document itself has.
     let own = tool_params_map(&tool.params);
@@ -1532,8 +1541,9 @@ pub async fn execute_tool<R: ParamsCtx>(
                     }
                 }
 
-                // What `params_json` brings is known only now (#1179).
-                if let (None, Some(_)) = (&failure, &tool.params_json) {
+                // What the run filled in, and what `params_json` brings, is
+                // known only now (#1179, #1262).
+                if failure.is_none() {
                     match check_rendered_params(tool, name, &dispatch_value) {
                         Ok(warnings) => param_warnings = warnings,
                         Err(message) => {

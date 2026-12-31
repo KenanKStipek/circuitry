@@ -40,6 +40,11 @@ pub(crate) struct Param {
     pub takes_too: Vec<String>,
     /// A value of another kind is left out; without this, the tool refuses it.
     pub leaves_out: bool,
+    /// A value of another kind is refused just before the tool is called, too,
+    /// whatever way it came.
+    pub strict: bool,
+    /// A list or a mapping can be meant as JSON text here.
+    pub or_json: bool,
     pub any_entries: bool,
     pub only_with: Option<When>,
     pub needed_with: Option<When>,
@@ -55,6 +60,15 @@ impl Param {
             Needed::InEach(needed) => *needed && self.counts_in(mode),
             Needed::In(modes) => mode.is_some_and(|mode| modes.iter().any(|it| it == mode)),
         }
+    }
+
+    /// An empty list, `false` and 0 are no text either.
+    pub fn is_strict_text(&self) -> bool {
+        self.strict && self.kinds == ["text"]
+    }
+
+    pub fn takes_only_text(&self) -> bool {
+        self.is_strict_text() && self.takes_too.is_empty()
     }
 
     pub fn is_bool(&self) -> bool {
@@ -154,6 +168,8 @@ fn param(param: &Dict) -> Param {
         text_too: get(param, "text_too").is_none(),
         takes_too: texts(param, "takes_too"),
         leaves_out: is_set("leaves_out"),
+        strict: is_set("strict"),
+        or_json: is_set("or_json"),
         any_entries: is_set("any_entries"),
         only_with: when(param, "only_with"),
         needed_with: when(param, "needed_with"),

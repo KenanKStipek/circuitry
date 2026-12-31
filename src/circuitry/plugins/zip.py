@@ -39,7 +39,7 @@ PARAMS = ToolParams(
         Param("archive", "text", "The path of the archive.", needed=True),
         Param("sources", "list[text]", "The paths of what to pack.", modes=("create",), needed=True),
         Param("arcnames", "list[text]", "What to call each of the `sources` in the archive, in the same order.", modes=("create",), default_about="the last part of each path"),
-        Param("destination", "text", "The folder to unpack into.", modes=("extract",), default=".", takes_too=("any",)),
+        Param("destination", "text", "The folder to unpack into.", modes=("extract",), default=".", strict=True),
     ),
     example="""
 - type: tool
