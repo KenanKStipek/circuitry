@@ -56,6 +56,8 @@ from .resume import (
     forget_shared,
     forget_unnamed_record,
     forget_unnamed_records,
+    forget_what_runs_again,
+    forget_what_runs_again_in,
     has_writes,
     is_over,
     is_question,
@@ -560,6 +562,12 @@ class DynamicRuntime:
                     # effect doesn't count: it's a deterministic no-op this run
                     # regardless of resume, not a sign the position is stale.
                     region = RegionResume(self.resume, self.runtime_config)
+                    if region.asks_nodes:
+                        forget_what_runs_again(
+                            self.defn.effects,
+                            store=child_store,
+                            runtime_config=self.runtime_config,
+                        )
                     stop = RegionStop(
                         self.runtime_config,
                         region,
@@ -709,6 +717,14 @@ class DynamicRuntime:
                                         since=first_started_at(self.runtime_config),
                                     )
                                     forget_unnamed_record(dyn, str(idx))
+                                if not is_completed:
+                                    # The other branches don't see what runs again in it.
+                                    forget_what_runs_again_in(
+                                        effect,
+                                        str(idx),
+                                        store=isolated_stores[idx],
+                                        runtime_config=self.runtime_config,
+                                    )
                                 continue
                             existing = child_store.state.get(branch_name)
                             if is_over(existing, since):

@@ -1652,6 +1652,11 @@ async fn execute_body<'a>(
             observer.pass_started(loop_effect_path, iteration as usize, pass_label);
         }
     }
+    if let (true, Some(records)) = (resume.is_saved(), &records) {
+        super::begin_again::forget_what_runs_again(
+            store, pass_frame, write_node, body_ops, records, &resume, None,
+        );
+    }
     let mut region = RegionResume::new(resume);
     let mut stop = RegionStop::new(pass_frame, |first| {
         // A pass of a loop without a name leaves nothing that a resume reuses.

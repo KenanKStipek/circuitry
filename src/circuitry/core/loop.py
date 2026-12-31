@@ -57,6 +57,7 @@ from .resume import (
     forget_pass,
     forget_unnamed_record,
     forget_unnamed_records,
+    forget_what_runs_again,
     is_parallel,
     nested_record_key,
     next_number,
@@ -2185,6 +2186,13 @@ Answer (yes/no):"""
             if self.defn.name
             else lambda _index: None,
         )
+        if region.asks_nodes:
+            forget_what_runs_again(
+                self.defn.body,
+                store=iter_store,
+                prefix=f"iter_{iteration}.",
+                runtime_config=self.runtime_config,
+            )
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
         # would freeze whatever the enclosing scope looked like one step ago.

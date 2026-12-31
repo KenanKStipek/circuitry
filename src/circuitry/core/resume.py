@@ -91,6 +91,8 @@ __all__ = [
     "forget_shared",
     "forget_unnamed_record",
     "forget_unnamed_records",
+    "forget_what_runs_again",
+    "forget_what_runs_again_in",
     "has_ended",
     "has_writes",
     "has_writes_for",
@@ -1197,6 +1199,66 @@ def forget_ends(
             _put_back(store, place, name, is_later, since, has_earlier=name in before)
         for index in range(first, len(effects)):
             forget_unnamed_record(store.record_node, f"{prefix}{index}")
+
+
+def forget_what_runs_again(
+    effects: Sequence[Any],
+    *,
+    store: Store,
+    prefix: str = "",
+    runtime_config: Mapping[str, Any],
+    first: int | None = None,
+) -> None:
+    """A resumed run goes on in *effects*: what an earlier try had left of those that run again
+    goes before the first one of them begins (``forget_ends``, ``_begins_again``). In a branch or
+    a pass, a step finds copies of what is there now, and an ``if`` without a name in there hands
+    them on. From the one at *first* on, all of them run again."""
+    from .disabled import is_enabled
+    from .dynamic import saved_effect_node
+    from .report import ReportDefinition
+
+    since, tried_since = first_started_at(runtime_config), try_since(runtime_config)
+    for index, effect in enumerate(effects):
+        if index == first:
+            forget_ends(effects, index, store=store, prefix=prefix, since=since)
+            return
+        name, place = getattr(effect, "name", None), f"{prefix}{index}"
+        if not is_enabled(effect) or (isinstance(effect, ReportDefinition) and not name):
+            continue
+        node = saved_effect_node(effect, store=store, record_key=place)
+        if is_over(node, tried_since):
+            if tried_since is not None and failure_to_hand_on(effect, node, tried_since):
+                return  # Nothing after it runs.
+            continue
+        forget_ends(effects, index + 1, store=store, prefix=prefix, since=since)
+        _begins_again(store, effect, place, runtime_config=runtime_config)
+        forget_what_runs_again_in(effect, place, store=store, runtime_config=runtime_config)
+        return
+
+
+def forget_what_runs_again_in(
+    effect: Any, place: str, *, store: Store, runtime_config: Mapping[str, Any]
+) -> None:
+    """The same in the branch that *effect* at *place* had taken, if that is an ``if`` without a
+    name. Whether it is taken again is still to be asked: if not, all of it goes."""
+    from .conditional import ConditionalDefinition
+    from .dynamic import region_effect_names
+
+    if not isinstance(effect, ConditionalDefinition) or effect.name:
+        return
+    record = saved_unnamed_record(
+        store.record_node, place, kind="if", steps=region_effect_names([effect])
+    )
+    branches = {"then": effect.then_effects, "else": effect.else_effects}
+    if record is not None and record.get("branch") in branches:
+        branch = record["branch"]
+        forget_what_runs_again(
+            branches[branch],
+            store=store,
+            prefix=f"{place}.{branch}.",
+            runtime_config=runtime_config,
+            first=record.get("next"),
+        )
 
 
 def forget_names(names: Iterable[str], place: str, *, store: Store, since: str | None) -> None:

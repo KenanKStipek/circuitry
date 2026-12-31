@@ -6,8 +6,10 @@
 //! what was in its place before that is gone.
 
 use super::dynamic::{names_of_ops, region_ops};
+use super::ended;
+use super::resume::Resume;
 use super::unnamed::{self, RecordPlace, RecordRegion};
-use super::{is_truthy, key, noted, pop_leaf};
+use super::{ExecOutcome, is_truthy, key, noted, pop_leaf};
 use crate::writes::{is_from, is_parallel};
 use crate::{Frame, NodeRef, Slot, Store};
 use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
@@ -421,4 +423,79 @@ fn passes_in(node: &NodeRef) -> Vec<String> {
     let mut names = steps_in(node);
     names.retain(|name| crate::rewind::pass_number(name).is_some());
     names
+}
+
+/// `core/resume.py::forget_what_runs_again`: a run that was told *resume* goes on in *ops*. What
+/// an earlier try had left of those that run again goes before the first one of them begins. In
+/// a branch or a pass, a step finds copies of what is there now, and an `if` without a name in
+/// there hands them on. From the one at *first* on, all of them run again.
+pub(super) fn forget_what_runs_again(
+    store: &Store,
+    frame: &Frame,
+    nodes: &NodeRef,
+    ops: &[Op],
+    records: &RecordRegion,
+    resume: &Resume,
+    first: Option<usize>,
+) {
+    for (index, op) in ops.iter().enumerate() {
+        if first == Some(index) {
+            forget_ends(store, frame, nodes, ops, index, records);
+            return;
+        }
+        let is_report =
+            matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(**leaf, LeafKind::Report(_)));
+        if !op.enabled || (is_report && op.name.is_none()) {
+            continue;
+        }
+        let place = records.place(index);
+        let meta = match &op.name {
+            None => unnamed::saved_record(store, &place, op),
+            Some(name) => match noted::saved_step(store, nodes, name, Some(&place)) {
+                noted::SavedStep::Nothing => None,
+                noted::SavedStep::WrittenOver => continue,
+                noted::SavedStep::Node(node) => store.child(&node, &key("meta")).ok().flatten(),
+            },
+        };
+        match meta.and_then(|meta| ended::outcome(store, op, &meta, resume)) {
+            Some(ExecOutcome::HadFailed(_)) => return, // Nothing after it runs.
+            Some(_) => continue,
+            None => {}
+        }
+        forget_ends(store, frame, nodes, ops, index + 1, records);
+        begins_again(store, frame, nodes, op, Some(&place));
+        forget_what_runs_again_in(store, frame, nodes, op, &place, resume);
+        return;
+    }
+}
+
+/// `core/resume.py::forget_what_runs_again_in`: the same in the branch that *op* at *place* had
+/// taken, if that is an `if` without a name. Whether it is taken again is still to be asked: if
+/// not, all of it goes.
+pub(super) fn forget_what_runs_again_in(
+    store: &Store,
+    frame: &Frame,
+    nodes: &NodeRef,
+    op: &Op,
+    place: &RecordPlace,
+    resume: &Resume,
+) {
+    let (None, NodeKind::Control(Region::If { then_, else_, .. })) = (&op.name, &op.kind) else {
+        return;
+    };
+    let Some(record) = unnamed::saved_record(store, place, op) else {
+        return;
+    };
+    let branch = match store.peek(&record, &key("branch")) {
+        Some(Slot::Value(Value::Str(ref branch))) => branch.clone(),
+        _ => return,
+    };
+    let ops = match branch.as_str() {
+        "then" => region_ops(then_),
+        "else" => else_.as_deref().map_or(&[][..], region_ops),
+        _ => return,
+    };
+    let next = noted::number_in(store, &record, "next").and_then(|next| usize::try_from(next).ok());
+    let records = place.region(&branch);
+    forget_what_runs_again(store, frame, nodes, ops, &records, resume, next);
 }

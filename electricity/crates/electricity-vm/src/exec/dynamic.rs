@@ -743,6 +743,11 @@ fn execute_chain<'a>(
     has_run: &'a Cell<bool>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
+        if let (true, Some(records)) = (resume.is_saved(), records) {
+            super::begin_again::forget_what_runs_again(
+                store, frame, write_node, ops, records, &resume, None,
+            );
+        }
         let mut region = RegionResume::new(resume);
         let mut stop = RegionStop::new(frame, |first| {
             if let Some(records) = records {
@@ -917,6 +922,18 @@ fn execute_tree<'a>(
                         let ops = std::slice::from_ref(branch_op);
                         Nodes::of_group(store, frame, dyn_node).forget_names(&names, &place, ops);
                         super::unnamed::forget_record(store, dyn_node, &place);
+                    }
+                    if goes_on && !is_completed {
+                        // The other branches don't see what runs again in it.
+                        let place = records.place(idx);
+                        super::begin_again::forget_what_runs_again_in(
+                            store,
+                            frame,
+                            &branches[idx],
+                            branch_op,
+                            &place,
+                            &resume,
+                        );
                     }
                     continue;
                 };

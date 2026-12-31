@@ -716,6 +716,7 @@ async fn decide_and_run<'a>(
         }
     };
     let continues = branch_resume != Resume::No;
+    let goes_on = branch_resume.clone();
     let mut region = RegionResume::new(branch_resume);
 
     if let Some((_, meta)) = named {
@@ -766,6 +767,18 @@ async fn decide_and_run<'a>(
         (None, Some(place)) => Some(place.region(branch_label)),
         (None, None) => None,
     };
+    if let (true, Some(records)) = (goes_on.is_saved(), &records) {
+        let first = saved_next.map(|next| next as usize);
+        begin_again::forget_what_runs_again(
+            store,
+            frame,
+            branch_parent,
+            branch_ops,
+            records,
+            &goes_on,
+            first,
+        );
+    }
     let branch = if result {
         Some(then_)
     } else {

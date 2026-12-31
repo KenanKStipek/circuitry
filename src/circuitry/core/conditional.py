@@ -37,6 +37,7 @@ from .resume import (
     forget_ends,
     forget_names,
     forget_unnamed_records,
+    forget_what_runs_again,
     has_writes,
     nested_record_key,
     note_writer,
@@ -520,6 +521,15 @@ class ConditionalRuntime:
                 forget_unnamed_records(node)
             child_store.noted = start_writes(
                 node, effects_to_run, prefix=f"{branch}.", goes_on=goes_on
+            )
+
+        if region.asks_nodes:
+            forget_what_runs_again(
+                effects_to_run,
+                store=child_store,
+                prefix=prefix,
+                runtime_config=self.runtime_config,
+                first=saved_next,
             )
 
         try:
