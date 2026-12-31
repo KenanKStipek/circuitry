@@ -2072,7 +2072,7 @@ run that has ended is as above.
   couldn't run it (`meta.refused`).
 - A `flow: tree` group that isn't over notes its failures in `meta.failed_branches`, a list of
   `{at, type}` in the order in which they came: the group's own text needs both. They are gone
-  when it ends. With `stop_on_error`, the branches that had begun go on, and no other one begins.
+  when it ends. (Those of a used document are in the `meta` of its `use`.) With `stop_on_error`, the branches that had begun go on, and no other one begins.
 - A chain loop with `on_error: continue` also keeps its `failed_passes`.
 - A `use` keeps the result that its `expect` had given, and a finished one isn't checked for other
   inputs.

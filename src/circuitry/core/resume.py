@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AFTER_RESTART_KEY",
     "BEGAN_AGAIN_KEY",
+    "FAILED_BRANCHES",
     "RESUME_MODES",
     "WRITTEN_OVER",
     "Cursor",
@@ -117,6 +118,11 @@ BEGAN_AGAIN_KEY = "_began_again"
 #: the time at which this try began: what had failed earlier has to be done again, and the
 #: run hadn't got to it when it was killed (``try_since``).
 AFTER_RESTART_KEY = "_after_restart"
+
+#: In the ``meta`` of a ``flow: tree`` group that isn't over: which of its branches have
+#: failed, in this order, and with what type of exception. The group's own text has both, and
+#: the nodes of the branches have neither. A run that goes on after a restart needs it.
+FAILED_BRANCHES = "failed_branches"
 
 #: A pass in a loop's node.
 _PASS = re.compile(r"iter_[0-9]+\Z")

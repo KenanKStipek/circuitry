@@ -66,6 +66,7 @@ from .prompt_files import (
 )
 from .provider_names import unknown_tool_errors
 from .resume import (
+    FAILED_BRANCHES,
     WRITTEN_OVER,
     Cursor,
     Resume,
@@ -322,8 +323,9 @@ def _grafted_snapshot(
 
 #: What the ``meta`` of a ``use`` has of its child's root, where the child's effects go
 #: into its node: the records of its effects without a name, who wrote its nodes
-#: (``core.resume``), and that it had finished (``_records_of_child``).
-_CHILD_RECORDS = ("unnamed", "writes", "child_finished")
+#: (``core.resume``), that it had finished (``_records_of_child``), and which of its branches
+#: have failed so far.
+_CHILD_RECORDS = ("unnamed", "writes", "child_finished", FAILED_BRANCHES)
 
 
 def _records_of(node: Mapping[str, Any]) -> dict[str, Any]:

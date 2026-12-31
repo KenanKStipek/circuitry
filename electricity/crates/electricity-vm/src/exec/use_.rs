@@ -290,7 +290,12 @@ impl SavedChildRun {
 
 /// `core/use.py::_CHILD_RECORDS`: what the `meta` of a `use` has of its child's root, where
 /// the child's effects go into its node.
-pub const CHILD_RECORDS: [&str; 3] = ["unnamed", "writes", "child_finished"];
+pub const CHILD_RECORDS: [&str; 4] = [
+    "unnamed",
+    "writes",
+    "child_finished",
+    super::dynamic::FAILED_BRANCHES,
+];
 
 fn records_of(node: &NodeRef) -> IndexMap<Value, Slot> {
     let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {

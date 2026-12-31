@@ -93,21 +93,22 @@ class _Case:
             for step in self.random.sample(steps, min(len(steps), self.random.randint(1, 3))):
                 step["breaks"] = self.random.randint(1, 2)
         if how == "killed":
-            self._let_some_fail(self.nodes)
+            self._let_some_fail(self.nodes, in_while=False)
         else:
             self.nodes = [{"is": "group", "name": "all", "has_name": True, "flow": "tree", "in": self.nodes}]
 
-    def _let_some_fail(self, nodes: list[Node]) -> None:
+    def _let_some_fail(self, nodes: list[Node], in_while: bool) -> None:
         """Steps that fail each time, and what passes over a failure: a step of any kind. An `if`
         only does so if its question can't be answered. Some groups get a `finally:`."""
         pick = self.random
         for node in nodes:
             kind = node["is"]
             inside = node.get("in", [])
-            self._let_some_fail(inside)
+            inner = kind != "use" and (in_while or node.get("over") == "while")
+            self._let_some_fail(inside, inner)
             if kind in ("group", "use") and "finally" not in node and pick.random() < 0.3:
-                node["finally"] = self._nodes(pick.randint(1, 2), 2, False)
-            self._let_some_fail(node.get("finally", []))
+                node["finally"] = self._nodes(pick.randint(1, 2), 2, inner)
+            self._let_some_fail(node.get("finally", []), inner)
             passes = ["continue", "break"] if kind == "loop" else ["skip", "continue"]
             if kind == "step" and "fails" not in node and pick.random() < 0.2:
                 node["fails"] = _ALWAYS

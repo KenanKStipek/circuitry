@@ -39,6 +39,7 @@ from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
 from .resume import (
+    FAILED_BRANCHES,
     Cursor,
     EndedBefore,
     RegionResume,
@@ -80,12 +81,6 @@ if TYPE_CHECKING:
     from .reflector import ReflectorDefinition
     from .tool import ToolDefinition
     from .use import UseDefinition
-
-
-#: In the ``meta`` of a ``flow: tree`` group that isn't over: which of its branches have
-#: failed, in this order, and with what type of exception. The group's own text has both, and
-#: the nodes of the branches have neither. A run that goes on after a restart needs it.
-_FAILED_BRANCHES = "failed_branches"
 
 
 class _TreeResume(RegionResume):
@@ -416,7 +411,7 @@ class DynamicRuntime:
             forget_unnamed_records(dyn)
         since = try_since(self.runtime_config) if self.resume is True else None
         if since is None:
-            meta.pop(_FAILED_BRANCHES, None)
+            meta.pop(FAILED_BRANCHES, None)
 
         meta.update(
             {
@@ -1036,7 +1031,7 @@ class DynamicRuntime:
                 # `--until`: unfinished and without an error, so that `--resume`
                 # goes on from here.
                 dyn["value"] = None
-                meta.pop(_FAILED_BRANCHES, None)
+                meta.pop(FAILED_BRANCHES, None)
                 store.fire_effect_complete(self.defn.name, dyn)
                 raise stopped
 
@@ -1054,7 +1049,7 @@ class DynamicRuntime:
             else:
                 dyn["value"] = True
 
-            meta.pop(_FAILED_BRANCHES, None)
+            meta.pop(FAILED_BRANCHES, None)
             meta["completed_at"] = _now_iso()
             # Balances the start fired above, on every exit — success, a body
             # failure, a finally failure, or both.
@@ -1242,7 +1237,7 @@ class DynamicRuntime:
         """The branches that had failed before the restart, in the order in which they did.
         *store* is that of the group. Those that *begin_again* aren't among them."""
         meta = store.record_node["meta"]
-        noted = meta.get(_FAILED_BRANCHES)
+        noted = meta.get(FAILED_BRANCHES)
         noted = [each for each in noted if isinstance(each, dict)] if isinstance(noted, list) else []
         types = {each.get("at"): str(each.get("type")) for each in noted}
         order = {at: number for number, at in enumerate(types)}
@@ -1258,11 +1253,11 @@ class DynamicRuntime:
                 found.append((idx, failure))
         found.sort(key=lambda each: order.get(each[0], len(order)))
         # Those that begin again can fail again.
-        meta[_FAILED_BRANCHES] = [
+        meta[FAILED_BRANCHES] = [
             {"at": idx, "type": failure.shown_type} for idx, failure in found
         ]
         if not found:
-            del meta[_FAILED_BRANCHES]
+            del meta[FAILED_BRANCHES]
         return found
 
     def _has_begun(self, effect: EffectDef, *, store: Store, index: int, since: str) -> bool:
@@ -1451,7 +1446,7 @@ class DynamicRuntime:
         except Exception as e:
             with store._lock:
                 # Before the state is handed over that has the end of the branch.
-                failed = store.record_node["meta"].setdefault(_FAILED_BRANCHES, [])
+                failed = store.record_node["meta"].setdefault(FAILED_BRANCHES, [])
                 failed.append({"at": index, "type": _shown_type(e)})
             if until is not None and until.take():
                 tree_stopped.append(index)

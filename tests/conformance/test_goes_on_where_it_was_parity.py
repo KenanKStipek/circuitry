@@ -58,6 +58,7 @@ _DOCUMENTS = {
     "a pass beside others was passed over": f"effects: [{{type: loop, name: some, flow: tree, on_error: continue, each: {{in: input.items, as: it}}, body: [{{type: if, if: {{mode: cel, expr: 'state.it != 2'}}, then: [{_fails('bad')}]}}, {_asks()}, {_does('sent')}]}}, {_does('last')}]",
     "a branch had failed": f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_fails('bad')}, {{type: dynamic, name: b, effects: [{_does('one')}, {_asks()}, {_does('two')}]}}]}}, {_does('last')}]",
     "a branch had failed, and the other one fails": f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_NO_JSON}, {{type: dynamic, name: b, effects: [{_asks()}, {_fails('two')}]}}]}}, {_does('last')}]",
+    "a branch of a used document had failed": f"effects: [{{type: use, name: child, path: parallel.yml}}, {_does('last')}]",
     "a branch had failed, and the group stops": f"effects: [{{type: dynamic, name: all, flow: tree, stop_on_error: true, max_concurrency: 2, effects: [{{type: dynamic, name: b, effects: [{_asks()}, {_does('two')}]}}, {_fails('bad')}, {_does('never')}]}}, {_does('last')}]",
     "both branches had failed before the finally": f"effects: [{{type: dynamic, name: all, flow: tree, effects: [{_NO_JSON}, {{type: dynamic, name: b, effects: [{_writes('nap', 'nap', then='; sleep 0.5')}, {_fails('two')}]}}], finally: [{_asks()}]}}, {_does('last')}]",
     "a finally after a failure": f"effects: [{_fails('deploy')}]\nfinally: [{_does('note')}, {_asks('back')}, {_does('more')}, {_asks()}, {{type: if, if: {{mode: cel, expr: \"state.prime.go.value == 'go' && state.prime.deploy.meta.error != null\"}}, then: [{_does('rollback')}]}}]",
@@ -104,6 +105,7 @@ _CHILDREN = {
     "failing-then-asks.yml": f"effects: [{_does('one')}, {_fails('two')}]\nfinally: [{_asks()}]",
     "needs.yml": f"interface: {{inputs: {{who: {{type: string, required: true}}}}}}\neffects: [{_does('never')}]",
     "scripted-replies.yaml": "{prime.all.bad: [error: {kind: unauthorized}], prime.bad: [error: {kind: unauthorized}], prime.all.unfit: [text: 'no'], prime.unfit: [text: 'no']}",
+    "parallel.yml": f"flow: tree\neffects: [{_NO_JSON}, {{type: dynamic, name: b, effects: [{_asks()}, {_fails('two')}]}}]",
     "asks.yml": f"effects: [{_fails('one', 'skip')}, {_asks()}, {_does('two')}]",
 }
 

@@ -1153,11 +1153,11 @@ fn execute_tree<'a>(
     })
 }
 
-/// `core/dynamic.py::_FAILED_BRANCHES`: in the `meta` of a `flow: tree` group that isn't
+/// `core/resume.py::FAILED_BRANCHES`: in the `meta` of a `flow: tree` group that isn't
 /// over, which of its branches have failed, in this order, and with what type of exception.
 /// The group's own text has both, and the nodes of the branches have neither. A run that
 /// goes on after a restart needs it.
-const FAILED_BRANCHES: &str = "failed_branches";
+pub(super) const FAILED_BRANCHES: &str = "failed_branches";
 
 /// The failure of a branch, and what the group's text calls it if several fail.
 struct BranchError {
