@@ -89,7 +89,7 @@ from ..core.provider_names import (
 )
 from ..core.reflector import INNER_DOCUMENTS_KEY
 from ..core.report import build_report_payload
-from ..core.resume import AFTER_RESTART_KEY, Cursor, drop_bad_writes
+from ..core.resume import AFTER_RESTART_KEY, FIRST_STARTED_KEY, Cursor, drop_bad_writes
 from ..core.rewind import (
     RewindError,
     Rewound,
@@ -1148,7 +1148,13 @@ def run(req: RunRequest) -> RunResult:
         if req.goes_on_with is not None:
             try_since = str(req.goes_on_with.data.get("try_since") or "")
         earlier = state["runtime"].get("last_run")
-        earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
+        earlier = earlier if isinstance(earlier, dict) else {}
+        earlier_run_id = earlier.get("run_id")
+        first_started_at = None
+        if goes_on:
+            # `created_at` says of a node if the run has written it, or had begun with it.
+            first_started_at = earlier.get("first_started_at") or earlier.get("started_at")
+            first_started_at = first_started_at if isinstance(first_started_at, str) else None
         state["runtime"]["last_run"] = {
             "run_id": run_id,
             "orchestration_path": str(req.orchestration_path),
@@ -1160,6 +1166,8 @@ def run(req: RunRequest) -> RunResult:
             "started_at": started_at,
             "completed_at": None,
         }
+        if first_started_at is not None:
+            state["runtime"]["last_run"]["first_started_at"] = first_started_at
         if run_label:
             # Absent entirely with no label, so an existing --out/state file
             # with no `name:`/`--label` is byte-for-byte unchanged (#752).
@@ -1835,6 +1843,8 @@ def run(req: RunRequest) -> RunResult:
         runtime_config[INNER_DOCUMENTS_KEY] = totals_accumulator.documents
         if try_since is not None:
             runtime_config[AFTER_RESTART_KEY] = try_since
+        if first_started_at is not None:
+            runtime_config[FIRST_STARTED_KEY] = first_started_at
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,

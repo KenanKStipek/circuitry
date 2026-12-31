@@ -32,8 +32,10 @@ from .resume import (
     Resume,
     begin_step,
     effect_completed_ok,
+    first_started_at,
     forget_effects,
     forget_ends,
+    forget_names,
     forget_unnamed_records,
     has_writes,
     nested_record_key,
@@ -420,14 +422,22 @@ class ConditionalRuntime:
 
         branch_names = region_effect_names(effects_to_run)
 
+        since = first_started_at(self.runtime_config)
+
         def begins_anew(first: int) -> None:
             """Nothing that is saved of the branch counts from the effect at *first* on."""
-            forget_ends(effects_to_run, first, store=child_store, prefix=prefix)
+            forget_ends(effects_to_run, first, store=child_store, prefix=prefix, since=since)
 
         # Where the branch's effects are in the ``meta`` that tells about them.
         prefix = f"{branch}." if node is not None else f"{self.record_key}.{branch}."
         if self.resume is True and saved_branch != branch:
-            begins_anew(0)
+            # An earlier try took the other one, or none: what it left there goes, too.
+            around = "" if node is not None else f"{self.record_key}."
+            for part, effects in (("then", self.defn.then_effects), ("else", self.defn.else_effects)):
+                forget_names(
+                    region_effect_names(effects), f"{around}{part}", store=child_store, since=since
+                )
+                forget_unnamed_records(child_store.record_node, under=f"{around}{part}")
         if meta:
             if "condition_result" not in meta:
                 # An earlier run's is there already. It comes after the new answer.

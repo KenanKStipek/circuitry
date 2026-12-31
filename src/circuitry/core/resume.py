@@ -32,6 +32,11 @@ would. An unnamed loop that didn't finish still runs from its first pass: all
 its passes write the same nodes, so what an unfinished one left can't be told
 from what the pass before it left.
 
+What begins again finds what was there before it began the first time, and nothing that it
+had left itself (#1273, #1276). ``meta.writes`` has what was there. A group that can write no
+node again has no ``writes``: there, ``meta.created_at`` says whether the run itself wrote a
+node (``first_started_at``), and what was in its place before that is gone.
+
 A run that goes on after a restart (``AFTER_RESTART_KEY``) isn't another try: nobody has
 asked for one. There, what had ended with an error counts as finished, too. If nothing had
 taken that error, it is raised again where the step stands (``failure_to_hand_on``).
@@ -41,9 +46,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -54,10 +60,14 @@ if TYPE_CHECKING:
     from .store import Store
     from .use import UseDefinition
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "AFTER_RESTART_KEY",
     "BEGAN_AGAIN_KEY",
     "FAILED_BRANCHES",
+    "FIRST_N",
+    "FIRST_STARTED_KEY",
     "RESUME_MODES",
     "WRITTEN_OVER",
     "Cursor",
@@ -71,9 +81,14 @@ __all__ = [
     "can_go_on",
     "drop_bad_writes",
     "effect_completed_ok",
+    "end_loop",
     "failure_to_hand_on",
+    "first_started_at",
     "forget_effects",
     "forget_ends_below",
+    "forget_names",
+    "forget_pass",
+    "forget_shared",
     "forget_unnamed_record",
     "forget_unnamed_records",
     "has_ended",
@@ -118,6 +133,18 @@ BEGAN_AGAIN_KEY = "_began_again"
 #: the time at which this try began: what had failed earlier has to be done again, and the
 #: run hadn't got to it when it was killed (``try_since``).
 AFTER_RESTART_KEY = "_after_restart"
+
+#: In the runtime configuration of a run that goes on, after a restart too: when the first
+#: run began. What has a ``meta.created_at`` from then on is the run's own.
+FIRST_STARTED_KEY = "_first_started_at"
+
+#: In the record of a loop without a name whose passes run in turn, until it has ended
+#: without an error: the number of the first step of its first pass (``n`` is that of the
+#: last one). The loop begins again as a whole, so this counts as a beginning in
+#: ``note_writer``.
+FIRST_N = "first_n"
+#: Marks a version in ``before`` that is only kept for such a loop.
+_FOR_LOOP = "for_loop"
 
 #: In the ``meta`` of a ``flow: tree`` group that isn't over: which of its branches have
 #: failed, in this order, and with what type of exception. The group's own text has both, and
@@ -322,6 +349,13 @@ def try_since(runtime_config: Mapping[str, Any]) -> str | None:
     """Since when a run that goes on after a restart is at it. None for any other run."""
     since: str | None = runtime_config.get(AFTER_RESTART_KEY)
     return since
+
+
+def first_started_at(runtime_config: Mapping[str, Any]) -> str | None:
+    """When the first run began of those that this one goes on with. None if that isn't
+    known, or if this one goes on with none."""
+    first: str | None = runtime_config.get(FIRST_STARTED_KEY)
+    return first
 
 
 def of_earlier_try(meta: Mapping[str, Any], since: str) -> bool:
@@ -585,6 +619,8 @@ def begin_step(
     an earlier run left (``forget_ends``, ``cli.paused_run.state_of``). A question takes an
     answer from before the restart only if this is True."""
     name = getattr(effect, "name", None)
+    if resume is True and _begins_again(store, effect, place, runtime_config=runtime_config):
+        resume = False
     if name and resume is True:
         saved = store.state.get(name)
         resume = not isinstance(saved, dict) or "meta" in saved
@@ -616,6 +652,50 @@ def begin_step(
                 for mark in _MARKS:
                     meta.pop(mark, None)
     return resume
+
+
+def _begins_again(
+    store: Store, effect: Any, place: str | None, *, runtime_config: Mapping[str, Any]
+) -> bool:
+    """Whether the unfinished *effect* begins again as a whole, although it is a container: a
+    loop without a name, or a reflector that has no plan to go on in. Then what it had
+    left goes, and what was there before it is there again."""
+    from .loop import LoopDefinition
+    from .reflector import ReflectorDefinition, goes_on_in_a_plan
+
+    if isinstance(effect, ReflectorDefinition):
+        node = store.state.get(effect.name)
+        if not isinstance(node, dict) or goes_on_in_a_plan(effect, node):
+            return False
+        # There is no step of this name in what runs now but this one: a later one is
+        # forgotten already, and an earlier one counts.
+        since = first_started_at(runtime_config)
+        _put_back(store, place, effect.name, lambda entry: entry["by"] == place, since)
+        return True
+    if not isinstance(effect, LoopDefinition) or effect.name or place is None:
+        return False
+    node = store.record_node
+    from .dynamic import region_effect_names
+
+    names = region_effect_names(effect.body)
+    record = saved_unnamed_record(node, place, kind="loop", steps=names)
+    if record is not None and has_writes(node):
+        first = record.get("n" if is_parallel(effect) else FIRST_N)
+        first = first if type(first) is int and first > 0 else None
+
+        def is_later(entry: Mapping[str, Any]) -> bool:
+            if first is not None:
+                return bool(entry["n"] >= first)
+            by = str(entry["by"])
+            return by == place or by.startswith(f"{place}.")
+
+        with store._lock:
+            for name in sorted(names):
+                if not _take_back_known(node, store.state, place, name, is_later, first):
+                    _say_unknown(store, name)
+                _show_around(store, name)
+        forget_unnamed_record(node, place)
+    return True
 
 
 def is_question(effect: Any) -> bool:
@@ -688,8 +768,60 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
                     begun.remove(started_at(node, last))
                 versions += last.get("before", [{"by": None, "n": 0, "to": last["n"]}])
             begun.append(started_at(node, entry))
-            entry["before"] = [v for v in versions if any(v["n"] < b <= v["to"] for b in begun)]
+            entry["before"] = _still_needed(versions, begun, _first_of_open_loops(node, head))
         writes[head + name] = entry
+
+
+def _still_needed(
+    versions: Iterable[Mapping[str, Any]], begun: Collection[int], loops: Collection[int]
+) -> list[dict[str, Any]]:
+    """Those of *versions* that were there at one of the numbers *begun* or *loops*. One that is
+    only kept for a loop is marked, and goes with it: a finished loop leaves what it would
+    have left without that."""
+    needed = []
+    for version in versions:
+
+        def was_there(numbers: Collection[int], v: Mapping[str, Any] = version) -> bool:
+            return any(v["n"] < number <= v["to"] for number in numbers)
+
+        if _FOR_LOOP not in version and was_there(begun):
+            needed.append(dict(version))
+        elif was_there(loops):
+            needed.append({**version, _FOR_LOOP: True})
+    return needed
+
+
+def _first_of_open_loops(node: Mapping[str, Any], head: str) -> list[int]:
+    """The ``first_n`` of each loop without a name that hasn't ended, in the list whose
+    names begin with *head* in ``meta.writes`` of *node*."""
+    records = node["meta"].get("unnamed")
+    if not isinstance(records, dict):
+        return []
+    firsts = (
+        record.get(FIRST_N)
+        for place, record in records.items()
+        if isinstance(record, dict) and _of_pass(place) == head
+    )
+    return [first for first in firsts if type(first) is int]
+
+
+def end_loop(store: Store, place: str) -> None:
+    """The loop without a name at *place* has ended without an error: what was only kept for it
+    goes."""
+    node = store.record_node
+    with store._lock:
+        record = node["meta"]["unnamed"][place]
+        if record.pop(FIRST_N, None) is None or not has_writes(node):
+            return
+        head = _of_pass(place)
+        loops = _first_of_open_loops(node, head)
+        for key, entry in node["meta"]["writes"].items():
+            if "before" in entry and _of_pass(key) == head:
+                entry["before"] = [
+                    v
+                    for v in entry["before"]
+                    if _FOR_LOOP not in v or any(v["n"] < first <= v["to"] for first in loops)
+                ]
 
 
 def place_order(place: str) -> tuple[float, ...]:
@@ -749,6 +881,138 @@ def take_back(
     else:
         writes[key] = {"by": last["by"], "n": last["n"], "before": versions[1:]}
     return True
+
+
+def _take_back_known(
+    node: dict[str, Any],
+    nodes: dict[str, Any],
+    place: str,
+    name: str,
+    is_later: Callable[[Mapping[str, Any]], bool],
+    begun: int | None = None,
+) -> bool:
+    """``take_back``, but nothing changes if the state doesn't say any more what was there
+    before. Then it returns False."""
+    entry = last_write(node, place, name)
+    if entry is None or not is_later(entry):
+        return True
+    versions = entry.get("before")
+    if begun is None and versions is not None and not any(
+        v["by"] is None or not is_later(v) for v in versions
+    ):
+        return False
+    return take_back(node, nodes, place, name, is_later, begun)
+
+
+def _say_unknown(store: Store, name: str) -> None:
+    from .effect_identity import call_path
+
+    logger.warning(
+        "%s: the state doesn't say what this was before the steps that begin again now, so they "
+        "find what they had left there themselves. If one of them reads it, run the document "
+        "again from its start.",
+        call_path(store, name),
+    )
+
+
+def _put_back(
+    store: Store,
+    place: str | None,
+    name: str,
+    is_later: Callable[[Mapping[str, Any]], bool],
+    since: str | None,
+    *,
+    has_earlier: bool = False,
+) -> None:
+    """The step *name* hasn't begun yet: its node is what was there before the *is_later* writes
+    to it. The steps in the list that *place* is in come before that, and one of them has the
+    name, too, if it *has_earlier*. *since* is ``first_started_at``."""
+    node, nodes = store.record_node, store.state
+    with store._lock:
+        entry = last_write(node, place, name) if place is not None else None
+        if entry is None:
+            if has_earlier:
+                return
+            # With `writes`, what isn't in there is from before the group began.
+            if since is not None and (place is None or not has_writes(node)):
+                _take_away(nodes, name, since)
+        elif not is_later(entry):
+            return
+        elif not _take_back_known(node, nodes, place or "", name, is_later):
+            del node["meta"]["writes"][_of_pass(place or "") + name]
+            if has_earlier:
+                _say_unknown(store, name)
+            elif since is not None:
+                _take_away(nodes, name, since)
+        elif last_write(node, place or "", name) is not None:
+            _show_around(store, name)
+            return  # An earlier step has the name, too, and what it left counts.
+        forget_ends_below(store, {name: nodes.get(name)})
+        _show_around(store, name)
+
+
+def _show_around(store: Store, name: str) -> None:
+    """A branch of a tree goes on with copies of its nodes. What it takes back in them, the group
+    around it doesn't show any more either."""
+    if not store.branch_of or name not in store.branch_of[0]:
+        return
+    if name in store.state:
+        store.branch_of[0][name] = copy.deepcopy(store.state[name])
+    else:
+        del store.branch_of[0][name]
+
+
+def _take_away(nodes: dict[str, Any], name: str, since: str) -> None:
+    """What the run itself has written of *name* goes, and what was there before *since*,
+    when it began, stays. Its own value may have been written over: that isn't known."""
+    node = nodes.get(name)
+    if isinstance(node, dict) and _loses_all(node, since):
+        del nodes[name]
+
+
+def _loses_all(node: dict[str, Any], since: str) -> bool:
+    """Whether nothing is left of *node* without what was written *since* then."""
+    meta = node.get("meta")
+    meta = meta if isinstance(meta, dict) else {}
+    # Both engines write this in UTC, so that their order is the one of the texts. A value that
+    # `--set` gave is nothing that the run has written.
+    is_own = str(meta.get("created_at") or "") >= since and not meta.get("edited")
+    plans = meta.get("iterations")
+    if isinstance(plans, list):  # A reflector has no `created_at`.
+        is_own = _has_planned(node, since)
+        if is_own:
+            begins = (at for at, plan in enumerate(plans) if isinstance(plan, dict) and plan.get("i") == 0)
+            del plans[max(begins, default=0) :]
+            is_own = not plans
+    below = _steps_of(node)
+    last = node.get("last")
+    is_alias = any(node[key] is last for key in below if _PASS.match(key))
+    for key in below:
+        if (key == "last" and is_alias) or not isinstance(node[key], dict):
+            continue
+        if _loses_all(node[key], since):
+            del node[key]
+    if is_alias and not any(node[key] is last for key in _steps_of(node) if _PASS.match(key)):
+        del node["last"]
+    if is_own:
+        if "min_iterations" in meta:  # Of a loop.
+            node.pop("collected", None)
+        for key in ("value", "meta"):
+            node.pop(key, None)
+    return not node
+
+
+def _has_planned(node: Mapping[str, Any], since: str) -> bool:
+    """Whether the reflector whose *node* this is has made a plan *since* then."""
+
+    def is_own(node: Any) -> bool:
+        meta = node.get("meta") if isinstance(node, dict) else None
+        return isinstance(meta, dict) and str(meta.get("created_at") or "") >= since
+
+    below = [node[key] for key in _steps_of(node) if isinstance(node[key], dict)]
+    plans = [each[key] for each in below for key in _steps_of(each) if _PASS.match(key)]
+    has_ended = any(is_own(each) and each["meta"].get("completed_at") for each in below)
+    return has_ended or any(is_own(plan) for plan in plans)
 
 
 def drop_bad_writes(state: Any) -> None:
@@ -909,38 +1173,78 @@ def _steps_of(node: Mapping[str, Any]) -> list[str]:
     return [key for key in node if key not in ("value", "meta")]
 
 
-def forget_ends(effects: Sequence[Any], first: int, *, store: Store, prefix: str = "") -> None:
+def forget_ends(
+    effects: Sequence[Any], first: int, *, store: Store, prefix: str = "", since: str | None
+) -> None:
     """A resumed run has to do *effects* from the one at *first* on, whatever is saved of
-    them. So their nodes keep only what they produced: the state can be saved before such a
-    step begins, and the run that goes on with it would take the step for done (#1052).
+    them. What an earlier try had left of them goes, or what comes before them now would read
+    it (#1276). What was there before the run began stays, but such a node keeps only what
+    it produced: the state can be saved before the step begins, and the run that goes on with
+    it would take the step for done (#1052).
 
-    *store* and *prefix* are as in ``forget_effects``, or those of an unnamed ``if``."""
+    *store* and *prefix* are as in ``forget_effects``, or those of an unnamed ``if``. *since* is
+    ``first_started_at``."""
     from .dynamic import region_effect_names
 
     before = region_effect_names(effects[:first])
     place = f"{prefix}{first}"
-    node = store.record_node
 
     def is_later(entry: Mapping[str, Any]) -> bool:
         return place_order(entry["by"]) >= place_order(place)
 
     with store._lock:
         for name in sorted(region_effect_names(effects[first:])):
-            last = last_write(node, place, name)
-            if last is None:
-                if name in before:
-                    continue
-            elif not is_later(last):
-                continue
-            elif any(v["by"] is not None and not is_later(v) for v in last.get("before", ())):
-                # An earlier step has the name, too, and what it left counts.
-                take_back(node, store.state, place, name, is_later)
-                continue
-            else:
-                del node["meta"]["writes"][_of_pass(place) + name]
-            forget_ends_below(store, {name: store.state.get(name)})
+            _put_back(store, place, name, is_later, since, has_earlier=name in before)
         for index in range(first, len(effects)):
-            forget_unnamed_record(node, f"{prefix}{index}")
+            forget_unnamed_record(store.record_node, f"{prefix}{index}")
+
+
+def forget_names(names: Iterable[str], place: str, *, store: Store, since: str | None) -> None:
+    """The same for the steps of these *names* which are at *place*, or in what is there: a
+    branch of a tree or of an ``if``, or a ``finally:``. No other step of the group has one of
+    the names, unless ``meta.writes`` tells about it."""
+
+    def is_later(entry: Mapping[str, Any]) -> bool:
+        by = str(entry["by"])
+        return by == place or by.startswith(f"{place}.")
+
+    with store._lock:
+        for name in sorted(names):
+            _put_back(store, place, name, is_later, since)
+
+
+def forget_shared(names: Iterable[str], *, store: Store, since: str | None) -> None:
+    """The same for the *names* that several branches of a tree have. Its node has one of the
+    steps of each name. What was there before the tree began is there again, if that is known."""
+    node, nodes = store.record_node, store.state
+    with store._lock:
+        for name in sorted(names):
+            entry = last_write(node, "", name)
+            if entry is None and since is not None and not has_writes(node):
+                _take_away(nodes, name, since)
+            elif (entry is None and not has_writes(node)) or not _take_back_known(
+                node, nodes, "", name, lambda _: True
+            ):
+                nodes.pop(name, None)
+                if entry is not None:
+                    del node["meta"]["writes"][name]
+            forget_ends_below(store, {name: nodes.get(name)})
+
+
+def forget_pass(name: str, steps: Iterable[str], *, store: Store, since: str | None) -> None:
+    """The same for the pass *name* of the loop whose node *store* has, with the names of its
+    *steps*: it begins again, or the loop no longer has it."""
+    node = store.state
+    with store._lock:
+        nodes = node.get(name)
+        if isinstance(nodes, dict):
+            of_pass = store.child(name)
+            of_pass._record_node = store.record_node
+            for step in sorted(steps):
+                _put_back(of_pass, f"{name}.", step, lambda _: True, since)
+            if not nodes:
+                del node[name]
+        forget_unnamed_record(node, name)
 
 
 def forget_effects(

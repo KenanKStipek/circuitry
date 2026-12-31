@@ -5,6 +5,9 @@ ended well in ``meta.finished_passes``, and ``meta.item_digests`` has the digest
 item of each pass that has begun. ``cof run --resume`` keeps a finished pass and goes on
 in one that has begun, if the loop still has the same item there. electricity has a port
 in ``electricity-vm/src/exec/tree_passes.rs``.
+
+A named ``each`` loop whose passes run in turn has ``meta.item_digests``, too (#1274). Its passes
+can read each other. So all of them run again from the first one on that has another item now.
 """
 
 from __future__ import annotations
@@ -40,6 +43,15 @@ def item_digest(item: Any) -> str | None:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:_DIGITS]
     except (TypeError, ValueError, RecursionError):
         return None
+
+
+def passes_with_the_same_items(digests: Sequence[Any], items: Sequence[Any]) -> int:
+    """How many passes at the beginning of a loop whose passes run in turn had, by their
+    *digests*, the item that is in *items* now. The next one hasn't begun, or had another."""
+    for i, digest in enumerate(digests):
+        if i >= len(items) or digest is None or digest != item_digest(items[i]):
+            return i
+    return len(digests)
 
 
 def has_finished_passes(meta: Any) -> bool:
