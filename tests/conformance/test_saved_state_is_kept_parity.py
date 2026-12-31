@@ -185,6 +185,11 @@ KINDS = {
         f"{_step('check', 'echo saw-{{prime.a.value}} >> log; test -e fixed')}, "
         f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{_step('a', 'printf second')}]}}"
     ),
+    "a name that is written over in the same if": (
+        f"{_step('a', 'printf first')}, {{type: if, if: {{mode: cel, expr: 'true'}}, then: ["
+        f"{_step('b')}, {_step('check', 'echo saw-{{a.value}} >> log; test -e fixed')}, "
+        f"{_step('a', 'printf second')}]}}"
+    ),
     "a loop that asks": (
         f"{{type: dynamic, name: g, flow: tree, effects: ["
         f"{{type: loop, name: l, max_iterations: 2, while: {{{ASKS}}}, body: [{_steps('a')}]}}, "
