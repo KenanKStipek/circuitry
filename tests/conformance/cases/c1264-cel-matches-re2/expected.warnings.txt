@@ -1,2 +1,2 @@
-ERROR: CEL evaluation failed for expr "'abc'.matches('(foo')": matches() can't read the pattern '(foo': missing ): (foo
-ERROR: CEL evaluation failed for expr "'abc'.matches('(?x)a')": matches() can't read the pattern '(?x)a': invalid perl operator: (?x
+ERROR: CEL evaluation failed for expr "'abc'.matches('(foo')": matches() can't read the pattern '(foo': missing )
+ERROR: CEL evaluation failed for expr "'abc'.matches('(?x)a')": matches() can't read the pattern '(?x)a': invalid perl operator

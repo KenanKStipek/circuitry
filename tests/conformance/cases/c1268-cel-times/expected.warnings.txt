@@ -1,1 +1,1 @@
-ERROR: CEL evaluation failed for expr 'timestamp(253402300800)': timestamp() goes from the year 1 to the year 9999
+ERROR: CEL evaluation failed for expr 'timestamp(253402300800)': a time goes from the year 1 to the year 9999

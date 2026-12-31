@@ -6,7 +6,7 @@
 //! `[a&&b]` has two `&`. So [`translate`] reads a pattern as RE2 does and writes
 //! each part in a form that means the same in every place: a text by the number of
 //! each character, and a flag around the part that it is for. What RE2 refuses is
-//! an error, also if `regex` could do it, such as `(?x)` or `a{1001}`.
+//! an error in RE2's words, also if `regex` could do it, such as `(?x)` or `a{1001}`.
 //!
 //! Only whether a text has a match counts, so groups have no numbers or names, and
 //! the flag for lazy repetitions means nothing.
@@ -31,8 +31,8 @@ fn matches(text: &CelString<'_>, pattern: &CelString<'_>) -> Result<CelBool, Exe
     translate(pattern.inner())
         .and_then(|translated| {
             regex::bytes::Regex::new(&translated).map_err(|error| match error {
-                regex::Error::CompiledTooBig(_) => "it is too large".to_string(),
-                _ => "it has too many groups in one another".to_string(),
+                regex::Error::CompiledTooBig(_) => "pattern too large - compile failed".to_string(),
+                _ => "expression nested too deeply".to_string(),
             })
         })
         .map(|compiled| CelBool::from(compiled.is_match(text.inner().as_bytes())))
@@ -209,20 +209,18 @@ impl Group {
         symbol: &str,
     ) -> Result<(), String> {
         if after_repetition {
-            return Err(format!(
-                "bad repetition operator: {symbol} after another one"
-            ));
+            return Err("bad repetition operator".to_string());
         }
         let (least, most) = range;
         if least.max(most.unwrap_or(0)) > MOST_REPEATED || most.is_some_and(|most| most < least) {
-            return Err(format!("invalid repetition size: {symbol}"));
+            return Err("invalid repetition size".to_string());
         }
         let Some(last) = &mut self.last else {
-            return Err(format!("no argument for repetition operator: {symbol}"));
+            return Err("no argument for repetition operator".to_string());
         };
         last.times = last.times.saturating_mul(most.unwrap_or(least).max(1));
         if last.times > MOST_REPEATED {
-            return Err(format!("invalid repetition size: {symbol}"));
+            return Err("invalid repetition size".to_string());
         }
         self.times = self.times.max(last.times);
         if last.repeated {
@@ -277,17 +275,18 @@ impl Reader<'_> {
         if !self.skip("?") {
             return Ok(true);
         }
-        let bad = || "invalid operator after (?".to_string();
+        let bad = || "invalid perl operator".to_string();
         if self.skip("P<") || self.skip("<") {
             static NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
                 regex::Regex::new(r"^[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}\p{Pc}]+$").expect("a pattern")
             });
-            let (name, rest) = self.rest.split_once('>').ok_or_else(bad)?;
-            if !NAME.is_match(name) {
-                return Err("invalid name of a group".to_string());
-            }
-            self.rest = rest;
-            return Ok(true);
+            return match self.rest.split_once('>') {
+                Some((name, rest)) if NAME.is_match(name) => {
+                    self.rest = rest;
+                    Ok(true)
+                }
+                _ => Err("invalid named capture group".to_string()),
+            };
         }
         let mut flags = self.flags;
         let mut on = true;
@@ -353,7 +352,7 @@ impl Reader<'_> {
                     "print", "punct", "space", "upper", "word", "xdigit",
                 ];
                 if !NAMES.contains(&name.strip_prefix('^').unwrap_or(name)) {
-                    return Err(format!("invalid character class: [:{name}:]"));
+                    return Err("invalid character class range".to_string());
                 }
                 out.push_str(&format!("[:{name}:]"));
                 continue;
@@ -417,17 +416,17 @@ impl Reader<'_> {
 
     /// `\pL`, `\p{Greek}`, `\p{^Greek}` or `\P...`, whose `\` was read.
     fn unicode_class(&mut self) -> Result<String, String> {
-        let bad = |name: &str| format!("invalid character class: \\p{{{name}}}");
+        let bad = || "invalid character class range".to_string();
         let mut negated = self.next() == Some('P');
         let all = self.rest;
         let mut name = match self.next() {
             Some('{') => {
-                let (name, rest) = self.rest.split_once('}').ok_or_else(|| bad(""))?;
+                let (name, rest) = self.rest.split_once('}').ok_or_else(bad)?;
                 self.rest = rest;
                 name
             }
             Some(c) => &all[..c.len_utf8()],
-            None => return Err(bad("")),
+            None => return Err(bad()),
         };
         if let Some(of) = name.strip_prefix('^') {
             negated = !negated;
@@ -445,7 +444,7 @@ impl Reader<'_> {
                 format!("\\p{{gc={name}}}")
             }
             _ if is_script(name) => format!("\\p{{sc={name}}}"),
-            _ => return Err(bad(name)),
+            _ => return Err(bad()),
         };
         Ok(if negated {
             format!("[^{class}]")
@@ -457,7 +456,7 @@ impl Reader<'_> {
     /// The number of the character that is written after a `\`.
     fn escape(&mut self) -> Result<u32, String> {
         let c = self.next().ok_or("trailing \\")?;
-        let bad = || format!("invalid escape sequence: \\{c}");
+        let bad = || "invalid escape sequence".to_string();
         let octal = |c: &char| ('0'..='7').contains(c);
         Ok(match c {
             'a' => 7,

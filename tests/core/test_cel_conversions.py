@@ -343,7 +343,7 @@ def test_the_largest_numbers_are_none(number: str) -> None:
         ("timestamp('abc')", "such as '2026-01-02T03:04:05Z'"),
         ("timestamp('0001-01-01T00:00:00+01:00')", "such as '2026-01-02T03:04:05Z'"),
         ("timestamp(253402300800)", "from the year 1 to the year 9999"),
-        ("'a'.matches('(b')", "can't read the pattern '(b': missing )"),
+        ("'a'.matches('(b')", "matches() can't read the pattern '(b': missing )"),
     ],
 )
 def test_the_error_says_what_can_be_read(

@@ -1936,7 +1936,7 @@ def _to_time(source: Any, *others: Any) -> Any:
         try:
             return celtypes.TimestampType(_EPOCH + datetime.timedelta(seconds=int(source)))
         except OverflowError:
-            return CELEvalError("timestamp() goes from the year 1 to the year 9999")
+            return CELEvalError("a time goes from the year 1 to the year 9999")
     if not isinstance(source, str):
         return celtypes.TimestampType(source, *others)
     whole = _WHOLE_TIME.fullmatch(source)
@@ -2009,7 +2009,9 @@ def _matches(text: Any, pattern: Any) -> Any:
     try:
         return celtypes.BoolType(re2.compile(pattern, _QUIET).search(text) is not None)
     except re2.error as ex:
-        reason = ex.args[0].decode() if ex.args and isinstance(ex.args[0], bytes) else ex
+        said = ex.args[0] if ex.args else ""
+        # What is wrong, and after a colon where: "missing ): (foo".
+        reason = (said.decode() if isinstance(said, bytes) else str(said)).split(": ")[0]
         return CELEvalError(f"matches() can't read the pattern {str(pattern)!r}: {reason}")
 
 
