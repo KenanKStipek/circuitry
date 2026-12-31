@@ -57,6 +57,7 @@ from .resume import (
     is_parallel,
     nested_record_key,
     next_number,
+    note_cut_off,
     note_writer,
     own_node,
     saved_unnamed_record,
@@ -1565,6 +1566,7 @@ class LoopRuntime:
                     _forget_passes_after(node, last_begun)
             error_text = str(e) if isinstance(e, Exception) else _error_text(e)
             if meta:
+                note_cut_off(meta, e)
                 meta["error"] = error_text
                 meta["completed_at"] = _now_iso()
                 # Whatever passes this call did complete before the
@@ -1586,6 +1588,7 @@ class LoopRuntime:
                     }
                 self._link_last(node, last_completed)
             if record is not None:
+                note_cut_off(record, e)
                 record["error"] = error_text
                 record["completed_at"] = _now_iso()
             if is_named and self.defn.name:

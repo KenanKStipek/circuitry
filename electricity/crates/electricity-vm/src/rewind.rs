@@ -218,6 +218,7 @@ pub fn ended_in_try(meta: Option<&Dict>, since: &str) -> bool {
             && !(is_older && is_truthy(get(meta, "error")))
             && (!has(meta, "attempts") || has(meta, "retries_used"))
             && !has(meta, crate::exec::ended::REFUSED)
+            && !has(meta, crate::exec::ended::CUT_OFF)
     })
 }
 

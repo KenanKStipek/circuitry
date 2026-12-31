@@ -66,12 +66,14 @@ from .prompt_files import (
 )
 from .provider_names import unknown_tool_errors
 from .resume import (
+    CUT_OFF,
     FAILED_BRANCHES,
     WRITTEN_OVER,
     Cursor,
     Resume,
     ResumeMode,
     effect_completed_ok,
+    note_cut_off,
     of_earlier_try,
     restarting,
     try_since,
@@ -1937,6 +1939,7 @@ class UseRuntime:
                 meta.pop(key, None)
 
         meta.pop("dry_run", None)
+        meta.pop(CUT_OFF, None)
         if saved_child_run is None:
             forget_last_run()
 
@@ -2554,6 +2557,7 @@ class UseRuntime:
                 cancelled = RunCancelledBySignal()
                 if record_children and child_store is not None:
                     _graft_child_record(node, child_store.state)
+                note_cut_off(meta, cancelled)
                 meta["error"] = _error_text(cancelled)
                 meta["completed_at"] = _now_iso()
                 raise cancelled from e
@@ -2634,7 +2638,8 @@ class UseRuntime:
             # `effects_run`. `completed_at` is set *alongside* the error,
             # never instead of it -- `resume.effect_completed_ok` requires
             # both `completed_at` truthy *and* no `error`, so `--resume`
-            # still reruns this `use` rather than skipping it.
+            # still reruns this `use` rather than skipping it, and
+            # `note_cut_off` says the same to a run that goes on after a restart.
             from .dynamic import _error_text
 
             if record_children and child_store is not None:
@@ -2651,6 +2656,7 @@ class UseRuntime:
             # `KeyboardInterrupt`/`SigTermInterrupt`/`SigHupInterrupt`
             # already has no message of its own, so this is a no-op for
             # those.
+            note_cut_off(meta, e)
             error_source = RunCancelledBySignal() if isinstance(e, RunCancelledBySignal) else e
             meta["error"] = _error_text(error_source)
             meta["completed_at"] = _now_iso()

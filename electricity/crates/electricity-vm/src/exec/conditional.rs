@@ -10,6 +10,7 @@
 
 use super::condition_model::Judgement;
 use super::dynamic::now_iso;
+use super::ended::note_cut_off;
 use super::resume::{Level, RegionResume, Resume};
 use super::stop::RegionStop;
 use super::unnamed::{self, RecordPlace, RecordRegion};
@@ -219,6 +220,7 @@ pub(crate) fn execute_conditional<'a>(
                 if let (Some(record), false) = (&record, result == Err(VmError::Stopped)) {
                     if let Err(err) = &result {
                         note_branch_failure(store, op, record, err);
+                        note_cut_off(store, record, err);
                         let text = match err {
                             VmError::Cancelled => interrupted_text(token),
                             other => other.to_string(),
@@ -930,6 +932,7 @@ async fn decide_and_run<'a>(
                     key("value"),
                     branch_value(result, branch_label, executed),
                 );
+                note_cut_off(store, meta, &err);
                 store.set_leaf(meta, key("error"), Value::Str(interrupted_text(token)));
                 store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
             }
@@ -942,6 +945,7 @@ async fn decide_and_run<'a>(
                 branch_value(result, branch_label, executed),
             );
             note_branch_failure(store, op, meta, &err);
+            note_cut_off(store, meta, &err);
             store.set_leaf(meta, key("error"), Value::Str(err.to_string()));
             store.set_leaf(meta, key("completed_at"), Value::Str(now_iso()));
         }

@@ -33,6 +33,7 @@
 //! a [`super::CtxSource::Live`] entry instead -- see that module's own
 //! doc comment, and `exec::mod`'s own `CtxSource` doc comment, for why.
 
+use super::ended::{CUT_OFF, note_cut_off};
 use super::resume::{RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
 use super::unnamed::RecordRegion;
@@ -479,6 +480,7 @@ pub(crate) fn execute_dynamic<'a>(
 
         let reported_error = if let Some(be) = &body_exc {
             store.set_leaf(&dyn_node, key("value"), Value::Bool(false));
+            note_cut_off(store, &meta_node, be);
             let text = error_text(be, token);
             store.set_leaf(&meta_node, key("error"), Value::Str(text.clone()));
             if let Some(fe) = &finally_exc {
@@ -501,6 +503,7 @@ pub(crate) fn execute_dynamic<'a>(
             Some(text)
         } else if let Some(fe) = &finally_exc {
             store.set_leaf(&dyn_node, key("value"), Value::Bool(false));
+            note_cut_off(store, &meta_node, fe);
             let text = error_text(fe, token);
             store.set_leaf(&meta_node, key("error"), Value::Str(text.clone()));
             Some(text)
@@ -616,6 +619,9 @@ pub(crate) async fn ask_again(
     .await
     .map(|_| ())
     .map_err(|e| wrap_effect_error(&effect_label(name, question), e));
+    if let Err(error) = &result {
+        note_cut_off(store, &meta_node, error);
+    }
     let error = result.as_ref().err().map(|e| error_text(e, token));
     store.set_leaf(&dyn_node, key("value"), Value::Bool(result.is_ok()));
     let meta_error = error.clone().map_or(Value::None, Value::Str);
@@ -693,6 +699,7 @@ fn write_dynamic_meta_start(
     store.set_leaf(meta_node, key("dry_run"), Value::Bool(run_ctx.dry_run));
     store.set_leaf(meta_node, key("labels"), normalize_labels(labels));
     super::pop_leaf(meta_node, "finally_error");
+    super::pop_leaf(meta_node, CUT_OFF);
 }
 
 /// `core/dynamic.py::DynamicRuntime._execute_chain`/the chain half of
@@ -1277,9 +1284,23 @@ fn forget_cleanup(store: &Store, dyn_node: &NodeRef, ops: &[Op], unsure: &BTreeS
     }
 }
 
+/// `core/resume.py::is_from_before`, of the step *name* of a `finally:`.
+fn is_from_before(store: &Store, dyn_node: &NodeRef, name: &str, since: &str) -> bool {
+    let node = store.child(dyn_node, &key(name)).ok().flatten();
+    let Some(meta) = node.and_then(|node| store.child(&node, &key("meta")).ok()?) else {
+        return false;
+    };
+    let time = |field: &str| match store.peek(&meta, &key(field)) {
+        Some(crate::Slot::Value(Value::Str(ref time))) if !time.is_empty() => Some(time.clone()),
+        _ => None,
+    };
+    let time = time("completed_at").or_else(|| time("created_at"));
+    time.is_some_and(|time| time.as_str() < since)
+}
+
 /// A run goes on in a `finally:` with these *ops*. How many of them can be kept, or gone
 /// on in: those up to the first one with a name in *unsure*. The ones after the first that
-/// hadn't ended still have to be done.
+/// hadn't ended still have to be done, and so does what an earlier try had done.
 fn forget_cleanup_after_the_first(
     store: &Store,
     dyn_node: &NodeRef,
@@ -1287,6 +1308,11 @@ fn forget_cleanup_after_the_first(
     unsure: &BTreeSet<String>,
     since: &str,
 ) -> usize {
+    for name in names_of_ops(ops).difference(unsure) {
+        if is_from_before(store, dyn_node, name, since) {
+            super::unnamed::forget_end(store, dyn_node, name);
+        }
+    }
     let is_unsure = |op: &Op| !op_effect_names(op).is_disjoint(unsure);
     let sure = ops.iter().position(is_unsure).unwrap_or(ops.len());
     let begins = |op: &Op| {

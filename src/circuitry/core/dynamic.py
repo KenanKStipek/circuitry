@@ -39,6 +39,7 @@ from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
 from .resume import (
+    CUT_OFF,
     FAILED_BRANCHES,
     Cursor,
     EndedBefore,
@@ -55,8 +56,10 @@ from .resume import (
     forget_unnamed_record,
     forget_unnamed_records,
     has_writes,
+    is_from_before,
     is_over,
     is_question,
+    note_cut_off,
     note_writer,
     of_earlier_try,
     own_node,
@@ -428,6 +431,7 @@ class DynamicRuntime:
             }
         )
         meta.pop("finally_error", None)
+        meta.pop(CUT_OFF, None)
 
         if self.defn.flow not in ("chain", "tree"):
             meta["error"] = f"Unsupported flow: {self.defn.flow}"
@@ -1042,6 +1046,7 @@ class DynamicRuntime:
 
             if body_exc is not None:
                 dyn["value"] = False
+                note_cut_off(meta, body_exc)
                 meta["error"] = _error_text(body_exc)
                 if finally_exc is not None:
                     # The body's own failure is reported as-is; a finally
@@ -1050,6 +1055,7 @@ class DynamicRuntime:
                     meta["finally_error"] = _error_text(finally_exc)
             elif finally_exc is not None:
                 dyn["value"] = False
+                note_cut_off(meta, finally_exc)
                 meta["error"] = _error_text(finally_exc)
             else:
                 dyn["value"] = True
@@ -1162,6 +1168,8 @@ class DynamicRuntime:
         finally:
             pop_bare_effect_scope(scope)
         node["value"] = failure is None
+        if failure is not None:
+            note_cut_off(meta, failure)
         meta["error"] = None if failure is None else _error_text(failure)
         meta["completed_at"] = _now_iso()
         store.fire_effect_complete(self.defn.name, node)
@@ -1318,6 +1326,10 @@ class DynamicRuntime:
         if self.resume and not goes_on:
             # Those that ended did so before the body went on.
             self._forget_cleanup(names - unsure, child_store)
+        elif goes_on and since is not None:
+            # An earlier try did these. Cleanup runs again in each one.
+            old = {name for name in names if is_from_before(child_store.state.get(name), since)}
+            self._forget_cleanup(old - unsure, child_store)
         for idx, effect in enumerate(effects):
             effect_path = self._effect_path(
                 effect=effect, index=idx, container_name=container_name

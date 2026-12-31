@@ -8,6 +8,7 @@
 //! -- every pass here always starts at index 0.
 
 use super::condition_model::Judgement;
+use super::ended::note_cut_off;
 use super::resume::{Level, RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
 use super::tree_passes::TreePasses;
@@ -581,6 +582,9 @@ pub(crate) async fn execute_loop(
         );
         store.set_leaf(node, key("value"), Value::Dict(value_map));
 
+        if let Err(error) = &outcome {
+            note_cut_off(store, meta, error);
+        }
         if let Some(err_text) = &error_text {
             store.set_leaf(meta, key("error"), Value::Str(err_text.clone()));
         }
@@ -597,6 +601,9 @@ pub(crate) async fn execute_loop(
         link_last(store, node, state.last_completed);
     }
     if let Some(record) = &state.record {
+        if let Err(error) = &outcome {
+            note_cut_off(store, record, error);
+        }
         if let Some(text) = error_text {
             store.set_leaf(record, key("error"), Value::Str(text));
         }

@@ -50,22 +50,23 @@ FIELDS: dict[str, set[str]] = {
     "use": {
         *_ENDS, "label", *_NOTES, "orchestration", "inline", "resolved_path", "validation_errors",
         "child_errors", "inputs", "orchestration_sha256", "expect", "retries_used",
-        "attempts", "dry_run", "library_ref",
+        "attempts", "dry_run", "library_ref", "cut_off",
     },
     "dynamic": {
         *_ENDS, "label", *_NOTES, "adapter", "model", "tokens_sent", "tokens_received", "flow",
-        "dry_run", "labels", "finally_error",
+        "dry_run", "labels", "finally_error", "failed_branches", "cut_off",
     },
     "reflector": {"completed_at", "error", "label", "iterations"},
     "yield_effect": {*_ENDS, "label", "dry_run"},
     "report": {"created_at", "completed_at", "dry_run"},
     "conditional": {
         *_ENDS, "label", *_NOTES, *_TOKENS, *_ANSWER, "labels", "condition_result", "branch",
+        "branch_failed", "cut_off",
     },
     "loop": {
         *_ENDS, *_NOTES, *_TOKENS, *_ANSWER, "labels", "min_iterations", "max_iterations",
         "each_in_path", "each_as", "each_in_error", "progress", "completed_passes",
-        "failed_passes", "finished_passes", "item_digests", "pass_labels",
+        "failed_passes", "finished_passes", "item_digests", "pass_labels", "cut_off",
     },
 }
 

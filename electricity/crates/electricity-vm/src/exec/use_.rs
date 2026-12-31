@@ -75,6 +75,7 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
+use super::ended::{CUT_OFF, note_cut_off};
 use super::resume::{Level, Resume};
 use super::stop::StopAfter;
 use crate::adapter::{Adapter, SetTimeout};
@@ -2571,6 +2572,7 @@ fn record_use_cancelled(
     observer: &dyn RunObserver,
 ) -> VmError {
     let text = super::interrupted_text(token);
+    note_cut_off(store, meta_node, &VmError::Cancelled);
     set_leaf(store, meta_node, "error", Value::Str(text.clone()));
     set_leaf(store, meta_node, "completed_at", now_iso());
     observer.effect_complete(
@@ -2711,6 +2713,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
     set_leaf(store, &meta_node, "validation_errors", Value::None);
     set_leaf(store, &meta_node, "error", Value::None);
     set_leaf(store, &meta_node, "child_errors", Value::None);
+    super::pop_leaf(&meta_node, CUT_OFF);
     set_leaf(store, &meta_node, "inputs", Value::None);
     set_leaf(store, &meta_node, "orchestration_sha256", Value::None);
     pop_leaf(&meta_node, "expect");
@@ -2947,6 +2950,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
                 refused @ (VmError::Refused { .. } | VmError::ChildChanged(_)),
             )) => {
                 let text = refused.to_string();
+                note_cut_off(store, &meta_node, &refused);
                 set_leaf(store, &meta_node, "error", Value::Str(text.clone()));
                 let completed_at = now_iso();
                 set_leaf(store, &meta_node, "completed_at", completed_at.clone());

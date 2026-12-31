@@ -445,14 +445,17 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   run that has ended: there you ask for another try, so the first step that had failed is done
   again, and so is what comes after it. If you want that here, let the run end first, and then
   use `--resume last`.
-- **A step that was cut off begins again,** also one that the shutdown had ended. Otherwise the
-  rules are those of `--resume`: the run goes on in the pass of a loop and in the branch in
-  which it was. A loop with `flow: tree` can be
-  in several passes at once: it keeps those that have finished, if it has a name. In
-  the document of a `use`, in a `finally:`, and in the plan of a `reflector`,
-  it goes on after the last step that had ended, too, and the plan isn't made again. A question among
-  a reflector's own steps lets the reflector begin again, with the plans that it had already run.
-  If the run dies once more, it can go on once more, also if no
+- **A step that was cut off begins again,** also if the shutdown had ended its program a moment
+  before the run. (That can't be told of the program of a model, such as `claude` or `pi`: such a
+  step can count as failed.) A group, a loop, a `use` or an `if` that a signal or a limit had
+  stopped goes on, whatever its `on_error` says. (Such a `use` begins its document again, unless
+  the state [keeps its steps](../orchestration-reference.md#complete-record-opt-in), and a
+  `reflector` that was in a plan asks for another one.) Otherwise the rules are those of `--resume`: the run goes on in the pass of a loop and in the branch in
+  which it was. A loop with `flow: tree` can be in several passes at once: it keeps those that
+  have finished, if it has a name. In the document of a `use`, in a `finally:`, and in the plan of
+  a `reflector`, it goes on after the last step that had ended, too, and the plan isn't made
+  again. A question among a reflector's own steps lets the reflector begin again, with the plans
+  that it had already run. If the run dies once more, it can go on once more, also if no
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.

@@ -35,7 +35,7 @@ use crate::{
 };
 use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
 use electricity_value::Value;
-use ended::REFUSED;
+use ended::{CUT_OFF, REFUSED};
 use indexmap::IndexMap;
 use resume::Resume;
 use std::future::Future;
@@ -852,6 +852,7 @@ fn dispatch_op<'a>(
                 pop_leaf(&meta, "disabled");
                 pop_leaf(&meta, "edited");
                 pop_leaf(&meta, REFUSED);
+                pop_leaf(&meta, CUT_OFF);
             }
         }
         // Only an `if` or a loop without a name keeps a record of its own.

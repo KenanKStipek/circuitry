@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import time
 from collections.abc import Iterator
@@ -225,6 +226,104 @@ def test_a_step_that_a_shutdown_ends_before_the_run_begins_again(folders: Any, f
     assert (ended["code"], ended["error"], ended["log"]) == (0, None, ["sent", "last"])
 
 
+#: What a run is stopped in, at `long`. That is no failure, so nothing passes over it.
+_CUT_OFF = {
+    "a group": "{type: dynamic, name: all, on_error: skip, effects: [LONG, AFTER]}",
+    "a group whose failure counts": "{type: dynamic, name: all, effects: [LONG, AFTER]}",
+    "a group beside another one": "{type: dynamic, name: all, flow: tree, on_error: skip, effects: [{type: dynamic, name: a, on_error: skip, effects: [LONG, AFTER]}, {type: dynamic, name: b, effects: [BESIDE]}]}",
+    "a loop": "{type: loop, name: all, on_error: continue, each: {in: input.items, as: it}, body: [LONG, AFTER]}",
+    "a loop with a while": "{type: loop, name: all, on_error: break, max_iterations: 2, while: YES, body: [LONG, AFTER]}",
+    "a loop whose passes run at the same time": "{type: loop, name: all, flow: tree, on_error: continue, each: {in: input.one, as: it}, body: [LONG, AFTER]}",
+    "a loop without a name": "{type: loop, on_error: continue, each: {in: input.items, as: it}, body: [LONG, AFTER]}",
+    "a use": "{type: use, name: all, on_error: skip, path: long.yml}",
+    "an if": "{type: if, name: all, on_error: skip, if: YES, then: [LONG, AFTER]}",
+    "an if without a name": "{type: if, on_error: continue, if: YES, then: [LONG, AFTER]}",
+    "a finally": "{type: dynamic, name: all, on_error: skip, effects: [{type: dynamic, name: a, on_error: skip, effects: [BESIDE], finally: [LONG]}, AFTER]}",
+}  # fmt: skip
+
+
+def _has_an_end(node: Any) -> bool:
+    return bool(node and node["meta"]["completed_at"])
+
+
+@pytest.mark.parametrize("what", _CUT_OFF)
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_a_signal_has_cut_off_begins_again(folders: Any, what: str, first: str, second: str) -> None:
+    """SIGTERM ends a run that goes on while it asks nothing, and the computer doesn't wait for
+    its `finally:`. What the run was in then has an end, too, but it still has to be done."""
+
+    def waits(name: str) -> str:
+        until = f"for i in $(seq 600); do test -e {name}.go && break; sleep 0.1; done"
+        return _writes(name, name, then=f"; {until}")
+
+    steps = {"LONG": waits("long"), "AFTER": _does("after"), "BESIDE": _does("beside"), "YES": _YES}
+    cut_off = re.sub("|".join(steps), lambda word: steps[word[0]], _CUT_OFF[what])
+    document = f"effects: [{_asks()}, {cut_off}, {_does('last')}]\nfinally: [{waits('slow')}]"
+    in_one_go, folder = (folders(document) for _ in range(2))
+    for each in (in_one_go, folder):
+        (each.runs.work / "long.yml").write_text(f"effects: [{waits('long')}, {_does('after')}]")
+        (each.runs.work / "input.json").write_text(json.dumps({"input": {"items": [1, 2], "one": [1]}}))
+    for name in ("long.go", "slow.go"):
+        (in_one_go.runs.work / name).touch()
+    given = ("doc.yml", "--state", "input.json")
+    whole = _answers_until_the_end(in_one_go, in_one_go.start(first, *given), [])
+    assert (whole["code"], whole["error"]) == (0, None)
+
+    runs = folder.runs
+    process = folder.start(first, *given)
+    runs.asked()
+    runs.dies(process)
+    runs.answer()
+    process = folder.start(second, "--resume", runs.folder().name)
+    runs.wait_for("long")
+    if what == "a group beside another one":
+        until = time.monotonic() + 60
+        while not _has_an_end(json.loads((runs.folder() / "state.json").read_text())["prime"]["all"].get("b")):
+            assert time.monotonic() < until, "the other group didn't end"
+            time.sleep(0.05)
+    os.kill(process.pid, signal.SIGTERM)
+    again = ["long", "slow"]
+    if what == "a finally":  # A signal doesn't cut it short. What comes after it doesn't begin.
+        time.sleep(0.5)
+        again = ["slow"]
+        (runs.work / "long.go").touch()
+    runs.wait_for("slow")
+    assert "after" not in runs.log()
+    runs.dies(process)
+    for name in ("long.go", "slow.go"):
+        (runs.work / name).touch()
+    ended = folder.ends(folder.start(first, "--resume", runs.folder().name))
+    assert ended["log"][-2:] == ["last", "slow"]
+    for each in (whole, ended):
+        each["log"].sort()
+    assert ended == {**whole, "log": sorted([*whole["log"], *again])}
+
+
+@pytest.mark.parametrize(("first", "second"), [("cof", "electricity"), ("electricity", "cof")])
+def test_what_a_limit_has_cut_off_begins_again(folders: Any, first: str, second: str) -> None:
+    waits = "; for i in $(seq 600); do test -e again && break; sleep 0.1; done"
+    long, slow = (_writes(name, name, then=waits) for name in ("long", "slow"))
+    group = f"{{type: dynamic, name: all, on_error: skip, effects: [{long}, {_does('after')}]}}"
+    folder = folders(f"effects: [{_asks()}, {group}, {_does('last')}]\nfinally: [{slow}]")
+    runs = folder.runs
+    # Only the run that it is to stop has the limit, however slow the others are.
+    config = runs.work.parent / "home" / ".config" / "circuitry" / "config.json"
+    process = folder.start(first, "doc.yml")
+    runs.asked()
+    runs.dies(process)
+    runs.answer()
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"runtime": {"limits": {"time": "8s"}}}))
+    process = folder.start(second, "--resume", runs.folder().name)
+    runs.wait_for("slow")  # The limit has stopped `long`.
+    runs.dies(process)
+    config.unlink()
+    (runs.work / "again").touch()
+    ended = folder.ends(folder.start(first, "--resume", runs.folder().name))
+    assert (ended["code"], ended["error"]) == (0, None)
+    assert ended["log"] == ["long", "slow", "long", "after", "last", "slow"]
+
+
 def test_what_electricity_cant_run_isnt_passed_over_after_a_restart(folders: Any) -> None:
     """It ends the run, whatever `on_error` says, so nothing after it runs. Cof can run it."""
     group = f"{{type: dynamic, name: all, on_error: skip, effects: [{{type: use, name: child, inline: '{{{{input.plan}}}}', on_error: skip}}, {_does('after')}]}}"
@@ -266,6 +365,10 @@ _TRIED_AGAIN = {
     "a finally": (
         f"effects: [{_fails_until('fixed', 'one')}]\nfinally: [{_does('note')}, {_asks()}, {_does('clean')}]",
         ["one", "note", "clean"],
+    ),
+    "a finally of which one step had worked": (
+        f"effects: [{{type: dynamic, name: all, flow: tree, max_concurrency: 1, effects: [{{type: dynamic, name: a, effects: [{_fails_until('fixed', 'one')}, {_asks()}]}}, {{type: dynamic, name: b, effects: [{_does('two')}], finally: [{_does('note')}, {_fails_until('fixed', 'clean')}]}}]}}, {_does('last')}]",
+        ["one", "note", "clean", "last"],
     ),
     "a pass": (
         f"effects: [{{type: loop, name: all, each: {{in: input.items, as: it}}, body: [{_fails_until('fixed', 'one')}, {_asks()}, {_does('sent')}]}}, {_fails_until('fixed', 'two')}]",

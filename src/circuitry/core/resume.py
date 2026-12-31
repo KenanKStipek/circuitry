@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AFTER_RESTART_KEY",
     "BEGAN_AGAIN_KEY",
+    "CUT_OFF",
     "FAILED_BRANCHES",
     "RESUME_MODES",
     "WRITTEN_OVER",
@@ -79,12 +80,14 @@ __all__ = [
     "has_ended",
     "has_writes",
     "has_writes_for",
+    "is_from_before",
     "is_over",
     "is_parallel",
     "is_question",
     "last_write",
     "nested_record_key",
     "next_number",
+    "note_cut_off",
     "note_writer",
     "of_earlier_try",
     "own_node",
@@ -132,9 +135,14 @@ _PLACE = re.compile(
 )
 _MAX_N = 2**53
 
+#: In the ``meta`` of a container, or the record of one without a name, whose ``error`` isn't
+#: a failure: a signal or a limit had stopped the run in there. It has a ``completed_at``,
+#: too, but steps of it still have to be done.
+CUT_OFF = "cut_off"
+
 #: What a node's ``meta`` says of a step that didn't run: a profile had disabled it, or
-#: ``--set`` gave it its value. Or that electricity couldn't run it.
-_MARKS = ("disabled", "edited", "refused")
+#: ``--set`` gave it its value. Or that electricity couldn't run it, or that it was cut off.
+_MARKS = ("disabled", "edited", "refused", CUT_OFF)
 
 #: The node of a step that had ended when a later one of the same name began, and that
 #: no step has seen since (``own_node``).
@@ -330,6 +338,15 @@ def of_earlier_try(meta: Mapping[str, Any], since: str) -> bool:
     return bool(meta.get("error")) and str(meta.get("completed_at") or since) < since
 
 
+def is_from_before(node: Any, since: str) -> bool:
+    """Whether what *node* says of its step is from before the try that began at *since*,
+    whether it had worked or not."""
+    meta = node.get("meta") if isinstance(node, dict) else None
+    if not isinstance(meta, dict):
+        return False
+    return str(meta.get("completed_at") or meta.get("created_at") or since) < since
+
+
 def is_over(node: Any, since: str | None) -> bool:
     """Whether a resumed run leaves *node* as it is. *since* is ``try_since``."""
     return effect_completed_ok(node) or (since is not None and has_ended(node, since))
@@ -347,7 +364,14 @@ def has_ended(node: Any, since: str) -> bool:
     if "attempts" in meta and "retries_used" not in meta:
         return False
     # What electricity can't run stopped its run, whatever `on_error` said.
-    return "refused" not in meta
+    return "refused" not in meta and CUT_OFF not in meta
+
+
+def note_cut_off(meta: dict[str, Any], exc: BaseException) -> None:
+    """A container ends with *exc*, which its *meta* gets as its ``error``. Call this before
+    ``completed_at`` is there: another thread can hand the state over at any time."""
+    if not isinstance(exc, Exception):
+        meta[CUT_OFF] = True
 
 
 def failure_to_hand_on(effect: Any, node: Any, since: str) -> EndedBefore | None:
