@@ -179,7 +179,9 @@ class _Runs:
     def close(self) -> None:
         for process in self._started:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
+                # It can have gone just now. For such a one, macOS says that it isn't permitted.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
 
 
