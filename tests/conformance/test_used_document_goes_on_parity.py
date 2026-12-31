@@ -235,9 +235,9 @@ def test_an_if_without_a_name_goes_on_in_a_branch_if_its_names_are_its_own(
     runs.dies(run)
     runs.answer()
     _goes_on(runs, second)
-    # The state can't say whose node it is that both can write. So the `if` begins again, and
-    # the branch that has ended doesn't.
-    assert sorted(runs.log()) == ["after", "other", *["upload"] * (1 if name == "other" else 2)]
+    # The state can't say whose node it is that both can write. So both branches begin again.
+    times = 1 if name == "other" else 2
+    assert sorted(runs.log()) == ["after", *["other"] * times, *["upload"] * times]
 
 
 _FIRST = _ASKS.replace("name: go", "name: first")
@@ -427,17 +427,17 @@ def test_what_an_older_run_left_in_the_use_does_not_count(runs: _Runs, first: st
     assert runs.log() == ["upload", "after"]
 
 
-def _live(runs: _Runs, seen: Callable[[Any], Any], what: str) -> None:
+def _live(runs: _Runs, seen: Callable[[Any], Any], what: str, file: str = "live.json") -> None:
     """Until what `--live-state` has of the `use` is as *seen* says."""
     until = time.monotonic() + _DEADLINE_S
-    while not seen(_live_part(runs)):
+    while not seen(_live_part(runs, file)):
         assert time.monotonic() < until, f"the live state never had {what}"
         time.sleep(0.02)
 
 
-def _live_part(runs: _Runs) -> Any:
+def _live_part(runs: _Runs, name: str = "live.json") -> Any:
     """What `--live-state` has of the `use`."""
-    file = runs.work / "live.json"
+    file = runs.work / name
     state = json.loads(file.read_text()) if file.exists() else {}
     return state.get("prime", {}).get("part") or {}
 
@@ -497,6 +497,7 @@ class _Model:
 
     def __init__(self) -> None:
         self.answer = "true"
+        self.can_answer = True
         self.asked, self.may_answer = threading.Event(), threading.Event()
 
     def is_asked(self, runs: _Runs, run: subprocess.Popen[str]) -> None:
@@ -522,7 +523,7 @@ def _model(runs: _Runs) -> Iterator[_Model]:
             self.rfile.read(int(self.headers["Content-Length"]))
             model.asked.set()
             if model.may_answer.wait(_DEADLINE_S):
-                self.send_response_only(200)
+                self.send_response_only(200 if model.can_answer else 400)
                 self.end_headers()
                 self.wfile.write(json.dumps({"response": model.answer, "done": True}).encode() + b"\n")
 
@@ -559,6 +560,58 @@ def test_a_run_that_dies_while_a_model_checks_the_output_only_checks_again(
         model.may_answer.set()
         part_node = _goes_on_from(runs, second, "live.json", *_CONFIG)["part"]
     assert runs.log() == ["upload"]
+    assert part_node["meta"]["expect"]["result"] is True
+
+
+def _checked(runs: _Runs, *, more: str = "") -> None:
+    """A model checks what a document says in which two branches share a name. The first one of
+    them ends last."""
+    use = f"{_USE[:-1]}, expect: {{mode: model, template: 'Is it good?'}}}}"
+    slow = _writes("slow", "slow", then="; sleep 0.3")
+    first = f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{slow}, {_writes('same', 'one')}]}}"
+    part = f"interface: {{outputs: {{said: prime.own.value}}}}\nflow: tree\neffects:\n  - {first}\n"
+    part += f"  - {_writes('same', 'two')}\n  - {_writes('own', 'own')}\n"
+    _write(runs, f"{more}adapter: ollama\nmodel: m\neffects:\n  - {use}\n", part)
+
+
+_CHECKED = sorted(["slow", "one", "two", "own"])
+
+
+@_ACROSS
+def test_while_a_model_checks_what_branches_with_one_name_did_these_are_kept(
+    runs: _Runs, first: str, second: str
+) -> None:
+    """However often the run dies there."""
+    _checked(runs)
+    with _model(runs) as model:
+        given: tuple[str, ...] = ()
+        for engine, live in ((first, "live.json"), (second, "live-2.json")):
+            model.asked.clear()
+            run = runs.start(engine, "doc.yml", *given, "--live-state", live, *_CONFIG)
+            model.is_asked(runs, run)
+            _live(runs, lambda part: part.get("meta", {}).get("child_finished"), "the document as finished", live)
+            runs.dies(run)
+            given = ("--state", live, "--resume", "it")
+        model.may_answer.set()
+        part_node = _goes_on_from(runs, first, "live-2.json", *_CONFIG)["part"]
+    assert sorted(runs.log()) == _CHECKED
+    assert part_node["meta"]["expect"]["result"] is True
+
+
+@_ACROSS
+def test_after_a_check_without_an_answer_branches_with_one_name_are_kept(
+    runs: _Runs, first: str, second: str
+) -> None:
+    _checked(runs, more="runtime: {state: {record_children: true}}\n")
+    with _model(runs) as model:
+        model.may_answer.set()
+        model.can_answer = False
+        code, said = runs.end(runs.start(first, "doc.yml", "--out", "failed.json", *_CONFIG))
+        assert code == 1, said
+        assert sorted(runs.log()) == _CHECKED
+        model.can_answer = True
+        part_node = _goes_on_from(runs, second, "failed.json", *_CONFIG)["part"]
+    assert sorted(runs.log()) == _CHECKED
     assert part_node["meta"]["expect"]["result"] is True
 
 

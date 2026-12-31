@@ -5470,6 +5470,18 @@ mod tests {
         let rows = model.observe(&state, &plan, ProcessState::Running);
         assert_eq!(rows["prime.fan.b"].kind, StatusKind::RunningOrQueued);
         assert_eq!(rows["prime.fan.a"].kind, StatusKind::Done);
+
+        // Ctrl-C, while "b" runs: the state at the end has both (#1238).
+        let stopped = json!({"created_at": "t0", "completed_at": "t2", "error": "Interrupted (Ctrl-C/SIGINT)"});
+        let state = json!({"prime": {"value": false, "meta": stopped,
+            "fan": {"value": false, "meta": stopped,
+                "a": {"value": "", "meta": {"completed_at": "t1", "error": null}},
+                "b": {"value": null, "meta": {"created_at": "t0", "completed_at": null, "error": null}}
+            }
+        }});
+        let rows = RunModel::new().observe(&state, &plan, ProcessState::exited(true));
+        assert_eq!(rows["prime.fan.a"].kind, StatusKind::Done);
+        assert_eq!(rows["prime.fan.b"].kind, StatusKind::Cancelled);
     }
 
     /// #610: an unnamed report shares its own path with its enclosing

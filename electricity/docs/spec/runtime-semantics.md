@@ -2050,6 +2050,32 @@ exception; then it re-raises the same exception, so exit code, cleanup and
 `finally:` are unchanged. electricity's `exec/loop_.rs` does the same for
 `VmError::Cancelled`. A `finally:` effect is **never** skipped by resume (§6.4).
 
+An interrupted **`flow: tree` `dynamic`** (#1238) merges what its branches did, in the order of
+the document, once each one that had started has returned: `core/dynamic.py`'s `bring_together`,
+`exec/dynamic.rs`. So its node is that of a chain that was stopped: a finished branch whole, a
+cut-off leaf with `created_at` and `completed_at: null`, nothing of a branch that never started,
+and the interrupt text as its own `meta.error`. The merge comes before its `finally:`, which reads
+what the branches did.
+
+When `--resume` enters an unfinished `flow: tree` group, after a stop, a failure or a kill, the
+branches that have a step's name in common with another one begin again, finished or not: the group
+has only one of the two nodes. The names in an unnamed `if` or loop count, whether or not they ran.
+Before any branch begins, the group drops its nodes under all names of those branches, their records
+in `meta.unnamed` and their entries in `meta.writes` (`_forget_branches`,
+`forget_branches`). The other branches are kept, and can have none of the names that go.
+
+A group that had finished is skipped by what is around it, but nothing is around the root of a
+document. If its node had finished (`completed_at`, no `error`), those branches are reused as
+they are, and `meta.writes` isn't asked: it doesn't always know about an earlier branch. If the node
+of a named one, or the record of an unnamed one, has an `error`, all of them begin again as above
+(`_have_all_ended_well`, `has_ended_well`). The root of a `use`'s child has no node in the state. So
+where its records go into the `meta` of the `use`, `child_finished: true` goes with them, if the root has
+`flow: tree` and `writes` and had finished. cof hands the state over once more then, before the `expect:`.
+
+If only the `finally:` has a step of the name of one in a branch, the branches are kept. But each
+`finally:` writes over that node once more, and `before` keeps the branch's version only for the
+first two times (the rule for `before`, below). After that the branch's step runs again.
+
 A named `each` with **`flow: tree`** (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221)
 keeps two lists in its `meta`, in the live state too. `item_digests[N]` is written when pass
 N begins: the first 16 hex digits of the SHA-256 of its item's canonical JSON (keys sorted,
@@ -2121,14 +2147,14 @@ run in an `if`, its record has `next`, too (see below).
   unnamed loop starts from its first pass.
 - In a `flow: tree` group, a branch writes its record to the group's node
   directly, not to its isolated state. A finished unnamed branch gives the
-  nodes of its steps to the merge. An unfinished `if` goes on inside with a copy of them, if
-  no other branch has a step with one of their names (`_goes_on_without_a_name`). Any other
+  nodes of its steps to the merge. An unfinished `if` goes on inside with a copy of them
+  (`_goes_on_without_a_name`). Any other
   unfinished one starts without them, and its record and those under its key are dropped.
 - Nothing is recorded in a `finally:`, or in the passes of an unnamed
   `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
   pass that starts anew the keys under its own `iter_<N>.`.
 - Where a `use`'s child effects go into its node, its child root's `unnamed` and
-  `writes` (below) go into its `meta`, and back when it resumes.
+  `writes` (below) go into its `meta`, and back when it resumes, and so does `child_finished` (above).
 
 **Who wrote a node** (#1106, `core/resume.py` `start_writes`/`note_writer`,
 `electricity-vm/src/writes.rs` and `exec/noted.rs`). A group, a named `if` or a named

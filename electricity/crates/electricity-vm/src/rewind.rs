@@ -440,6 +440,7 @@ fn reopen(node: &mut Dict, left: &Dict) {
     meta.insert(key("completed_at"), Value::None);
     meta.insert(key("error"), Value::None);
     remove(meta, "finally_error");
+    remove(meta, "child_finished");
 }
 
 /// The steps that the run got to, since the group began if its *holder* tells.

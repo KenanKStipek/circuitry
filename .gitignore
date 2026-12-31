@@ -67,6 +67,7 @@ config.json
 !oscilloscope/design/fixtures/lanes/*/build/
 !oscilloscope/design/fixtures/lanes/*/ended/state.json
 !studio/crates/studio-core/tests/runs/*/state.json
+!studio/crates/studio-core/tests/more-runs/*/state.json
 !studio/crates/studio-core/tests/from-a-step/*/state.json
 !tests/conformance/cases/*/config.json
 !docs/guidebook/examples/tests/config.json

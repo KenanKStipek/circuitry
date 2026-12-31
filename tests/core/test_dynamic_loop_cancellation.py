@@ -36,6 +36,7 @@ from circuitry.core import loop as loop_module
 from circuitry.core.compiler import compile_orchestration
 from circuitry.core.dynamic import DynamicRuntime
 from circuitry.core.store import Store
+from circuitry.core.use import ChildChangedError
 
 
 @dataclass
@@ -194,6 +195,38 @@ def test_stop_on_error_tree_waits_for_a_running_sibling_before_a_signal_resets_t
 
     assert "block" in ran, "the running sibling must finish before cancellation re-raises"
     assert "after" not in ran, "no step may start on a sibling after cancellation"
+
+
+def test_stop_on_error_tree_raises_what_no_on_error_may_pass_over() -> None:
+    """A branch ends with such an error after another one has failed, when the tree
+    only waits for the branches that still run."""
+    begun = threading.Event()
+    failed = threading.Event()
+
+    @dataclass
+    class BranchAdapter:
+        name: str = "branch"
+
+        def generate(
+            self, *, model: str, prompt: str, timeout_seconds: int = 120
+        ) -> GenerateResult:
+            if prompt == "fail":
+                assert begun.wait(timeout=5.0), "the other branch never began"
+                raise RuntimeError("boom")
+            begun.set()
+            assert failed.wait(timeout=5.0), "the first branch never failed"
+            raise ChildChangedError("it isn't there any more")
+
+    effects = [{"type": "prompt", "name": name, "template": name} for name in ("fail", "changed")]
+    tree = {
+        "type": "dynamic", "name": "tree", "flow": "tree", "stop_on_error": True,
+        "on_error": "continue", "effects": effects,
+    }  # fmt: skip
+    root = compile_orchestration(orch={"effects": [tree]}, root_name="prime")
+    store = Store({}, branch_settled=lambda _path: failed.set())
+    with pytest.raises(ChildChangedError):
+        DynamicRuntime(root, adapter=BranchAdapter(), model="unit-test").execute(store=store)
+    assert "isn't there any more" in store.state["prime"]["tree"]["meta"]["error"]
 
 
 def test_loop_tree_signal_during_submission_is_a_cancellation_not_unboundlocalerror(

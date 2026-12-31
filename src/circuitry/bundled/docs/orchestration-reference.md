@@ -3937,9 +3937,16 @@ redoing differently — neither is safe to reuse. Until such a node reruns, it k
 its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
 have no "later in the chain" to protect. A branch that didn't finish goes on
-inside, by the same rules as anywhere else, if it has a name or is an `if`. It begins again
-if another branch has a step with its name, or with a name of a step in that `if`, because
-both write the same node.
+inside, by the same rules as anywhere else, if it has a name or is an `if`.
+
+<a id="branches-that-share-a-name"></a>
+In a `flow: tree` group that didn't finish, branches that have a step's name in common begin
+again, also one that had finished, because the state has only one of the two steps. That counts
+for steps in an `if` or a loop without a name, too, also in the part of an `if` that didn't run. A
+question that was answered in such a branch is asked again. Give the steps different
+names, and each branch is kept. If the group had finished, they are kept as well: a finished
+document with `flow: tree` doesn't run them again. Only if one of them has an error in its node,
+or in its [record](#unnamed-records), because `on_error` passed over it, do they begin again.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished
@@ -4037,7 +4044,9 @@ names of the steps in it. A resumed run uses a record only if the type and these
 leave no record, because they always run. A state from a version before these
 records has none, and what comes after an unnamed `if` or loop runs again, as
 it did in that version. A `use` whose own steps are in the state has the records of
-its document in its own `meta`.
+its document in its own `meta`. If that document has
+`flow: tree`, `meta.child_finished: true` can be there, too: the document had finished, even if the `use`
+hadn't, because its `expect:` comes after that.
 
 <a id="writes"></a>
 **Several steps can write one node.** Each pass of a loop without a name writes the
@@ -4242,13 +4251,19 @@ other `finally:`) even though the run it is cleaning up from was already
 cancelled; the first signal to land while a `finally:` step is itself
 running does not kill it either — that step finishes, every `finally:`
 effect after it still runs, and only then does the run stop as
-interrupted. A running parallel step is never merged into its parent —
-exactly as if it had never run — so neither a killed branch nor one that
-never started leaves any trace behind for `--resume` to see, consistent
-with every other way a tree-flow branch disappears on cancellation. A
-**named** `loop` with `flow: tree` is the exception: it keeps what its passes
-did, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume),
-unless the loop itself is in a branch of a `flow: tree` group. A
+interrupted. A `dynamic` with `flow: tree` keeps what its branches have
+done, as one with `flow: chain` keeps its steps: a branch that had finished is
+there whole, and one that was stopped has its finished steps. The step that was
+stopped in it has a `meta.created_at` and no `meta.completed_at`, and a branch
+that never started isn't there. The `dynamic` itself has the stop as its
+`meta.error`, and [`--resume` goes on from there](#resuming-a-run-cof-run---resume).
+Branches that have a step's name in common
+[begin again](#branches-that-share-a-name), because the state has only one of the
+two. If only its `finally:` has a step of the
+same name as one in a branch, what that branch did is kept, but after several
+stops in a row it can run again.
+A **named** `loop` with `flow: tree` keeps what its passes did in the same
+way. One without a name begins again as a whole. A
 *second* SIGINT/SIGTERM while this cleanup is still running ends the
 process at once, with the same exit code and no traceback, rather than
 waiting for cleanup to finish or escaping as an uncaught exception from
@@ -4408,7 +4423,8 @@ run then starts at the first step of the group, and a warning says so:
   second pass of a loop without a name around it. A branch begins with nothing in it, so
   the state doesn't say what each of them had found;
 - a `flow: tree` group in which more than one branch has a step of the same name. The state
-  has only one of the two.
+  has only one of the two. `--resume` begins [only those branches](#branches-that-share-a-name)
+  again, if the group didn't finish. Give the steps different names, and each branch is kept.
 
 The step that you name has to be in the group all the same. `--set` in such a group is an
 error, since its value would be lost.

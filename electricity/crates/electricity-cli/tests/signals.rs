@@ -525,7 +525,7 @@ fn a_queued_tree_branch_never_starts() {
     // cancelling before the first branch finishes must mean the second
     // (queued) branch is never dispatched at all, so the final state
     // has no trace of it (DESIGN.md §6.5/§6.9's own "queued tree
-    // branches never start" rule).
+    // branches never start" rule). The first one is there, cut off (#1238).
     const DOC: &str = "\
 effects:
   - name: fanout
@@ -558,10 +558,6 @@ effects:
             events.to_str().unwrap(),
         ],
     );
-    // Neither branch's own state survives into `out`'s own final merge
-    // once the run is cancelled, so the event log -- which keeps a
-    // "start" line per effect no matter how the run ends -- is what
-    // proves the second branch never started, not `out`.
     let live_before_signal = wait_until_started(&home, &["prime.fanout.first"]);
     assert!(
         live_before_signal["prime"]["fanout"]["second"]["meta"]["created_at"].is_null(),
@@ -583,6 +579,13 @@ effects:
         !events_text.contains("\"path\":\"prime.fanout.second\""),
         "a queued branch must never have started: {events_text}"
     );
+    let state: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    let fanout = &state["prime"]["fanout"];
+    let cut_off = &fanout["first"]["meta"];
+    assert!(cut_off["created_at"].is_string() && cut_off["completed_at"].is_null());
+    assert!(fanout["second"].is_null(), "{state}");
+    assert_eq!(fanout["meta"]["error"], "Interrupted (Ctrl-C/SIGINT)");
 }
 
 /// Issue #469/#796 -- the
