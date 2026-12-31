@@ -1890,6 +1890,8 @@ def run(req: RunRequest) -> RunResult:
 
         if req.resume:
             runs_always = region_effect_names(root_def.finally_effects)
+            # A step of the same name in the body is one that can be left to do.
+            runs_always -= region_effect_names(root_def.effects)
             warnings.extend(
                 nothing_to_do(state.get(root_def.name), began=started_at, runs_always=runs_always)
             )

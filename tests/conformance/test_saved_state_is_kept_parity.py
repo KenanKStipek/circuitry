@@ -533,6 +533,18 @@ def test_what_always_runs_at_the_end_is_not_something_left_to_do(folder: Folder,
     assert (folder.ran(), "Nothing to do" in ended.stderr) == (["more", "clean", "inner"], False)
 
 
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_step_with_the_name_of_one_that_always_runs_was_left_to_do(folder: Folder, engine: str) -> None:
+    again = f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{_step('check')}]}}"
+    folder.write("doc.yml", f"effects:\n  - {_step('a')}\n  - {CHECK}\nfinally:\n  - {again}\n")
+    assert folder.run(engine, "doc.yml", "--out", "out.json").code == 1
+    folder.write("fixed", "")
+    folder.ran()
+    ended = folder.run(engine, "doc.yml", "--resume", "last")
+    assert (ended.code, folder.ran()) == (0, ["check", "check"])
+    assert "Nothing to do" not in ended.stderr
+
+
 # A finished `use` whose document has changed (#1277)
 
 USES = f"effects:\n  - {{type: use, name: write, path: child.yml}}\n  - {CHECK}\n"

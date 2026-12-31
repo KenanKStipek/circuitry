@@ -1447,7 +1447,7 @@ pub async fn run_orchestration_with_config(
         }};
     }
 
-    // Step 5: load the document -- a load error still writes --out.
+    // Step 5: load the document.
     //
     // One on-disk read per file from here through `post_state_checks`
     // below (#405, dropped explicitly right after it, well before any
@@ -3005,7 +3005,7 @@ pub async fn run_orchestration_with_config(
             .and_then(|state| state.get(&Value::from(name))?.as_dict());
         if let Some(root) = root {
             if ok && req.resume {
-                let runs_always = electricity_vm::rewind::names_in_finally(&program.root);
+                let runs_always = electricity_vm::rewind::names_only_in_finally(&program.root);
                 warnings.extend(kept_steps::nothing_to_do(root, &started_at, &runs_always));
             }
             let runtime = effective.runtime.as_ref();

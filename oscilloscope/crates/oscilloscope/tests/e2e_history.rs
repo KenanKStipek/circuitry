@@ -689,6 +689,82 @@ fn a_run_is_recorded_while_osi_stays_open_on_electricity() {
     a_run_is_recorded_while_osi_stays_open("electricity", ELECTRICITY_CONFIG, true);
 }
 
+/// Somebody may look the next morning for a start that the engine refused before the first step.
+/// The engine writes no state then (#1275), and osi records the run all the same: in the log, a
+/// second time in the same folder, and with its screen still open.
+fn a_refused_start_is_recorded_as_failed(engine: &str, config: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "effects:\n  - {name: bad, type: tool}\n",
+    );
+    let config = write_doc(work.path(), "config.json", config);
+    let run_dir = work.path().join("run");
+    let args = [
+        doc.as_os_str(),
+        config.as_os_str(),
+        "--engine".as_ref(),
+        engine.as_ref(),
+        "--out-dir".as_ref(),
+        run_dir.as_os_str(),
+    ];
+    let document = std::fs::canonicalize(&doc).unwrap();
+    let records =
+        || history::read_records(&home.path().join("history"), &document.to_string_lossy());
+
+    for count in 1..=2 {
+        let child = osi_command(&home).args(args).arg("--log").spawn().unwrap();
+        let (status, stdout) = wait_with_timeout_capturing_stdout(child, Duration::from_secs(30));
+        assert_eq!(status.code(), Some(1), "{stdout}");
+        let records = records();
+        assert_eq!(records.len(), count, "{records:?}");
+        let last = records.last().unwrap();
+        assert_eq!(last.outcome, history::Outcome::Failed);
+        assert_eq!(
+            (last.effects_run, last.engine.as_deref()),
+            (0, Some(engine))
+        );
+        let name = oscilloscope_core::names::run_name(&last.run_id);
+        let summary = format!("■ run {name}  failed: Orchestration validation failed:");
+        assert!(stdout.contains(&summary), "{summary}\n{stdout}");
+    }
+
+    let (mut master, slave_path) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, &args));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while records().len() < 3 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(records().len(), 3, "recorded with osi still open");
+    let name = oscilloscope_core::names::run_name(&records()[2].run_id);
+    wait_for_screen_text(&captured, &name, Duration::from_secs(30));
+    send_bytes(&mut master, b"q");
+    let status = wait_with_timeout(osi.into_inner(), Duration::from_secs(30));
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(records().len(), 3, "quitting adds nothing");
+}
+
+#[test]
+fn a_refused_start_is_recorded_as_failed_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    a_refused_start_is_recorded_as_failed("cof", SCRIPTED_CONFIG);
+}
+
+#[test]
+fn a_refused_start_is_recorded_as_failed_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    a_refused_start_is_recorded_as_failed("electricity", ELECTRICITY_CONFIG);
+}
+
 /// A record's phases on a real engine: each says whether it did work,
 /// which an `if` whose branch didn't run did not.
 fn phases_say_whether_they_did_work(engine: &str) {

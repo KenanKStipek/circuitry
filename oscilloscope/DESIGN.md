@@ -394,10 +394,12 @@ front, before any state is written, with a message naming the preview
 marker (`is a preview and can't run this orchestration`,
 `electricity_bytecode::PREVIEW_MARKER`). osi shows that refusal the
 same way it shows an invalid document: a pre-execution failure,
-`■ run failed: ...`, exit 1 -- though only the refusal writes nothing
-at all under the run directory; an invalid document still gets its own
-`--out` (electricity's `fail!` macro saves state before returning the
-error).
+`■ run <name>  failed: ...`, exit 1. No engine writes `--out` for a run
+that never began, so that the state of an earlier run stays (#1275).
+osi's run directory has no earlier one, so osi leaves a state there
+itself: `runtime.last_run` with an id, the times and no effects
+(`oscilloscope_core::refused`). That way the history and Runs have the
+start that failed, too.
 
 - `electricity run <orchestration.yml> --config <config.json> -e k=v...
   [--profile <path>] [--state <file>] --out <dir>/state.json [--events

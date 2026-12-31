@@ -588,6 +588,27 @@ fn keep_document(orchestration: &Path, run_dir: &Path) {
     }
 }
 
+/// Leaves a state for a start that the engine refused before the first step. The engine writes
+/// none then, so that the one of an earlier run stays (#1275). This folder has no earlier one,
+/// and whoever looks into Runs the next morning wants to see that it failed, too.
+fn leave_state_if_refused(child: &mut SupervisedChild, spec: &RunSpec) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if spec.live_state_path().exists() || spec.out_path().exists() {
+        return;
+    }
+    // Also for what it has printed.
+    let _ = child.wait();
+    if read_stdout_json_error(&spec.stdout_path()).is_none() {
+        return;
+    }
+    let state = oscilloscope_core::refused::state_of(spec, child.started());
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    if let Ok(mut file) = options.open(spec.out_path()) {
+        let _ = file.write_all(state.to_string().as_bytes());
+    }
+}
+
 fn build_engine(
     choice: EngineChoice,
     signals: &mut Option<SignalWatcher>,
@@ -1280,6 +1301,7 @@ fn run_glance(
     };
 
     let exit_status = child.wait().unwrap_or(exit_status);
+    leave_state_if_refused(&mut child, &spec);
     for _ in stderr_rx.try_iter() {}
     let (_, final_state, _) = drain_until_ended(
         &spec.out_path(),
@@ -2011,6 +2033,7 @@ fn finish_run(
     trace_detail: serde_json::Value,
 ) -> u8 {
     let exit_status = child.wait().unwrap_or(exit_status);
+    leave_state_if_refused(child, spec);
 
     // Drain what's left after the engine exited: its last stderr
     // lines, then the same shared final drain every path that
@@ -3888,6 +3911,7 @@ fn run_tui(
                 // still name a live run for as long as the finished
                 // screen stays open.
                 registry.remove();
+                leave_state_if_refused(&mut child, &spec);
                 // #494: the engine already exited, but its last
                 // events and its final live-state write (DESIGN.md
                 // §1.1) can still land after the poll above that just
