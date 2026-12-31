@@ -777,7 +777,7 @@ def test_replay_of_a_real_run_library_stash_is_gated_without_consent(
         cli_app,
         [
             "run-library", "welcome", "--version", "1.0.0",
-            "--config", str(config_path), "--dry-run",
+            "--config", str(config_path),
             "--allow-capabilities", "shell",
         ],
     )
