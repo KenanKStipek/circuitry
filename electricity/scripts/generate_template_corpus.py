@@ -317,6 +317,17 @@ def build_render_cases() -> list[dict]:
         )
     )
 
+    # In the section of a flag, `{{.}}` is the item around it, as JSON too;
+    # `{{{.}}}` and `{{&.}}` are the flag itself (circuitry#1265).
+    flags = {"items": [{"on": True, "off": False, "n": None}, [True, "<b>"]], "yes": True}
+    for template in (
+        "{{#items}}{{#on}}{{.}}{{/on}}{{/items}}",
+        "{{#items}}{{^off}}{{.}}{{/off}}{{/items}}",
+        "{{#items}}{{#yes}}{{.}} {{{.}}} {{&.}}{{/yes}}{{/items}}",
+        "{{#items}}{{#yes}}{{#on}}{{.}}{{/on}}{{/yes}}{{/items}}",
+    ):
+        cases.append(render_case(template, flags))
+
     # --- bytes / date / datetime scalars ---
     cases.append(render_case("{{b}}", {"b": bytes([0, 255, 97, 98, 99])}))
     cases.append(render_case("{{b}}", {"b": b""}))
