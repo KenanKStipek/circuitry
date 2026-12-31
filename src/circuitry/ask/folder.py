@@ -693,9 +693,11 @@ class OpenQuestion:
                 self._goes(lambda question: remove_question(question.folder))
                 return
             sent = self.answer() or Sent(None, "", "")
+            # First: whoever reads why their answer wasn't taken removes what is left of a
+            # question that has gone, and nothing of one that is still open.
+            _unlink(self.folder / "question.json")
             self.refuse(sent, [_WAS_CLOSED])
             self._is_open = False
-            _unlink(self.folder / "question.json")
             self.on_closed()
         except OSError:
             self._goes(lambda question: remove_question(question.folder))
@@ -943,6 +945,15 @@ def _has_been_refused(folder: Path) -> bool:
     )
 
 
+def _was_the_last(folder: Path, sent: Sent) -> bool:
+    """Whether *sent* is the answer that a question refused when it closed. If not, somebody
+    else has yet to read there why theirs wasn't taken."""
+    # In this order: the other one is in `refused.json` before it isn't in `answer.json`.
+    there = _read(folder / "answer.json")
+    is_alone = there is None or sent.is_in(there)
+    return is_alone and sent.is_in(_read(folder / "refused.json"))
+
+
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer. Raises
     :class:`FolderError` if the answer can't be written."""
@@ -964,12 +975,13 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
     while True:
         was_there = run.is_there()
         # In this order: a refused answer is in `refused.json` before it isn't in
-        # `answer.json` any more, and a question that has gone has taken it.
+        # `answer.json` any more, and a question that has gone has taken it. One that
+        # closes goes before it refuses the answer that is there.
         is_waiting = sent.is_in(_read(question.folder / "answer.json"))
-        is_open = os.path.exists(question.folder / "question.json")
         refused = _read(question.folder / "refused.json")
+        is_open = os.path.exists(question.folder / "question.json")
         if isinstance(refused, dict) and sent.is_in(refused):
-            if not is_open:
+            if not is_open and _was_the_last(question.folder, sent):
                 remove_question(question.folder)
                 if not run.is_there():
                     _remove_run(run.folder)

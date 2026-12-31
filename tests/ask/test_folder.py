@@ -195,6 +195,53 @@ def test_a_run_that_stops_says_so_to_an_answer_that_has_just_come(
     assert list(questions.iterdir()) == []
 
 
+def test_a_question_that_closes_goes_before_its_answer_is_refused(run: QuestionsOfRun) -> None:
+    def is_there_once_refused(folder: Path, looks: threading.Barrier) -> bool:
+        deadline = time.monotonic() + 20
+        looks.wait(20)
+        while not os.path.exists(folder / "refused.json"):
+            assert time.monotonic() < deadline, "the answer was never refused"
+        return os.path.exists(folder / "question.json")
+
+    with ThreadPoolExecutor() as pool:
+        for turn in range(400):
+            question = run.ask({"path": "prime.go"})
+            assert question.send("yes", source="osi")
+            looks = threading.Barrier(2)
+            looking = pool.submit(is_there_once_refused, question.folder, looks)
+            looks.wait(20)
+            question.close()
+            assert not looking.result(), f"turn {turn}: it is still there"
+            assert _tree(question.folder) == ["refused.json"]
+
+
+def test_whoever_was_refused_before_leaves_it_to_the_last_one_to_clean_up(
+    run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = run.ask({"path": "prime.go"})
+    [waiting] = waiting_runs()
+    folder = question.folder
+
+    def meanwhile(_seconds: float) -> None:
+        """The first one is refused, a second one comes, and the question closes: up to
+        where it has gone, and hasn't said yet why it doesn't take that one."""
+        first = question.answer()
+        assert first is not None
+        question.refuse(first, ["that is wrong"])
+        assert question.send("yes", source="studio")
+        (folder / "question.json").unlink()
+
+    monkeypatch.setattr(folder_module.time, "sleep", meanwhile)
+    outcome = send(waiting, waiting.questions[0], "no", source="osi")
+    assert (outcome.kind, outcome.errors) == ("refused", ("that is wrong",))
+    assert _tree(folder) == ["answer.json", "refused.json"]
+    second = question.answer()
+    assert second is not None and second.source == "studio"
+    question.refuse(second, ["it has gone"])
+    assert not folder_module._was_the_last(folder, folder_module.Sent("no", "osi", ""))
+    assert folder_module._was_the_last(folder, second)
+
+
 def test_a_question_that_was_closed_takes_no_answer(run: QuestionsOfRun, questions: Path) -> None:
     question = run.ask({"path": "prime.go"})
     [waiting] = waiting_runs()

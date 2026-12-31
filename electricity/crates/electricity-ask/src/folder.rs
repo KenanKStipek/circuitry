@@ -937,9 +937,11 @@ impl OpenQuestion {
             ..Sent::unread(String::new())
         };
         let sent = self.answer().unwrap_or_else(nobody);
+        // First: whoever reads why their answer wasn't taken removes what is left of a
+        // question that has gone, and nothing of one that is still open.
+        unlink(&self.folder.join("question.json"));
         self.refuse(&sent, vec![WAS_CLOSED.to_string()])?;
         self.is_open = false;
-        unlink(&self.folder.join("question.json"));
         Ok(())
     }
 
@@ -1280,6 +1282,19 @@ fn has_been_refused(folder: &Path) -> bool {
     ["from", "at"].map(|key| get(&there, key)) == ["from", "at"].map(|key| get(&refused, key))
 }
 
+/// Whether *sent* is the answer that a question refused when it closed. If not, somebody
+/// else has yet to read there why theirs wasn't taken.
+fn was_the_last(folder: &Path, sent: &Sent) -> bool {
+    // In this order: the other one is in `refused.json` before it isn't in `answer.json`.
+    let is_alone = match read(&folder.join("answer.json")) {
+        Found::Nothing => true,
+        Found::File(there) => sent.is_in(&there),
+        Found::Unread { .. } => false,
+    };
+    let refused = read(&folder.join("refused.json")).file();
+    is_alone && refused.is_some_and(|refused| sent.is_in(&refused))
+}
+
 /// Answers *question*, and waits, at most as long as *wait*, until its run has
 /// looked at the answer. It blocks the thread.
 ///
@@ -1322,11 +1337,13 @@ pub fn send(
     loop {
         let was_there = run.is_there();
         // In this order: a refused answer is in `refused.json` before it isn't in
-        // `answer.json` any more, and a question that has gone has taken it.
+        // `answer.json` any more, and a question that has gone has taken it. One that
+        // closes goes before it refuses the answer that is there.
         let is_waiting = is_in("answer.json").is_some();
+        let refused = is_in("refused.json");
         let is_open = question.folder.join("question.json").exists();
-        if let Some(refused) = is_in("refused.json") {
-            if !is_open {
+        if let Some(refused) = refused {
+            if !is_open && was_the_last(&question.folder, &sent) {
                 remove_question(&question.folder);
                 if !run.is_there() {
                     remove_run(&run.folder);
@@ -1430,5 +1447,26 @@ mod tests {
         std::fs::remove_dir(&folder).unwrap();
         assert!(has_gone(&folder, &odd));
         assert!(has_gone(&folder, &ErrorKind::NotFound.into()));
+    }
+
+    #[test]
+    fn what_somebody_else_has_yet_to_read_stays() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let [first, second] = ["osi", "studio"].map(|from| Sent::new(Value::from("yes"), from));
+        let put = |name: &str, sent: &Sent| put(&folder, name, sent.as_file()).unwrap();
+        // The first one was refused while the question was open.
+        put("refused.json", &first);
+        assert!(was_the_last(&folder, &first));
+        put("answer.json", &first);
+        assert!(was_the_last(&folder, &first));
+        // The question has gone, and says next why it doesn't take the second one.
+        put("answer.json", &second);
+        assert!(!was_the_last(&folder, &first));
+        put("refused.json", &second);
+        assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
+        unlink(&folder.join("answer.json"));
+        assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

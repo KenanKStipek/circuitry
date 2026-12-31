@@ -228,6 +228,32 @@ fn a_run_that_stops_says_so_to_an_answer_that_has_just_come() {
 }
 
 #[test]
+fn a_question_that_closes_goes_before_its_answer_is_refused() {
+    let place = Place::new();
+    let mut run = place.run();
+    for turn in 0..400 {
+        let question = run.ask(go()).unwrap();
+        assert!(question.send(Value::from("yes"), "osi").unwrap());
+        let folder = question.folder.clone();
+        let looks = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let looking = scope.spawn(|| {
+                let deadline = Instant::now() + WAIT;
+                looks.wait();
+                while !folder.join("refused.json").exists() {
+                    assert!(Instant::now() < deadline, "the answer was never refused");
+                }
+                folder.join("question.json").exists()
+            });
+            looks.wait();
+            drop(question);
+            assert!(!looking.join().unwrap(), "turn {turn}: it is still there");
+        });
+        assert_eq!(tree(&folder), ["refused.json"]);
+    }
+}
+
+#[test]
 fn what_is_no_answer_has_a_reason() {
     let place = Place::new();
     let mut run = place.run();
