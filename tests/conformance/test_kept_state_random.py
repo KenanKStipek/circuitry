@@ -105,7 +105,9 @@ class _Case:
             self._let_some_fail(self.nodes, in_while=False)
         else:
             self.nodes = [{"is": "group", "name": "all", "has_name": True, "flow": "tree", "in": self.nodes}]
-        self._let_read(self.nodes, "chain", (), [], can_give=True)
+        # Once a loop has ended, the state doesn't say any more what was there before its first
+        # pass. Only with a changed list does such a loop run again.
+        self._let_read(self.nodes, "chain", (), [], can_give=how != "changed")
         if how == "changed":
             # It fails the first time, and after it nothing is kept.
             first = {"is": "step", "name": "first", "waits": False, "breaks": 1, "on_error": "skip"}
@@ -152,7 +154,7 @@ class _Case:
             else:
                 begins = [] if kind == "use" else before
                 in_all = name == "all"
-                self._let_read(inside, node["flow"], () if kind == "use" else within, begins, can_give=in_all)
+                self._let_read(inside, node["flow"], () if kind == "use" else within, begins, can_give=in_all and self.how != "changed")
                 own = [each for other in inside for each in _names_in(other)]
                 self._let_read(node.get("finally", []), "chain", None, [*begins, *own])
 

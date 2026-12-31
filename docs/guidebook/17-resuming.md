@@ -70,11 +70,13 @@ The first run had taken 18 seconds, the second one took 40. It began with the pl
 
 Why does everything after it run, even if some of it was done? Because the later steps may have read the result of the earlier one, and that is about to be a new one. In a group with `flow: tree` it is different. Its steps don't read each other, so each is looked at for itself, and only those that aren't done run again. If you stop such a group while two of its steps run, those two start from their beginning, and the ones that were done stay done. Only branches that have a step's name in common begin again, even one that was done, because the state has only one of the two. So give each step a name of its own.
 
-**A loop goes on with its first unfinished pass,** as you have seen. For that it needs a name. In a loop with `flow: tree`, the passes end in any order, and several can be stopped at once. The loop notes which ones have finished, keeps those, and goes on in the others. A pass belongs to its item: if the list has another one at that place now, the pass runs again.
+**A loop goes on with its first unfinished pass,** as you have seen. For that it needs a name. In a loop with `flow: tree`, the passes end in any order, and several can be stopped at once. The loop notes which ones have finished, keeps those, and goes on in the others.
+
+**A pass belongs to its item.** If you take the file that made trouble out of the list, another one is at its place now, and that pass runs again from its start. In a loop whose passes run in turn, so do all after it, because each can read the one before. With `flow: tree`, only those with another item do.
 
 **An `if` asks its question again.** If it comes to the same branch, that branch goes on from its first unfinished step.
 
-**An `if` or a loop without a name is kept, too.** Its record is in the group around it, under `meta.unnamed`. An `if` that was stopped goes on in its branch. But a loop without a name begins with its first pass, since each pass writes over the one before. (A `report` without a name always runs again. That is why you see "It is a bug." once more. It doesn't change anything for the others.)
+**An `if` or a loop without a name is kept, too.** Its record is in the group around it, under `meta.unnamed`. An `if` that was stopped goes on in its branch. But a loop without a name begins with its first pass, since each pass writes over the one before. It finds what was there before it, and nothing that it had left itself: a sum that it adds up starts from the beginning, too. (A `report` without a name always runs again. That is why you see "It is a bug." once more. It doesn't change anything for the others.)
 
 **The step that was stopped starts from its beginning.** Circuitry can't know how far a program had come. If it was about to open an issue or to send a message, look first whether it did.
 
