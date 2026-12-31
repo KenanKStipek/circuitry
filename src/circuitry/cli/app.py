@@ -1381,7 +1381,11 @@ def run_cmd(
         False, "--print", help="Print resulting state JSON to stdout."
     ),
     dry_run: bool = typer.Option(
-        False, "--dry-run", help="Skip adapter calls; validate/plan only."
+        False, "--dry-run",
+        help=(
+            "Go through the document without asking a model or running a tool. Saves nothing "
+            "but to an --out that is named with it, and is never the last run."
+        ),
     ),
     json_out: bool = typer.Option(
         False, "--json", help="Machine-readable output only (minimal logs)."
@@ -2339,7 +2343,11 @@ def run_library_cmd(
         False, "--print", help="Print resulting state JSON to stdout."
     ),
     dry_run: bool = typer.Option(
-        False, "--dry-run", help="Skip adapter calls; validate/plan only."
+        False, "--dry-run",
+        help=(
+            "Go through the document without asking a model or running a tool. Saves nothing "
+            "but to an --out that is named with it, and is never the last run."
+        ),
     ),
     json_out: bool = typer.Option(
         False, "--json", help="Machine-readable output only (minimal logs)."

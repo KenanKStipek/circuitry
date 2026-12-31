@@ -50,7 +50,7 @@ cof run labels.yml --resume last
 
 It took 14 seconds and sent 59 prompts, one for each issue that was left. The list at the end has all 150 labels, as if nothing had happened.
 
-`--resume last` takes the state of your last run, from the file that its `--out` named. Without `--out` there is nothing to go on from. When the run is over, the same file has the new state in it, unless you give it another `--out`. So you can stop and go on as often as you like.
+`--resume last` takes the state of your last run, from the file that its `--out` named. Without `--out` there is nothing to go on from. A command that was refused before its first step, because of a typing error for instance, doesn't count as a run and leaves the file alone. When the run is over, the same file has the new state in it, unless you give it another `--out`. So you can stop and go on as often as you like.
 
 For a run that isn't the last one, name its file with `--state`. `--resume` still needs a word after it, but any will do:
 
@@ -59,6 +59,8 @@ cof run labels.yml --state labels.json --resume file
 ```
 
 `--state` alone doesn't do this. It takes the inputs from the file, and all the steps run again.
+
+If you want to see first what is left to do, add `--dry-run`. Nothing runs then, and nothing is saved, so you can go on afterwards as if you hadn't looked.
 
 ## What is kept, and what runs
 
@@ -90,7 +92,7 @@ runtime:
 
 The state of the agent becomes three times as large by it, about 50 kilobytes. It is worth it. In the figure, `context`, `bench` and `reasons` are in `agent/bug.yml`, and they are kept.
 
-A step in a called document is only kept if that document gets the same inputs as before and hasn't changed. Otherwise it starts from its beginning.
+What was done in a called document is only kept if that document gets the same inputs as before and hasn't changed. Otherwise it starts from its beginning. That is about a `use` that wasn't finished. One that was finished is kept like any other step, even if its document has changed since. `cof` then says so in a warning, and you can start there with `--from`.
 
 ## What has been cleaned up is gone
 
@@ -263,7 +265,7 @@ The totals of a run that went on are those of the second part. Add the first one
 
 **The wrong run goes on.** `last` is the last run of any document, in any folder. If that was another one, `cof` says so and stops. If it was the same document with another issue, it can't know that you meant a different one. In a script, always use `--state` with the file.
 
-**A run is resumed that was over.** Then all its steps are kept, and nothing happens. To run a document again with the same inputs, use `cof run --last`.
+**A run is resumed that was over.** Then all its steps are kept, and nothing happens but one line: `Nothing to do: this run had finished at 14:03.` If that isn't the run you meant, yours was killed before it could save its state. To run a document again with the same inputs, use `cof run --last`.
 
 ## In short
 
