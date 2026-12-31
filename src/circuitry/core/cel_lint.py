@@ -27,17 +27,23 @@ from .cel_eval import (
     COUNTS_WITH_DURATION,
     COUNTS_WITH_UINT,
     FILLS_IN_TEXT,
+    HAS_NO_MIN,
     LIST_MACROS,
     MINUS_DURATION,
     NUMBER_AS_BOOL,
+    NUMBER_AS_DURATION,
     OF_ONE_VALUE,
+    ONLY_METHODS,
     CelError,
     _compile,
     _dotted_chain,
+    called_as_function,
     called_as_method,
     inner_node,
     later_error,
     more_than_one,
+    no_conversion,
+    not_yes_or_no,
     one_kind_hint,
     text_as_list,
     why_not_read,
@@ -71,6 +77,8 @@ _KINDS_OF_FUNCTIONS = {
 }
 
 _TO_NUMBER = frozenset({"double", "int", "uint"})
+_READS_NULL = _TO_NUMBER | {"bool"}
+_READS_TEXT = _READS_NULL | {"duration", "timestamp"}
 _OPERATORS = {
     "addition_add": "+",
     "addition_sub": "-",
@@ -180,6 +188,12 @@ def _mistakes(tree: Any, kinds: _Kinds) -> Iterator[tuple[str, str]]:
                 yield "no-effect", _never_equal(text)
     elif rule == "ident_arg" and str(parts[0]) in OF_ONE_VALUE:
         yield from _about_conversion(str(parts[0]), _arguments(node, 1), kinds)
+    elif rule == "ident_arg" and str(parts[0]) in ONLY_METHODS:
+        yield "deprecated", called_as_function(str(parts[0]))
+    elif rule == "ident_arg" and str(parts[0]) in ("list", "map"):
+        yield "deprecated", no_conversion(str(parts[0]))
+    elif rule == "member_dot_arg" and str(parts[1]) == "min":
+        yield "deprecated", HAS_NO_MIN
     elif rule == "member_dot_arg" and str(parts[1]) in OF_ONE_VALUE:
         yield "deprecated", called_as_method(str(parts[1]))
     elif rule == "member_dot_arg" and str(parts[1]) in LIST_MACROS:
@@ -187,8 +201,11 @@ def _mistakes(tree: Any, kinds: _Kinds) -> Iterator[tuple[str, str]]:
             yield "deprecated", text_as_list(str(parts[1]))
         arguments = _arguments(node, 2)
         if len(arguments) == 2:
+            inside = _without(inner_node(arguments[0]), kinds)
+            if str(parts[1]) in ("filter", "exists_one") and _kind(arguments[1], inside) not in (None, "boolean"):
+                yield "deprecated", not_yes_or_no(str(parts[1]))
             yield from _mistakes(parts[0], kinds)
-            yield from _mistakes(arguments[1], _without(inner_node(arguments[0]), kinds))
+            yield from _mistakes(arguments[1], inside)
             return
     for part in parts:
         yield from _mistakes(part, kinds)
@@ -251,7 +268,9 @@ def _about_conversion(
         yield "deprecated", COUNTS_WITH_BOOL
     elif function == "bool" and kind in _NUMBERS:
         yield "deprecated", NUMBER_AS_BOOL
-    elif (function == "bool" or function in _TO_NUMBER) and (text is not None or kind == "null"):
+    elif function == "duration" and kind in ("integer", "unsigned"):
+        yield "deprecated", NUMBER_AS_DURATION
+    elif (function in _READS_TEXT and text is not None) or (function in _READS_NULL and kind == "null"):
         reason = why_not_read(function, text)
         if reason is not None:
             yield "deprecated", reason

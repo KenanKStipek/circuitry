@@ -1,16 +1,16 @@
-//! Strict-type ordering: the one place `cel`'s own semantics diverge from
-//! `celpy`'s for `<`, `<=`, `>` and `>=` (DESIGN.md §7.2).
+//! Ordering: where `cel`'s own semantics diverge from `cof`'s for `<`, `<=`,
+//! `>` and `>=` (DESIGN.md §7.2).
 //!
-//! Only `celtypes.IntType` decorates `<`, `<=`, `>`, `>=` with
-//! `@type_matched`, which requires the *exact* same type on both sides —
-//! not just "numeric" (`celtypes.py`): `state.n < 1.5` (`n` an `int`)
-//! raises, and so does `state.n < true`. `UintType`/`DoubleType` never
-//! override ordering at all, leaving it to the plain `int`/`float`
-//! comparison they subclass — which crosses numeric types freely, and
-//! (since `BoolType` is a plain `int` subclass too) tolerates `bool` the
-//! same way: `1.5 > true` and `true < 1.5` both hold. So the restriction
-//! is **asymmetric on the left operand as written**, and `int` is the
-//! only side that enforces it.
+//! Two numbers compare as they are on the number line, whatever their kinds
+//! are and without making a `double` of a whole one (issue #1263).
+//!
+//! A `bool` is another matter. Only `celtypes.IntType` decorates `<`, `<=`,
+//! `>`, `>=` with `@type_matched`, so `state.n < true` (`n` an `int`) raises.
+//! `UintType`/`DoubleType` never override ordering at all, leaving it to the
+//! plain `int`/`float` comparison they subclass, which tolerates `bool`
+//! (`BoolType` is a plain `int` subclass too): `1.5 > true` and `true < 1.5`
+//! both hold. So that restriction is **asymmetric on the left operand as
+//! written**, and `int` is the only side that enforces it.
 //!
 //! `cel`'s own comparer for each type (`common/types/*.rs`) is close but
 //! not identical: a `NaN` `double` and a cross-type comparison it
@@ -21,7 +21,7 @@
 //! does. `cel`'s comparer also has no notion of `bool` ordering at all
 //! (`common/types/bool.rs`'s `compare` only accepts another `bool`).
 //! [`strict_cmp`] is accordingly a small, self-contained comparison
-//! rather than a call into `cel`'s own: it adds the `int`-only asymmetry,
+//! rather than a call into `cel`'s own: it adds the `int`-only asymmetry for `bool`,
 //! `bool`-as-a-number tolerance and `NaN`-resolves-false behaviour celpy
 //! has, while still rejecting what neither `cel` nor celpy ever ordered
 //! (`null`, a `list`/`map`, two different non-numeric types).
@@ -154,18 +154,19 @@ fn float_cmp_u64(f: f64, u: u64) -> Option<Ordering> {
 ///
 /// `null`, a `list`/`map`/`struct`, or two genuinely incomparable types
 /// (a `string` against a `bytes`, say) all raise — `cel` and celpy agree
-/// on that much. An `int` against any other numeric type also raises
-/// (celpy's `IntType.__lt__` et al., `@type_matched`, requiring the
-/// *exact* same type): that restriction applies only when `int` is the
-/// left operand, matching celpy's asymmetry (`ordering.rs`'s module doc).
+/// on that much. An `int` against a `bool` also raises, but only when the
+/// `int` is the left operand, matching celpy's asymmetry (`ordering.rs`'s
+/// module doc).
 fn strict_cmp(a: &Value, b: &Value) -> Result<Option<Ordering>, ExecutionError> {
     use Value::*;
     match (a, b) {
         (Null, _) | (_, Null) => Err(not_comparable(a, b)),
 
-        // `int` insists on an exact type match; every other numeric type,
-        // and `bool`, is tolerant in both directions.
+        // An `int` on the left takes every number and no `bool`; the other
+        // numeric types, and `bool`, are tolerant in both directions.
         (Int(x), Int(y)) => Ok(Some(x.cmp(y))),
+        (Int(x), UInt(y)) => Ok(Some(uint_cmp_int(*y, *x).reverse())),
+        (Int(x), Float(y)) => Ok(float_cmp_i64(*y, *x).map(Ordering::reverse)),
         (Int(_), _) => Err(not_comparable(a, b)),
 
         (UInt(x), UInt(y)) => Ok(Some(x.cmp(y))),
@@ -275,10 +276,21 @@ mod tests {
     }
 
     #[test]
-    fn int_against_a_different_numeric_type_on_the_left_raises() {
-        assert!(eval("1 < 1.5").is_err());
-        assert!(eval("1 > 1.5").is_err());
-        assert!(eval("2 < 1u").is_err());
+    fn int_on_the_left_compares_with_every_number() {
+        assert_eq!(eval("1 < 1.5"), Ok(Value::Bool(true)));
+        assert_eq!(eval("1 > 1.5"), Ok(Value::Bool(false)));
+        assert_eq!(eval("2 <= 2.0"), Ok(Value::Bool(true)));
+        assert_eq!(eval("2 < 1u"), Ok(Value::Bool(false)));
+        assert_eq!(eval("-1 < 18446744073709551615u"), Ok(Value::Bool(true)));
+        // Two different numbers that are the same `f64`.
+        assert_eq!(
+            eval("9007199254740993 > 9007199254740992.0"),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            eval("9223372036854775807 < 9223372036854775808.0"),
+            Ok(Value::Bool(true))
+        );
     }
 
     #[test]
@@ -287,10 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn uint_or_double_on_the_left_is_unrestricted() {
-        // celpy's `UintType`/`DoubleType` never override ordering, so
-        // crossing numeric types is fine when *they* are the left
-        // operand — only `IntType`'s own `@type_matched` restricts it.
+    fn uint_or_double_on_the_left_compares_with_every_number() {
         assert_eq!(eval("1.5 > 1"), Ok(Value::Bool(true)));
         assert_eq!(eval("1u < 2"), Ok(Value::Bool(true)));
     }

@@ -1,0 +1,8 @@
+{
+  "spec_case": "issue #1263",
+  "description": "`<`, `<=`, `>` and `>=` compare a whole and a decimal number in either order, on the number line and not as decimal numbers, also at the limits of both kinds, with the infinities and with no number. `==`, `!=` and `in` make both decimal. Also pinned: a model or a tool that says 1 where it says 0.9 the next time takes the same way, and what is no number is still an error.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "config": "config.json",
+  "cli_args": ["-e", "limit=2.5"]
+}

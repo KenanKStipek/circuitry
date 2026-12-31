@@ -1,0 +1,41 @@
+{"v":1,"seq":0,"ts":"2026-12-31T10:27:44.912Z","ev":"run_start","run_id":"9c26b46e-163a-4234-a05d-e4424d8485b1","orchestration":"orchestration.yml","label":"c1263-cel-whole-and-decimal-compare","config":"config.json","engine":"cof 0.4.1","pid":46687}
+{"v":1,"seq":1,"ts":"2026-12-31T10:27:44.914Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-31T10:27:44.915Z","ev":"start","id":1,"path":"prime.rating"}
+{"v":1,"seq":3,"ts":"2026-12-31T10:27:44.931Z","ev":"end","id":1,"path":"prime.rating","ok":true,"ms":15}
+{"v":1,"seq":4,"ts":"2026-12-31T10:27:44.931Z","ev":"start","id":2,"path":"prime.score"}
+{"v":1,"seq":5,"ts":"2026-12-31T10:27:44.931Z","ev":"end","id":2,"path":"prime.score","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-31T10:27:44.931Z","ev":"start","id":3,"path":"prime.gate"}
+{"v":1,"seq":7,"ts":"2026-12-31T10:27:44.931Z","ev":"decision","path":"prime.gate","kind":"if","mode":"cel","branch":"then","values":{"state.prime.score.value":1,"state.prime.rating.value":1}}
+{"v":1,"seq":8,"ts":"2026-12-31T10:27:44.932Z","ev":"start","id":4,"path":"prime.gate.way"}
+{"v":1,"seq":9,"ts":"2026-12-31T10:27:44.932Z","ev":"end","id":4,"path":"prime.gate.way","ok":true,"ms":0}
+{"v":1,"seq":10,"ts":"2026-12-31T10:27:44.932Z","ev":"end","id":3,"path":"prime.gate","ok":true,"ms":1}
+{"v":1,"seq":11,"ts":"2026-12-31T10:27:44.932Z","ev":"start","id":5,"path":"prime.rounds"}
+{"v":1,"seq":12,"ts":"2026-12-31T10:27:44.932Z","ev":"decision","path":"prime.rounds","kind":"while","mode":"cel","continue":true,"iteration":0,"values":{"state.iter.count":0,"state.input.limit":2.5}}
+{"v":1,"seq":13,"ts":"2026-12-31T10:27:44.932Z","ev":"start","id":6,"path":"prime.rounds.iter_0.round"}
+{"v":1,"seq":14,"ts":"2026-12-31T10:27:44.933Z","ev":"end","id":6,"path":"prime.rounds.iter_0.round","ok":true,"ms":1}
+{"v":1,"seq":15,"ts":"2026-12-31T10:27:44.933Z","ev":"decision","path":"prime.rounds","kind":"while","mode":"cel","continue":true,"iteration":1,"values":{"state.iter.count":1,"state.input.limit":2.5}}
+{"v":1,"seq":16,"ts":"2026-12-31T10:27:44.933Z","ev":"start","id":7,"path":"prime.rounds.iter_1.round"}
+{"v":1,"seq":17,"ts":"2026-12-31T10:27:44.934Z","ev":"end","id":7,"path":"prime.rounds.iter_1.round","ok":true,"ms":1}
+{"v":1,"seq":18,"ts":"2026-12-31T10:27:44.934Z","ev":"decision","path":"prime.rounds","kind":"while","mode":"cel","continue":true,"iteration":2,"values":{"state.iter.count":2,"state.input.limit":2.5}}
+{"v":1,"seq":19,"ts":"2026-12-31T10:27:44.934Z","ev":"start","id":8,"path":"prime.rounds.iter_2.round"}
+{"v":1,"seq":20,"ts":"2026-12-31T10:27:44.934Z","ev":"end","id":8,"path":"prime.rounds.iter_2.round","ok":true,"ms":1}
+{"v":1,"seq":21,"ts":"2026-12-31T10:27:44.934Z","ev":"decision","path":"prime.rounds","kind":"while","mode":"cel","continue":false,"iteration":3,"values":{"state.iter.count":3,"state.input.limit":2.5}}
+{"v":1,"seq":22,"ts":"2026-12-31T10:27:44.935Z","ev":"end","id":5,"path":"prime.rounds","ok":true,"ms":3}
+{"v":1,"seq":23,"ts":"2026-12-31T10:27:44.935Z","ev":"start","id":9,"path":"prime.either_order"}
+{"v":1,"seq":24,"ts":"2026-12-31T10:27:44.936Z","ev":"end","id":9,"path":"prime.either_order","ok":true,"ms":2}
+{"v":1,"seq":25,"ts":"2026-12-31T10:27:44.937Z","ev":"start","id":10,"path":"prime.not_as_decimals"}
+{"v":1,"seq":26,"ts":"2026-12-31T10:27:44.938Z","ev":"end","id":10,"path":"prime.not_as_decimals","ok":true,"ms":1}
+{"v":1,"seq":27,"ts":"2026-12-31T10:27:44.938Z","ev":"start","id":11,"path":"prime.ends_of_the_line"}
+{"v":1,"seq":28,"ts":"2026-12-31T10:27:44.939Z","ev":"end","id":11,"path":"prime.ends_of_the_line","ok":true,"ms":1}
+{"v":1,"seq":29,"ts":"2026-12-31T10:27:44.939Z","ev":"start","id":12,"path":"prime.equal"}
+{"v":1,"seq":30,"ts":"2026-12-31T10:27:44.940Z","ev":"end","id":12,"path":"prime.equal","ok":true,"ms":1}
+{"v":1,"seq":31,"ts":"2026-12-31T10:27:44.940Z","ev":"start","id":13,"path":"prime.in_a_macro"}
+{"v":1,"seq":32,"ts":"2026-12-31T10:27:44.940Z","ev":"end","id":13,"path":"prime.in_a_macro","ok":true,"ms":0}
+{"v":1,"seq":33,"ts":"2026-12-31T10:27:44.941Z","ev":"start","id":14,"path":"prime.a_truth"}
+{"v":1,"seq":34,"ts":"2026-12-31T10:27:44.941Z","ev":"end","id":14,"path":"prime.a_truth","ok":false,"ms":0,"error":"CEL evaluation failed for '1 < true': cannot compare an int to a bool"}
+{"v":1,"seq":35,"ts":"2026-12-31T10:27:44.942Z","ev":"start","id":15,"path":"prime.a_text"}
+{"v":1,"seq":36,"ts":"2026-12-31T10:27:44.944Z","ev":"end","id":15,"path":"prime.a_text","ok":false,"ms":3,"error":"CEL evaluation failed for \"1 < '1.5'\": cannot compare an int to a string"}
+{"v":1,"seq":37,"ts":"2026-12-31T10:27:44.944Z","ev":"start","id":16,"path":"prime.in_lists"}
+{"v":1,"seq":38,"ts":"2026-12-31T10:27:44.945Z","ev":"end","id":16,"path":"prime.in_lists","ok":false,"ms":1,"error":"CEL evaluation failed for '[1] in [[1.0]]': no such overload"}
+{"v":1,"seq":39,"ts":"2026-12-31T10:27:44.945Z","ev":"end","id":0,"path":"prime","ok":true,"ms":31}
+{"v":1,"seq":40,"ts":"2026-12-31T10:27:44.945Z","ev":"run_end","ok":true}

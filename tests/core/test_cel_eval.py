@@ -1010,8 +1010,8 @@ class TestOtherOverloadErrorsNeverEmbedAValue:
         # matching electricity's own ``in``-mismatch text for the same
         # case (issue #629).
         assert (
-            self._error_text("1 in [1.0]")
-            == "CEL evaluation failed for '1 in [1.0]': no such overload"
+            self._error_text("1 in [null]")
+            == "CEL evaluation failed for '1 in [null]': no such overload"
         )
 
 
