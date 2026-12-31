@@ -64,7 +64,7 @@ from .prompt_files import (
     path_is_inside,
 )
 from .provider_names import unknown_tool_errors
-from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode, beginning_again
+from .resume import WRITTEN_OVER, Cursor, Resume, ResumeMode, restarting
 from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
 from .store import Store
@@ -2105,10 +2105,7 @@ class UseRuntime:
                         raise RecursionError(
                             f"use '{self.defn.name}': cycle detected — {cycle_path}"
                         )
-                    child_runtime_config = dict(self.runtime_config)
-                    if self.defn.resume == "restart":
-                        why = f"'{self.defn.name}' has 'resume: restart' and began again"
-                        child_runtime_config = beginning_again(child_runtime_config, why)
+                    child_runtime_config = dict(restarting(self.runtime_config, self.defn))
                     child_runtime_config["_use_call_stack"] = [*parent_stack, identity]
                     # The child becomes the "enclosing document" for any
                     # use/reflector effect of its own (#772). A non-generated

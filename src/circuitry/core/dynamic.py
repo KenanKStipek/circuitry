@@ -43,7 +43,6 @@ from .resume import (
     Resume,
     ResumeMode,
     begin_step,
-    beginning_again,
     can_go_on,
     effect_completed_ok,
     forget_effects,
@@ -53,6 +52,7 @@ from .resume import (
     is_question,
     note_writer,
     own_node,
+    restarting,
     saved_unnamed_record,
     sort_notes,
     start_writes,
@@ -384,9 +384,7 @@ class DynamicRuntime:
             # and run it from its first effect, like a fresh run.
             self.resume = False
             store.state.pop(self.defn.name, None)
-        if self.defn.resume == "restart":
-            why = f"'{self.defn.name}' has 'resume: restart' and began again"
-            self.runtime_config = beginning_again(self.runtime_config, why)
+        self.runtime_config = restarting(self.runtime_config, self.defn)
         dyn = store.ensure_dict(self.defn.name)
         dyn.setdefault("value", None)
         meta = dyn.get("meta")

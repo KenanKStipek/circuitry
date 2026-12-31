@@ -18,8 +18,11 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+
+from circuitry.ask.folder import all_runs
 
 from .on_terminal import OnTerminal
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
@@ -142,14 +145,17 @@ class _Runs:
             except FileNotFoundError:
                 continue  # A folder has gone just when it was read.
 
+    def waiting(self) -> list[Path]:
+        """The folders of the questions that wait for an answer, as `cof answer` finds them."""
+        with patch.dict(os.environ, {"CIRCUITRY_QUESTIONS_DIR": str(self.questions)}):
+            return [it.folder for run in all_runs() for it in run.questions if not it.is_answered]
+
     def asked(self) -> Path:
         """The folder of the question that waits, once one does."""
         until = time.monotonic() + _DEADLINE_S
         while time.monotonic() < until:
-            for question in self.shown("question.json"):
-                # The whole folder can go in between, when the run takes the answer.
-                if not (question.parent / "answer.json").exists() and question.exists():
-                    return question.parent
+            if waiting := self.waiting():
+                return waiting[0]
             time.sleep(0.02)
             last = self._started[-1]
             if last.poll() is not None and all(run.poll() is not None for run in self._started):
@@ -880,24 +886,13 @@ def test_a_state_that_cannot_be_saved_is_one_warning(runs: _Runs, engine: str) -
 
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_an_answer_to_a_form_that_has_changed_is_only_filled_in(runs: _Runs, first: str, second: str) -> None:
-    ask = "{type: tool, name: go, provider: ask, params: {question: Go on?, options: {from: prime.list.value}}}"
-    listed = (
-        "{type: tool, name: list, provider: shell, "
-        "params: {parse: json, command: sh, allowed_commands: [sh], args: [-c, 'echo list >> log; cat options']}}"
-    )
-    # The step before the question runs again, as if it had been cut off.
-    (runs.work / "options").write_text('["go", "stop"]')
-    (runs.work / "doc.yml").write_text(f"effects:\n  - {listed}\n  - {ask}\n")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n")
     run = runs.start(first, "doc.yml")
     runs.asked()
     runs.dies(run)
     runs.answer("go")
-    state = runs.folder() / "state.json"
-    saved = json.loads(state.read_text())
-    saved["prime"]["list"]["meta"]["completed_at"] = None
-    state.write_text(json.dumps(saved))
-    (runs.work / "options").write_text('["go", "wait"]')
-    run = runs.start(second, "--resume", runs.folder().name)
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS.replace('stop', 'wait')}\n")
+    run = runs.start(second, "--resume", runs.folder().name, "--force")
     # Nobody sees the old question without its answer.
     question = json.loads((runs.asked() / "question.json").read_text())
     assert question["filled_in"] == "go"

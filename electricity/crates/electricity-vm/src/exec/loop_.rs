@@ -493,7 +493,11 @@ pub(crate) async fn execute_loop(
             own_frame = frame.within(name);
             (&own_chain, &own_frame)
         }
-        _ => (ctx_chain, frame),
+        _ => {
+            let why = || "the loop around it has no name and began again".to_string();
+            own_frame = frame.clone().beginning_again(why);
+            (ctx_chain, &own_frame)
+        }
     };
     let outcome: Result<(), VmError> = run_loop_body(
         op,

@@ -45,8 +45,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from .dynamic import DynamicDefinition
     from .loop import LoopDefinition
     from .store import Store
+    from .use import UseDefinition
 
 __all__ = [
     "BEGAN_AGAIN_KEY",
@@ -75,6 +77,7 @@ __all__ = [
     "note_writer",
     "own_node",
     "place_order",
+    "restarting",
     "saved_unnamed_record",
     "sort_notes",
     "start_unnamed_record",
@@ -455,6 +458,13 @@ def beginning_again(runtime_config: Mapping[str, Any], why: str) -> dict[str, An
     """*runtime_config* for what is in a container that a resumed run always begins again.
     The outermost one says *why*."""
     return {BEGAN_AGAIN_KEY: why, **runtime_config}
+
+
+def restarting(runtime_config: dict[str, Any], effect: DynamicDefinition | UseDefinition) -> dict[str, Any]:
+    """The same for what is in *effect*, if it has ``resume: restart``."""
+    if effect.resume != "restart":
+        return runtime_config
+    return beginning_again(runtime_config, f"'{effect.name}' has 'resume: restart' and began again")
 
 
 def begin_step(

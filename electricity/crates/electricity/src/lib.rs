@@ -2798,6 +2798,7 @@ pub async fn run_orchestration_with_config(
             RunTerminal::of_run(),
             token.clone(),
         )
+        .warning_in(Rc::clone(&kept_warnings))
     });
     let answers = answers.or_of(people);
 
