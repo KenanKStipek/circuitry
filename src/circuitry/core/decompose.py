@@ -487,6 +487,7 @@ def _planner_runtime_config(
     ``_fresh_ceiling``); the plan it goes on to emit is unaffected and still
     runs under the caller's inherited ceiling (:func:`_plan_tool_ceiling_overlay`).
     """
+    from ..capability_gate import CHECKS_A_PLAN_KEY
     from ..generated_doc import (
         GENERATED_DOCUMENT_ALLOW_TOOLS_AVAILABLE_KEY,
         GENERATED_DOCUMENT_GENERATING_PATH_KEY,
@@ -519,6 +520,9 @@ def _planner_runtime_config(
     # A literal document again, so its own use/reflector effects may name
     # allow_tools, as electricity's planner frame allows.
     out[GENERATED_DOCUMENT_ALLOW_TOOLS_AVAILABLE_KEY] = True
+    # The plan may not do all that a document of the user's may, and the
+    # planner can only repair what its own check says.
+    out[CHECKS_A_PLAN_KEY] = True
     return out
 
 

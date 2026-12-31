@@ -6,7 +6,9 @@ this plugin says whether the draft is real, and the errors it returns are
 specific enough to feed straight back into a revision prompt.
 
 What ``cof check`` calls an error about the document is an error here, and what
-it calls a warning is a warning, in the same words. What depends on the computer
+it calls a warning is a warning, in the same words. So the text is judged as a
+document of the user's, which may save a file or name a secret; one that a `use`
+runs as `inline` may not, and that run says so. What depends on the computer
 is neither: programs, keys, files, host settings, a library source that was
 never fetched. The settings of the run count, with those in the document's own
 ``runtime:`` over them, as when the document runs: so a ``use`` of an entry that
@@ -97,7 +99,7 @@ def _document_errors(
     """The errors of the first check that has some, in the order of ``cof check``
     (``cli.runtime_shim.validate``). What it has to warn about on the way goes to
     *warnings*."""
-    from ..capability_gate import LIBRARY_ROOT_KEY
+    from ..capability_gate import CHECKS_A_PLAN_KEY, LIBRARY_ROOT_KEY
     from ..core.lint import splitting_merge_warnings
     from ..core.provider_names import misspelled_adapters, unknown_tool_findings
     from ..core.tool_param_check import tool_param_findings
@@ -122,7 +124,11 @@ def _document_errors(
         from ..core.prompt_compose import tree_sibling_warnings
 
         try:
-            compiled = compile_orchestration(orch=orch, root_name="prime")
+            # The user's own, as for `cof check` (#1269): whoever drafts a
+            # document saves it and runs it by its path.
+            compiled = compile_orchestration(
+                orch=orch, root_name="prime", trusted=CHECKS_A_PLAN_KEY not in runtime
+            )
         except Exception as exc:
             return [f"Compile error: {exc}"]
         warnings += tree_sibling_warnings(orch, declared=compiled.prompts)
