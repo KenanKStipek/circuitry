@@ -10,7 +10,7 @@ import importlib.util
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import groupby, pairwise
+from itertools import chain, groupby, pairwise
 from operator import itemgetter
 from pathlib import Path
 from typing import Any
@@ -53,6 +53,9 @@ logging.getLogger("pdfminer").addHandler(logging.NullHandler())
 _SHARE_OF_SPACES = 0.08
 #: How much wider than the gaps between letters is a space then, measured against their size.
 _GAP = 0.15
+#: The widest letter spacing, measured the same way. Characters that stand further apart are in
+#: columns, such as the digits of a scale or the days above a calendar.
+_LETTER_SPACING = 0.4
 #: ``pdfplumber`` takes a gap for a space from 3 points on, whatever the size of the letters.
 _POINTS = 3.0
 #: From here on are the scripts that are written without spaces, such as Chinese and Japanese.
@@ -85,11 +88,15 @@ def _widest_gaps(chars: list[_Char]) -> Iterator[tuple[_Char, float]]:
         line = sorted(cluster, key=itemgetter("x0"))
         has_spaces = len(_between_spaces(line)) > 1
         for part in _parts(line):
-            words = [(word, _letter_spacing(word, whole=has_spaces)) for word in _between_spaces(part)]
-            by_gaps = sum(gap > wide + _GAP for word, wide in words for _, _, gap in _gaps(word))
+            words = _between_spaces(part)
+            gaps = [[gap for _, _, gap in _gaps(word)] for word in words]
+            least = [max(0.0, min(each, default=0.0)) for each in gaps]
+            by_gaps = sum(gap > low + _GAP for each, low in zip(gaps, least, strict=True) for gap in each)
             # Where the spaces are characters, a gap is one only if it would be for pdfplumber.
-            at_least = _POINTS if by_gaps < len(words) else 0.0
-            for word, wide in words:
+            at_least = _POINTS if has_spaces and by_gaps < len(words) else 0.0
+            of_all = _letter_spacing(list(chain.from_iterable(gaps))) if len(words) > 1 else 0.0
+            for word in words:
+                wide = max(of_all, _spacing_of_letters(word))
                 yield from [(char, max(at_least, (wide + _GAP) * char["size"])) for char in word]
 
 
@@ -115,16 +122,18 @@ def _between_spaces(part: list[_Char]) -> list[list[_Char]]:
     return [list(group) for is_space, group in groups if not is_space]
 
 
-def _letter_spacing(word: list[_Char], *, whole: bool) -> float:
-    """How far apart all characters of *word* are, against their size: 0 in ordinary text.
-    If it isn't surely a *whole* word, only letters count, and four of them at least: digits
-    that are all as far apart are more likely numbers."""
-    gaps = [
-        gap
-        for char, after, gap in _gaps(word)
-        if whole or (char["text"].isalpha() and after["text"].isalpha())
-    ]
-    return max(0.0, min(gaps)) if len(gaps) >= (1 if whole else 3) else 0.0
+def _letter_spacing(gaps: list[float]) -> float:
+    """How far apart characters with these *gaps* are set, against their size: 0 in ordinary
+    text, and in columns of single characters."""
+    least = min(gaps, default=0.0)
+    return least if 0 < least <= _LETTER_SPACING else 0.0
+
+
+def _spacing_of_letters(word: list[_Char]) -> float:
+    """The letter spacing of a *word* by itself. Only letters count, and four of them at least:
+    digits that are all as far apart are more likely numbers."""
+    gaps = [gap for char, after, gap in _gaps(word) if char["text"].isalpha() and after["text"].isalpha()]
+    return _letter_spacing(gaps) if len(gaps) >= 3 else 0.0
 
 
 @dataclass(frozen=True)

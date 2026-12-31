@@ -132,10 +132,44 @@ def test_columns_are_judged_one_by_one(tmp_path: Path) -> None:
 
 
 def test_letter_spaced_numbers_in_columns(tmp_path: Path) -> None:
-    """Beside a cell with real spaces, a number is one, however far apart its digits are."""
+    """Beside a cell with real spaces, digits less than 3 points apart are one number, as in 0.4.1."""
     line = "BT /F1 8 Tf 2 Tc 20 600 Td (Two of them) Tj 150 0 Td (12) Tj 60 0 Td (7.50) Tj ET"
     file = _pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")
     assert _value(file).split("\n")[-1] == "Two of them 12 7.50"
+
+
+def _columns(characters: str, *, size: int, apart: float, x: int) -> str:
+    """Each of *characters* in a column of its own, *apart* points from where the last one began."""
+    places = ((char, x + at * apart) for at, char in enumerate(characters))
+    return " ".join(f"BT /F1 {size} Tf {place:.2f} 600 Td ({char}) Tj ET" for char, place in places)
+
+
+@pytest.mark.parametrize(("size", "apart"), [(8, 9), (12, 10.5), (12, 13), (36, 32)])
+def test_digits_in_columns_beside_real_spaces_stay_apart(tmp_path: Path, size: int, apart: float) -> None:
+    """`Very good 1 2 3`, the row of a questionnaire, isn't `Very good 123`."""
+    line = f"BT /F1 {size} Tf 20 600 Td (Very good) Tj ET {_columns('123', size=size, apart=apart, x=300)}"
+    assert _value(_pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")).split("\n")[-1] == "Very good 1 2 3"
+
+
+def test_digits_after_a_word_and_a_real_space_stay_apart(tmp_path: Path) -> None:
+    line = "BT /F1 12 Tf 20 600 Td [(Score: 1) -300 (2) -300 (3)] TJ ET"
+    assert _value(_pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")).split("\n")[-1] == "Score: 1 2 3"
+
+
+@pytest.mark.parametrize(
+    ("before", "size", "apart"),
+    [("", 6, 8.4), ("", 8, 11), ("", 8, 12), ("", 36, 54), ("In May", 8, 12), ("In May", 36, 54)],
+)
+def test_letters_in_columns_stay_apart(tmp_path: Path, before: str, size: int, apart: float) -> None:
+    """The days above a calendar were `S MT WT F S`."""
+    line = f"BT /F1 {size} Tf 20 600 Td ({before}) Tj ET {_columns('SMTWTFS', size=size, apart=apart, x=200)}"
+    days = _value(_pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")).split("\n")[-1]
+    assert days == f"{before} S M T W T F S".strip()
+
+
+def test_very_wide_letter_spacing_in_small_print_with_real_spaces(tmp_path: Path) -> None:
+    line = _letter_spaced("Tracked Title", size=6, spacing=0.45, gap=None)
+    assert _value(_pdf(tmp_path / "a.pdf", f"{_page([PLAIN])} {line}")).split("\n")[-1] == "Tracked Title"
 
 
 def test_a_letter_spaced_cell_of_a_table(tmp_path: Path) -> None:
