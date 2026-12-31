@@ -764,6 +764,18 @@ def all_runs() -> list[WaitingRun]:
     they had gone on once, and can go on. The folder of any other one that isn't there is
     removed, unless it is of another version. What isn't the folder of a run is left
     alone."""
+    runs = [run for run in _runs() if run.questions or run.is_paused]
+    return sorted(runs, key=lambda run: (str(run.data.get("started_at")), run.folder.name))
+
+
+def run_that_goes_on_with(earlier: WaitingRun) -> WaitingRun | None:
+    """The one that has taken the folder of *earlier* over, with what it asks now. None
+    if there is none, or if it has ended."""
+    name = earlier.folder.name
+    return next((run for run in _runs() if run.data.get("continues") == name != run.folder.name), None)
+
+
+def _runs() -> list[WaitingRun]:
     parent = questions_dir()
     try:
         os.stat(parent)
@@ -785,9 +797,8 @@ def all_runs() -> list[WaitingRun]:
                 _remove_run(folder)
             continue
         run.questions.extend(_questions_in(folder, is_paused=run.is_paused))
-        if run.questions or run.is_paused:
-            runs.append(run)
-    return sorted(runs, key=lambda run: (str(run.data.get("started_at")), run.folder.name))
+        runs.append(run)
+    return runs
 
 
 def _lock_of(paused: WaitingRun) -> _Lock:

@@ -50,6 +50,7 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="it needs the terminals 
 SIZE = (80, 24)
 WAITS = "? Waits for You"
 STOPS = "ctrl+c Stop the Run"
+QUITS = "ctrl+c Quit"
 ENTER, ESCAPE, TAB, CTRL_C = "\r", "\x1b", "\t", "\x03"
 TWO = {"a": {"question": "A?"}, "b": {"question": "B?"}}
 
@@ -92,7 +93,7 @@ def answering(tmp_path: Path) -> Iterator[Answering]:
 def seen(run: Typing | OnTerminal) -> str:
     """What stands there, but for times and ids."""
     terminal = run if isinstance(run, OnTerminal) else run.terminal
-    text = re.sub(r"cof answer [0-9a-f]{8}", "cof answer RUNRUNRU", str(terminal.now))
+    text = re.sub(r"(cof answer |doc\.yml \()[0-9a-f]{8}", r"\1RUNRUNRU", str(terminal.now))
     text = re.sub(r"\b[0-9]:[0-9]{2}:[0-9]{2}\b", "H:MM:SS", text)
     return re.sub(r"· [0-9]+s( *)", "· 0s ", text)
 
@@ -709,7 +710,8 @@ def test_cof_answer_shows_the_same_form(start: Start, answering: Answering) -> N
         run.terminal.shows("A?", STOPS)
         other = answering()
         before = other.settings()
-        other.shows("A?", WAITS, "esc")
+        # `esc` does the same there.
+        other.shows("A?", WAITS, QUITS, without="esc")
         other.type("from elsewhere")
         other.shows("from elsewhere", "the countdown stands still")
         # The path is one from the folder of the run, and `tab` completes it there.
@@ -724,7 +726,7 @@ def test_cof_answer_shows_the_same_form(start: Start, answering: Answering) -> N
         look.append(seen(run))
         looks.append(look)
     assert looks[0] == looks[1]
-    assert looks[0][1].splitlines()[0] == "prime.go has its answer: a: from elsewhere; b: sub/x.txt"
+    assert looks[0][1].splitlines()[0] == "doc.yml (RUNRUNRU): prime.go has its answer: a: from elsewhere; b: sub/x.txt"
     assert looks[0][2].splitlines()[0] == "? go → a: from elsewhere; b: sub/x.txt  from cof answer"
 
 
@@ -760,7 +762,7 @@ def test_cof_answer_can_be_left(
     leaves: Callable[[OnTerminal], None],
     code: int,
 ) -> None:
-    for run in start({"doc.yml": document(ask(question="A?", countdown="2h"))}, size=SIZE):
+    for run in start({"doc.yml": document(ask(question="A?", default="pay", countdown="2h"))}, size=SIZE):
         run.terminal.shows("A?", STOPS)
         other = answering()
         before = other.settings()
@@ -770,10 +772,13 @@ def test_cof_answer_can_be_left(
         leaves(other)
         assert other.ends() == code
         is_left_alone(other, before)
+        # The countdown stood only for this program.
+        waits = re.search(r"doc\.yml \([0-9a-f]{8}\) still waits: \"pay\" counts in (2h|1h59m\d+s)\.", str(other.now))
+        assert bool(waits) == (code in (0, 130)), str(other.now)
         [waiting] = waiting_runs()
         held = waiting.questions[0].folder / "hold.json"
         run.terminal.waits_for(lambda held=held: not held.exists(), "the countdown goes on")
-        run.type(f"here{ENTER}")
+        run.type(f"\x15here{ENTER}")
         assert run.terminal.ends() == 0
 
 
@@ -787,4 +792,4 @@ def test_cof_answer_says_that_the_run_has_ended(start: Start, answering: Answeri
         assert run.terminal.ends() == 130
         assert other.ends() == 1
         is_left_alone(other, before)
-        assert "The run has ended, and hasn't taken the answer." in str(other.now)
+        assert ") has ended, and hasn't taken the answer." in str(other.now)

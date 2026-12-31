@@ -24,7 +24,7 @@ from circuitry.ask.folder import (
 )
 from circuitry.ask.form import check_answer, read_form
 from circuitry.ask.terminal import Terminal, Typed
-from circuitry.cli.answer import _ask
+from circuitry.cli.answer import _ask, _waits_on
 from circuitry.cli.app import app
 
 FORM = {"what": {"options": ["publish", "stop"], "default": "stop"}, "file": {"format": "file", "required": False}}
@@ -124,13 +124,13 @@ def test_the_list_has_every_question_the_oldest_first(asks: Any) -> None:
     assert (one["run_id"], one["path"], one["stands"], one["form"]["title"]) == ("bbbb-2", "prime.c", True, "Publish?")
 
 
-@pytest.mark.parametrize("name", ["aaaa-1", "aaa", "a label", "aaaa", "aaaa.yml", "its name"])
+@pytest.mark.parametrize("name", ["aaaa-1", "aaaa-", "a label", "aaaa", "aaaa.yml", "its name"])
 def test_a_run_has_many_names(asks: Any, name: str) -> None:
     asks("bbbb-2").ask()
     run = asks("aaaa-1", label="a label", name="its name")
     run.ask()
     result = answer(name, "Publish")
-    assert (result.exit_code, said(result)) == (0, "prime.go has its answer: publish\n")
+    assert (result.exit_code, said(result)) == (0, "aaaa.yml (aaaa-1): prime.go has its answer: publish\n")
     assert run.taken == [("publish", "cof answer")]
 
 
@@ -140,6 +140,41 @@ def test_a_whole_id_counts_before_the_beginning_of_one(asks: Any) -> None:
     run.ask()
     assert answer("aaaa-1", "stop").exit_code == 0
     assert run.taken == [("stop", "cof answer")]
+
+
+@pytest.mark.parametrize("name", ["1", "2", "a", "a0f"])
+def test_what_is_too_short_for_an_id_answers_nothing(asks: Any, name: str) -> None:
+    runs = [asks("1234-1"), asks("a0f8-2", label="nightly")]
+    for run in runs:
+        run.ask()
+    result = answer(name, "publish")
+    assert result.exit_code == 1
+    assert "Name the run by its label, its document, or at least 4 characters of its id" in said(result)
+    assert "There is: 1234.yml (1234-1), a0f8.yml (a0f8-2)" in said(result)
+    assert ("a number of the list doesn't name a run" in said(result)) == name.isdecimal()
+    assert [run.taken for run in runs] == [[], []]
+    assert "a0f8.yml (a0f8-2): prime.go has its answer" in said(answer("a0f8-", "publish"))
+
+
+@pytest.mark.parametrize("about", [{"label": "cafe"}, {"name": "cafe"}, {"document": "/work/cafe.yml"}, {"label": "1"}])
+def test_a_name_that_fits_goes_before_the_beginning_of_an_id(asks: Any, about: dict[str, str]) -> None:
+    other, meant = asks("cafe-1", document="/work/pay.yml"), asks("bbbb-2", **about)
+    other.ask()
+    meant.ask()
+    assert answer("1" if about == {"label": "1"} else "cafe", "stop").exit_code == 0
+    assert (other.taken, meant.taken) == ([], [("stop", "cof answer")])
+
+
+def test_a_name_of_several_runs_answers_none_of_them(asks: Any) -> None:
+    runs = [asks("cafe-1", label="release", document="/work/pay.yml"), asks("cafe-2", document="/work/release.yml")]
+    for run in runs:
+        run.ask()
+    for name in ("release", "cafe"):
+        result = answer(name, "publish")
+        assert result.exit_code == 1
+        assert "pay.yml (cafe-1) prime.go; release.yml (cafe-2) prime.go" in said(result)
+    assert [run.taken for run in runs] == [[], []]
+    assert "--forget needs the id of one run: pay.yml (cafe-1), release.yml (cafe-2)" in said(answer("release", "--forget"))
 
 
 def test_an_answer_that_does_not_fit_is_not_sent(asks: Any) -> None:
@@ -164,11 +199,11 @@ def test_the_fields_of_a_form(asks: Any, tmp_path: Path) -> None:
     assert "there is no file 'notes.md'" in said(answer("aaaa-1", "--set", "file=notes.md"))
     (tmp_path / "work" / "notes.md").touch()
     result = answer("aaaa-1", "--set", "what=publish", "--set", "file=notes.md")
-    assert said(result) == "prime.go has its answer: what: publish; file: notes.md\n"
+    assert said(result) == "aaaa.yml (aaaa-1): prime.go has its answer: what: publish; file: notes.md\n"
     assert run.taken == [({"what": "publish", "file": "notes.md"}, "cof answer")]
     run.ask(fields=FORM)
     assert json.loads(answer("aaaa-1", '{"what": "stop"}', "--json").output) == {
-        "ok": True, "outcome": "taken", "run_id": "aaaa-1", "path": "prime.go",
+        "ok": True, "outcome": "taken", "run_id": "aaaa-1", "document": "aaaa.yml", "path": "prime.go",
     }  # fmt: skip
 
 
@@ -176,11 +211,32 @@ def test_several_questions_need_the_step(asks: Any) -> None:
     run = asks("aaaa-1")
     run.ask("prime.all.iter_0.a")
     run.ask("prime.all.iter_0.b")
-    assert "aaaa-1 prime.all.iter_0.a; aaaa-1 prime.all.iter_0.b" in said(answer("aaaa-1", "stop"))
+    each = "aaaa.yml (aaaa-1) prime.all.iter_0.a; aaaa.yml (aaaa-1) prime.all.iter_0.b"
+    assert each in said(answer("aaaa-1", "stop"))
     assert "no step 'prime.c'" in said(answer("aaaa-1", "stop", "--step", "prime.c"))
     assert answer("aaaa-1", "stop", "--step", "prime.all.b").exit_code == 0
     assert run.taken == [("stop", "cof answer")]
     assert answer("aaaa-1", "publish").exit_code == 0
+
+
+def test_questions_at_one_path_have_numbers(asks: Any) -> None:
+    run = asks("aaaa-1")
+    run.ask("prime.first")
+    run.ask("prime.both.ok", question="Pay Ann?")
+    run.ask("prime.both.ok", question="Pay Bob?")
+    listed = said(answer())
+    assert "1. doc.yml asks at prime.first: Publish?" in listed
+    assert "2. doc.yml asks at prime.both.ok#2: Pay Ann?" in listed
+    assert "3. doc.yml asks at prime.both.ok#3: Pay Bob?" in listed
+    result = answer("aaaa-1", "yes", "--step", "prime.both.ok")
+    assert result.exit_code == 1
+    assert 'prime.both.ok#2 "Pay Ann?"; aaaa.yml (aaaa-1) prime.both.ok#3 "Pay Bob?"' in said(result)
+    assert "no step 'prime.both.ok#1'" in said(answer("aaaa-1", "yes", "--step", "prime.both.ok#1"))
+    result = answer("aaaa-1", "bob", "--step", "prime.both.ok#3")
+    assert said(result) == "aaaa.yml (aaaa-1): prime.both.ok#3 has its answer: bob\n"
+    # The other one keeps its number.
+    assert answer("aaaa-1", "ann", "--step", "prime.both.ok#2").exit_code == 0
+    assert [value for value, _source in run.taken] == ["bob", "ann"]
 
 
 def test_somebody_else_was_faster(asks: Any) -> None:
@@ -245,8 +301,8 @@ def test_ctrl_c_right_after_a_line_lets_the_countdown_go_on(asks: Any, monkeypat
 @pytest.mark.parametrize(
     ("happens", "told"),
     [
-        ("answered", "prime.go has an answer from somebody else already."),
-        ("ended", "The run has ended, and hasn't taken the answer."),
+        ("answered", "aaaa.yml (aaaa-1): prime.go has an answer from somebody else already."),
+        ("ended", "aaaa.yml (aaaa-1) has ended, and hasn't taken the answer."),
     ],
     ids=["answered", "ended"],
 )
@@ -274,6 +330,32 @@ def test_a_form_that_is_shown_when_its_question_goes(
         _ask([(found, found.questions[0])])
     assert ended.value.exit_code == 1
     assert re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().err) == f"{told}\n"
+
+
+@pytest.mark.parametrize(
+    ("params", "counts"),
+    [
+        ({"question": "Pay?", "options": ["pay", "stop"], "default": "pay"}, '"pay" counts'),
+        ({"question": "Pay?", "options": ["pay", "stop"]}, "this step fails"),
+        ({"question": "Why?", "required": False}, "it goes on without an answer"),
+        ({"fields": FORM}, "the defaults count"),
+    ],
+    ids=["a default", "none", "no answer needed", "a form"],
+)
+def test_what_is_said_of_a_question_that_is_left_open(asks: Any, params: dict[str, Any], counts: str) -> None:
+    question = asks("aaaa-1").ask(looks=False, **params)
+
+    def waits_on(*, was_held: bool = False) -> str:
+        [run] = waiting_runs()
+        return _waits_on(run, run.questions[0], was_held=was_held)
+
+    assert waits_on() == "aaaa.yml (aaaa-1) still waits."
+    question.write_clock(7_200_000, stands=True)
+    assert waits_on() == "aaaa.yml (aaaa-1) still waits. Its countdown stands still while somebody types."
+    # The run hasn't noticed yet that nobody types here any more.
+    assert waits_on(was_held=True) == f"aaaa.yml (aaaa-1) still waits: {counts} in 2h."
+    question.send("stop", source="osi")
+    assert waits_on() == "aaaa.yml (aaaa-1) has an answer already."
 
 
 @pytest.mark.parametrize("name", ["question.json", "../run.json"])

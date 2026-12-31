@@ -173,10 +173,11 @@ def test_an_answer_can_be_left_without_a_start(leaves: Leaves, started: list[lis
     if no_start == "--json":
         told = json.loads(result.output)
         assert told == {
-            "ok": True, "outcome": "waits", "run_id": "aaaa-1", "path": "prime.go", "goes_on_with": goes_on("aaaa-1"),
+            "ok": True, "outcome": "waits", "run_id": "aaaa-1", "document": "doc.yml", "path": "prime.go",
+            "goes_on_with": goes_on("aaaa-1"),
         }  # fmt: skip
     else:
-        assert "The run goes on with: cof run --resume aaaa-1" in said(result)
+        assert "doc.yml (aaaa-1) goes on with: cof run --resume aaaa-1" in said(result)
 
 
 def test_an_answer_that_does_not_fit_starts_nothing(leaves: Leaves, started: list[list[str]]) -> None:
@@ -217,14 +218,28 @@ def test_why_a_run_cannot_go_on_is_said_before_the_answer(
     elif what == "folder":
         shutil.rmtree(tmp_path / "work")
     assert why in said(answer())
-    assert why in json.loads(answer("--json").output)[0]["cannot_go_on"]
+    whole = json.loads(answer("--json").output)[0]["cannot_go_on"]
+    assert why in whole
+    why = whole
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
-    assert f"this run can't go on: {why}" in said(result) or why in said(result)
+    assert f"this run can't go on: {why}" in said(result)
     assert not (folder / "1" / "answer.json").exists()
     # It can still be left for a run that is started in another way.
-    assert answer("aaaa", "stop", "--no-start").exit_code == 0
+    result = answer("aaaa", "stop", "--no-start")
+    assert result.exit_code == 0
+    assert f"doc.yml (aaaa-1) can't go on: {why}" in said(result)
+    assert "goes on with" not in said(result)
     assert (folder / "1" / "answer.json").exists()
+    # Now it waits for no answer any more.
+    lines = said(answer()).splitlines()
+    assert lines[0] == "1. doc.yml waits for no answer any more"
+    assert f"It can't go on: {why}" in lines[2]
+    refused = said(answer("aaaa", "stop"))
+    assert f"doc.yml (aaaa-1) waits for no answer any more. It can't go on: {why}" in refused
+    (folder / "1" / "answer.json").unlink()
+    told = json.loads(answer("aaaa", "stop", "--no-start", "--json").output)
+    assert (told["ok"], why in told["cannot_go_on"], "goes_on_with" in told) == (True, True, False)
 
 
 def test_a_run_is_only_forgotten_by_whoever_says_so(leaves: Leaves, questions: Path) -> None:
@@ -259,11 +274,14 @@ def test_somebody_else_goes_on_with_the_run_meanwhile(
     leaves("aaaa-1", "prime.go")
     [paused] = all_runs()
     monkeypatch.setattr("circuitry.ask.folder.all_runs", lambda: [paused])
-    other = QuestionsOfRun("cccc-3", dict)
+    other = QuestionsOfRun("cccc-3", lambda: {"document": "doc.yml"})
     other.take_over(paused)
     result = answer("aaaa", "stop")
     assert (result.exit_code, started) == (1, [])
-    assert "Somebody else goes on with this run already" in said(result)
+    assert (
+        "Somebody else goes on with this run already, as doc.yml (cccc-3). "
+        "The question is open there: cof answer cccc-3 --step prime.go"
+    ) in said(result)
     other.close()
 
 
@@ -276,7 +294,8 @@ def test_a_run_that_dies_before_it_looks_at_the_answer_is_paused(leaves: Leaves,
         patched.setattr("circuitry.cli.answer._found", lambda _name, _step: [(there, there.questions[0])])
         result = answer("aaaa", "stop")
     assert result.exit_code == 1
-    assert "The run isn't there any more, but it has the answer. It goes on with: cof answer aaaa-1" in said(result)
+    has_it = "doc.yml (aaaa-1) isn't there any more, but it has the answer."
+    assert f"{has_it} It goes on with: cof answer aaaa-1" in said(result)
     assert "doc.yml waits for no answer any more, and can go on" in said(answer())
 
 

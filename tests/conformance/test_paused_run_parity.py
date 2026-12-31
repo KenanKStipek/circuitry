@@ -104,8 +104,8 @@ class _Runs:
         )  # fmt: skip
         return done.returncode, " ".join((done.stderr + done.stdout).split())
 
-    def on_a_terminal(self, *args: str, cwd: Path) -> OnTerminal:
-        env = {**self._env, "TERM": "xterm-256color"}
+    def on_a_terminal(self, *args: str, cwd: Path, **env: str) -> OnTerminal:
+        env = {**self._env, "TERM": "xterm-256color", **env}
         return OnTerminal([*self._engines["cof"], *args], cwd=cwd, env=env, size=(80, 24))
 
     def start(self, engine: str, *args: str, cwd: Path | None = None, **env: str) -> subprocess.Popen[str]:
@@ -1007,6 +1007,51 @@ def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs
     assert runs.log() == ["last"]
     # The first run went into a pipe, and this one doesn't.
     assert '"last_run"' not in terminal.written or engine == "electricity"
+
+
+def _question_of(runs: _Runs, earlier: str) -> Path:
+    """The folder of the question, once the run that goes on after *earlier* has asked it."""
+    until = time.monotonic() + _DEADLINE_S
+    while time.monotonic() < until:
+        for file in runs.shown("question.json"):
+            with contextlib.suppress(FileNotFoundError):
+                if file.parts[-3] != earlier and json.loads(file.read_text())["id"].startswith(file.parts[-3]):
+                    return file.parent
+        time.sleep(0.02)
+    raise AssertionError(f"no other run asks after {earlier}")
+
+
+@pytest.mark.parametrize("forms", ["drawn", "plain"])
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_form_goes_along_when_somebody_else_goes_on_with_the_run(
+    runs: _Runs, engine: str, forms: str, tmp_path: Path
+) -> None:
+    fields = "{why: {question: Why?}, how: {question: How?}}"
+    ask = f"{{type: tool, name: go, provider: ask, params: {{countdown: 2h, fields: {fields}}}}}"
+    says = _writes("says", "{{prime.go.value.why}}-{{prime.go.value.how}}")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {ask}\n  - {says}\n")
+    run = runs.start(engine, "doc.yml")
+    earlier = runs.asked().parent.name
+    runs.dies(run)
+    terminal = runs.on_a_terminal("answer", cwd=tmp_path, CIRCUITRY_FORMS=forms)
+    try:
+        terminal.shows("Why?")
+        terminal.type("typed-before\r")
+        terminal.shows("How?", "typed-before")
+        goes_on = runs.start(engine, "--resume", earlier)
+        question = _question_of(runs, earlier)
+        # It has gone along: what was typed counts there, too, so the countdown stands.
+        terminal.waits_for((question / "hold.json").exists, "the countdown stands in the run that goes on")
+        terminal.type("typed-after\r")
+        if forms == "plain":
+            terminal.shows("Your answers:")
+            terminal.type("\r")
+        assert terminal.ends() == 0
+        assert f"doc.yml ({question.parent.name[:8]}): prime.go has its answer: why: typed-before" in terminal.screen
+    finally:
+        terminal.close()
+    code, said = runs.end(goes_on)
+    assert (code, runs.log()) == (0, ["typed-before-typed-after"]), said
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
