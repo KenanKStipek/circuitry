@@ -430,12 +430,15 @@ def test_case(case_dir: Path, tmp_path: Path, electricity_binary: Path | None) -
             location_pattern=metadata.get("location_pattern"),
         )
 
+        expected_out = case_dir / "expected.out.json"
+        if not expected_out.exists():
+            assert not out_path.exists(), "a run that never began wrote --out"
+            assert json.loads(result.stdout)["state_out"] is None
+            return
         actual_out_text = out_path.read_text(encoding="utf-8")
         assert_out_serialization(actual_out_text, pretty=False)
         actual_out_state = json.loads(actual_out_text)
-        expected_out_state = json.loads(
-            (case_dir / "expected.out.json").read_text(encoding="utf-8")
-        )
+        expected_out_state = json.loads(expected_out.read_text(encoding="utf-8"))
         third_party_text = metadata.get("third_party_text", [])
         assert_states_equal(
             prepare_for_comparison(actual_out_state, replacements, third_party_text),
