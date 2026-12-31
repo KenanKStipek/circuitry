@@ -459,6 +459,8 @@ export type BeforeRun_Deserialize = {
 	asks: string[],
 	/**  Why electricity can't run it, in the order of the document. Empty if it can. */
 	unsupported: OnlyInCof[],
+	/**  The first error in it. It is only told: it can be where no run comes to. */
+	error?: Problem_Deserialize | null,
 	inputs: Input_Deserialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
@@ -493,6 +495,8 @@ export type BeforeRun_Serialize = {
 	asks: string[],
 	/**  Why electricity can't run it, in the order of the document. Empty if it can. */
 	unsupported: OnlyInCof[],
+	/**  The first error in it. It is only told: it can be where no run comes to. */
+	error: Problem_Serialize | null,
 	inputs: Input_Serialize[],
 	/**  What the inputs were the last time, but for keys and passwords. */
 	last: { [key in string]: string },
@@ -2103,6 +2107,11 @@ export type RunDocument_Deserialize = {
 	outline: Outline_Deserialize,
 	/**  Its path in the open folder, if it is there: what runs it again. */
 	file?: string | null,
+	/**
+	 *  The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+	 *  files have changed since the run or are gone, and what ran isn't known.
+	 */
+	left_out: string[],
 };
 
 /**  The document that a run is of, as it was when the run began. */
@@ -2110,6 +2119,11 @@ export type RunDocument_Serialize = {
 	outline: Outline_Serialize,
 	/**  Its path in the open folder, if it is there: what runs it again. */
 	file: string | null,
+	/**
+	 *  The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+	 *  files have changed since the run or are gone, and what ran isn't known.
+	 */
+	left_out: string[],
 };
 
 export type RunGroup = "running" | 
@@ -2131,6 +2145,8 @@ export type RunHead_Deserialize = {
 	label?: string | null,
 	/**  The document's file name. */
 	document: string,
+	/**  Another number when there is more to know of the steps in the document: `run_document` has them. */
+	document_reads: number,
 	engine: string,
 	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
 	model?: string | null,
@@ -2162,6 +2178,8 @@ export type RunHead_Serialize = {
 	label: string | null,
 	/**  The document's file name. */
 	document: string,
+	/**  Another number when there is more to know of the steps in the document: `run_document` has them. */
+	document_reads: number,
 	engine: string,
 	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
 	model: string | null,
@@ -2223,6 +2241,8 @@ export type RunLine_Deserialize = {
 	eta?: string | null,
 	/**  `check › coverage`: the step that failed. */
 	failed_in?: string | null,
+	/**  Why it failed, when none of its steps did: the engine refused the document. */
+	error?: string | null,
 	/**  The document's own steps, one after the other. An earlier run has none. */
 	phases: Phase_Deserialize[],
 	/**  Its files are still there. */
@@ -2265,6 +2285,8 @@ export type RunLine_Serialize = {
 	eta: string | null,
 	/**  `check › coverage`: the step that failed. */
 	failed_in: string | null,
+	/**  Why it failed, when none of its steps did: the engine refused the document. */
+	error: string | null,
 	/**  The document's own steps, one after the other. An earlier run has none. */
 	phases: Phase_Serialize[],
 	/**  Its files are still there. */
