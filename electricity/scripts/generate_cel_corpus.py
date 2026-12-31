@@ -39,6 +39,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import re2
+
 from circuitry.core.cel_eval import (
     MAX_CEL_NESTING_DEPTH,
     CelEvaluationError,
@@ -66,6 +68,18 @@ _UNSET = object()
 # ---------------------------------------------------------------------
 # Tagged encoding (see generate_value_corpus.py for the same scheme)
 # ---------------------------------------------------------------------
+
+
+def _matched(texts: list[str], pattern: str) -> dict[str, Any]:
+    """The state for a case of ``matches()``: with how many of *texts* cof finds a
+    match in, so that a wrong pick in the other engine makes the case false."""
+    options = re2.Options()
+    options.log_errors = False
+    try:
+        many = sum(re2.compile(pattern, options).search(text) is not None for text in texts)
+    except re2.error:
+        many = -1  # Never read: matches() fails.
+    return {"texts": texts, "pattern": pattern, "many": many}
 
 
 def encode(value: object) -> dict:
@@ -410,6 +424,33 @@ def build_corpus() -> list[dict]:
         condition("'a' in state.input.items", {"input": {"items": ["a", "b"]}}),
     ]
 
+    # --- matches(), whose patterns are RE2's (issue #1264) -----------------
+    texts = ["Zo\u00eb", "\u0661\u0662", "\u00a0", "a\u00e9b", "k", "\u212a", "a{,2}", "[&]", "<a", "\n", "\v", ""]
+    patterns = [
+        # ASCII only, by themselves and in a class, and their opposites.
+        r"^\w+$", r"^\W+$", r"\W", r"^\d+$", r"^\D+$", r"\s", r"^\S+$", r"o\b", r"o\B", r"a\b", r"b\B", r"\B",
+        r"^[\w]+$", r"[^\w]", r"^[\W]+$", r"[^\W]", r"^[\d-]+$", r"[^\d]", r"[\D]", r"[\s]", r"[^\s]", r"^[^\S]$",
+        r"(?i)^\w$", r"(?i)^\W$", r"(?i)^[^\W\d]$", r"^[[:alpha:]]+$", r"[[:^alpha:]]", r"[[:space:]]",
+        # The rest of a pattern goes by characters.
+        r"^Zo.$", r"^Zo\C\C$", r"(?i)zo\u00cb".replace(r"\u00cb", "\u00cb"), r"(?i)^k$", r"^\pL+$", r"^\p{L}+$",
+        r"^\p{^L}+$", r"\p{Nd}", r"\p{Arabic}|\p{Lu}", r"^[\w\p{L}]+$",
+        # What looks like something else in another syntax.
+        r"a{,2}", r"^a{$|{", r"\Q{,\E", r"\Q{,", r"\<a", r"[a-z&&[&]]", r"[&&k]", r"[[a]", r"[]&]", r"\x{6b}|\x6B", r"\153",
+        r"(?P<n>k)|(?<m>Z)", r"a||b", r"(|x)", r"^(?i:K)$", r"(?s).", r"(?m)^$", r"(?U)a+", r"k(?i)*", r"^(k{2}){0}$",
+        # What RE2 refuses.
+        r"(k", r"k)", r"[k", r"*", r"k**", r"k{2}{2}", r"k{1001}", r"(k{100}){11}", r"k{2,1}", r"(?x)k", r"(?=k)", r"(k)\1",
+        r"\Z", r"\h", r"\u006b", r"\p{Letter}", r"\p{Grek}", r"\p{greek}", r"[z-a]", r"[[:foo:]]", r"[\b]", r"\x{110000}", "\\",
+    ]
+    cases += [
+        condition("size(state.texts.filter(t, t.matches(state.pattern))) == state.many", state)
+        for pattern in patterns
+        for state in (_matched(texts, pattern),)
+    ]
+    cases += [
+        condition("matches(state.text, state.pattern)", {"text": text, "pattern": r"\w"})
+        for text in texts
+    ]
+
     # --- Whole and decimal numbers, and what isn't one (#1237) ------------
     seven = {"input": {"passed": 7, "f": 2.5, "zero": 0.0}}
     cases += [
@@ -438,6 +479,19 @@ def build_corpus() -> list[dict]:
         condition("string(duration('-0.25s')) == '-0.25s'", {}),
         condition("string(duration('1h30m')) == '5400s'", {}),
         condition("string(duration('0s')) == '0s'", {}),
+        # Seconds since 1970, and the forms of a time and of a duration (#1268).
+        condition("timestamp(0) == timestamp('1970-01-01T00:00:00Z')", {}),
+        condition("string(timestamp(-1)) == '1969-12-31T23:59:59Z'", {}),
+        condition("string(timestamp(253402300799)) == '9999-12-31T23:59:59Z'", {}),
+        condition("timestamp(253402300800) == timestamp(0)", {}),
+        condition("timestamp(-62135596801) == timestamp(0)", {}),
+        condition("timestamp(state.at) == timestamp('2026-01-02T03:04:05Z')", {"at": 1767323045}),
+        condition("timestamp(5u) == timestamp(5)", {}),
+        condition("timestamp(5.0) == timestamp(5)", {}),
+        condition("timestamp(true) == timestamp(1)", {}),
+        condition("timestamp('2026-01-02t03:04:05z') == timestamp('2026-01-02 03:04:05Z')", {}),
+        condition("timestamp('0001-01-01T00:00:00+01:00') < timestamp(0)", {}),
+        condition("duration('0') == duration('0s') && duration('-0') == duration('0s')", {}),
         condition(
             "string(timestamp('2026-01-02T03:04:05.5Z')) == '2026-01-02T03:04:05.5Z'", {}
         ),

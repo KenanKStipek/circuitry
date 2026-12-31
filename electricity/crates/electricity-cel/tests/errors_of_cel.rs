@@ -1,7 +1,7 @@
 //! What `cof` still evaluates with a warning is an error here already, as the
 //! reference says ("What is a number, what is a text",
-//! `docs/orchestration-reference.md`; #1185, #1232, #1237). `cof` has another
-//! answer to each, so the golden corpus can't hold them.
+//! `docs/orchestration-reference.md`; #1185, #1232, #1237, #1268). `cof` has
+//! another answer to each, so the golden corpus can't hold them.
 
 use electricity_cel::evaluate_value;
 use electricity_value::{Dict, Value};
@@ -51,6 +51,32 @@ const ROWS: &[(&str, &str)] = &[
     ("duration('90s') % duration('60s')", "duration('30s')"),
     ("-duration('90s')", "duration('0s') - duration('90s')"),
     ("'%5d' % 1", "'a text ' + string(1)"),
+    (
+        "timestamp('2026-01-02')",
+        "timestamp('2026-01-02' + 'T00:00:00Z')",
+    ),
+    (
+        "timestamp('2026-01-02T03:04:05')",
+        "timestamp('2026-01-02T03:04:05Z')",
+    ),
+    ("uint(timestamp(5))", "uint(int(timestamp(5)))"),
+    ("duration('1d')", "duration('24h')"),
+    ("duration(90)", "duration(string(90) + 's')"),
+    ("duration('2562048h')", "duration('2562047h')"),
+    ("['a', ''].filter(i, i)", "['a', ''].filter(i, i != '')"),
+    ("[0, 1].filter(i, i)", "[0, 1].filter(i, i != 0)"),
+    (
+        "['a', null].exists_one(i, i)",
+        "['a', null].exists_one(i, i != null)",
+    ),
+    ("getDate(timestamp(5))", "timestamp(5).getDate()"),
+    ("getSeconds(duration('5s'))", "duration('5s').getSeconds()"),
+    ("contains(state.s, 'a')", "state.s.contains('a')"),
+    ("startsWith(state.s, 'a')", "state.s.startsWith('a')"),
+    ("['a'].contains('a')", "'a' in ['a']"),
+    ("[2, 1].min()", "[2, 1].filter(a, [2, 1].all(b, a <= b))[0]"),
+    ("list([1])", "[1]"),
+    ("map({'a': 1})", "{'a': 1}"),
 ];
 
 #[test]

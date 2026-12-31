@@ -3662,6 +3662,8040 @@
     "unset_path": null
   },
   {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\w+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\W+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "6"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\W"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "10"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\d+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "0"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\D+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "10"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\s"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\S+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "10"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "o\\b"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "o\\B"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "0"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "a\\b"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "3"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "b\\B"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "0"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\B"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "11"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^[\\w]+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[^\\w]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "10"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^[\\W]+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "6"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[^\\W]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "5"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^[\\d-]+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "0"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[^\\d]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "11"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[\\D]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "11"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[\\s]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[^\\s]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "10"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^[^\\S]$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?i)^\\w$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?i)^\\W$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "3"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?i)^[^\\W\\d]$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^[[:alpha:]]+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[[:^alpha:]]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "10"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[[:space:]]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^Zo.$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^Zo\\C\\C$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?i)zoË"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?i)^k$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\pL+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "4"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\p{L}+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "4"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^\\p{^L}+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "5"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\p{Nd}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\p{Arabic}|\\p{Lu}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "3"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^[\\w\\p{L}]+$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "4"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "a{,2}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^a{$|{"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\Q{,\\E"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\Q{,"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\<a"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[a-z&&[&]]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[&&k]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[[a]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "4"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[]&]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\x{6b}|\\x6B"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\153"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?P<n>k)|(?<m>Z)"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "a||b"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "12"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(|x)"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "12"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^(?i:K)$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?s)."
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "11"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?m)^$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "2"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?U)a+"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "3"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "k(?i)*"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "12"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "^(k{2}){0}$"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(k"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "k)"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[k"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "*"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "k**"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "k{2}{2}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "k{1001}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(k{100}){11}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "k{2,1}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?x)k"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(?=k)"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "(k)\\1"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\Z"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\h"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\u006b"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\p{Letter}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\p{Grek}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\p{greek}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[z-a]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[[:foo:]]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "[\\b]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\x{110000}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "size(state.texts.filter(t, t.matches(state.pattern))) == state.many",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "texts"
+          },
+          {
+            "t": "list",
+            "v": [
+              {
+                "t": "str",
+                "v": "Zoë"
+              },
+              {
+                "t": "str",
+                "v": "١٢"
+              },
+              {
+                "t": "str",
+                "v": " "
+              },
+              {
+                "t": "str",
+                "v": "aéb"
+              },
+              {
+                "t": "str",
+                "v": "k"
+              },
+              {
+                "t": "str",
+                "v": "K"
+              },
+              {
+                "t": "str",
+                "v": "a{,2}"
+              },
+              {
+                "t": "str",
+                "v": "[&]"
+              },
+              {
+                "t": "str",
+                "v": "<a"
+              },
+              {
+                "t": "str",
+                "v": "\n"
+              },
+              {
+                "t": "str",
+                "v": "\u000b"
+              },
+              {
+                "t": "str",
+                "v": ""
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "many"
+          },
+          {
+            "t": "int",
+            "v": "-1"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "Zoë"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "١٢"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": " "
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "aéb"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "k"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "K"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "a{,2}"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "[&]"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "<a"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "\n"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": "\u000b"
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "matches(state.text, state.pattern)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": false
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "text"
+          },
+          {
+            "t": "str",
+            "v": ""
+          }
+        ],
+        [
+          {
+            "t": "str",
+            "v": "pattern"
+          },
+          {
+            "t": "str",
+            "v": "\\w"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
     "expr": "state.input.passed / 10.0 > 0.5",
     "mode": "condition",
     "outcome": {
@@ -4335,6 +12369,185 @@
   },
   {
     "expr": "string(duration('0s')) == '0s'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(0) == timestamp('1970-01-01T00:00:00Z')",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(timestamp(-1)) == '1969-12-31T23:59:59Z'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "string(timestamp(253402300799)) == '9999-12-31T23:59:59Z'",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(253402300800) == timestamp(0)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(-62135596801) == timestamp(0)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(state.at) == timestamp('2026-01-02T03:04:05Z')",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": [
+        [
+          {
+            "t": "str",
+            "v": "at"
+          },
+          {
+            "t": "int",
+            "v": "1767323045"
+          }
+        ]
+      ]
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(5u) == timestamp(5)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(5.0) == timestamp(5)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp(true) == timestamp(1)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp('2026-01-02t03:04:05z') == timestamp('2026-01-02 03:04:05Z')",
+    "mode": "condition",
+    "outcome": {
+      "kind": "ok",
+      "result": true
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "timestamp('0001-01-01T00:00:00+01:00') < timestamp(0)",
+    "mode": "condition",
+    "outcome": {
+      "kind": "error",
+      "message": null
+    },
+    "state": {
+      "t": "dict",
+      "v": []
+    },
+    "strict": false,
+    "unset_path": null
+  },
+  {
+    "expr": "duration('0') == duration('0s') && duration('-0') == duration('0s')",
     "mode": "condition",
     "outcome": {
       "kind": "ok",

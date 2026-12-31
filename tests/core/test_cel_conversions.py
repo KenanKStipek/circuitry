@@ -1,8 +1,9 @@
 """How a value becomes a text or a number in an expression (#1232), what counts
-with what (#1237), and the warnings about what only cof can evaluate (#1185).
+with what (#1237), and the warnings about what only cof can evaluate (#1185, #1268).
 
-What both engines give is in the conformance cases ``c1232-*`` and ``c1237-*`` and
-in electricity's corpus; here is what only cof has.
+What both engines give is in the conformance cases ``c1232-*``, ``c1237-*``,
+``c1263-*``, ``c1264-*`` and ``c1268-*`` and in electricity's corpus; here is what
+only cof has.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from circuitry.core.cel_eval import (
 from circuitry.core.lint import lint_orchestration
 
 _STATE: dict[str, Any] = {
-    "input": {"b": True, "s": "abc", "n": 3, "mixed": [True, 2], "spaced": " 12"},
+    "input": {"b": True, "s": "abc", "n": 3, "mixed": [True, 2], "spaced": " 12", "day": "2026-01-02"},
 }
 #: One expression of each kind that works in cof alone, its result and what is wrong.
 _OLD_WAYS = [
@@ -90,6 +91,26 @@ _OLD_WAYS = [
     ("-duration('90s')", "-PT1M30S", "duration('0s') - x"),
     ("'%5d' % 1", "    1", "no '%' after a text"),
     ("'%s!' % state.input.s", "abc!", "no '%' after a text"),
+    ("timestamp('2026-01-02')", "2026-01-02T00:00:00Z", "a date with a time and a zone"),
+    ("timestamp(state.input.day)", "2026-01-02T00:00:00Z", "timestamp(x + 'T00:00:00Z')"),
+    ("timestamp('2026-01-02T03:04:05')", "2026-01-02T03:04:05Z", "a date with a time and a zone"),
+    ("timestamp('2026-01-02T03:04Z')", "2026-01-02T03:04:00Z", "a date with a time and a zone"),
+    ("timestamp('20260102T030405Z')", "2026-01-02T03:04:05Z", "a date with a time and a zone"),
+    ("uint(timestamp(5))", 5, "Write uint(int(x))"),
+    ("duration('1d')", "PT24H", "Write 24h for 1d"),
+    ("duration('1d2h')", "PT26H", "Write 24h for 1d"),
+    ("duration(90)", "PT1M30S", "duration(string(x) + 's')"),
+    ("duration('2562048h')", "PT2562048H", "at most 292 years"),
+    ("['a', ''].filter(i, i)", ["a"], "the condition of filter() gives true or false in CEL"),
+    ("[3, 0, null].filter(i, i)", [3], "the condition of filter() gives true or false in CEL"),
+    ("['a', ''].exists_one(i, i)", True, "the condition of exists_one() gives true or false"),
+    ("getDate(timestamp('2026-01-02T03:04:05Z'))", 2, "Write x.getDate()"),
+    ("getSeconds(duration('90s'))", 90, "Write x.getSeconds()"),
+    ("contains(state.input.s, 'a')", True, "Write x.contains()"),
+    ("state.input.mixed.contains(2)", True, "Write 'a' in x"),
+    ("[2, 1].min()", 1, "x.all(b, a <= b)"),
+    ("list([1])", [1], "Write x for an x that is a list"),
+    ("map({'a': 1})", {"a": 1}, "Write x for an x that is a map"),
 ]
 
 
@@ -136,6 +157,14 @@ def test_what_will_be_an_error_still_works_with_a_warning(
         "'a'.size() + size('a')",
         "timestamp('2026-01-02T03:04:05Z') - duration('90s') + duration('1s')",
         "duration('0s') - duration('90s')",
+        "timestamp('2026-01-02t03:04:05.123456789+02:00') < timestamp('2026-01-02 03:04:05Z')",
+        "timestamp(0) == timestamp('1970-01-01T00:00:00Z')",
+        "timestamp(timestamp(1)).getDate()",
+        "duration('-1.5h') + duration('+.5m1.s2ms3us4ns') + duration('0') + duration(duration('1s'))",
+        "duration('2562047h47m16s')",
+        "[1, 2].filter(i, i == 1 || state.input.b)",
+        "['a'].exists_one(i, i.contains('a'))",
+        "matches('a', 'a')",
     ],
 )
 def test_what_cel_has_gets_no_warning(expr: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -149,6 +178,8 @@ def test_what_cel_has_gets_no_warning(expr: str, caplog: pytest.LogCaptureFixtur
         ("state.input.b || int(state.input.b) == 1", True),
         ("type(state.input.b) == int ? state.input.b * 2 == 2 : false", False),
         ("[true, 5].exists(x, x == 5 || x * 2 == 7)", True),
+        ("state.input.b || timestamp('2026-01-02') < timestamp(0)", True),
+        ("size([1, 2].filter(i, i)) == 2 || state.input.b", True),
     ],
 )
 def test_no_warning_where_the_result_stays_the_same(
@@ -298,6 +329,31 @@ def test_a_number_that_is_too_large_is_an_error_of_the_check(number: str) -> Non
 def test_the_largest_numbers_are_none(number: str) -> None:
     validate_cel_syntax(f"1 == {number}", effect_path="p")
     validate_cel_syntax("'99999999999999999999' == 'a'", effect_path="p")
+
+
+@pytest.mark.parametrize(
+    ("expr", "says"),
+    [
+        ("int('abc')", "int() reads only a whole number in a text, such as '12'"),
+        ("int('9223372036854775808')", "to 9223372036854775807"),
+        ("uint('-1')", "from 0 to 18446744073709551615"),
+        ("double('abc')", "double() reads only a number in a text, such as '1.5'"),
+        ("bool('yes')", "bool() reads only a text such as 'true' or 'false'"),
+        ("duration('90')", "duration() reads only numbers with a unit in a text, such as '90s'"),
+        ("timestamp('abc')", "such as '2026-01-02T03:04:05Z'"),
+        ("timestamp('0001-01-01T00:00:00+01:00')", "such as '2026-01-02T03:04:05Z'"),
+        ("timestamp(253402300800)", "from the year 1 to the year 9999"),
+        ("'a'.matches('(b')", "can't read the pattern '(b': missing )"),
+    ],
+)
+def test_the_error_says_what_can_be_read(
+    expr: str, says: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(CelEvaluationError) as error:
+        evaluate_cel_value(expr, {})
+    assert says in str(error.value)
+    assert "overflow" not in str(error.value)
+    assert capfd.readouterr().err == ""  # RE2 has a log of its own.
 
 
 # --- the text of true and false, which was Python's
@@ -554,6 +610,15 @@ def _condition(expr: str) -> dict[str, Any]:
         ("duration('1s') * 2 > duration('1s')", "Count with its seconds"),
         ("-duration('1s') < duration('1s')", "duration('0s') - x"),
         ("'%5d' % state.input.n == '1'", "no '%' after a text"),
+        ("timestamp('2026-01-02') < timestamp('2026-01-03T00:00:00Z')", "a time and a zone"),
+        ("duration('1d') > state.prime.x.value", "Write 24h for 1d"),
+        ("duration(size(state.input.any)) > state.prime.x.value", "duration(string(x) + 's')"),
+        ("size(state.input.any.filter(i, state.input.s)) == 1", "the condition of filter()"),
+        ("state.input.any.exists_one(i, size(i))", "the condition of exists_one()"),
+        ("getDate(state.prime.x.value) == 2", "Write x.getDate()"),
+        ("contains(state.input.s, 'a')", "Write x.contains()"),
+        ("state.input.any.min() == 1", "x.all(b, a <= b)"),
+        ("list(state.input.any) == [1]", "Write x for an x that is a list"),
     ],
 )
 def test_the_check_warns_where_the_expression_shows_it(expr: str, why: str) -> None:
@@ -596,6 +661,18 @@ def test_the_check_warns_where_the_expression_shows_it(expr: str, why: str) -> N
         "state.input.s % state.input.n == 'a'",
         "duration('1s') + duration('1s') > duration('1s')",
         "[1.5].exists(state, state.input.n / 1.5 > 1.0)",
+        "state.input.n >= 0.8",
+        "state.input.f >= 1",
+        "timestamp('2026-01-02T00:00:00Z') < timestamp(state.input.s)",
+        "timestamp('abc') < timestamp(0)",
+        "duration('24h') > duration(state.input.s)",
+        "duration('90') > duration('1s')",
+        "size(state.input.any.filter(i, i.ok)) == 1",
+        "size(state.input.any.filter(i, i > 1 && state.input.b)) == 1",
+        "state.input.any.exists_one(i, i.contains('a'))",
+        "[1].filter(state, state.input.n) == [1]",
+        "state.input.s.contains('a')",
+        "size(state.input.any) == 1",
     ],
 )
 def test_the_check_does_not_guess(expr: str) -> None:

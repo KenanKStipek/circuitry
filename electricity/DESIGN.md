@@ -1966,7 +1966,11 @@ Two engines, chosen for two different jobs (rust-ecosystem.md items 25–26):
 
 - **`regex`** (RE2-like, linear-time, no lookaround/backreferences) for CEL's `matches()` — a
   good parity fit, since cel-python 0.5 (the version Circuitry's floor targets) itself uses RE2
-  for `matches()`, having removed its earlier `re`-fallback.
+  for `matches()`, having removed its earlier `re`-fallback. The two don't read every pattern
+  alike (#1264): RE2's `\w`, `\d`, `\s` and `\b` are ASCII only, and `a{,2}`, `\Q...\E`, `[a&&b]`,
+  `(?x)` or `a{1001}` mean something else or nothing. So `electricity-cel::re2` reads a pattern
+  as RE2 does and writes it for `regex`, each part in a form that both read alike, and refuses
+  what RE2 refuses. `cel`'s own `matches()` isn't compiled in.
 - **`fancy-regex`** for the `regex` tool plugin and JSON Schema `pattern` validation — Python's
   `re` exposes lookahead/lookbehind/backreferences/named groups, none of which `regex` supports;
   `fancy-regex` covers most of them, behind a validator that rejects constructs Python itself

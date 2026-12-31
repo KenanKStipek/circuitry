@@ -1,0 +1,15 @@
+{"v":1,"seq":0,"ts":"2026-12-31T11:40:07.116Z","ev":"run_start","run_id":"116e3a16-3f3c-48dd-923a-fe52f4aaa371","orchestration":"orchestration.yml","label":"c1268-cel-times","config":null,"engine":"cof 0.4.1","pid":21652}
+{"v":1,"seq":1,"ts":"2026-12-31T11:40:07.118Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-31T11:40:07.119Z","ev":"start","id":1,"path":"prime.times"}
+{"v":1,"seq":3,"ts":"2026-12-31T11:40:07.120Z","ev":"end","id":1,"path":"prime.times","ok":true,"ms":1}
+{"v":1,"seq":4,"ts":"2026-12-31T11:40:07.120Z","ev":"start","id":2,"path":"prime.too_far"}
+{"v":1,"seq":5,"ts":"2026-12-31T11:40:07.120Z","ev":"end","id":2,"path":"prime.too_far","ok":false,"ms":0,"error":"CEL evaluation failed for 'timestamp(253402300800)': timestamp() goes from the year 1 to the year 9999"}
+{"v":1,"seq":6,"ts":"2026-12-31T11:40:07.120Z","ev":"start","id":3,"path":"prime.is_over"}
+{"v":1,"seq":7,"ts":"2026-12-31T11:40:07.121Z","ev":"decision","path":"prime.is_over","kind":"if","mode":"cel","branch":"else","values":{"state.input.seconds":1767323045,"state.input.day":"2026-01-02"}}
+{"v":1,"seq":8,"ts":"2026-12-31T11:40:07.121Z","ev":"start","id":4,"path":"prime.is_over.way"}
+{"v":1,"seq":9,"ts":"2026-12-31T11:40:07.121Z","ev":"end","id":4,"path":"prime.is_over.way","ok":true,"ms":0}
+{"v":1,"seq":10,"ts":"2026-12-31T11:40:07.121Z","ev":"end","id":3,"path":"prime.is_over","ok":true,"ms":1}
+{"v":1,"seq":11,"ts":"2026-12-31T11:40:07.121Z","ev":"start","id":5,"path":"prime.instead"}
+{"v":1,"seq":12,"ts":"2026-12-31T11:40:07.123Z","ev":"end","id":5,"path":"prime.instead","ok":true,"ms":2}
+{"v":1,"seq":13,"ts":"2026-12-31T11:40:07.123Z","ev":"end","id":0,"path":"prime","ok":true,"ms":5}
+{"v":1,"seq":14,"ts":"2026-12-31T11:40:07.123Z","ev":"run_end","ok":true}

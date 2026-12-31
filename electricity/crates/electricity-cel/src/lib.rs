@@ -161,6 +161,7 @@ mod macros;
 mod nesting;
 mod ordering;
 mod paths;
+mod re2;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -662,12 +663,12 @@ fn evaluation_error_text(err: &cel::ExecutionError) -> String {
         // and the `_+_`/`_-_` overrides alike) names neither the
         // operator nor the operands, so this doesn't either.
         cel::ExecutionError::Overflow(..) => "return error for overflow".to_string(),
-        // `in`'s own two mismatch errors (`equality::strict_in_fn`),
-        // carried as this function's own `FunctionError` specifically
-        // so they surface verbatim here rather than through `cel`'s
-        // generic `"Error executing function '...': ..."` wrapping.
+        // `in`'s own two mismatch errors (`equality::strict_in_fn`) and
+        // `matches()`'s, carried as this function's own `FunctionError`
+        // specifically so they surface verbatim here rather than through
+        // `cel`'s generic `"Error executing function '...': ..."` wrapping.
         cel::ExecutionError::FunctionError { function, message }
-            if function == equality::STRICT_IN =>
+            if function == equality::STRICT_IN || function == re2::MATCHES =>
         {
             message.clone()
         }
