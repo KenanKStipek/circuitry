@@ -50,6 +50,16 @@ it("finds a model by any of its words, and offers what was typed as a name with 
   expect(shown("openai/gpt-6").at(-1)).toEqual(["Another Name", "openai/gpt-6 Ollama"]);
 });
 
+it("goes by the name of the model, and of the adapter only by how a word of it begins", () => {
+  const here = [model("ollama", "gemma3:12b", "Ollama"), model("ollama", "llama3.2", "Ollama")];
+  const local: ModelList = { ...list, groups: [{ name: "On This Mac", models: here, problem: null }] };
+  const found = (typed: string) => groupsFor(local, [], null, typed).flatMap(({ rows }) => rows.map(({ model }) => model));
+  expect(found("llama")[0]).toBe("llama3.2");
+  expect(found("llama")).not.toContain("gemma3:12b");
+  expect(found("olla gem")).toEqual(["gemma3:12b"]);
+  expect(found("3 oll")).toEqual(["gemma3:12b", "llama3.2"]);
+});
+
 it("has the chosen model also when nothing names it, without its level", () => {
   expect(shown("", { provider: "pi", model: "xai/grok-6:high" })[0]).toEqual(["Chosen Now", "xai/grok-6 pi"]);
   expect(shown("", { provider: "pi", model: "openai/gpt-6:high" })).toEqual(shown(""));

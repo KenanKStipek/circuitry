@@ -331,7 +331,7 @@ impl Earlier {
     }
 
     /// The text that a try of *step* runs.
-    fn text_to_try(&self, step: &str, with: &TryWith) -> Result<String, String> {
+    pub(super) fn text_to_try(&self, step: &str, with: &TryWith) -> Result<String, String> {
         if *with == TryWith::default() {
             return Ok(self.text.clone());
         }

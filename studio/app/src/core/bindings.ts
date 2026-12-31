@@ -119,6 +119,11 @@ export const commands = {
 	runDocument: (run: string, options?: InvokeOptions) => __TAURI_INVOKE<RunDocument_Serialize | null>("run_document", { run }, options),
 	/** What each step of a document of the open folder did in the latest run of it. */
 	lastRun: (document: string, options?: InvokeOptions) => __TAURI_INVOKE<LastRun_Serialize | null>("last_run", { document }, options),
+	/**
+	 * Which of the open folder's files `names` is read by what is about to start. They have changes in the
+	 * page that aren't saved.
+	 */
+	unsavedUsed: (of: StartOf_Deserialize, names: string[], options?: InvokeOptions) => __TAURI_INVOKE<UnsavedUsed>("unsaved_used", { of, names }, options),
 	/** What there is to say and to ask before a new run goes on from `step`, a row of `run`. */
 	beforeGoOn: (run: string, step: string, value: GoOnWith, options?: InvokeOptions) => __TAURI_INVOKE<BeforeStart_Serialize>("before_go_on", { run, step, value }, options),
 	/** Starts a new run from `step`, a row of `run`, which stays as it is. Answers with the new run's id. */
@@ -2568,6 +2573,35 @@ export type StartNoteKind =
 /**  What a step that isn't a prompt does, or can do. */
 "does";
 
+/**  What is about to start. */
+export type StartOf = StartOf_Serialize | StartOf_Deserialize;
+
+/**  What is about to start. */
+export type StartOf_Deserialize = 
+/**  A run of this document of the open folder. */
+({ document: string }) & { go_on?: never; try?: never } | 
+/**  A new run from a step of this earlier one. */
+({ go_on: string }) & { document?: never; try?: never } | 
+/**  A step of an earlier run once more. */
+({ try: {
+	run: string,
+	step: string,
+	changed: TryWith_Deserialize,
+} }) & { document?: never; go_on?: never };
+
+/**  What is about to start. */
+export type StartOf_Serialize = 
+/**  A run of this document of the open folder. */
+({ document: string }) & { go_on?: never; try?: never } | 
+/**  A new run from a step of this earlier one. */
+({ go_on: string }) & { document?: never; try?: never } | 
+/**  A step of an earlier run once more. */
+({ try: {
+	run: string,
+	step: string,
+	changed: TryWith_Serialize,
+} }) & { document?: never; go_on?: never };
+
 export type Step = Step_Serialize | Step_Deserialize;
 
 /**  All of one step. */
@@ -3207,6 +3241,20 @@ export type TryWith_Deserialize = {
 export type TryWith_Serialize = {
 	prompt: string | null,
 	model: NamedModel | null,
+};
+
+/**  What a run reads of the files that aren't saved. */
+export type UnsavedUsed = {
+	/**
+	 *  Those that it reads for sure. Where one of them is a document it is the only one: what else is
+	 *  read is known once that is saved, for the text on the disk can name other files.
+	 */
+	used: string[],
+	/**
+	 *  The others, if it can read files that only the run itself knows: by a path with a tag in it, or
+	 *  with a tool.
+	 */
+	may_read: string[],
 };
 
 export type Unsupported = Unsupported_Serialize | Unsupported_Deserialize;
