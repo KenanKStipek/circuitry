@@ -2061,8 +2061,18 @@ When `--resume` enters an unfinished `flow: tree` group, after a stop, a failure
 branches that have a step's name in common with another one begin again, finished or not: the group
 has only one of the two nodes. The names in an unnamed `if` or loop count, whether or not they ran.
 Before any branch begins, the group drops its nodes under all names of those branches, their records
-in `meta.unnamed` and their entries in `meta.writes` (`_forget_shared_names`,
-`forget_shared_names`). The other branches are kept, and can have none of the names that go. If only the `finally:` has a step of the name of one in a branch, the branches are kept. But each
+in `meta.unnamed` and their entries in `meta.writes` (`_forget_branches`,
+`forget_branches`). The other branches are kept, and can have none of the names that go.
+
+A group that had finished is skipped by what is around it, but nothing is around the root of a
+document. If its node had finished (`completed_at`, no `error`), those branches are reused as
+they are, and `meta.writes` isn't asked: it doesn't always know about an earlier branch. If the node
+of a named one, or the record of an unnamed one, has an `error`, all of them begin again as above
+(`_have_all_ended_well`, `has_ended_well`). The root of a `use`'s child has no node in the state. So
+where its records go into the `meta` of the `use`, `child_finished: true` goes with them, if the root has
+`flow: tree` and `writes` and had finished. cof hands the state over once more then, before the `expect:`.
+
+If only the `finally:` has a step of the name of one in a branch, the branches are kept. But each
 `finally:` writes over that node once more, and `before` keeps the branch's version only for the
 first two times (the rule for `before`, below). After that the branch's step runs again.
 
@@ -2144,7 +2154,7 @@ run in an `if`, its record has `next`, too (see below).
   `flow: tree` loop. A group that starts anew drops its `meta.unnamed`, and a
   pass that starts anew the keys under its own `iter_<N>.`.
 - Where a `use`'s child effects go into its node, its child root's `unnamed` and
-  `writes` (below) go into its `meta`, and back when it resumes.
+  `writes` (below) go into its `meta`, and back when it resumes, and so does `child_finished` (above).
 
 **Who wrote a node** (#1106, `core/resume.py` `start_writes`/`note_writer`,
 `electricity-vm/src/writes.rs` and `exec/noted.rs`). A group, a named `if` or a named

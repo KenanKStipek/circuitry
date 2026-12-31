@@ -3940,11 +3940,13 @@ have no "later in the chain" to protect. A branch that didn't finish goes on
 inside, by the same rules as anywhere else, if it has a name or is an `if`.
 
 <a id="branches-that-share-a-name"></a>
-In a `flow: tree` group, branches that have a step's name in common begin again, also one
-that had finished, because the state has only one of the two steps. That counts for steps
-in an `if` or a loop without a name, too, also in the part of an `if` that didn't run. A
+In a `flow: tree` group that didn't finish, branches that have a step's name in common begin
+again, also one that had finished, because the state has only one of the two steps. That counts
+for steps in an `if` or a loop without a name, too, also in the part of an `if` that didn't run. A
 question that was answered in such a branch is asked again. Give the steps different
-names, and each branch is kept.
+names, and each branch is kept. If the group had finished, they are kept as well: a finished
+document with `flow: tree` doesn't run them again. Only if one of them has an error in its node,
+or in its [record](#unnamed-records), because `on_error` passed over it, do they begin again.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished
@@ -4042,7 +4044,9 @@ names of the steps in it. A resumed run uses a record only if the type and these
 leave no record, because they always run. A state from a version before these
 records has none, and what comes after an unnamed `if` or loop runs again, as
 it did in that version. A `use` whose own steps are in the state has the records of
-its document in its own `meta`.
+its document in its own `meta`. If that document has
+`flow: tree`, `meta.child_finished: true` can be there, too: the document had finished, even if the `use`
+hadn't, because its `expect:` comes after that.
 
 <a id="writes"></a>
 **Several steps can write one node.** Each pass of a loop without a name writes the
@@ -4420,7 +4424,7 @@ run then starts at the first step of the group, and a warning says so:
   the state doesn't say what each of them had found;
 - a `flow: tree` group in which more than one branch has a step of the same name. The state
   has only one of the two. `--resume` begins [only those branches](#branches-that-share-a-name)
-  again. Give the steps different names, and each branch is kept.
+  again, if the group didn't finish. Give the steps different names, and each branch is kept.
 
 The step that you name has to be in the group all the same. `--set` in such a group is an
 error, since its value would be lost.
