@@ -289,6 +289,11 @@ def _read(path: Path) -> dict[str, Any] | _Unread | None:
     return data if isinstance(data, dict) else _Unread("it isn't a JSON object")
 
 
+#: How long the run that goes on with a paused one waits for its lock. Whoever lists the runs has it
+#: for a moment, to see whether the run is there.
+_LOOKED_AT_S = 1.0
+
+
 class _Lock:
     """Held as long as this process lives, whatever it has started."""
 
@@ -298,6 +303,7 @@ class _Lock:
     def __init__(self, path: Path) -> None:
         self._fd: int | None = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         if not _try_lock(self._fd, shared=False):
+            self.release()
             raise _unusable(f"another program holds {path}.")
         _Lock._held.add(self)
 
@@ -386,7 +392,7 @@ class QuestionsOfRun:
         """Go on with *paused*: its folder is that of this run from now on, with the
         questions in it. Raises :class:`GoesOnAlready` if somebody was faster."""
         folder = paused.folder
-        lock = _lock_of(paused)
+        lock = _lock_of_paused(folder)
         own = folder.with_name(self.run_id)
         try:
             if not _can_go_on(folder, _read(folder / "run.json")):
@@ -399,7 +405,7 @@ class QuestionsOfRun:
                 # Windows renames no folder in which a file is open.
                 lock.release()
                 patiently(lambda: folder.rename(own))
-                lock = _Lock(own / "lock")
+                lock = _lock_of_paused(own)
         except (OSError, FolderError) as exc:
             lock.release()
             raise _why_not_taken(folder, exc) from exc
@@ -853,11 +859,17 @@ def _runs() -> list[WaitingRun]:
     return runs
 
 
-def _lock_of(paused: WaitingRun) -> _Lock:
-    try:
-        return _Lock(paused.folder / "lock")
-    except (OSError, FolderError) as exc:
-        raise _why_not_taken(paused.folder, exc) from exc
+def _lock_of_paused(folder: Path) -> _Lock:
+    until = time.monotonic() + _LOOKED_AT_S
+    while True:
+        try:
+            return _Lock(folder / "lock")
+        except FolderError as exc:
+            if time.monotonic() >= until:
+                raise _why_not_taken(folder, exc) from exc
+        except OSError as exc:
+            raise _why_not_taken(folder, exc) from exc
+        time.sleep(0.01)
 
 
 def _why_not_taken(folder: Path, exc: OSError | FolderError) -> FolderError:
@@ -870,7 +882,7 @@ def _why_not_taken(folder: Path, exc: OSError | FolderError) -> FolderError:
 def forget(run: WaitingRun) -> None:
     """Remove a paused *run*, with its questions. Raises :class:`GoesOnAlready` if it is
     there again."""
-    lock = _lock_of(run)
+    lock = _lock_of_paused(run.folder)
     _unlink(run.folder / "state.json")
     for child in _children(run.folder):
         if _NUMBERED.fullmatch(child.name.removeprefix(".")):

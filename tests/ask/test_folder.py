@@ -820,6 +820,52 @@ def test_of_many_that_go_on_with_a_run_one_does(questions: Path) -> None:
         run.close()
 
 
+def _somebody_has(paused: WaitingRun, *, shared: bool) -> int:
+    """The lock of a paused run in other hands, until this file is closed. *shared*: they only look."""
+    held = os.open(paused.folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+    assert folder_module._try_lock(held, shared=shared)
+    return held
+
+
+def test_whoever_lists_the_runs_keeps_none_from_going_on(run: QuestionsOfRun, questions: Path) -> None:
+    paused = _paused(questions)
+    threading.Timer(0.3, os.close, [_somebody_has(paused, shared=True)]).start()
+    run.take_over(paused)
+    assert [path.name for path in questions.iterdir()] == ["run-1"]
+    run.close()
+    paused = _paused(questions)
+    threading.Timer(0.3, os.close, [_somebody_has(paused, shared=True)]).start()
+    forget(paused)
+    assert _tree(questions) == []
+
+
+def test_a_run_that_somebody_else_has_is_not_taken(
+    run: QuestionsOfRun, questions: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paused = _paused(questions)
+    held = _somebody_has(paused, shared=False)
+    monkeypatch.setattr(folder_module, "_LOOKED_AT_S", 0.2)
+    with pytest.raises(GoesOnAlready):
+        run.take_over(paused)
+    os.close(held)
+    run.take_over(paused)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a folder in which a file is open gets no other name there")
+def test_whoever_was_faster_has_the_folder_and_nobody_waits_any_longer(
+    run: QuestionsOfRun, questions: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paused = _paused(questions)
+    held = _somebody_has(paused, shared=False)
+    monkeypatch.setattr(folder_module, "_LOOKED_AT_S", 60.0)
+    threading.Timer(0.3, paused.folder.rename, [questions / "run-7"]).start()
+    since = time.monotonic()
+    with pytest.raises(GoesOnAlready):
+        run.take_over(paused)
+    assert time.monotonic() - since < 30
+    os.close(held)
+
+
 def test_a_run_that_dies_while_it_takes_the_folder_over_loses_nothing(
     run: QuestionsOfRun, questions: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
