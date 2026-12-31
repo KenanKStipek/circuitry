@@ -132,7 +132,11 @@ Before a document runs, the Studio asks what there is to ask:
 - **It has inputs.** There is a field for each, with what you gave the last time. Enter goes to the next field, and at last to the button. Shift+Enter begins a new line, and in a field with several lines Enter does so too. `⌘↵` (on Windows and Linux `Ctrl+Enter`) runs it from anywhere in the window.
 - **It runs with `cof`.** Nothing is wrong with it: [it has something that `electricity` doesn't have yet](#a-document-that-runs-with-cof).
 
+If the document has an error, this window says which, and **Show It in Write** goes there. You can run the document all the same. When there is nothing to ask, no window opens, also if there is an error. A run that is refused before its first step says why on the Flow, and under its line on the **Runs** screen.
+
 It runs with the config and the keys that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
+
+The Flow also shows the steps of the documents that this one uses, each with its state, as they were when the run began. If you change, move or delete such a document later, the run keeps the steps that it had. Of a run that you started in `osi` or in a terminal nobody has kept them: then the Flow names the documents that have changed since, are gone, or can't be found from where the Studio looks, and leaves their steps out.
 
 ### A document that runs with `cof`
 
@@ -224,6 +228,8 @@ In the form, `1` to `9` choose, and Tab goes to the next field. A field with mor
 - **The first answer counts.** If somebody was quicker in a terminal, or the run has ended, the form says so and keeps what you wrote until you close it.
 - **A question that a model wrote** says so, with the document that it is in.
 
+It is the same for a question in a document that this one uses.
+
 After the answer, the step shows it, with where it was given and how long the run waited. The time that a run waited isn't counted as work: the last line has **Worked** and **Waited**, and the timeline shows a wait as a hatched bar.
 
 **In Write,** the pane **Step** shows the form of the `ask` step under the cursor, as the run will show it, and its mistakes. You can try its fields; nothing is sent. Where it has a template, only the run knows what that gives.
@@ -252,6 +258,8 @@ A step that didn't do what you want can be tried again without the rest of the d
 - `s` stops a try, and `x` closes it, which deletes it. The others stay with the run until you close them.
 
 **`g`, Go On from Here**, on the Flow, starts a new run at the selected step: it runs again, or it gets a value that you write. What came before it is reused and isn't paid again. The earlier run stays as it is. The new one says which run it comes from, and its timeline shows both from the point where they part.
+
+Both also work for a step in a document that this one uses, as long as the run's state has that step. A `use` step with `outputs` keeps only those when it ends; then the Studio says at which step you can start instead. The prompt of such a step is changed in its own document.
 
 If there is something to know before either starts, the Studio says so and waits for a yes: something that the earlier run has cleaned up since, a file that can be written over, or a change of the document since that run. Before a try, it also names each command and other tool that would run again. Before a new run it doesn't: everything after the step runs again there, as in any run of the document, also a tool that sends something.
 

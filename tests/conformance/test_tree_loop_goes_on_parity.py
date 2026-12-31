@@ -287,3 +287,14 @@ def test_from_a_step_in_a_pass_and_then_resume(two: _Two) -> None:
     assert state["prime"]["files"]["meta"]["finished_passes"] == [0, 2]
     two.engines = two.engines[::-1]
     assert two.goes_on(state)[0] == ["c-1"]
+
+
+def test_from_a_step_in_a_pass_that_reads_itself_by_its_number(two: _Two) -> None:
+    """What the pass does now isn't there before the loop has ended, as in a run in one go."""
+    reads_itself = _step("c", "-{{files}}-{{#prime.files.iter_1.b}}sees-b{{/prime.files.iter_1.b}}")
+    state = two.fails(_loop(*_AB, reads_itself), items=["0", "1"], in_="nothing", ends_well=True)
+    in_one_go = [line for line in two.runs.log() if "-1" in line]
+    assert in_one_go == ["a-1", "b-1", "c-1-"]
+    log, prime = two.goes_on(state, "--from", "prime.files.iter_1.b")
+    assert log == in_one_go[1:]
+    assert prime["files"]["iter_1"]["b"]["value"].strip() == "b-1"

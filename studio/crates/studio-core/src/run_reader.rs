@@ -5,14 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use electricity_compiler::file_cache;
 use oscilloscope_core::history::{self, DocumentStats};
 use oscilloscope_core::model::{self, RunModel};
 use oscilloscope_core::observe::{Event, EventsTailer, LiveStatePoller, parse_event};
-use oscilloscope_core::plan::{self, PlanTree};
+use oscilloscope_core::plan::{self, PlanTree, RunInputs, UsedText};
+use oscilloscope_core::text_of_run::{DocumentOfRun, KeptText};
 use serde_json::Value;
 
 use crate::places::Places;
 use crate::run_document::{RunDocument, pass_index};
+use crate::settings::with_short_paths;
 use crate::shell::Environment;
 
 /// Both engines write the result after `run_end`: how long it is waited for.
@@ -29,6 +32,8 @@ pub struct RunFiles {
     pub document: Option<PathBuf>,
     /// The document's text as it was when the Studio started the run.
     pub document_copy: Option<PathBuf>,
+    /// The texts of the document and of those that it uses, as they were then.
+    pub kept: Vec<KeptText>,
     pub config: Option<PathBuf>,
     /// Where the engine was started: it looks there for the project's own config.
     pub started_in: Option<PathBuf>,
@@ -85,6 +90,10 @@ pub struct RunReader {
     pub plan: PlanTree,
     is_planned: bool,
     pub document: RunDocument,
+    /// What the `use` steps in it run, as far as the texts are the run's.
+    pub used: Vec<UsedText>,
+    /// How often the document was read. The page has the drawing of one of these.
+    pub document_reads: u32,
     pub usual: Option<DocumentStats>,
     pub decisions: Vec<DecisionEvent>,
     pub failures: Vec<Said>,
@@ -107,6 +116,8 @@ impl RunReader {
             plan: PlanTree::empty(),
             is_planned: false,
             document: RunDocument::default(),
+            used: Vec::new(),
+            document_reads: 0,
             usual: None,
             decisions: Vec::new(),
             failures: Vec::new(),
@@ -234,7 +245,9 @@ impl RunReader {
 
     fn take_state(&mut self, state: Value) {
         self.model.note_new_state();
-        if !self.is_planned {
+        self.plan.note_what_ran(&state);
+        // A document that a step uses can have been written since the run began.
+        if !self.is_planned || !self.plan.is_of(&state) {
             self.is_planned = true;
             self.make_plan(&state);
         }
@@ -276,16 +289,13 @@ impl RunReader {
         let Some(path) = self.files.document.clone() else {
             return;
         };
-        let now = std::fs::read_to_string(&path).ok();
-        let copy = self.files.document_copy.as_ref();
-        let then = copy.and_then(|copy| std::fs::read_to_string(copy).ok());
-        // The documents and prompts that it names are read from where they are, so this is only
-        // the run's plan while the file is as it was.
-        if now.is_some() && (then.is_none() || then == now) {
-            self.plan = self.compile(&path, state).unwrap_or_else(PlanTree::empty);
-        }
-        if let Some(text) = then.or(now) {
-            self.document = RunDocument::read(&text, &path);
+        // The texts of the plan are read once more for the steps in them.
+        let _files = file_cache::enter();
+        self.plan = self.compile(&path, state).unwrap_or_else(PlanTree::empty);
+        self.used = self.plan.used_texts();
+        self.document_reads += 1;
+        if let Some(text) = self.document_text() {
+            self.document = RunDocument::read_with(&text, &path, &self.used);
         }
         let history = &self.computer.places.history;
         let records = history::read_records(history, &path.to_string_lossy());
@@ -295,28 +305,17 @@ impl RunReader {
     }
 
     fn compile(&self, path: &Path, state: &Value) -> Option<PlanTree> {
-        let Computer {
-            places,
-            environment,
-        } = &*self.computer;
         let inputs = plan::watched_run_inputs(state, &[]).ok()?;
-        let trust = oscilloscope_core::config_discovery::TRUST_PROJECT_CONFIG_ENV;
-        let trust = environment.get(trust).and_then(|it| it.into_string().ok());
-        let config = environment.get("CIRCUITRY_CONFIG");
-        let config = config.filter(|it| !it.is_empty()).map(PathBuf::from);
-        let started_in = self.files.started_in.as_deref().or(path.parent());
-        let (program, config) = plan::compile_with_discovery(
-            path,
-            self.files.config.as_deref(),
-            &inputs,
-            &places.home,
-            started_in.unwrap_or(Path::new(".")),
-            trust.as_deref(),
-            config.as_deref(),
-        )
-        .ok()?;
-        let config = config.as_ref().map(|config| config.path());
-        Some(PlanTree::from_program_with_config(&program, config, None))
+        let ran = (state, &self.plan);
+        plan_of(&self.computer, &self.files, path, &inputs, Some(ran))
+    }
+
+    /// What the engine said, for whoever looks at this run.
+    pub fn with_short_paths(&self, text: &str) -> String {
+        let document = self.files.document.as_deref();
+        let root = self.files.started_in.as_deref();
+        let root = root.or(document.and_then(Path::parent));
+        with_short_paths(text, root, &self.computer.places.home)
     }
 
     /// The text of the document that ran.
@@ -325,6 +324,42 @@ impl RunReader {
         let mut files = copy.chain(&self.files.document);
         files.find_map(|path| std::fs::read_to_string(path).ok())
     }
+}
+
+/// The plan of a run of *document* with these *files*, from the texts that *ran*, by a state of it and
+/// the plan that it had until now, or, before it runs, from those that are there.
+pub fn plan_of(
+    computer: &Computer,
+    files: &RunFiles,
+    document: &Path,
+    inputs: &RunInputs,
+    ran: Option<(&Value, &PlanTree)>,
+) -> Option<PlanTree> {
+    let Computer {
+        places,
+        environment,
+    } = computer;
+    let trust = oscilloscope_core::config_discovery::TRUST_PROJECT_CONFIG_ENV;
+    let trust = environment.get(trust).and_then(|it| it.into_string().ok());
+    let config = environment.get("CIRCUITRY_CONFIG");
+    let config = config.filter(|it| !it.is_empty()).map(PathBuf::from);
+    let started_in = files.started_in.as_deref();
+    let config = plan::discover_config(
+        files.config.as_deref(),
+        &places.home,
+        started_in.or(document.parent()).unwrap_or(Path::new(".")),
+        trust.as_deref(),
+        config.as_deref(),
+    );
+    let of_run = DocumentOfRun {
+        file: document.to_path_buf(),
+        is_from_the_user: false,
+        run_dir: files.folder.clone(),
+        kept: files.kept.clone(),
+    };
+    let (state, replaced) = ran.unzip();
+    let config = config.as_ref().map(|config| config.path());
+    plan::compile_for_run(&of_run, state, config, inputs, started_in, replaced).ok()
 }
 
 /// The path around *path*, and which pass it is in there: `prime.fix.iter_2.patch` is in the third

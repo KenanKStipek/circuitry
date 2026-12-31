@@ -9,6 +9,7 @@ import { ModelLine } from "../models/ModelLine";
 import { ModelList } from "../models/ModelList";
 import { useStudio } from "../studio";
 import { RunsWithCof } from "./RunsWithCof";
+import { ErrorInDocument } from "./WhyRefused";
 import type { Asked } from "./watching";
 
 /** What a document needs and takes, before it runs. */
@@ -308,6 +309,7 @@ function RunForm(props: { asked: Asked }) {
         <Show when={isUnsupported()}>
           <RunsWithCof all={unsupported()} cof={cof()} />
         </Show>
+        <ErrorInDocument document={props.asked.document} before={before()} />
         <NotSaved all={props.asked.unsaved} />
         <Show when={before().not_fetched.length > 0}>
           <section aria-label="What must be fetched">

@@ -1662,6 +1662,120 @@ fn a_run_that_never_began_says_what_the_engine_printed() {
     });
 }
 
+/// `cof` is only there where `STUDIO_TEST_COF` names it.
+#[test]
+fn a_refused_document_has_its_reason_before_the_run_in_the_run_and_in_the_list() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let (mut page, has_cof) = match desk.open_with_cof() {
+        Some(page) => (page, true),
+        None => (desk.open(), false),
+    };
+    page.runs.show_list(true);
+    let mut engines = vec![EngineName::Electricity];
+    engines.extend(has_cof.then_some(EngineName::Cof));
+    let document = desk.document("a.yml", QUICK);
+    assert_eq!(page.runs.before_run(&document, None).unwrap().error, None);
+    let mut refused = Vec::new();
+    for (step, place, reason) in [
+        (
+            "{type: promt, name: say, template: Hi}",
+            "effects[0].type",
+            "did you mean 'prompt'?",
+        ),
+        (
+            "{type: tool, name: list, provider: shell, params: {comand: ls}}",
+            "effects[0].params.comand",
+            "the tool 'shell' has no parameter 'comand'",
+        ),
+    ] {
+        std::fs::write(&document, format!("effects:\n  - {step}\n")).unwrap();
+        let before = page.runs.before_run(&document, None).unwrap();
+        let error = before.error.unwrap();
+        assert!(error.message.contains(reason), "{error:?}");
+        assert_eq!(error.document_path, place);
+        assert_eq!(error.span.unwrap().start.line, 1);
+        for engine in &engines {
+            let options = RunOptions {
+                engine: Some(*engine),
+                allow: before.asks.clone(),
+                ..RunOptions::default()
+            };
+            let id = page.runs.start(&document, None, &[], &options).unwrap();
+            page.view = None;
+            page.runs.open(&id).unwrap();
+            page.wait("failure", |page| page.status() == Some(RunStatus::Failed));
+            let view = page.view.as_ref().unwrap();
+            let error = view.run.error.clone().unwrap();
+            assert!(error.contains(reason), "{engine:?}: {error}");
+            page.wait("line", |page| {
+                let line = page.line(&id);
+                line.is_some_and(|line| line.error.as_ref() == Some(&error))
+            });
+            refused.push((id, error));
+        }
+    }
+    // The next time that the Studio is there, too.
+    let mut page = desk.open();
+    page.runs.show_list(true);
+    page.wait("lines", |page| page.list.lines.len() == refused.len());
+    for (id, error) in refused {
+        let line = page.line(&id).unwrap();
+        assert_eq!(line.status, RunStatus::Failed);
+        assert_eq!(line.error.as_ref(), Some(&error));
+        page.view = None;
+        page.runs.open(&id).unwrap();
+        page.wait("run", |page| page.view.is_some());
+        let run = &page.view.as_ref().unwrap().run;
+        assert_eq!(run.error.as_ref(), Some(&error));
+    }
+}
+
+#[test]
+fn a_run_that_failed_in_a_used_document_names_it_as_it_is_seen_from_the_project() {
+    if electricity().is_none() {
+        return;
+    }
+    let desk = Desk::new();
+    let document = desk.document("flows.yml", QUICK);
+    let project = document.parent().unwrap();
+    std::fs::create_dir(project.join("flows")).unwrap();
+    let document = project.join("flows/a.yml");
+    let uses = "effects: [{type: use, name: gate, path: gate.yml}]";
+    std::fs::write(&document, uses).unwrap();
+    let broken = "effects: [{type: promt, name: say, template: Hi}]";
+    std::fs::write(project.join("flows/gate.yml"), broken).unwrap();
+    let mut page = desk.open();
+    let before = page.runs.before_run(&document, Some(project)).unwrap();
+    // It is in the document that this one uses.
+    let error = before.error.unwrap();
+    assert!(
+        error.needs_disk && error.message.contains("promt"),
+        "{error:?}"
+    );
+    let home = desk.places.home.to_str().unwrap();
+    assert!(!error.message.contains(home), "{error:?}");
+    let options = RunOptions {
+        allow: before.asks,
+        ..RunOptions::default()
+    };
+    let id = page.runs.start(&document, Some(project), &[], &options);
+    let id = id.unwrap();
+    page.runs.show_list(true);
+    page.runs.open(&id).unwrap();
+    page.wait("failure", |page| page.status() == Some(RunStatus::Failed));
+    let error = page.view.as_ref().unwrap().run.error.as_ref().unwrap();
+    let named = "Orchestration flows/gate.yml validation failed";
+    assert!(error.replace('\\', "/").contains(named), "{error}");
+    assert!(!error.contains(home), "{error}");
+    page.wait("line", |page| {
+        let line = page.line(&id);
+        line.is_some_and(|line| line.failed_in.as_deref() == Some("gate") && line.error.is_none())
+    });
+}
+
 #[test]
 fn only_the_latest_runs_that_the_studio_started_are_kept() {
     if electricity().is_none() {

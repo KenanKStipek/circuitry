@@ -27,7 +27,9 @@ use electricity_yaml::{clean_yaml_fences, load_yaml_last_key_wins};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::document::{Input, Inspection, Step, Unsupported, UnsupportedKind, path_seen_from};
+use crate::document::{
+    Input, Inspection, Problem, Step, Unsupported, UnsupportedKind, path_seen_from,
+};
 use crate::engine::write_private;
 use crate::library_consent::{LibraryDocument, file_name, run_place};
 use crate::models::NamedModel;
@@ -262,6 +264,8 @@ pub struct BeforeRun {
     pub asks: Vec<String>,
     /// Why electricity can't run it, in the order of the document. Empty if it can.
     pub unsupported: Vec<OnlyInCof>,
+    /// The first error in it. It is only told: it can be where no run comes to.
+    pub error: Option<Problem>,
     pub inputs: Vec<Input>,
     /// What the inputs were the last time, but for keys and passwords.
     pub last: BTreeMap<String, String>,

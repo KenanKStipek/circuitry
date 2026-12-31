@@ -740,7 +740,8 @@ def take_back(
         return False
     last = versions[0] if versions else {"by": None}
     if "node" in last:
-        nodes[name] = last["node"]
+        # A copy: the other branches read these notes, and the next step writes to the node.
+        nodes[name] = copy.deepcopy(last["node"])
     else:
         nodes.pop(name, None)
     if last["by"] is None:

@@ -767,6 +767,7 @@ impl WatchPlanSource {
             file: file.to_path_buf(),
             is_from_the_user: self.plan_arg.is_some(),
             run_dir: Some(self.run_dir.clone()),
+            kept: Vec::new(),
         })
     }
 

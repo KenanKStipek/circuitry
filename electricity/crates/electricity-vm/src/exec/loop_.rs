@@ -1979,10 +1979,10 @@ async fn run_each_tree<'a>(
             let record = kept_pass_record(store, write_parent, &state.noted, body_ops, *idx);
             results.insert(*idx, record);
         }
-        let name = key(&format!("iter_{}", tree.placed.pass));
-        let saved = write_parent.borrow().get(&name).cloned();
-        if let (Some(saved), Some(branch)) = (saved, branches.get(tree.placed.pass as usize)) {
-            branch.borrow_mut().insert(name, saved);
+        let at = tree.placed.pass;
+        let node = passes.as_ref().and_then(|p| p.node_to_go_on_in(at));
+        if let (Some(node), Some(branch)) = (node, branches.get(at as usize)) {
+            branch.borrow_mut().insert(key(&format!("iter_{at}")), node);
         }
     } else if let Some(passes) = &passes {
         for idx in &passes.kept {

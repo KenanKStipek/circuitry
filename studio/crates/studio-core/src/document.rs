@@ -7,17 +7,27 @@ use std::path::{Path, PathBuf};
 use electricity_compiler::inspect::{self as found, Format, InspectOptions};
 use electricity_compiler::use_children::find_file_of_run;
 use electricity_yaml::{Node, compose_json_with_positions, compose_with_positions};
+use oscilloscope_core::plan::UsedText;
 use serde::Serialize;
 use specta::Type;
 
 use crate::files;
 use crate::project::{Runtime, path_in_folder};
+use crate::run_document::{place_in, text_that_ran};
 
 /// Everything there is to know about a text without running it, and without a look at the disk. It is
 /// the text of the file `name` of the open folder `root`, which may have changes that aren't saved;
 /// `config_runtime` is the `runtime:` of the config that it would run with.
 pub fn inspect(root: &Path, name: &str, text: &str, config_runtime: Option<Runtime>) -> Inspection {
     inspect_with(text, &options(root, name, config_runtime))
+}
+
+/// The outline of a document that ran, whose file is in *root*. A `use` has the steps of what it ran, as
+/// far as that is in *used*.
+pub fn outline_of_run(root: &Path, name: &str, text: &str, used: &[UsedText]) -> Outline {
+    let mut outline = inspect(root, name, text, None).outline;
+    Used::fold_in_what_ran(&mut outline.steps, "prime", root, used);
+    outline
 }
 
 /// The same with what needs the disk: the documents it uses and its prompt files. A `use` has the steps
@@ -342,25 +352,57 @@ impl Used {
             let Some(text) = files::text_at(&path) else {
                 continue;
             };
-            let options = InspectOptions {
-                format: Format::of(&path).unwrap_or_default(),
-                ..InspectOptions::default()
-            };
-            let mut inside = inspect_with(&text, &options).outline;
+            let mut inside = Used::outline(&text, &path);
             let file = shown_path(root, &path);
             around.push(path);
             Used::fold_in(&mut inside.steps, root, around, left);
             around.pop();
-            step.flow = inside.flow;
-            for child in &mut inside.steps {
-                child.move_into(&step.document_path, &file);
-            }
-            step.steps = inside.steps;
+            step.take_in(inside, &file);
         }
+    }
+
+    /// Gives each `use` the steps of the text in *texts* that it ran. *around* is the place in the
+    /// state of what runs the *steps*.
+    fn fold_in_what_ran(steps: &mut [Step], around: &str, root: &Path, texts: &[UsedText]) {
+        for step in steps {
+            Used::fold_in_what_ran(&mut step.steps, around, root, texts);
+            let place = step.state_path.as_ref().map(|own| place_in(around, own));
+            let Some((place, used)) = place.zip(step.uses.as_ref()) else {
+                continue;
+            };
+            let Some(ran) = text_that_ran(texts, &place, &used.document.text) else {
+                continue;
+            };
+            let mut inside = Used::outline(&ran.text, &ran.file);
+            Used::fold_in_what_ran(&mut inside.steps, &place, root, texts);
+            // The file of a library is nothing that anybody would open.
+            let file = match used.by {
+                UsedBy::Ref => used.document.text.clone(),
+                _ => shown_path(root, &ran.file),
+            };
+            step.take_in(inside, &file);
+        }
+    }
+
+    fn outline(text: &str, path: &Path) -> Outline {
+        let options = InspectOptions {
+            format: Format::of(path).unwrap_or_default(),
+            ..InspectOptions::default()
+        };
+        inspect_with(text, &options).outline
     }
 }
 
 impl Step {
+    /// It is a `use`, and runs the document of this outline.
+    fn take_in(&mut self, mut document: Outline, file: &str) {
+        self.flow = document.flow;
+        for step in &mut document.steps {
+            step.move_into(&self.document_path, file);
+        }
+        self.steps = document.steps;
+    }
+
     /// Its id, and those that it reads, are now those of a step in the `use` step `user`.
     fn move_into(&mut self, user: &str, file: &str) {
         let moved = |id: &str| format!("{user}.use.{id}");
@@ -368,6 +410,7 @@ impl Step {
         self.document_path = id;
         for read in &mut self.reads {
             read.step = read.step.as_deref().map(moved);
+            read.document_path = moved(&read.document_path);
         }
         // Where the results of a document that is used are depends on what it says it puts out.
         self.state_path = None;
