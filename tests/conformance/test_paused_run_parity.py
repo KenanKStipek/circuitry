@@ -1077,7 +1077,9 @@ effects:
     runs.answer()
     code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
     assert code == 0, said
-    assert runs.log() == ["first", "x", "x", "y"]
+    # The answer makes room for `y`, so the two run at the same time.
+    assert runs.log()[:2] == ["first", "x"]
+    assert sorted(runs.log()[2:]) == ["x", "y"]
 
 
 @pytest.mark.parametrize("cut_off", ["the first branch", "a step before", "a branch after a loop"])

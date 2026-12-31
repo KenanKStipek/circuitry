@@ -294,7 +294,9 @@ def test_whoever_sees_a_question_can_shut_the_computer_down(
                 pytest.fail("the signal has stopped the run")
         assert not get_token().is_set()
         assert "doc.yml is paused, not running: prime.go still waits for an answer." in capfd.readouterr().err
-        shutil.rmtree(questions)
+        # In one step: once its files are gone, the run puts another one there.
+        gone = questions.rename(questions.with_name("gone"))
+        shutil.rmtree(gone)
         if asked is not None:
             with pytest.raises(ValueError, match=FOLDER_REMOVED):
                 asked.result(SECONDS)
