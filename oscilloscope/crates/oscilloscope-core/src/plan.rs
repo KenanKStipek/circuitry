@@ -11,16 +11,18 @@ use serde_json::Value;
 use electricity_bytecode::{
     EffectPath, LeafKind, NodeKind, OnError, Op, PathSegment, Program, Region, UseSource,
 };
+use electricity_compiler::bundled::BundledPath;
 use electricity_compiler::library_sources::Registry;
 use electricity_compiler::project_root::child_confinement_root;
 use electricity_compiler::prompt_files::document_path;
 use electricity_compiler::use_children::{find_file_of_run, find_orchestration_file_of_run};
 use electricity_compiler::{
-    CheckOptions, DocumentOrigin, Loaded, RunCheckError, check_for_run, file_cache, library,
-    merged_runtime_block, post_state_checks, pre_state_checks, prepare_document,
+    CheckOptions, DocumentOrigin, DocumentText, Loaded, RunCheckError, check_for_run, file_cache,
+    library, merged_runtime_block, post_state_checks, pre_state_checks, prepare_document,
+    prepare_text,
 };
 
-use crate::text_of_run::{self, DocumentOfRun, NotTheText, RecordedHashes, UseStep};
+use crate::text_of_run::{self, DocumentOfRun, KeptText, NotTheText, RecordedHashes, UseStep};
 
 /// `-e key=value` parsing, re-exported so a caller of `compile`
 /// never needs its own direct dependency on the `electricity` crate
@@ -92,9 +94,12 @@ pub fn compile_for_run(
                 &program,
                 working_dir,
                 runtime.as_ref(),
-                state,
-                replaced,
-                &|child: &UseChild| compile_use_child(&child.file, child.brought_in(), config),
+                RanBefore {
+                    state,
+                    replaced,
+                    kept: &document.kept,
+                },
+                &|child: &UseChild| compile_use_child(child, config),
             );
             plan.document_description = description_in(&loaded.document);
             plan.document_hash = program.document.and_then(|document| document.digest);
@@ -136,56 +141,34 @@ fn plan_check_options(
 /// The stand-ins go in as a whole `input` namespace, not one entry
 /// each, so an input named `prime` or `_token` is met too.
 ///
-/// `came_in` is the folder of a library's document that names this one by its
-/// path: the files that it reads can be anywhere in there, as in a run.
-fn compile_use_child(
-    path: &Path,
-    came_in: Option<&Path>,
-    config: Option<&Path>,
-) -> Result<Program, RunCheckError> {
+/// The files that a library's document reads can be anywhere in the folder that
+/// it came in, as in a run.
+fn compile_use_child(child: &UseChild, config: Option<&Path>) -> Result<Program, RunCheckError> {
     let _files = file_cache::enter();
     let mut options = plan_check_options(config, &indexmap::IndexMap::new());
+    let loaded = child.load(options.config_runtime.as_ref())?;
     options.profile_inputs.insert(
         "input".to_string(),
-        electricity_value::Value::Dict(stand_in_inputs(path)),
+        electricity_value::Value::Dict(stand_in_inputs(&loaded.document)),
     );
-    let loaded = load_use_child(path, came_in, options.config_runtime.as_ref())?;
     let runtime = merged_runtime_block(&options, &loaded.document);
     pre_state_checks(&loaded, &options, runtime.as_ref())?;
     post_state_checks(&loaded, runtime.as_ref())
 }
 
-fn load_use_child(
-    path: &Path,
-    came_in: Option<&Path>,
-    runtime: Option<&electricity_value::Value>,
-) -> Result<Loaded, RunCheckError> {
-    let mut loaded = prepare_document(path, &CheckOptions::default())?;
-    loaded.confinement_root = child_confinement_root(&loaded.document_dir, runtime, came_in);
-    loaded.origin = DocumentOrigin::File {
-        document_dir: loaded.document_dir.clone(),
-        confinement_root: loaded.confinement_root.clone(),
-    };
-    Ok(loaded)
-}
-
-/// A value of its declared type for every input the document at `path`
+/// A value of its declared type for every input the document
 /// declares without a `default:`, whatever its `required:` says: a
 /// value of the declared type passes for an optional input too, and
 /// the input check takes any truthy `required:` as required, so a
 /// `required: 1` with no value would be called a missing input
-/// instead of the schema error it is. Empty for a document that can't
-/// be read: compiling it says why.
-fn stand_in_inputs(path: &Path) -> electricity_value::Dict {
+/// instead of the schema error it is.
+fn stand_in_inputs(document: &electricity_value::Value) -> electricity_value::Dict {
     use electricity_value::{Dict, Value as DocumentValue};
     fn field<'a>(mapping: &'a DocumentValue, name: &str) -> Option<&'a DocumentValue> {
         mapping.as_dict()?.get(&DocumentValue::from(name))
     }
     let mut stand_ins = Dict::new();
-    let Ok(document) = electricity_compiler::load_document(path) else {
-        return stand_ins;
-    };
-    let declared = field(&document, "interface")
+    let declared = field(document, "interface")
         .and_then(|interface| field(interface, "inputs"))
         .and_then(DocumentValue::as_dict);
     for (name, spec) in declared.into_iter().flatten() {
@@ -627,6 +610,34 @@ pub struct UncompiledUse {
     pub reason: String,
 }
 
+/// The text that a `use` step of a plan runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsedText {
+    /// The step's own plan path.
+    pub path: String,
+    /// The document, as the step writes it.
+    pub document: String,
+    /// Its file, wherever the text was read.
+    pub file: PathBuf,
+    pub text: String,
+}
+
+/// A `use` step whose document isn't where a run would find it.
+struct MissingUse {
+    /// As in [`UsedDocument`].
+    steps: Vec<UseStep>,
+    /// What the states of the run had for it when the plan was made. Nothing when
+    /// no run is known to have found it either.
+    ran: RecordedHashes,
+}
+
+impl MissingUse {
+    /// Whether the run found it after the plan was made.
+    fn was_found_since(&self, state: &Value) -> bool {
+        self.ran.is_empty() && !text_of_run::recorded_hashes(state, &self.steps).is_empty()
+    }
+}
+
 /// The document of a `use` step.
 struct UsedDocument {
     /// The `use` steps that lead to it, the step itself last.
@@ -642,7 +653,7 @@ struct UsedDocument {
 impl UsedDocument {
     /// As the step writes it.
     fn name(&self) -> &str {
-        self.steps.last().map_or("", |step| &step.document)
+        document_of(&self.steps)
     }
 
     fn note_what_ran(&mut self, state: &Value) {
@@ -658,6 +669,11 @@ impl UsedDocument {
     fn is_another_than(&self, ran: &RecordedHashes) -> bool {
         ran.values().any(|ran| Some(ran) != self.digest.as_ref())
     }
+}
+
+/// The document that the last of *steps* names, as it writes it.
+fn document_of(steps: &[UseStep]) -> &str {
+    steps.last().map_or("", |step| &step.document)
 }
 
 /// What [`PlanTree::look_again`] found.
@@ -751,6 +767,7 @@ pub struct PlanTree {
     used_documents: Vec<UsedDocument>,
     /// Those left out of the plan because the run used another text of theirs.
     changed_uses: Vec<UsedDocument>,
+    missing_uses: Vec<MissingUse>,
     /// Those that are in the plan, and were written since.
     changed_since: Vec<String>,
     /// The hash of the text that this is the plan of; without that text, of the
@@ -779,6 +796,7 @@ impl PlanTree {
             uncompiled_uses: Vec::new(),
             used_documents: Vec::new(),
             changed_uses: Vec::new(),
+            missing_uses: Vec::new(),
             changed_since: Vec::new(),
             document_hash: None,
             not_the_text: None,
@@ -985,9 +1003,8 @@ impl PlanTree {
             program,
             working_dir,
             runtime.as_ref(),
-            None,
-            None,
-            &|child: &UseChild| compile_use_child(&child.file, child.brought_in(), config),
+            RanBefore::default(),
+            &|child: &UseChild| compile_use_child(child, config),
         )
     }
 
@@ -997,14 +1014,12 @@ impl PlanTree {
     /// independent of whether `electricity-compiler` can compile it.
     /// The loader only ever gets called for a document that is there
     /// and that isn't used by itself: `try_graft_use` checks both
-    /// first. `runtime` names the libraries, `ran` is a state of the run
-    /// that the plan is for, and `replaced` that run's plan until now.
+    /// first. `runtime` names the libraries.
     fn from_program_with_loader(
         program: &Program,
         working_dir: Option<&Path>,
         runtime: Option<&electricity_value::Value>,
-        ran: Option<&Value>,
-        replaced: Option<&PlanTree>,
+        before: RanBefore<'_>,
         loader: &ChildLoader<'_>,
     ) -> Self {
         let mut trie = TrieNode::default();
@@ -1027,6 +1042,7 @@ impl PlanTree {
         let mut uncompiled_uses = Vec::new();
         let mut used_documents = Vec::new();
         let mut changed_uses = Vec::new();
+        let mut missing_uses = Vec::new();
         let mut use_steps = Vec::new();
         let libraries = Libraries {
             registry: Registry::from_runtime(runtime).ok(),
@@ -1056,9 +1072,9 @@ impl PlanTree {
             uncompiled_uses: &mut uncompiled_uses,
             used_documents: &mut used_documents,
             changed_uses: &mut changed_uses,
+            missing_uses: &mut missing_uses,
             use_steps: &mut use_steps,
-            ran,
-            replaced,
+            before,
             loader,
         };
         walk_op(&program.root, None, None, &mut trie, &mut ctx);
@@ -1086,6 +1102,7 @@ impl PlanTree {
             uncompiled_uses,
             used_documents,
             changed_uses,
+            missing_uses,
             changed_since: Vec::new(),
             document_hash: None,
             not_the_text: None,
@@ -1117,6 +1134,10 @@ impl PlanTree {
                 .used_documents
                 .iter()
                 .any(|used| used.is_another_than(&text_of_run::recorded_hashes(state, &used.steps)))
+            && !self
+                .missing_uses
+                .iter()
+                .any(|used| used.was_found_since(state))
     }
 
     /// Keeps what *state* says of the used documents, for when a later one
@@ -1130,9 +1151,14 @@ impl PlanTree {
 
     /// What is known of the document that *steps* lead to.
     fn what_ran(&self, steps: &[UseStep]) -> RecordedHashes {
-        let mut used = self.used_documents.iter().chain(&self.changed_uses);
-        let used = used.find(|used| used.steps == steps);
-        used.map(|used| used.ran.clone()).unwrap_or_default()
+        let used = self.used_documents.iter().chain(&self.changed_uses);
+        let used = used.map(|used| (&used.steps, &used.ran));
+        let missing = self
+            .missing_uses
+            .iter()
+            .map(|used| (&used.steps, &used.ran));
+        let known = used.chain(missing).find(|(its, _)| *its == steps);
+        known.map(|(_, ran)| ran.clone()).unwrap_or_default()
     }
 
     /// Reads the documents of the run of *state* again. The plan stays as it is:
@@ -1171,6 +1197,45 @@ impl PlanTree {
             true => LookedAgain::Same,
             false => LookedAgain::NoticeChanged,
         }
+    }
+
+    /// What the `use` steps run whose steps are in the plan.
+    pub fn used_texts(&self) -> Vec<UsedText> {
+        let used = self.used_documents.iter().filter_map(|used| {
+            Some(UsedText {
+                path: used.steps.last()?.path.clone(),
+                document: used.name().to_string(),
+                file: used.child.file.clone(),
+                text: String::from_utf8_lossy(&used.child.bytes()?).into_owned(),
+            })
+        });
+        used.collect()
+    }
+
+    /// The hash of the document's own text, as a run has it in its state.
+    pub fn document_hash(&self) -> Option<&str> {
+        self.document_hash.as_deref()
+    }
+
+    /// The hash of each document that a step uses, as a run has it in its state,
+    /// the document's file, and the `use` steps that lead to it. Those that come with
+    /// electricity aren't there.
+    pub fn used_hashes(&self) -> Vec<(&Path, &str, &[UseStep])> {
+        let used = self.used_documents.iter();
+        let used = used.filter(|used| BundledPath::of(&used.child.file).is_none());
+        let used = used
+            .filter_map(|used| Some((&*used.child.file, used.digest.as_deref()?, &*used.steps)));
+        used.collect()
+    }
+
+    /// The documents, as their steps write them, that the run used and whose steps
+    /// aren't in the plan: the text that is there is another one, or there is none.
+    pub fn left_out(&self) -> impl Iterator<Item = &str> {
+        let missing = self.missing_uses.iter();
+        let missing = missing.filter(|used| !used.ran.is_empty());
+        let missing = missing.map(|used| &used.steps);
+        let left_out = self.changed_uses.iter().map(|used| &used.steps);
+        left_out.chain(missing).map(|steps| document_of(steps))
     }
 
     /// Every `use` step whose child document doesn't compile
@@ -1295,6 +1360,16 @@ struct Libraries<'a> {
 /// Compiles the document of a `use` step.
 type ChildLoader<'a> = dyn Fn(&UseChild) -> Result<Program, RunCheckError> + 'a;
 
+/// What is known of the run that the plan is for.
+#[derive(Clone, Copy, Default)]
+struct RanBefore<'a> {
+    /// A state of it.
+    state: Option<&'a Value>,
+    /// Its plan until now.
+    replaced: Option<&'a PlanTree>,
+    kept: &'a [KeptText],
+}
+
 struct WalkCtx<'a> {
     /// The run's working directory, when osi knows it.
     working_dir: Option<&'a Path>,
@@ -1314,12 +1389,10 @@ struct WalkCtx<'a> {
     uncompiled_uses: &'a mut Vec<UncompiledUse>,
     used_documents: &'a mut Vec<UsedDocument>,
     changed_uses: &'a mut Vec<UsedDocument>,
+    missing_uses: &'a mut Vec<MissingUse>,
     /// The `use` steps that the walk is in, from the outside.
     use_steps: &'a mut Vec<UseStep>,
-    /// A state of the run that the plan is for.
-    ran: Option<&'a Value>,
-    /// The run's plan until now.
-    replaced: Option<&'a PlanTree>,
+    before: RanBefore<'a>,
     loader: &'a ChildLoader<'a>,
 }
 
@@ -2129,24 +2202,83 @@ struct UseChild {
     /// Whether the library was asked for it, rather than another of its
     /// documents for a file beside it.
     is_entry: bool,
+    /// The text that the run's folder has of it. It stands for the file.
+    kept: Option<KeptText>,
 }
 
 impl UseChild {
+    /// The document at *file*, which a step names by its path.
+    fn at_path(file: PathBuf, ctx: &WalkCtx) -> Self {
+        let runtime = ctx.libraries.runtime;
+        let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
+        let came_in = match is_entry {
+            true => Some(library::library_root(&file, runtime)),
+            false => ctx.came_in.map(Path::to_path_buf),
+        };
+        UseChild {
+            file,
+            came_in,
+            is_entry,
+            kept: None,
+        }
+    }
+
+    /// The document of a library, which has it at *file*.
+    fn of_library(file: PathBuf, ctx: &WalkCtx) -> Self {
+        UseChild {
+            came_in: Some(library::library_root(&file, ctx.libraries.runtime)),
+            file,
+            is_entry: true,
+            kept: None,
+        }
+    }
+
     /// The folder that it came in along with the library's document that names
     /// it by its path.
     fn brought_in(&self) -> Option<&Path> {
         self.came_in.as_deref().filter(|_| !self.is_entry)
     }
 
+    fn bytes(&self) -> Option<Vec<u8>> {
+        let file = self.kept.as_ref().map_or(&self.file, |kept| &kept.copy);
+        file_cache::read_cached(file).ok()
+    }
+
     fn is_there(&self) -> bool {
-        file_cache::read_cached(&self.file).is_ok()
+        self.bytes().is_some()
+    }
+
+    fn load(&self, runtime: Option<&electricity_value::Value>) -> Result<Loaded, RunCheckError> {
+        let text = self.kept.as_ref().and_then(|kept| {
+            Some(DocumentText {
+                bytes: self.bytes()?,
+                read_from: kept.copy.clone(),
+            })
+        });
+        let mut loaded = match text {
+            Some(text) => prepare_text(&self.file, text)?,
+            None => prepare_document(&self.file, &CheckOptions::default())?,
+        };
+        let came_in = self.brought_in();
+        loaded.confinement_root = child_confinement_root(&loaded.document_dir, runtime, came_in);
+        loaded.origin = match &self.kept {
+            // The files with its prompts can be gone as well.
+            Some(_) => DocumentOrigin::Text,
+            None => DocumentOrigin::File {
+                document_dir: loaded.document_dir.clone(),
+                confinement_root: loaded.confinement_root.clone(),
+            },
+        };
+        Ok(loaded)
     }
 
     /// The hash that a run of it as it is now would write in its state. `None`
     /// for a text that can't be loaded.
     fn digest(&self, runtime: Option<&electricity_value::Value>) -> Option<String> {
-        let loaded = load_use_child(&self.file, self.brought_in(), runtime);
-        loaded.ok()?.content_digest()
+        if let Some(kept) = &self.kept {
+            return Some(kept.hash.clone());
+        }
+        self.load(runtime).ok()?.content_digest()
     }
 }
 
@@ -2173,6 +2305,47 @@ fn with_own_library(
     electricity_config::merge_runtime(config_runtime.as_ref(), Some(&own))
 }
 
+/// The first of the *kept* texts that ran in every pass, by the hashes in *ran*, or, as
+/// long as those say nothing, the first, with which the run began.
+fn kept_text<'k>(
+    mut kept: impl Iterator<Item = &'k KeptText>,
+    ran: &RecordedHashes,
+) -> Option<KeptText> {
+    let kept = kept.find(|kept| ran.values().all(|ran| *ran == kept.hash))?;
+    kept.copy.is_file().then(|| kept.clone())
+}
+
+/// The document of the `use` step that *steps* lead to, with the text that the run's
+/// folder has of it. That is known by the steps, for its file can be gone; or else by
+/// the file, when a document around it is another one than at the start.
+fn find_use_child_of_run(
+    source: &UseSource,
+    steps: &[UseStep],
+    ran: &RecordedHashes,
+    ctx: &WalkCtx,
+) -> Option<UseChild> {
+    let kept = ctx.before.kept.iter();
+    let of_steps = kept
+        .clone()
+        .filter(|kept| kept.used_by.iter().any(|its| its == steps));
+    if let Some(kept) = kept_text(of_steps, ran) {
+        let file = kept.file.clone();
+        let child = match source {
+            UseSource::Path(_) => UseChild::at_path(file, ctx),
+            _ => UseChild::of_library(file, ctx),
+        };
+        return Some(UseChild {
+            kept: Some(kept),
+            ..child
+        });
+    }
+    let child = find_use_child(source, ctx)?;
+    Some(UseChild {
+        kept: kept_text(kept.filter(|kept| kept.file == child.file), ran),
+        ..child
+    })
+}
+
 /// The document that a `use` step names, found in the engine's own
 /// order (cof's `core/use.py::UseRuntime._find_orchestration`,
 /// electricity's `exec/use_.rs::find_orchestration`): a `path:` on the disk, a
@@ -2189,18 +2362,8 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
         ),
         UseSource::Inline(_) | UseSource::InlineDocument(_) => return None,
     };
-    let runtime = ctx.libraries.runtime;
     if let Some(file) = file {
-        let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
-        let came_in = match is_entry {
-            true => Some(library::library_root(&file, runtime)),
-            false => ctx.came_in.map(Path::to_path_buf),
-        };
-        return Some(UseChild {
-            file,
-            came_in,
-            is_entry,
-        });
+        return Some(UseChild::at_path(file, ctx));
     }
     let entry = ctx
         .libraries
@@ -2208,11 +2371,7 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
         .as_ref()?
         .resolve(reference?)
         .ok()??;
-    Some(UseChild {
-        came_in: Some(library::library_root(&entry.path, runtime)),
-        file: entry.path,
-        is_entry: true,
-    })
+    Some(UseChild::of_library(entry.path, ctx))
 }
 
 /// Compiles the document that a `use` step names and grafts its root's
@@ -2223,44 +2382,45 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
 /// `use: inline` child. A compile error is kept in
 /// [`PlanTree::uncompiled_uses`] for osi to say, and one whose text isn't the
 /// one that the run used in `changed_uses` (issue #1225); a document osi doesn't
-/// find is not, since the run may find it from a working directory
-/// osi doesn't know.
+/// find is in `missing_uses`, of which osi says nothing, since the run may find it
+/// from a working directory osi doesn't know.
 fn try_graft_use(
     source: &UseSource,
     use_path: &EffectPath,
     trie: &mut TrieNode,
     ctx: &mut WalkCtx,
 ) {
-    let Some(child) = find_use_child(source, ctx) else {
+    let name = match source {
+        UseSource::Path(name) | UseSource::Ref(name) | UseSource::Orchestration(name) => {
+            name.clone()
+        }
+        UseSource::Inline(_) | UseSource::InlineDocument(_) => return,
+    };
+    let path = display_path(use_path);
+    let mut steps = ctx.use_steps.clone();
+    steps.push(UseStep {
+        path: path.clone(),
+        document: name.clone(),
+    });
+    let replaced = ctx.before.replaced;
+    let mut ran = replaced.map_or_else(Default::default, |plan| plan.what_ran(&steps));
+    if let Some(state) = ctx.before.state {
+        ran.extend(text_of_run::recorded_hashes(state, &steps));
+    }
+    let Some(child) = find_use_child_of_run(source, &steps, &ran, ctx) else {
+        ctx.missing_uses.push(MissingUse { steps, ran });
         return;
     };
     let real = document_path(&child.file);
     if ctx.cycle_guard.contains(&real) {
         return;
     }
-    let path = display_path(use_path);
-    let name = match source {
-        UseSource::Path(name) | UseSource::Ref(name) | UseSource::Orchestration(name) => {
-            name.clone()
-        }
-        _ => path.clone(),
-    };
-    let mut steps = ctx.use_steps.clone();
-    steps.push(UseStep {
-        path: path.clone(),
-        document: name.clone(),
-    });
     let mut used = UsedDocument {
-        ran: ctx
-            .replaced
-            .map_or_else(Default::default, |plan| plan.what_ran(&steps)),
+        ran,
         steps,
         digest: None,
         child: child.clone(),
     };
-    if let Some(state) = ctx.ran {
-        used.note_what_ran(state);
-    }
     if !used.ran.is_empty() && child.is_there() {
         used.digest = child.digest(ctx.libraries.runtime);
         if used.ran_another() {
@@ -2279,7 +2439,8 @@ fn try_graft_use(
             return;
         }
     };
-    let compiled = || child_program.document.as_ref()?.digest.clone();
+    let kept = child.kept.as_ref().map(|kept| kept.hash.clone());
+    let compiled = || kept.or_else(|| child_program.document.as_ref()?.digest.clone());
     used.digest = used.digest.or_else(compiled);
     ctx.used_documents.push(used);
 
@@ -2316,9 +2477,9 @@ fn try_graft_use(
             uncompiled_uses: ctx.uncompiled_uses,
             used_documents: ctx.used_documents,
             changed_uses: ctx.changed_uses,
+            missing_uses: ctx.missing_uses,
             use_steps: ctx.use_steps,
-            ran: ctx.ran,
-            replaced: ctx.replaced,
+            before: ctx.before,
             loader: ctx.loader,
         };
         if let NodeKind::Control(region) = &child_program.root.kind {
@@ -2853,7 +3014,8 @@ mod tests {
         };
         let loader = move |_: &UseChild| Ok(child_program.clone());
 
-        let plan = PlanTree::from_program_with_loader(&program, None, None, None, None, &loader);
+        let plan =
+            PlanTree::from_program_with_loader(&program, None, None, RanBefore::default(), &loader);
         assert!(plan.is_report_path("prime.first.status"));
     }
 
@@ -3556,7 +3718,8 @@ effects:
         };
         let loader = move |_: &UseChild| Ok(child_program.clone());
 
-        let plan = PlanTree::from_program_with_loader(&program, None, None, None, None, &loader);
+        let plan =
+            PlanTree::from_program_with_loader(&program, None, None, RanBefore::default(), &loader);
         let m = plan
             .match_path("prime.first.c_nap")
             .expect("the use child's own root should be stripped, grafting c_nap directly under prime.first");

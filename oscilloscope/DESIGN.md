@@ -3327,7 +3327,9 @@ code (`Loaded::content_digest`, and `legacy_sha256` for a state from before #407
 prompts count too. The texts are, in this order: the one `--plan` names, or the file that `--as` ran
 (`runtime.last_run.text_path`), or the document's own file; then the copy in the run's
 folder (`text_of_run::copy_in`: `document` with the document's extension), which Circuitry Studio and
-`osi <doc>` leave there. The first with the run's hash gives the plan. What a copy names is looked for
+`osi <doc>` leave there. The first with the run's hash gives the plan. Circuitry Studio also keeps the text of
+each document that the run uses, and names them all with their hashes (`DocumentOfRun::kept`); such a text
+comes before every other, also for a `use` step that hasn't begun. osi itself names none. What a copy names is looked for
 from the document's own path, as with `--as`. osi never writes over a file that is there: in a used
 `--out-dir`, `document.yml` can be the user's own.
 

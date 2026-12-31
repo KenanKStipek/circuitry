@@ -214,7 +214,7 @@ impl Watched {
             let folder = folder
                 .zip(note)
                 .map(|(path, note)| RunFolder { path, note });
-            self.error = folder.and_then(|folder| folder.printed());
+            self.error = folder.and_then(|folder| folder.printed(&self.computer.places.home));
         }
         is_new || is_other
     }

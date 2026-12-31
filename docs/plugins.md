@@ -82,6 +82,11 @@ iteration or branch, so pairs from sibling branches interleave and a hook can
 be entered from several threads at once: a plugin that keeps state across
 calls guards it with a lock, as every bundled runtime plugin does.
 
+`state` in these calls has a copy of each container around the effect, with its `meta`,
+because the other branches go on writing there. So a hook can go through all of it. Treat it
+as read-only: what a hook writes into those copies, or at the top of `state`, is lost, and
+what it writes elsewhere can disturb a step that reads the state at that moment.
+
 A `use` effect fires its own pair and its child orchestration's effects fire
 theirs inside it, at paths namespaced under the use node: a child effect
 `greet` inside `use: sub` reports as `prime.sub.greet`, and a `use` nested in
