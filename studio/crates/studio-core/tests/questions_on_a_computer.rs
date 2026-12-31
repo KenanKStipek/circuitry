@@ -1290,7 +1290,11 @@ exit 1
                 ("ship", Done),
                 ("hold", Skipped),
             ];
-            assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
+            // What was left out is known once the engine has written its state, a moment after it has
+            // told of the end.
+            page.wait("the steps at the end", |page| {
+                at_the_end(page) == with(&ended)
+            });
 
             // A run starts from one only as long as the state has it, and else it is said where.
             let from = |step: &str| {
