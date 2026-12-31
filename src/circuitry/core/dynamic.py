@@ -733,6 +733,14 @@ class DynamicRuntime:
                                 # It goes on inside, as in a chain. A copy: the other
                                 # branches show the state with this node in it meanwhile.
                                 isolated_stores[idx].state[branch_name] = deepcopy(existing)
+                            elif since is None:
+                                # It begins again. (After a restart, its node says that it had begun.)
+                                forget_names(
+                                    [branch_name],
+                                    str(idx),
+                                    store=child_store,
+                                    since=first_started_at(self.runtime_config),
+                                )
 
                     failed_before: set[int] = set()
                     has_begun: set[int] = set()

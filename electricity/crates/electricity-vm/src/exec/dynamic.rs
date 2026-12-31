@@ -937,7 +937,8 @@ fn execute_tree<'a>(
                     }
                     continue;
                 };
-                if let Some(existing) = dyn_node.borrow().get(&key(branch_name)).cloned() {
+                let existing = dyn_node.borrow().get(&key(branch_name)).cloned();
+                if let Some(existing) = existing {
                     let is_completed = match &existing {
                         crate::Slot::Node(n) => matches!(
                             store.child(n, &key("meta")),
@@ -959,6 +960,10 @@ fn execute_tree<'a>(
                     };
                     if let Some(node) = of_this_branch {
                         branches[idx].borrow_mut().insert(key(branch_name), node);
+                    } else if !resume.is_after_restart() {
+                        // It begins again. (After a restart, its node says that it had begun.)
+                        let ops = std::slice::from_ref(branch_op);
+                        Nodes::of_group(store, frame, dyn_node).forget_names([branch_name], &idx.to_string(), ops);
                     }
                 }
             }

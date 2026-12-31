@@ -659,15 +659,19 @@ def begin_step(
 def _begins_again(
     store: Store, effect: Any, place: str | None, *, runtime_config: Mapping[str, Any]
 ) -> bool:
-    """Whether the unfinished *effect* begins again as a whole, although it is a container: a
-    loop without a name, or a reflector that has no plan to go on in. Then what it had
-    left goes, and what was there before it is there again."""
+    """Whether the unfinished *effect* begins again as a whole: one step, a loop without a name,
+    or a reflector that has no plan to go on in. Then what it had left goes, and what was there
+    before it is there again. (A question goes on, and a group with ``resume: restart`` drops its
+    node itself.)"""
     from .loop import LoopDefinition
     from .reflector import ReflectorDefinition, goes_on_in_a_plan
 
-    if isinstance(effect, ReflectorDefinition):
+    is_step = not isinstance(effect, _containers()) and not is_question(effect)
+    if isinstance(effect, ReflectorDefinition) or (is_step and getattr(effect, "name", None)):
         node = store.state.get(effect.name)
-        if not isinstance(node, dict) or goes_on_in_a_plan(effect, node):
+        if not isinstance(node, dict):
+            return False
+        if isinstance(effect, ReflectorDefinition) and goes_on_in_a_plan(effect, node):
             return False
         # There is no step of this name in what runs now but this one: a later one is
         # forgotten already, and an earlier one counts.
@@ -707,22 +711,25 @@ def is_question(effect: Any) -> bool:
     return isinstance(effect, ToolDefinition) and is_ask(effect.provider)
 
 
-def can_go_on(effect: Any) -> bool:
-    """Whether a resumed run can go into *effect*, instead of running it anew."""
+def _containers() -> tuple[type, ...]:
     from .conditional import ConditionalDefinition
     from .dynamic import DynamicDefinition
     from .loop import LoopDefinition
     from .reflector import ReflectorDefinition
     from .use import UseDefinition
 
-    containers = (
+    return (
         ConditionalDefinition,
         DynamicDefinition,
         LoopDefinition,
         ReflectorDefinition,
         UseDefinition,
     )
-    return isinstance(effect, containers) and getattr(effect, "resume", None) != "restart"
+
+
+def can_go_on(effect: Any) -> bool:
+    """Whether a resumed run can go into *effect*, instead of running it anew."""
+    return isinstance(effect, _containers()) and getattr(effect, "resume", None) != "restart"
 
 
 def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = False) -> None:

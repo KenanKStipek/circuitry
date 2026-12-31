@@ -252,9 +252,9 @@ pub(super) fn forget_pass(store: &Store, frame: &Frame, node: &NodeRef, name: &s
     noted::forget_pass(store, node, name);
 }
 
-/// `core/resume.py::_begins_again`: whether the unfinished *op* begins again as a whole,
-/// although it is a container. Then what it had left goes, and what was there before it is
-/// there again.
+/// `core/resume.py::_begins_again`: whether the unfinished *op* begins again as a whole: one
+/// step, a loop without a name, or a reflector that has no plan to go on in. Then what it had
+/// left goes, and what was there before it is there again.
 pub(super) fn begins_again(
     store: &Store,
     frame: &Frame,
@@ -263,13 +263,20 @@ pub(super) fn begins_again(
     place: Option<&RecordPlace>,
 ) -> bool {
     if let NodeKind::Leaf(leaf) = &op.kind {
-        let (LeafKind::Reflector(reflector), Some(name)) = (leaf.as_ref(), &op.name) else {
+        let Some(name) = &op.name else {
             return false;
         };
         let Ok(Some(node)) = store.child(parent, &key(name)) else {
             return false;
         };
-        if super::reflector::goes_on_in_a_plan(store, reflector, &node) {
+        let goes_on = match leaf.as_ref() {
+            LeafKind::Reflector(reflector) => {
+                super::reflector::goes_on_in_a_plan(store, reflector, &node)
+            }
+            LeafKind::Use(_) => true,
+            _ => super::tool::is_question(op),
+        };
+        if goes_on {
             return false;
         }
         let ops = std::slice::from_ref(op);
