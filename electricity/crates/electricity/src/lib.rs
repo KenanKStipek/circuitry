@@ -2566,7 +2566,8 @@ pub async fn run_orchestration_with_config(
     if !preflight_errors.is_empty() {
         fail!(format!(
             "Preflight failed: {}. Re-run with --skip-preflight to bypass.",
-            preflight_errors.join("; ")
+            // Some of them are whole sentences.
+            preflight_errors.join("; ").trim_end_matches('.')
         ));
     }
     warnings.extend(electricity_config::preflight::format_preflight_warnings(

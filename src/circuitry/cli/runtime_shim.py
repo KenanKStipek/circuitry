@@ -1531,7 +1531,7 @@ def run(req: RunRequest) -> RunResult:
             if preflight_errors:
                 raise RuntimeError(
                     "Preflight failed: "
-                    + "; ".join(preflight_errors)
+                    + "; ".join(preflight_errors).removesuffix(".")
                     + ". Re-run with --skip-preflight to bypass."
                 )
             warnings.extend(format_preflight_warnings(soft_results))
