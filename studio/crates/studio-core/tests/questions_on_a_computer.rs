@@ -942,10 +942,13 @@ exit 1
         assert_eq!(of(&run).went_on_in.as_ref(), Some(&of("f1a57000-run").name));
     }
 
-    /// As `cof answer` does it, with the arguments that the run had.
+    /// As `cof answer` does it, with the arguments that the run had. Whoever goes on empties the
+    /// events of the run before its own first line is there, and the Studio can look just then.
     #[test]
     fn a_run_that_goes_on_in_a_terminal_in_the_same_files_stays_in_its_place() {
-        for (engine, path) in engines() {
+        let engines =
+            engines().flat_map(|(engine, path)| [false, true].map(|it| (engine, path.clone(), it)));
+        for (engine, path, is_slow) in engines {
             let desk = Desk::new();
             let document = ship(&desk);
             let mut page = desk.open();
@@ -960,6 +963,11 @@ exit 1
             let sent =
                 r#"{"v": 1, "answer": "now", "from": "terminal", "at": "2026-12-29T10:00:00Z"}"#;
             std::fs::write(answer, sent).unwrap();
+            if is_slow {
+                let folder = desk.places.studio_state.join("runs").join(&run);
+                std::fs::File::create(folder.join("events.jsonl")).unwrap();
+                std::thread::sleep(Duration::from_millis(1500));
+            }
             let run_id = there.folder.file_name().unwrap();
             let mut command = Command::new(&path);
             command
