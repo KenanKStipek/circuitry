@@ -185,6 +185,8 @@ class DrawnTerminal:
         # What was typed before it was put off is still there.
         form = self._forms.setdefault(id(asked), DrawnForm(asked.question, size=size, today=today, places=asked.places))
         form.resize(size)
+        if asked.ctrl_c is not None:
+            form.ctrl_c_does(asked.ctrl_c, as_esc=True)
         self._shows = _Shown(asked, form, size=size)
         bell = "" if asked.was_announced else "\a"
         asked.was_announced = True

@@ -345,8 +345,8 @@ describe("a run that asks a person", () => {
     return asked()!;
   };
   /** A field that somebody types into. */
-  const typing = () => {
-    const field = document.body.appendChild(document.createElement("input"));
+  const typing = (type = "text") => {
+    const field = document.body.appendChild(Object.assign(document.createElement("input"), { type }));
     field.focus();
     return field;
   };
@@ -377,19 +377,22 @@ describe("a run that asks a person", () => {
     expect(opened.watching.selected()?.step).toBe("effects[0]");
   });
 
-  it("doesn’t select a question while somebody types, and does when they are done", async () => {
-    const opened = await begin();
-    const { watching, pass } = opened;
-    watching.select("effects[0]");
-    const field = typing();
-    const id = await waits(opened);
-    expect(watching.question()).toBeNull();
-    field.remove();
-    // With the next news of the run.
-    await watching.open(watching.run()!.run.id);
-    await pass(0);
-    expect(watching.question()).toBe(id);
-  });
+  it.each(["text", "radio"])(
+    "doesn’t select a question while somebody is at a field (%s), and does when they are done",
+    async (type) => {
+      const opened = await begin();
+      const { watching, pass } = opened;
+      watching.select("effects[0]");
+      const field = typing(type);
+      const id = await waits(opened);
+      expect(watching.question()).toBeNull();
+      field.remove();
+      // With the next news of the run.
+      await watching.open(watching.run()!.run.id);
+      await pass(0);
+      expect(watching.question()).toBe(id);
+    },
+  );
 
   it("selects each question once: who goes away from it stays away", async () => {
     const opened = await begin();

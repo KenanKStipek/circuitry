@@ -51,10 +51,12 @@ mod goes_on;
 mod keep;
 mod model;
 mod tries;
+mod unsaved;
 
 pub use keep::{Keep, KeptFile, OpenText};
 pub use model::ChosenModel;
 pub use tries::{TryInput, TryPrompt, TryReply, TryStatus, TryStep, TryView, TryWith};
+pub use unsaved::{StartOf, UnsavedUsed};
 
 /// What the page is told, in this order: something whole, then its changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]

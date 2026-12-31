@@ -20,7 +20,7 @@ use studio_core::run_reader::Computer;
 use studio_core::run_view::LocalZone;
 use studio_core::runs::{
     BeforeRun, BeforeStart, ChosenModel, EarlierLine, Engines, GoOnWith, Keep, LastRun, News,
-    OpenText, RunInput, RunOptions, Runs, TryStep, TryView, TryWith,
+    OpenText, RunInput, RunOptions, Runs, StartOf, TryStep, TryView, TryWith, UnsavedUsed,
 };
 use studio_core::settings::SettingsFile;
 use studio_core::shell;
@@ -319,6 +319,20 @@ pub fn last_run(
 ) -> Result<Option<LastRun>, String> {
     let (document, _) = self::document(&studio, &document)?;
     Ok(runs.get(&app).last_run(&document))
+}
+
+/// Which of the open folder's files `names` is read by what is about to start. They have changes in the
+/// page that aren't saved.
+#[tauri::command(async)]
+pub fn unsaved_used(
+    app: AppHandle,
+    studio: State<'_, Studio>,
+    runs: State<'_, StudioRuns>,
+    of: StartOf,
+    names: Vec<String>,
+) -> Result<UnsavedUsed, String> {
+    let folder = studio.file.folder().ok_or("No folder is open")?;
+    runs.get(&app).unsaved_used(&of, &folder, &names)
 }
 
 /// What there is to say and to ask before a new run goes on from `step`, a row of `run`.

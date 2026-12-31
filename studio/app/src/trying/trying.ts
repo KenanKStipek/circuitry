@@ -7,6 +7,7 @@ import type {
   OpenText,
   RunNews,
   RunOptions,
+  StartOf,
   TryStep,
   TryView,
   TryWith,
@@ -23,7 +24,7 @@ export const AS_IT_RAN = "as-it-ran";
 export const isTryGoing = ({ status }: TryView) => status === "waits" || status === "runs" || status === "stopping";
 
 /** What is asked before something starts from a step of a run, or before a text is changed: one dialog for all. */
-export type StartAsked = { run: string; step: string; before: BeforeStart; problem: string | null } & (
+export type StartAsked = { run: string; step: string; before: BeforeStart; problem: string | null; unsaved: string[] } & (
   | { what: "try"; changed: TryWith }
   | { what: "go-on"; value: GoOnWith }
   /** The person hasn't said yet whether the step runs again or has a value of theirs, `now` its own. */
@@ -32,8 +33,12 @@ export type StartAsked = { run: string; step: string; before: BeforeStart; probl
 /** The files as they would be, and what has changed in them since the run. */
 export type KeepAsked = { files: OpenText[]; notes: string[] };
 
-/** Whether there is anything to say before it starts. *leaves* is where its prompts go, if that is to be said. */
-const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart, leaves = run.model.leaves) =>
+/**
+ * Whether there is anything to say before it starts. *unsaved* are files that it may read, and *leaves* is where its
+ * prompts go, if that is to be said.
+ */
+const hasToAsk = ({ asks, notes, cannot, run }: BeforeStart, unsaved: string[], leaves = run.model.leaves) =>
+  unsaved.length > 0 ||
   asks.length > 0 ||
   notes.length > 0 ||
   cannot !== null ||
@@ -56,12 +61,17 @@ export type TryingStart = {
   failed: (error: unknown) => void;
   /** The texts that are open in the editors. */
   openTexts: () => OpenText[];
+  /**
+   * Saves the files that aren't and that what starts reads. Answers with the others that it may read, or with null if one
+   * can't be saved: then nothing starts.
+   */
+  saveUsed: (of: StartOf) => Promise<string[] | null>;
   /** Puts new texts into the editors, where they can be undone. */
   change: (files: OpenText[]) => Promise<void>;
 };
 
 /** What was tried of a step of a run, and what there is to try. */
-export function createTrying({ core, failed, openTexts, change }: TryingStart) {
+export function createTrying({ core, failed, openTexts, saveUsed, change }: TryingStart) {
   // Plain values, for a signal has its new value only later.
   let its: TryStep | null = null;
   let all: TryView[] = [];
@@ -130,7 +140,10 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     if (before && isTryGoing(before) && !isTryGoing(view)) setTold(wordsOfEnd(view));
   };
 
-  const prompt = () => (its?.prompt && text !== withoutEnd(its.prompt.text) ? text + endOf(its.prompt.text) : null);
+  /** The prompt on the left, if it isn't the one that ran. */
+  const edited = () => (its?.prompt && text !== withoutEnd(its.prompt.text) ? text + endOf(its.prompt.text) : null);
+  /** What a try is told of it. That a file has it is no news, but the file can be another one by now: with a kept prompt. */
+  const prompt = () => (its?.prompt?.file != null ? text + endOf(its.prompt.text) : edited());
   const chosenTry = () => tries().find(({ id }) => id === chosen()) ?? null;
   /** What would be tried now: the text on the left, with the model of the chosen column. Null is the one that ran. */
   const changed = (model?: NamedModel): TryWith => {
@@ -184,6 +197,8 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     /** Opens a step of a run. Answers whether it can be tried, and says why not. */
     async open(run: string, row: string): Promise<boolean> {
       try {
+        // A prompt that is in a file is shown as it is on the disk.
+        if ((await saveUsed({ try: { run, step: row, changed: { prompt: null, model: null } } })) === null) return false;
         const found = await core.tryStepOf(run, row);
         if (found.cannot) {
           toast(found.cannot);
@@ -192,7 +207,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
         const known = await core.tries(run);
         its = found;
         text = texts.get(keyOf(found)) ?? withoutEnd(found.prompt?.text ?? "");
-        setIsEdited(prompt() !== null);
+        setIsEdited(edited() !== null);
         setStep(found);
         put(known.filter(({ step }) => step === row));
         setChosen(all.at(-1)?.id ?? AS_IT_RAN);
@@ -207,7 +222,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     setText(now: string) {
       text = now;
       if (its) texts.set(keyOf(its), now);
-      setIsEdited(prompt() !== null);
+      setIsEdited(edited() !== null);
     },
     changed,
     /** Goes to the column beside the chosen one. */
@@ -224,10 +239,12 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
       setModelsOpen(false);
       const wanted = changed(model);
       try {
+        const unsaved = await saveUsed({ try: { run, step, changed: wanted } });
+        if (unsaved === null) return;
         const before = await core.beforeTry(run, step, wanted);
         const { leaves } = before.run.model;
-        if (hasToAsk(before, said.has(`${run} ${leaves}`) ? null : leaves))
-          ask({ what: "try", run, step, before, changed: wanted, problem: null });
+        if (hasToAsk(before, unsaved, said.has(`${run} ${leaves}`) ? null : leaves))
+          ask({ what: "try", run, step, before, changed: wanted, problem: null, unsaved });
         else await startTry(run, step, wanted, before);
       } catch (error) {
         failed(error);
@@ -236,8 +253,10 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     /** Asks how a new run goes on from a step, which is `now` what it was. */
     async askGoOn(run: string, step: string, name: string, now: string | null) {
       try {
+        const unsaved = await saveUsed({ go_on: run });
+        if (unsaved === null) return;
         const before = await core.beforeGoOn(run, step, "nothing");
-        ask({ what: "choose", run, step, before, name, now, problem: null });
+        ask({ what: "choose", run, step, before, name, now, problem: null, unsaved });
       } catch (error) {
         failed(error);
       }
@@ -260,9 +279,11 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
       if (!it) return null;
       const value: GoOnWith = { try: it.id };
       try {
+        const unsaved = await saveUsed({ go_on: it.run });
+        if (unsaved === null) return null;
         const before = await core.beforeGoOn(it.run, it.step, value);
-        if (!hasToAsk(before)) return await goOn(it.run, it.step, value, before);
-        ask({ what: "go-on", run: it.run, step: it.step, before, value, problem: null });
+        if (!hasToAsk(before, unsaved)) return await goOn(it.run, it.step, value, before);
+        ask({ what: "go-on", run: it.run, step: it.step, before, value, problem: null, unsaved });
       } catch (error) {
         failed(error);
       }
@@ -304,7 +325,7 @@ export function createTrying({ core, failed, openTexts, change }: TryingStart) {
     },
     /** Puts the text into the document, or into the file that has the prompt. Nothing is saved. */
     async keep() {
-      const now = prompt();
+      const now = edited();
       if (!its || now === null) return;
       try {
         const kept = await core.keep(its.run, its.step, { prompt: now, model: null }, openTexts());

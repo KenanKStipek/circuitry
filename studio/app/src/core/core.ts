@@ -38,6 +38,8 @@ import type {
   RunNews_Serialize,
   RunOptions_Serialize,
   RunView_Serialize,
+  StartOf_Serialize,
+  UnsavedUsed,
   SavedTheme_Serialize,
   Settings_Serialize,
   Step_Serialize,
@@ -163,7 +165,9 @@ export interface RecordedForm extends Pick<OpenedQuestion, "form" | "draft" | "l
   name: string;
   when: (string | null)[];
 }
-export type { Became };
+export type { Became, UnsavedUsed };
+/** What is about to start: a document, a new run from a step of an earlier one, or a try. */
+export type StartOf = StartOf_Serialize;
 export type RunNews = RunNews_Serialize;
 export type RunView = RunView_Serialize;
 export type RunChange = RunChange_Serialize;
@@ -241,6 +245,11 @@ export interface Core {
   lookForElectricity(): Promise<ElectricityReport>;
   /** Whether the app's own replaces the older one that the report `asked` about. */
   replaceElectricity(asked: OlderElectricity, replace: boolean): Promise<ElectricityReport>;
+  /**
+   * Which of the open folder's files `names`, which aren't saved, are read by what starts. Where one of them is a
+   * document, only that is told: what else is read is known once it is saved.
+   */
+  unsavedUsed(of: StartOf, names: string[]): Promise<UnsavedUsed>;
   /** What a document of the open folder needs and takes. Nothing of it is run. */
   beforeRun(document: string): Promise<BeforeRun>;
   /**

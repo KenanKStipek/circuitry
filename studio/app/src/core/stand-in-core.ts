@@ -105,7 +105,8 @@ const electricityThere: Record<string, Engines["electricity"]> = {
  * kept by the browser, and folders for documents and for themes that are only in memory. `?platform=windows` in the address
  * shows another system's keys, and `?theme=nord` starts with another theme. Runs are recorded too
  * (`stand-in-runs.ts`). `?electricity=new` is a first start, `?electricity=older` one with somebody
- * else's older electricity; `&looks=3000` finds it only after three seconds.
+ * else's older electricity; `&looks=3000` finds it only after three seconds. With `?menu=first` its keys go to the menu, and
+ * the page doesn't hear them, as with the native one.
  */
 export function standInCore(address = new URLSearchParams(location.search)): Core {
   const platform = (address.get("platform") ?? "macos") as Platform;
@@ -129,7 +130,20 @@ export function standInCore(address = new URLSearchParams(location.search)): Cor
     appInfo: async () => ({ version: "0.0.0", platform }),
     inspect: (_path, text) => inspectLikeRecorded(text),
     checkDocument: (_path, text) => inspectLikeRecorded(text),
-    setMenu: async () => {},
+    async setMenu(commands, onChosen) {
+      if (address.get("menu") !== "first") return;
+      const mod = platform === "macos" ? "metaKey" : "ctrlKey";
+      const hear = (event: KeyboardEvent) => {
+        if (!event.isTrusted || !event[mod]) return;
+        const keys = `CmdOrCtrl+${event.shiftKey ? "SHIFT+" : ""}${event.key.toUpperCase()}`;
+        const command = commands.find(({ accelerator }) => accelerator === keys);
+        if (!command) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        onChosen(command.id);
+      };
+      window.addEventListener("keydown", hear, true);
+    },
     setUnsaved: async () => {},
     onLeave: async () => {},
     leave: async () => {},
