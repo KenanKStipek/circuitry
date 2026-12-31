@@ -399,7 +399,10 @@ that never began, so that the state of an earlier run stays (#1275).
 osi's run directory has no earlier one, so osi leaves a state there
 itself: `runtime.last_run` with an id, the times and no effects
 (`oscilloscope_core::refused`). That way the history and Runs have the
-start that failed, too.
+start that failed, too. Circuitry Studio does the same in its runs'
+folders. The state has the hash that the engine would have written, or,
+for a document that can't be loaded, that of its bytes, so that osi
+doesn't say that the document has changed.
 
 - `electricity run <orchestration.yml> --config <config.json> -e k=v...
   [--profile <path>] [--state <file>] --out <dir>/state.json [--events
@@ -424,12 +427,12 @@ start that failed, too.
   `Error: <text>` on stderr; an invalid document or a refusal prints
   `cof`'s own `{"ok":false, "error":...,"warnings":[...],
   "state_out":...}` shape on stdout instead, which osi's existing
-  `read_stdout_json_error`/`failure_reason_fallback`/`run_status`
+  `refused::printed_error`/`failure_reason_fallback`/`run_status`
   (DESIGN.md §2.1 rule 7) already read engine-agnostically -- nothing
   engine-specific was needed there. (A missing orchestration file is
   the one exception, on both engines: a plain `Error: Orchestration
-  not found: ...` on stdout, not the JSON shape -- `read_stdout_json_
-  error` doesn't parse that line either, so the summary falls back to
+  not found: ...` on stdout, not the JSON shape -- `printed_error`
+  doesn't parse that line either, so the summary falls back to
   "aborted (no final state)" there, same as `cof`; this predates this
   PR.)
 - `--events`/`--live-state` are electricity's own, in `cof`'s exact

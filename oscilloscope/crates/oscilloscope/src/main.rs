@@ -59,7 +59,8 @@ use oscilloscope_core::observe::{
     read_step_transcript,
 };
 use oscilloscope_core::plan::{LookedAgain, PlanTree, RunInputs};
-use oscilloscope_core::text_of_run::{DocumentOfRun, copy_in};
+use oscilloscope_core::refused::{self, RefusedStart};
+use oscilloscope_core::text_of_run::{DocumentOfRun, copy_in, hash_of};
 use oscilloscope_core::theme::{Loaded, Origin};
 use oscilloscope_core::transcript::StepTranscript;
 
@@ -588,25 +589,26 @@ fn keep_document(orchestration: &Path, run_dir: &Path) {
     }
 }
 
-/// Leaves a state for a start that the engine refused before the first step. The engine writes
-/// none then, so that the one of an earlier run stays (#1275). This folder has no earlier one,
-/// and whoever looks into Runs the next morning wants to see that it failed, too.
+/// Leaves a state for a start that the engine refused before the first step
+/// ([`oscilloscope_core::refused`]), so that the history and Runs have it.
 fn leave_state_if_refused(child: &mut SupervisedChild, spec: &RunSpec) {
-    use std::os::unix::fs::OpenOptionsExt;
     if spec.live_state_path().exists() || spec.out_path().exists() {
         return;
     }
     // Also for what it has printed.
     let _ = child.wait();
-    if read_stdout_json_error(&spec.stdout_path()).is_none() {
+    if !refused::was_refused(&spec.run_dir) {
         return;
     }
-    let state = oscilloscope_core::refused::state_of(spec, child.started());
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    if let Ok(mut file) = options.open(spec.out_path()) {
-        let _ = file.write_all(state.to_string().as_bytes());
-    }
+    let config = config_of_a_plan(spec.config.as_deref());
+    let config = config.as_ref().map(|config| config.path());
+    let _ = refused::leave_state(&RefusedStart {
+        document: &spec.orchestration,
+        document_hash: hash_of(&spec.orchestration, None, config),
+        label: spec.label.as_deref(),
+        folder: &spec.run_dir,
+        started: child.started(),
+    });
 }
 
 fn build_engine(
@@ -4052,30 +4054,6 @@ fn run_tui(
     std::process::exit(i32::from(code));
 }
 
-/// `cof`'s own pre-execution failure shape (DESIGN.md §4.1): with no
-/// orchestration ever started, it prints exactly `{"ok":false,
-/// "error":"..."}` to stdout and nothing reaches `--live-state`/`--out`
-/// at all. Parsed as a stream of whole JSON values, not split by
-/// line: stdout is a pipe, so a real `cof` pretty-prints that object
-/// across several lines (`console.print_json`'s default), and a
-/// line-by-line scan never finds it there -- only against a fixture
-/// someone had already flattened to one line by hand.
-fn read_stdout_json_error(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut found = None;
-    for value in serde_json::Deserializer::from_str(&text)
-        .into_iter::<serde_json::Value>()
-        .filter_map(Result::ok)
-    {
-        if value.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
-            if let Some(error) = value.get("error").and_then(serde_json::Value::as_str) {
-                found = Some(error.to_string());
-            }
-        }
-    }
-    found
-}
-
 /// The engine's own last word when neither state nor stdout said
 /// anything at all (the last-resort reason): a trimmed, non-empty
 /// line from the very end of its stderr tee.
@@ -4097,7 +4075,7 @@ fn failure_reason_fallback(run_dir: &Path, model: &RunModel) -> Option<String> {
     model
         .run_end_error()
         .map(str::to_string)
-        .or_else(|| read_stdout_json_error(&run_dir.join("stdout.txt")))
+        .or_else(|| refused::printed_error(&run_dir.join("stdout.txt")))
         .or_else(|| last_nonempty_stderr_line(&run_dir.join("stderr.txt")))
 }
 
@@ -10535,25 +10513,6 @@ mod tests {
         assert!(
             printed[printed.len() - 2].contains("✓ prime.hello"),
             "{printed:?}"
-        );
-    }
-
-    #[test]
-    fn read_stdout_json_error_parses_a_pretty_printed_object() {
-        // A real `cof`, with stdout as a pipe, pretty-prints its
-        // pre-execution failure object across several lines -- a
-        // line-by-line scan never finds it there, only a fixture
-        // already flattened to one line by hand.
-        let dir = tempfile::tempdir().unwrap();
-        let stdout_path = dir.path().join("stdout.txt");
-        std::fs::write(
-            &stdout_path,
-            "{\n  \"ok\": false,\n  \"error\": \"Orchestration validation failed: bad type\",\n  \"warnings\": []\n}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            read_stdout_json_error(&stdout_path),
-            Some("Orchestration validation failed: bad type".to_string())
         );
     }
 

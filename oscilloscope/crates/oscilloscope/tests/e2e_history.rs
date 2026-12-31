@@ -765,6 +765,58 @@ fn a_refused_start_is_recorded_as_failed_on_electricity() {
     a_refused_start_is_recorded_as_failed("electricity", ELECTRICITY_CONFIG);
 }
 
+/// The document has a prompt in a file of its own, which counts for its hash. Nobody has written
+/// to either, so the finished screen doesn't say so.
+fn a_refused_start_has_the_document_that_it_began_with(engine: &str, config: &str) {
+    let home = TestHome::new();
+    let work = tempfile::tempdir().unwrap();
+    write_doc(work.path(), "ask.md", "Which?");
+    let doc = write_doc(
+        work.path(),
+        "do.yml",
+        "interface: {inputs: {who: {type: string, required: true}}}\n\
+         effects:\n  - {name: ask, type: prompt, template: {file: ask.md}}\n",
+    );
+    let config = write_doc(work.path(), "config.json", config);
+    let run_dir = work.path().join("run");
+    let args = [
+        doc.as_os_str(),
+        config.as_os_str(),
+        "--engine".as_ref(),
+        engine.as_ref(),
+        "--out-dir".as_ref(),
+        run_dir.as_os_str(),
+    ];
+    let (mut master, slave_path) = open_pty();
+    let captured = drain_continuously(master.try_clone().expect("dup the pty master"));
+    let osi = AutoKill::new(spawn_osi_on_pty(&home, &slave_path, &args));
+    wait_for_screen_text(&captured, "who", Duration::from_secs(30));
+    // It looks at the document every two seconds.
+    std::thread::sleep(Duration::from_millis(2500));
+    let screen = wait_for_screen_text(&captured, "who", Duration::from_secs(30));
+    assert!(!screen.contains("changed"), "{screen}");
+    send_bytes(&mut master, b"q");
+    wait_with_timeout(osi.into_inner(), Duration::from_secs(30));
+}
+
+#[test]
+fn a_refused_start_has_the_document_that_it_began_with_on_cof() {
+    if !e2e_enabled() {
+        eprintln!("skipping: OSI_E2E_COF not set or cof not on PATH");
+        return;
+    }
+    a_refused_start_has_the_document_that_it_began_with("cof", SCRIPTED_CONFIG);
+}
+
+#[test]
+fn a_refused_start_has_the_document_that_it_began_with_on_electricity() {
+    if !e2e_electricity_enabled() {
+        eprintln!("skipping: OSI_E2E_ELECTRICITY not set or electricity not on PATH");
+        return;
+    }
+    a_refused_start_has_the_document_that_it_began_with("electricity", ELECTRICITY_CONFIG);
+}
+
 /// A record's phases on a real engine: each says whether it did work,
 /// which an `if` whose branch didn't run did not.
 fn phases_say_whether_they_did_work(engine: &str) {

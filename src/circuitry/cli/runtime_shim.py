@@ -1142,8 +1142,7 @@ def run(req: RunRequest) -> RunResult:
         tell_programs(run_id)
         # Assigned here, immediately, rather than right before execution:
         # `on_run_start` plugins and preflight both run before that point, and
-        # a run that fails before then (preflight, adapter resolution) still
-        # writes `--out`. A new run that only begins with a saved state
+        # see the state. A new run that only begins with a saved state
         # (`--state`/persistence) gets new ones. One that goes on in an
         # earlier run keeps its: the steps it reuses can have named files by
         # them. So `_run_id` isn't always this run's id, which is in
