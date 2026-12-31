@@ -19,7 +19,7 @@ import pytest
 
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
 from .test_kept_state_random import _comparable
-from .test_paused_run_parity import _ASKS, _PAIRS, _Runs, _writes
+from .test_paused_run_parity import _ASKS, _PAIRS, _fails_until, _Runs, _writes
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
 
@@ -253,3 +253,42 @@ def test_a_run_that_has_ended_is_tried_again_from_its_first_failure(folders: Any
     (folder.runs.work / "ended.json").write_text(folder.out.read_text())
     again = folder.ends(folder.start(second, "doc.yml", "--state", "ended.json", "--resume", "it"))
     assert (again["code"], again["log"]) == (1, [*begins, "lint", "two", "bad", "clean"])
+
+
+#: What a run does that is tried again after a failure, and that dies at its question.
+_TRIED_AGAIN = {
+    "a branch that waits for its turn": (
+        f"effects: [{{type: dynamic, name: all, flow: tree, max_concurrency: 1, effects: [{{type: dynamic, name: a, effects: [{_fails_until('fixed', 'one')}, {_asks()}]}}, {_fails_until('fixed', 'two')}, {{type: use, name: c, path: child.yml, expect: {{mode: cel, expr: 'value.said == \"yes\"'}}}}]}}, {_does('last')}]",
+        ["one", "two", "last"],
+    ),
+    "a finally": (
+        f"effects: [{_fails_until('fixed', 'one')}]\nfinally: [{_does('note')}, {_asks()}, {_does('clean')}]",
+        ["one", "note", "clean"],
+    ),
+    "a pass": (
+        f"effects: [{{type: loop, name: all, each: {{in: input.items, as: it}}, body: [{_fails_until('fixed', 'one')}, {_asks()}, {_does('sent')}]}}, {_fails_until('fixed', 'two')}]",
+        [*["one", "sent"] * 3, "two"],
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("what", _TRIED_AGAIN)
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_had_failed_in_an_earlier_try_is_done_again(folders: Any, what: str, first: str, second: str) -> None:
+    """With `--resume`, somebody asked for that. The run that does it is killed, and hadn't got there."""
+    document, does = _TRIED_AGAIN[what]
+    folder = folders(document)
+    work = folder.runs.work
+    says = "if test -e fixed; then printf yes; else printf no; fi"
+    (work / "child.yml").write_text(
+        "interface: {outputs: {said: prime.says.value}}\n"
+        f"effects: [{{type: tool, name: says, provider: shell, params: {{command: sh, allowed_commands: [sh], args: [-c, '{says}']}}}}]"
+    )
+    failed = folder.start(first, "doc.yml", "--state", "input.json")
+    assert _answers_until_the_end(folder, failed, [])["code"] == 1
+    (work / "ended.json").write_text(folder.out.read_text())
+    (work / "log").unlink(missing_ok=True)
+    (work / "fixed").touch()
+    again = folder.start(first, "doc.yml", "--state", "ended.json", "--resume", "it")
+    ended = _answers_until_the_end(folder, again, [second, first])
+    assert (ended["code"], ended["log"]) == (0, does), ended["error"]

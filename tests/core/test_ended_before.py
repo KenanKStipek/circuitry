@@ -14,6 +14,9 @@ from circuitry.core.resume import (
     has_ended,
 )
 
+#: When the try began in which these had ended.
+_SINCE = "2026-12-31T11:00:00+00:00"
+
 
 def _node(**meta: Any) -> dict[str, Any]:
     return {"value": None, "meta": {"completed_at": "2026-12-31T12:00:00+00:00", "error": None, **meta}}
@@ -29,12 +32,14 @@ def _node(**meta: Any) -> dict[str, Any]:
         (_node(error="no", attempts=[{}]), False),  # A tool there.
         (_node(error="no", attempts=[{}, {}], retries_used=1), True),
         (_node(error="no", refused=True), False),  # Electricity couldn't run it.
+        (_node(error="no", completed_at="2026-12-31T10:59:59+00:00"), False),  # In an earlier try.
+        (_node(completed_at="2026-12-31T10:59:59+00:00"), True),
         ({"value": 1}, False),
         (None, False),
     ],
 )
 def test_what_had_ended(node: Any, is_over: bool) -> None:
-    assert has_ended(node) is is_over
+    assert has_ended(node, _SINCE) is is_over
 
 
 def _effect(**fields: Any) -> Any:
@@ -61,13 +66,13 @@ _USE = {"type": "use", "path": "child.yml"}
     ],
 )
 def test_the_failure_that_is_handed_on(effect: dict[str, Any], meta: dict[str, Any], text: str | None) -> None:
-    failure = failure_to_hand_on(_effect(**effect), _node(**meta))
+    failure = failure_to_hand_on(_effect(**effect), _node(**meta), _SINCE)
     assert (None if failure is None else str(failure)) == text
 
 
 @pytest.mark.parametrize("after_restart", [True, False])
 def test_only_after_a_restart_a_failed_step_has_ended(after_restart: bool) -> None:
-    region = RegionResume(True, {AFTER_RESTART_KEY: True} if after_restart else {})
+    region = RegionResume(True, {AFTER_RESTART_KEY: _SINCE} if after_restart else {})
     failed, passes_over = _node(error="no"), _effect(**_TOOL, on_error="skip")
     region.raise_if_failed(passes_over, failed)
     assert region.reuses(0, failed) is after_restart

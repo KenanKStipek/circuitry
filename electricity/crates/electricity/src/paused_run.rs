@@ -19,6 +19,11 @@ fn text_of<'a>(run: &'a WaitingRun, key: &str) -> &'a str {
     text.unwrap_or_default()
 }
 
+/// When the try began in which *run* was: that of the first run, if it had gone on itself.
+pub(crate) fn try_since(run: &WaitingRun) -> &str {
+    text_of(run, "try_since")
+}
+
 /// The paused run with this id, or the beginning of it. None if there is none.
 ///
 /// # Errors

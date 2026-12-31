@@ -24,6 +24,15 @@ pub(crate) fn note_refusal(store: &Store, parent: &NodeRef, op: &Op, place: Opti
     }
 }
 
+/// `core/resume.py::of_earlier_try`: whether a step with this *meta* had failed before the
+/// try that began at *since*.
+pub(crate) fn of_earlier_try(store: &Store, meta: &NodeRef, since: &str) -> bool {
+    // Both engines write these in UTC, so that their order is the one of the texts.
+    let ended = store.peek(meta, &key("completed_at"));
+    let is_older = matches!(ended, Some(Slot::Value(Value::Str(ref ended))) if !ended.is_empty() && ended.as_str() < since);
+    is_older && is_set(store, meta, "error")
+}
+
 fn is_set(store: &Store, meta: &NodeRef, field: &str) -> bool {
     match store.peek(meta, &key(field)) {
         Some(Slot::Value(value)) => is_truthy(Some(&value)),
@@ -33,22 +42,24 @@ fn is_set(store: &Store, meta: &NodeRef, field: &str) -> bool {
 }
 
 /// `core/resume.py::has_ended`, of the *meta* of a node, or of the record of an `if` or a
-/// loop without a name: it finished, with an error or without.
-pub(crate) fn has_ended(store: &Store, meta: &NodeRef) -> bool {
+/// loop without a name: it finished, with an error in the try that began at *since*, or
+/// without.
+pub(crate) fn has_ended(store: &Store, meta: &NodeRef, since: &str) -> bool {
     let has = |field: &str| meta.borrow().contains_key(&key(field));
     // In the pause before its next try, a tool has the end of the one before.
     is_set(store, meta, "completed_at")
         && (!has("attempts") || has("retries_used"))
         && !has(REFUSED)
+        && !of_earlier_try(store, meta, since)
 }
 
 /// Whether what is there of a step counts for a run that was told *resume*: the one place
 /// that says it.
 pub(crate) fn counts(store: &Store, meta: &NodeRef, resume: &Resume) -> bool {
-    match resume.is_after_restart() {
-        true => has_ended(store, meta),
-        false => unnamed::record_completed_ok(store, meta),
-    }
+    unnamed::record_completed_ok(store, meta)
+        || resume
+            .try_since()
+            .is_some_and(|since| has_ended(store, meta, since))
 }
 
 /// What becomes of *op*, whose node has this *meta*, without running it. None if it runs.
@@ -61,21 +72,25 @@ pub(crate) fn outcome(
     if !counts(store, meta, resume) {
         return None;
     }
-    let failure = resume
-        .is_after_restart()
-        .then(|| failure_to_hand_on(store, op, meta));
+    let since = resume.try_since();
+    let failure = since.map(|since| failure_to_hand_on(store, op, meta, since));
     let failed = failure.flatten().map(ExecOutcome::HadFailed);
     Some(failed.unwrap_or(ExecOutcome::NotRan))
 }
 
 /// `core/resume.py::failure_to_hand_on`: what *op* failed with when it ended, as its *meta*
 /// has it. None if it hasn't ended, had no error, or its `on_error` had passed over that.
-pub(crate) fn failure_to_hand_on(store: &Store, op: &Op, meta: &NodeRef) -> Option<VmError> {
+pub(crate) fn failure_to_hand_on(
+    store: &Store,
+    op: &Op,
+    meta: &NodeRef,
+    since: &str,
+) -> Option<VmError> {
     let text_of = |field: &str| match store.peek(meta, &key(field)) {
         Some(Slot::Value(Value::Str(ref text))) => Some(text.clone()),
         _ => None,
     };
-    let text = text_of("error").filter(|_| has_ended(store, meta))?;
+    let text = text_of("error").filter(|_| has_ended(store, meta, since))?;
     let is_branch = matches!(op.kind, NodeKind::Control(Region::If { .. }))
         && is_set(store, meta, "branch_failed");
     if op.on_error != OnError::Fail && !is_branch {

@@ -43,7 +43,6 @@ from .disabled import is_disabled_node, is_enabled
 from .effect_identity import call_path, model_call, nested_container, step_label
 from .label import render_effect_label
 from .resume import (
-    AFTER_RESTART_KEY,
     Cursor,
     RegionResume,
     Resume,
@@ -64,6 +63,7 @@ from .resume import (
     sort_notes,
     start_unnamed_record,
     start_writes,
+    try_since,
 )
 from .scope import enter_container, place_node
 from .scope import local_writes as _local_writes_state
@@ -526,7 +526,7 @@ class LoopRuntime:
                 }
                 prior_completed = prior.get("completed_passes", set())
                 prior_failed: set[int] = set()
-                if self.runtime_config.get(AFTER_RESTART_KEY):
+                if try_since(self.runtime_config) is not None:
                     # Nobody has asked for another try of these.
                     prior_failed = prior.get("failed_passes", set())
                 while resume_from in prior_completed or resume_from in prior_failed:

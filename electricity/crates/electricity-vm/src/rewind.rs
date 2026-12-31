@@ -207,10 +207,15 @@ pub fn finished_ok(meta: Option<&Dict>) -> bool {
 }
 
 /// `core/resume.py::has_ended`, of the *meta* of a saved node.
-pub fn ended_somehow(meta: Option<&Dict>) -> bool {
+pub fn ended_in_try(meta: Option<&Dict>, since: &str) -> bool {
     let has = |meta: &Dict, field: &str| meta.contains_key(&Value::from(field));
     meta.is_some_and(|meta| {
-        is_truthy(get(meta, "completed_at"))
+        let ended = get(meta, "completed_at");
+        let is_older = ended
+            .and_then(Value::as_str)
+            .is_some_and(|ended| ended < since);
+        is_truthy(ended)
+            && !(is_older && is_truthy(get(meta, "error")))
             && (!has(meta, "attempts") || has(meta, "retries_used"))
             && !has(meta, crate::exec::ended::REFUSED)
     })

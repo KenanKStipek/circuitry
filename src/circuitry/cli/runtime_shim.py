@@ -1135,6 +1135,9 @@ def run(req: RunRequest) -> RunResult:
             # over a hash that only matters for a *future* --resume.
             document_hash = None
         started_at = _now_iso()
+        try_since: str | None = None
+        if req.goes_on_with is not None:
+            try_since = str(req.goes_on_with.data.get("try_since") or "")
         earlier = state["runtime"].get("last_run")
         earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
         state["runtime"]["last_run"] = {
@@ -1562,6 +1565,8 @@ def run(req: RunRequest) -> RunResult:
                     "cwd": os.path.abspath(os.curdir),
                     "started_at": started_at,
                     **({"done_since": done_since} if done_since else {}),
+                    # What had failed before this is from an earlier try (`--resume`).
+                    "try_since": started_at if try_since is None else try_since,
                     **({"within": within} if within else {}),
                     "arguments": dict(req.arguments or {}),
                 },
@@ -1608,7 +1613,7 @@ def run(req: RunRequest) -> RunResult:
                     questions_in(without_disabled(rest, switched_off)),
                     answers,
                     finished=state if req.resume else {},
-                    after_restart=req.goes_on_with is not None,
+                    since=try_since,
                 )
                 if warning is not None:
                     warnings.append(warning)
@@ -1797,8 +1802,8 @@ def run(req: RunRequest) -> RunResult:
         if until is not None:
             runtime_config[STOP_AFTER_KEY] = until
         runtime_config[INNER_DOCUMENTS_KEY] = totals_accumulator.documents
-        if req.goes_on_with is not None:
-            runtime_config[AFTER_RESTART_KEY] = True
+        if try_since is not None:
+            runtime_config[AFTER_RESTART_KEY] = try_since
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,

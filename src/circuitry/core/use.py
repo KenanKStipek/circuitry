@@ -66,13 +66,14 @@ from .prompt_files import (
 )
 from .provider_names import unknown_tool_errors
 from .resume import (
-    AFTER_RESTART_KEY,
     WRITTEN_OVER,
     Cursor,
     Resume,
     ResumeMode,
     effect_completed_ok,
+    of_earlier_try,
     restarting,
+    try_since,
 )
 from .saved_state import canonical_key_order
 from .stop_after import RunStopped, stop_after
@@ -1910,10 +1911,11 @@ class UseRuntime:
         saved_child_run: _SavedChildRun | None = None
         placed = self.resume if isinstance(self.resume, Cursor) else None
         if self.resume is True:
+            since = try_since(self.runtime_config)
             saved_child_run = _SavedChildRun.of(
                 node,
                 record_children=record_children,
-                after_restart=bool(self.runtime_config.get(AFTER_RESTART_KEY)),
+                after_restart=since is not None and not of_earlier_try(meta, since),
             )
         meta["created_at"] = _now_iso()
         meta["completed_at"] = None

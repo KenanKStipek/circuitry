@@ -257,7 +257,9 @@ impl SavedChildRun {
         let result = |it: &Dict| it.get(&Value::from("result")).cloned();
         let expect_failed = matches!(&expect, Value::Dict(it) if !is_truthy(result(it).as_ref()));
         let has_said = matches!(&expect, Value::Dict(it) if result(it).is_some());
-        let after_restart = resume.is_after_restart();
+        let after_restart = resume
+            .try_since()
+            .is_some_and(|since| !super::ended::of_earlier_try(store, meta, since));
         let attempts = match read_key(store, meta, "attempts") {
             Value::List(ref attempts) if !has_ended => attempts.clone(),
             _ => Vec::new(),

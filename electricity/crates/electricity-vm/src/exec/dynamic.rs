@@ -394,8 +394,8 @@ pub(crate) fn execute_dynamic<'a>(
                 // second one still ends what it runs: that goes by
                 // `electricity_tools::run_processes`, not by a token (#796).
                 let finally_token = CancellationToken::new();
-                let after_restart = resume.is_after_restart();
-                let goes_on = after_restart && !has_run.get();
+                let since = resume.try_since().filter(|_| !has_run.get());
+                let goes_on = since.is_some();
                 for name in names_of_ops(ops) {
                     let place = records.finally();
                     super::noted::note_cleanup(store, &dyn_node, &name, &place, goes_on);
@@ -404,11 +404,14 @@ pub(crate) fn execute_dynamic<'a>(
                 // here already if no step of the body ran: what had ended counts, up to a
                 // step whose node another one writes, too.
                 let unsure = crate::writes::written_again(region_ops(body), ops);
-                let kept = match goes_on {
-                    true => forget_cleanup_after_the_first(store, &dyn_node, ops, &unsure),
-                    false => 0,
+                let kept = match since {
+                    Some(since) => {
+                        forget_cleanup_after_the_first(store, &dyn_node, ops, &unsure, since)
+                    }
+                    None => 0,
                 };
-                if after_restart && !goes_on {
+                if resume != Resume::No && !goes_on {
+                    // Those that ended did so before the body went on.
                     forget_cleanup(store, &dyn_node, ops, &unsure);
                 }
                 let (kept, begun_again) = ops.split_at(kept);
@@ -940,14 +943,17 @@ fn execute_tree<'a>(
         let begins_again = |idx: &usize| !are_kept && sharing.contains(idx);
         let mut failed_before = Vec::new();
         let mut has_begun = BTreeSet::new();
-        if resume.is_after_restart() {
+        if let Some(since) = resume.try_since() {
             let is_kept = |idx: &usize| !begins_again(idx);
             failed_before =
-                branches_that_had_failed(store, dyn_node, branch_ops, &records, is_kept);
+                branches_that_had_failed(store, dyn_node, branch_ops, &records, is_kept, since);
             has_begun = (0..n)
                 .filter(|&idx| {
                     let meta = meta_of_branch(store, dyn_node, &branch_ops[idx], &records, idx);
-                    meta.is_some_and(|meta| !meta.borrow().is_empty())
+                    meta.is_some_and(|meta| {
+                        !meta.borrow().is_empty()
+                            && !super::ended::of_earlier_try(store, &meta, since)
+                    })
                 })
                 .collect();
         }
@@ -1223,6 +1229,7 @@ fn branches_that_had_failed(
     branches: &[Op],
     records: &RecordRegion,
     is_kept: impl Fn(&usize) -> bool,
+    since: &str,
 ) -> Vec<(usize, BranchError)> {
     let Ok(Some(meta)) = store.child(dyn_node, &key("meta")) else {
         return Vec::new();
@@ -1243,7 +1250,8 @@ fn branches_that_had_failed(
     for index in (0..branches.len()).filter(is_kept) {
         let branch = &branches[index];
         let ended = meta_of_branch(store, dyn_node, branch, records, index);
-        let failure = ended.and_then(|it| super::ended::failure_to_hand_on(store, branch, &it));
+        let failure =
+            ended.and_then(|it| super::ended::failure_to_hand_on(store, branch, &it, since));
         if let Some(error) = failure {
             let note = note_of(index);
             let number = note.as_ref().map_or(noted.len(), |(number, _)| *number);
@@ -1277,6 +1285,7 @@ fn forget_cleanup_after_the_first(
     dyn_node: &NodeRef,
     ops: &[Op],
     unsure: &BTreeSet<String>,
+    since: &str,
 ) -> usize {
     let is_unsure = |op: &Op| !op_effect_names(op).is_disjoint(unsure);
     let sure = ops.iter().position(is_unsure).unwrap_or(ops.len());
@@ -1286,7 +1295,9 @@ fn forget_cleanup_after_the_first(
         let meta = node.and_then(|node| store.child(&node, &key("meta")).ok().flatten());
         let is_report =
             matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(**leaf, LeafKind::Report(_)));
-        op.enabled && !is_report && !meta.is_some_and(|meta| super::ended::has_ended(store, &meta))
+        op.enabled
+            && !is_report
+            && !meta.is_some_and(|meta| super::ended::has_ended(store, &meta, since))
     };
     if let Some(first) = ops[..sure].iter().position(begins) {
         forget_cleanup(store, dyn_node, &ops[first + 1..], unsure);
