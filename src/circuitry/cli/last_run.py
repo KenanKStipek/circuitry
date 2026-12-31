@@ -6,9 +6,9 @@ redacted first — see :mod:`circuitry.cli.redaction`) so ``cof run --last``
 can repeat it and ``cof run --resume last`` can find the failed run's own
 ``--out`` to resume from (#270). A dry run is no run to repeat, and is left out. A
 command that was refused before its first step is kept, for ``--last``, with the last
-run that began beside it (:data:`LAST_BEGUN`), for ``--resume last``. The TUI's Runs view offers the same
-replay from a keypress, so the *location* of that file and the rules for
-reading it back live here rather than inside the CLI command that happens
+run that began beside it (:data:`LAST_BEGUN`), for ``--resume last``. The TUI's Runs
+view offers the same replay from a keypress, so the *location* of that file and the
+rules for reading it back live here rather than inside the CLI command that happens
 to write it.
 
 Reading is total: a missing stash is ``None`` and an unreadable one is a
