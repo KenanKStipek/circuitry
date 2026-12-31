@@ -4,7 +4,7 @@
 use electricity_platform::paths::canonical;
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -196,8 +196,8 @@ pub fn short_path(path: &Path, home: &Path) -> String {
 /// others of the person as `~/...`.
 pub fn with_short_paths(text: &str, root: Option<&Path>, home: &Path) -> String {
     let mut text = text.to_string();
-    let folders = root.map(|root| (root, "")).into_iter();
-    for (folder, short) in folders.chain([(home, "~/")]) {
+    let folders = root.map(|root| (root, String::new())).into_iter();
+    for (folder, short) in folders.chain([(home, format!("~{MAIN_SEPARATOR}"))]) {
         for folder in [Some(folder.to_path_buf()), canonical(folder).ok()] {
             let Some(folder) = folder.filter(|folder| folder.parent().is_some()) else {
                 continue;
@@ -211,7 +211,7 @@ pub fn with_short_paths(text: &str, root: Option<&Path>, home: &Path) -> String 
                 let is_inside = |last: char| last.is_alphanumeric() || "/\\._-~".contains(last);
                 shorter += match shorter.ends_with(is_inside) {
                     true => &folder,
-                    false => short,
+                    false => &short,
                 };
                 shorter += part;
             }
@@ -233,10 +233,9 @@ mod tests {
 
     #[test]
     fn a_sentence_has_no_longer_paths_than_it_needs() {
-        let short = |text: &str| {
-            let (root, home) = (Path::new("/home/ada/flows"), Path::new("/home/ada"));
-            with_short_paths(text, Some(root), home)
-        };
+        let here = |text: &str| text.replace('/', std::path::MAIN_SEPARATOR_STR);
+        let (root, home) = (here("/home/ada/flows"), here("/home/ada"));
+        let short = |text: &str| with_short_paths(text, Some(Path::new(&root)), Path::new(&home));
         for (said, shown) in [
             (
                 "use 'gate' -> /home/ada/flows/parts/a.yml: no",
@@ -251,9 +250,7 @@ mod tests {
             ("/home/ada/flowsheet/a.yml", "~/flowsheet/a.yml"),
             ("/etc/a.yml", "/etc/a.yml"),
         ] {
-            #[cfg(windows)]
-            let (said, shown) = (&said.replace('/', "\\"), &shown.replace('/', "\\"));
-            assert_eq!(short(said), *shown);
+            assert_eq!(short(&here(said)), here(shown));
         }
         let nowhere = with_short_paths("/a.yml", Some(Path::new("/")), Path::new("/"));
         assert_eq!(nowhere, "/a.yml");
