@@ -536,7 +536,7 @@ it("lists the runs, selects one with the arrow keys and dismisses it", async () 
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("wait.yml");
 });
 
-it("names the used documents that have changed since the run or are gone, whose steps aren't drawn", async () => {
+it("names the used documents that have changed since the run, are gone or can't be found, whose steps aren't drawn", async () => {
   const { studio } = await open();
   await studio.openRun("issue");
   await settle();
@@ -551,6 +551,6 @@ it("names the used documents that have changed since the run or are gone, whose 
   await other.studio.openRun("issue");
   const said = await screen.findByText(/changed since the run/);
   expect(said.textContent).toBe(
-    "These documents have changed since the run or are gone, so their steps aren’t shown: parts/a.yml, mine:end",
+    "These documents have changed since the run, are gone, or can’t be found from here, so their steps aren’t shown: parts/a.yml, mine:end",
   );
 });

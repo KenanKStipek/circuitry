@@ -129,7 +129,7 @@ If the document has an error, this window says which, and **Show It in Write** g
 
 It runs with the config and the keys that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
 
-The Flow also shows the steps of the documents that this one uses, each with its state, as they were when the run began. If you change, move or delete such a document later, the run keeps the steps that it had. Of a run that you started in `osi` or in a terminal nobody has kept them: then the Flow names the documents that have changed since or are gone, and leaves their steps out.
+The Flow also shows the steps of the documents that this one uses, each with its state, as they were when the run began. If you change, move or delete such a document later, the run keeps the steps that it had. Of a run that you started in `osi` or in a terminal nobody has kept them: then the Flow names the documents that have changed since, are gone, or can't be found from where the Studio looks, and leaves their steps out.
 
 ### A document that runs with `cof`
 
