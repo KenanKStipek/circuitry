@@ -259,6 +259,45 @@ test("what was begun is there again after another screen", async ({ page }) => {
   await expect(change).toHaveValue("Shorter, please");
 });
 
+test("a leads from one question to the next, from an option and after Later, and back to the first", async ({ page }) => {
+  await page.goto("/?platform=linux&asks=all");
+  await page.waitForSelector("html[data-ready]");
+  const which = question(page).locator(".question-others");
+  const inForm = page.locator(".form :focus");
+  await expect(page.getByRole("group", { name: "Waiting for You" }).getByRole("option")).toHaveCount(2);
+  await page.keyboard.press("a");
+  await expect(which).toContainText("1 of 2");
+  await page.locator(".form :is([type=radio], [type=checkbox])").first().focus();
+  await page.keyboard.press("a");
+  await expect(which).toContainText("2 of 2");
+  await expect(inForm).toBeAttached();
+  // There a letter can be a part of the answer.
+  if (await page.evaluate(() => document.activeElement!.matches("textarea, [type=text]"))) await page.keyboard.press("Escape");
+  else await page.locator(".form").press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await page.keyboard.press("a");
+  await expect(which).toContainText("1 of 2");
+  await expect(inForm).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await page.keyboard.press("a");
+  await expect(which).toContainText("2 of 2");
+});
+
+test("a number that an option doesn't have leads to no other screen", async ({ page }) => {
+  await ask(page);
+  await expect(page.locator("[data-field] :focus")).toBeAttached();
+  await page.keyboard.press("1");
+  const options = await page.locator("[data-field]").first().getByRole("radio").count();
+  expect(options).toBeLessThan(4);
+  for (const number of ["4", "0"]) {
+    await page.locator("[data-field] input:checked").focus();
+    await page.keyboard.press(number);
+    await expect(page.getByRole("tab", { name: "Flow" }), number).toHaveAttribute("aria-selected", "true");
+    await expect(question(page)).toBeVisible();
+  }
+});
+
 /** The document in Write, with the cursor in the step that asks. */
 async function writeForm(page: Page, address: string) {
   await page.goto(`/?platform=linux&asks=yes${address}`);

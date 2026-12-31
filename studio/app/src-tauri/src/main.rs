@@ -69,6 +69,7 @@ fn page_interface() -> Builder<tauri::Wry> {
             runs::dismiss_run,
             runs::run_document,
             runs::last_run,
+            runs::unsaved_used,
             runs::before_go_on,
             runs::go_on,
             runs::earlier_line,
