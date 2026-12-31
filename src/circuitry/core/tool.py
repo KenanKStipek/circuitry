@@ -1191,17 +1191,22 @@ class ToolRuntime:
                 if dispatch_violations:
                     dispatch_refused = True
                     raise ValueError("; ".join(dispatch_violations))
-                if self.defn.params_json is not None:
-                    # What it brings is known only now (#1179).
-                    problems = param_problems(
-                        self.defn.provider, plugin_params, is_open=lambda _: False
+                # What the run filled in, and what `params_json` brings, is known only
+                # now (#1179, #1262).
+                problems = param_problems(
+                    self.defn.provider, plugin_params, is_open=lambda _: False
+                )
+                refused_params = [
+                    p.sentence
+                    for p in problems
+                    if p.is_error and (p.is_strict or self.defn.params_json is not None)
+                ]
+                if refused_params:
+                    dispatch_refused = True
+                    raise ValueError(
+                        f"Tool effect '{self.defn.name}': " + "; ".join(refused_params)
                     )
-                    refused_params = [p.sentence for p in problems if p.is_error]
-                    if refused_params:
-                        dispatch_refused = True
-                        raise ValueError(
-                            f"Tool effect '{self.defn.name}': " + "; ".join(refused_params)
-                        )
+                if self.defn.params_json is not None:
                     # A check has said it of a name that the document itself has.
                     param_warnings = [
                         p.sentence

@@ -222,6 +222,34 @@ def test_it_says_what_cof_check_says(tmp_path: Path) -> None:
     assert (verdict["ok"], verdict["warnings"]) == (report["ok"], report["warnings"])
 
 
+@pytest.mark.parametrize(
+    ("tool", "params"),
+    [
+        ("comfyui", "{prompt: an apple, image_dir: out}"),
+        ("http", "{url: 'http://localhost', save_to: a.bin}"),
+        ("http", "{url: 'http://localhost', headers: {X-Key: {secret: key}}}"),
+        ("s3", "{mode: get, bucket: b, key: k, path: a.bin}"),
+    ],
+)
+def test_it_judges_the_text_as_a_document_that_is_run_by_its_path(
+    tmp_path: Path, tool: str, params: str
+) -> None:
+    """As `cof check` does (#1269). A plan runs limited, so the planner's own
+    check still refuses it."""
+    from circuitry.capability_gate import CHECKS_A_PLAN_KEY
+    from circuitry.cli.runtime_shim import validate
+
+    document = f"effects:\n  - {{type: tool, name: a, provider: {tool}, params: {params}}}\n"
+    path = tmp_path / "document.yml"
+    path.write_text(document, encoding="utf-8")
+    report = validate(path, skip_preflight=True, trust_document=True)
+    assert report["ok"], report["errors"]
+    verdict = _verdict(yaml=document)
+    assert (verdict["errors"], verdict["warnings"]) == (report["errors"], report["warnings"])
+    [error] = _verdict_in_a_run(document, {CHECKS_A_PLAN_KEY: True})["errors"]
+    assert "only a document run by path may" in error
+
+
 @pytest.mark.parametrize("own", ["", "runtime: {complexity: {splitting: {enabled: false}}}\n"])
 def test_the_settings_are_those_of_a_run_as_in_cof_check(tmp_path: Path, own: str) -> None:
     """The document's own `runtime:` goes over the configuration."""

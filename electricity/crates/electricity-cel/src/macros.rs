@@ -107,6 +107,7 @@ pub fn env() -> Env {
         Ok(CowVal::owned(types::CelInt::from(0_i64)))
     })
     .expect("id not already declared");
+    crate::re2::register(&mut env);
     env.add_macro(Macro::receiver(operators::ALL, 2, all_macro_expander))
         .expect("name not already declared");
     env.add_macro(Macro::receiver(operators::EXISTS, 2, exists_macro_expander))

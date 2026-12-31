@@ -45,6 +45,11 @@ APPROVED_FILES_KEY = "_approved_files"
 #: entry, never by a document.
 LIBRARY_ROOT_KEY = "_library_root"
 
+#: ``runtime_config`` key: the document that runs is the planner of a
+#: decomposition, so what it checks with ``validate_yaml`` will run as a limited
+#: document. Set by ``core.decompose``, never by a document.
+CHECKS_A_PLAN_KEY = "_checks_a_plan"
+
 #: ``runtime_config`` key: the capabilities this one run was given on its
 #: command line or by its caller, whatever document asks.
 CAPABILITY_ALLOW_KEY = "_capability_allow"

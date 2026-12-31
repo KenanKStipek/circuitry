@@ -1971,8 +1971,7 @@ async fn attempt_once<R: ParamsCtx>(
             return Err(refused(refusal, wrong, |errors| errors.join("; ")));
         }
     } else {
-        let wrong =
-            electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document, None);
+        let wrong = electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document);
         if !wrong.is_empty() {
             return Err(not_retried(validation_failed_text(&loaded.label, &wrong)));
         }

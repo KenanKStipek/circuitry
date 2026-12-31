@@ -28,6 +28,12 @@ use std::path::{Path, PathBuf};
 /// Set by the run, never by a document.
 pub const LIBRARY_ROOT_KEY: &str = "_library_root";
 
+/// `capability_gate.py::CHECKS_A_PLAN_KEY`: the `runtime_config` key that says
+/// that the document that runs is the planner of a decomposition, so what it
+/// checks with `validate_yaml` will run as a limited document. Set by the run,
+/// never by a document.
+pub const CHECKS_A_PLAN_KEY: &str = "_checks_a_plan";
+
 /// The folder under [`LIBRARY_ROOT_KEY`], if the enclosing document has one.
 pub fn came_in(runtime_config: &Value) -> Option<&Path> {
     let root = runtime_config

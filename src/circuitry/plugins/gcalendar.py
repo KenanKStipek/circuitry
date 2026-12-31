@@ -18,7 +18,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 _SCOPES = ("https://www.googleapis.com/auth/calendar",)
 
@@ -58,7 +58,7 @@ PARAMS = ToolParams(
     ),
     default_mode="list_events",
     takes=(
-        Param("calendar_id", "text", "Which calendar. Google shows its id in the calendar's settings.", default="primary", takes_too=("any",)),
+        Param("calendar_id", "text", "Which calendar. Google shows its id in the calendar's settings.", default="primary", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("time_min", "text", "Only events that end after this time, such as `2026-05-01T00:00:00Z`.", modes=("list_events",), default_about="no limit", leaves_out=True),
         Param("time_max", "text", "Only events that start before this time.", modes=("list_events",), default_about="no limit", leaves_out=True),
         Param("max_results", "int", "How many events to give at most.", modes=("list_events",), default=50),

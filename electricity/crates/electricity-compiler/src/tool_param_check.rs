@@ -7,17 +7,21 @@
 //! depends on it.
 
 use crate::compile::ask::known_when_it_runs;
-use crate::finding::{Code, Correction, Finding};
+use crate::document_text::Entry;
+use crate::finding::{Code, Correction, Finding, messages};
+use crate::library_sources::Registry;
 use crate::provider_names::{PlacedEffect, get, normalized, placed_effects};
 use crate::state_ns::is_truthy;
 use crate::structural::near_miss;
 use crate::tool_params::{More, Needed, OneOf, Param, ToolParams, When, params_of};
+use crate::use_children::{self, follow_use, load_child, start, trimmed_str_field};
 use electricity_bytecode::secrets::is_secret_ref;
 use electricity_value::difflib::only_close_name;
 use electricity_value::pycompat::{is_py_whitespace, py_strip};
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 
 /// These look at all of their `params` themselves when a document is checked,
 /// with sentences of their own.
@@ -47,6 +51,8 @@ pub struct ParamProblem {
     /// What to write instead: the name of the parameter for
     /// [`Code::UnknownKey`], else its value.
     meant: Option<String>,
+    /// The step is refused for it whatever way the value came.
+    pub is_strict: bool,
 }
 
 impl ParamProblem {
@@ -85,13 +91,27 @@ pub(crate) fn tool_param_findings(
     found
 }
 
-/// The errors alone, each with its step's place. *effects* are those of the
-/// run's profile: a step that it turns off, or gives another tool, is left out,
-/// as its `params` aren't for the one that the document names.
-pub fn tool_param_refusals(
+/// What a run says of the `params` in its documents before the first step.
+#[derive(Debug, Default)]
+pub struct ToolParamsOfRun {
+    /// The errors of the document itself, each with its step's place.
+    pub refusals: Vec<String>,
+    /// The names that no tool has (#1267), those of the documents that it uses
+    /// as well.
+    pub misspelled: Vec<String>,
+}
+
+/// *effects* are those of the run's profile: a step that it turns off, or gives
+/// another tool, is left out, as its `params` aren't for the one that the
+/// document names. *runtime* and *came_in* as in
+/// [`crate::use_children::iter_use_children`].
+pub fn tool_params_of_run(
     document: &Value,
     effects: Option<&IndexMap<String, Dict>>,
-) -> Vec<String> {
+    entry: Entry<'_>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> ToolParamsOfRun {
     let is_left_out = |step: &PlacedEffect<'_>| {
         let path = step.named_path.strip_prefix("prime.").unwrap_or_default();
         effects.into_iter().flatten().any(|(place, own)| {
@@ -101,7 +121,118 @@ pub fn tool_param_refusals(
                 || (is_off && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.')))
         })
     };
-    crate::finding::messages(tool_param_findings(document, &is_left_out).errors)
+    let found = tool_param_findings(document, &is_left_out);
+    let mut misspelled = misspelled_params(found.warnings);
+    misspelled.extend(misspelled_params_of_used_documents(
+        document,
+        entry,
+        came_in,
+        runtime,
+        &is_left_out,
+    ));
+    ToolParamsOfRun {
+        refusals: messages(found.errors),
+        misspelled: messages(misspelled),
+    }
+}
+
+/// The errors alone, of a document that another one uses.
+pub fn tool_param_refusals(document: &Value) -> Vec<String> {
+    messages(tool_param_findings(document, &|_| false).errors)
+}
+
+/// `core/tool_param_check.py::misspelled_params`: those of the warnings that a
+/// run says too, before its first step (#1267): of the names that no tool has.
+fn misspelled_params(mut findings: Vec<Finding>) -> Vec<Finding> {
+    findings.retain(|finding| finding.code == Code::UnknownKey);
+    findings
+}
+
+/// The same of every document that *document* uses, itself or through another,
+/// each once and with its path. The place is that of the step of *document*
+/// that leads there. What a template names isn't known yet.
+pub(crate) fn misspelled_params_of_used_documents(
+    document: &Value,
+    entry: Entry<'_>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+    is_left_out: &dyn Fn(&PlacedEffect<'_>) -> bool,
+) -> Vec<Finding> {
+    // A mistake in the sources is said elsewhere.
+    let registry = Registry::from_runtime(runtime).ok();
+    let (folder, came_in) = start(Some(entry), came_in, runtime);
+    let mut used = UsedDocuments {
+        registry,
+        runtime,
+        root_folder: folder.clone().unwrap_or_default(),
+        seen: HashSet::new(),
+        found: Vec::new(),
+    };
+    let (folder, came_in) = (folder.as_deref(), came_in.as_deref());
+    used.look_into(document, folder, came_in, None, is_left_out);
+    used.found
+}
+
+struct UsedDocuments<'a> {
+    registry: Option<Registry<'a>>,
+    runtime: Option<&'a Value>,
+    root_folder: PathBuf,
+    /// Each with the folder it came in, as its paths can lead elsewhere from
+    /// another one.
+    seen: HashSet<(PathBuf, Option<PathBuf>)>,
+    found: Vec<Finding>,
+}
+
+impl UsedDocuments<'_> {
+    /// *step* is the place of the first document's step that leads to
+    /// *document*, `None` for that document itself.
+    fn look_into(
+        &mut self,
+        document: &Value,
+        folder: Option<&Path>,
+        came_in: Option<&Path>,
+        step: Option<&str>,
+        is_left_out: &dyn Fn(&PlacedEffect<'_>) -> bool,
+    ) {
+        let mut uses = Vec::new();
+        placed_effects(document, &mut |placed| {
+            let is_use = normalized(get(placed.effect, "type")).as_deref() == Some("use");
+            if !is_use || is_left_out(placed) {
+                return;
+            }
+            let mut named = ["ref", "path", "orchestration"]
+                .into_iter()
+                .filter_map(|field| {
+                    let value = trimmed_str_field(placed.effect, field)?;
+                    Some((use_children::Kind::of(field), value.to_string()))
+                });
+            if let Some(named) = named.next() {
+                let own = step.or(placed.inline_in).unwrap_or(placed.place);
+                uses.push((named, own.to_string()));
+            }
+        });
+        for (named, step) in uses {
+            let registry = self.registry.as_ref();
+            let Some(there) = follow_use(&named, folder, came_in, registry, self.runtime) else {
+                continue;
+            };
+            let path = there.file.path;
+            if !self.seen.insert((path.clone(), there.came_in.clone())) {
+                continue;
+            }
+            let child = load_child(&there.file.named);
+            let shown = path.strip_prefix(&self.root_folder).unwrap_or(&path);
+            for misspelled in misspelled_params(tool_param_findings(&child, &|_| false).warnings) {
+                let sentence = format!("{}: {}", shown.display(), misspelled.message);
+                if !self.found.iter().any(|known| known.message == sentence) {
+                    let finding = Finding::at(step.as_str(), Code::ChildDocument, sentence);
+                    self.found.push(finding);
+                }
+            }
+            let came_in = there.came_in.as_deref();
+            self.look_into(&child, path.parent(), came_in, Some(&step), &|_| false);
+        }
+    }
 }
 
 /// The errors alone, each with the names on the way to its step: what a plan is
@@ -222,7 +353,19 @@ struct Step<'a> {
 
 impl Step<'_> {
     fn is_open(&self, value: &Value) -> bool {
-        (!self.given.is_rendered && known_when_it_runs(value)) || is_secret_ref(value)
+        self.is_filled_in(value) || is_secret_ref(value)
+    }
+
+    fn is_open_for(&self, param: &Param, value: &Value) -> bool {
+        // A secret isn't filled in where only a text will do.
+        match param.strict {
+            true => self.is_filled_in(value),
+            false => self.is_open(value),
+        }
+    }
+
+    fn is_filled_in(&self, value: &Value) -> bool {
+        !self.given.is_rendered && known_when_it_runs(value)
     }
 
     fn param(&self, name: &str) -> Option<&Value> {
@@ -242,7 +385,8 @@ impl Step<'_> {
                 self.unknown(key, mode, &mut meant);
                 continue;
             };
-            if *value == Value::None || self.is_open(value) || self.given.has_params_json {
+            if *value == Value::None || self.is_open_for(param, value) || self.given.has_params_json
+            {
                 continue;
             }
             if Some(&param.name) == table.mode_param.as_ref() {
@@ -253,9 +397,9 @@ impl Step<'_> {
                 continue;
             } else if !param.counts_in(mode.name) {
                 self.not_in_this_mode(param, mode);
-            } else if is_nothing(value) {
+            } else if counts_as_nothing(param, value) {
                 continue;
-            } else if self.is_beside_what_it_needs(param) {
+            } else if self.is_beside_what_it_needs(param, value) {
                 self.value(param, value);
             }
         }
@@ -446,11 +590,14 @@ impl Step<'_> {
         self.about(param, sentence, Code::NoEffect, false);
     }
 
-    fn is_beside_what_it_needs(&mut self, param: &Param) -> bool {
+    fn is_beside_what_it_needs(&mut self, param: &Param, value: &Value) -> bool {
         let when = param.only_with.as_ref();
         let Some(when) = when.filter(|when| self.holds(when) == Some(false)) else {
             return true;
         };
+        if is_nothing(value) {
+            return false;
+        }
         let ignored = if when.refused { "" } else { ": it is ignored" };
         let sentence = format!(
             "the tool {} takes {} only{}{ignored}.",
@@ -546,11 +693,13 @@ impl Step<'_> {
                 ""
             };
             let sentence = format!(
-                "{name} has to be {}, not {}{ignored}.",
+                "{name} has to be {}, not {}{ignored}.{}",
                 a_kind(param),
-                kind.shown()
+                kind.shown(),
+                how_to_write_it(param, kind)
             );
-            self.about(param, sentence, Code::WrongType, !param.leaves_out);
+            self.about(param, sentence, Code::WrongType, !param.leaves_out)
+                .is_strict = param.strict;
             return;
         }
         let Value::List(entries) = value else {
@@ -648,6 +797,7 @@ impl Step<'_> {
             key: key.cloned(),
             entry: None,
             meant: None,
+            is_strict: false,
         });
         self.found.last_mut().expect("it was pushed just now")
     }
@@ -763,6 +913,26 @@ fn is_nothing(value: &Value) -> bool {
     match value {
         Value::Str(text) => py_strip(text).is_empty(),
         value => !is_truthy(value),
+    }
+}
+
+/// Whether the tool takes *value* as if *param* weren't there. For a strict
+/// text, only an empty text can be that.
+fn counts_as_nothing(param: &Param, value: &Value) -> bool {
+    is_nothing(value) && (value.as_str().is_some() || !param.is_strict_text())
+}
+
+/// What makes a text of a value of *kind*, for a *param* that takes nothing else.
+fn how_to_write_it(param: &Param, kind: Kind) -> &'static str {
+    match kind {
+        Kind::List | Kind::Mapping if param.or_json => {
+            " {from: <path>, as: json} passes it as JSON text."
+        }
+        Kind::List | Kind::Mapping => "",
+        _ if param.takes_only_text() => {
+            " Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step."
+        }
+        _ => "",
     }
 }
 
