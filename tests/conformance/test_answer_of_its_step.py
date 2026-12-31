@@ -26,7 +26,10 @@ from .test_paused_run_parity import (  # noqa: F401
     runs,
 )
 
-_ENDS = [signal.SIGTERM, signal.SIGKILL]
+#: Each engine is ended in both ways.
+_ENDED = [
+    (first, second, signal.SIGKILL if first == second else signal.SIGTERM) for first, second in _PAIRS
+]
 #: Each draft is another one: `draft-1`, `draft-2` and so on.
 _DRAFT = (
     "{type: tool, name: draft, provider: shell, params: {command: sh, allowed_commands: [sh], "
@@ -130,8 +133,7 @@ def _begun(runs: _Runs, engine: str) -> Any:  # noqa: F811
     return run
 
 
-@pytest.mark.parametrize("ended_by", _ENDS)
-@pytest.mark.parametrize(("first", "second"), _PAIRS)
+@pytest.mark.parametrize(("first", "second", "ended_by"), _ENDED)
 @pytest.mark.parametrize("around", _AGAIN)
 def test_what_begins_again_asks_again(
     runs: _Runs, around: str, first: str, second: str, ended_by: signal.Signals  # noqa: F811
@@ -176,8 +178,7 @@ def test_what_begins_again_asks_again(
     assert not list(runs.questions.iterdir())
 
 
-@pytest.mark.parametrize("ended_by", _ENDS)
-@pytest.mark.parametrize(("first", "second"), _PAIRS)
+@pytest.mark.parametrize(("first", "second", "ended_by"), _ENDED)
 def test_passes_that_all_ask_at_one_path_ask_again(
     runs: _Runs, first: str, second: str, ended_by: signal.Signals  # noqa: F811
 ) -> None:

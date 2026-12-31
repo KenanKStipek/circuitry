@@ -493,6 +493,26 @@ fn a_run_that_asks_a_person_waits_unless_another_step_works() {
     );
 }
 
+/// The state of a run that goes on has it still, until its step begins again.
+#[test]
+fn a_question_from_before_a_restart_waits_for_nobody_until_it_is_asked_again() {
+    let mut player = Player::new("release");
+    let asks = "prime.notes.iter_0.approve";
+    let node = &mut player.recording.state["prime"]["notes"]["iter_0"]["approve"];
+    node["meta"]["question"]["id"] = "the-run-before/1".into();
+    let view = player.at(1_000).view();
+    assert_eq!(
+        (view.run.status, view.run.questions),
+        (RunStatus::Running, 0)
+    );
+    assert_eq!(step(&view, asks).status, StepStatus::Running);
+    // If this run is put aside as well, somebody can answer it.
+    player.known.status = RunStatus::Paused;
+    let now = player.recording.clock(1_000);
+    let view = Moment::new(&mut player.reader, &player.known, &*UTC, &now).view();
+    assert_eq!(step(&view, asks).status, StepStatus::Asks);
+}
+
 /// What is worked out while a run goes comes to what the engine says at its end.
 #[test]
 fn the_time_that_a_run_only_waited_is_the_engines() {
