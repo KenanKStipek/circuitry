@@ -9,10 +9,10 @@ use super::dynamic::{names_of_ops, region_ops};
 use super::ended;
 use super::resume::Resume;
 use super::unnamed::{self, RecordPlace, RecordRegion};
-use super::{ExecOutcome, is_truthy, key, noted, pop_leaf};
+use super::{CtxChain, CtxSource, ExecOutcome, is_truthy, key, noted, pop_leaf};
 use crate::writes::{is_from, is_parallel};
 use crate::{Frame, NodeRef, Slot, Store};
-use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
+use electricity_bytecode::{EffectPath, LeafKind, NodeKind, Op, Region};
 use electricity_value::Value;
 use std::collections::BTreeSet;
 
@@ -505,4 +505,138 @@ pub(super) fn forget_what_runs_again_in(
     let next = noted::number_in(store, &record, "next").and_then(|next| usize::try_from(next).ok());
     let records = place.region(&branch);
     forget_what_runs_again(store, frame, nodes, ops, &records, resume, next);
+}
+
+/// The two branches of an `if` whose question is asked again: where it stands, and what an
+/// earlier try had left in there.
+pub(super) struct Branches<'a> {
+    pub(super) store: &'a Store,
+    pub(super) frame: &'a Frame,
+    /// That of the container that they write into.
+    pub(super) path: &'a EffectPath,
+    /// Where their steps write.
+    pub(super) nodes: &'a NodeRef,
+    /// The record place of each, with its steps.
+    pub(super) parts: Vec<(RecordRegion, &'a [Op])>,
+}
+
+impl Branches<'_> {
+    /// What is there now of their steps, by name.
+    fn left(&self) -> Vec<(String, Value)> {
+        let names: BTreeSet<String> = self
+            .parts
+            .iter()
+            .flat_map(|(_, ops)| names_of_ops(ops))
+            .collect();
+        let node = |name: String| {
+            let node = self.store.child(self.nodes, &key(&name)).ok()??;
+            Some((name, self.store.snapshot(&node)))
+        };
+        names.into_iter().filter_map(node).collect()
+    }
+
+    /// `core/conditional.py::ConditionalRuntime._forget_branches`: what an earlier try had left
+    /// in them goes. Gives *chain* for the branch that begins, which finds copies of it.
+    pub(super) fn forget(&self, chain: &CtxChain) -> CtxChain {
+        let left = self.left();
+        for (records, ops) in &self.parts {
+            forget_ends(self.store, self.frame, self.nodes, ops, 0, records);
+        }
+        self.with_others(chain, left, self.nodes)
+    }
+
+    /// `core/conditional.py::ConditionalRuntime._without_its_own`: *chain* without what an
+    /// earlier try had left in them: the question is asked again, and finds what it found then.
+    /// The nodes stay where they are, since the branch may go on with them, or the run may be
+    /// killed before there is an answer.
+    pub(super) fn left_out_of(&self, chain: &CtxChain) -> CtxChain {
+        let Some((first, _)) = self.parts.first() else {
+            return chain.clone();
+        };
+        let left = self.left();
+        let has_writes = noted::has_writes(self.store, first.node());
+        if left.is_empty() || !(has_writes || self.frame.since().is_some()) {
+            return chain.clone();
+        }
+        let before = crate::store::new_node();
+        for (name, _) in &left {
+            if let Ok(Some(node)) = self.store.child(self.nodes, &key(name)) {
+                let copy = crate::store::hydrate_slot(self.store.saved(&node));
+                before.borrow_mut().insert(key(name), copy);
+            }
+        }
+        let holder = noted::copy_of_writes(self.store, first.node());
+        for (records, ops) in &self.parts {
+            let there = Nodes {
+                store: self.store,
+                frame: self.frame,
+                nodes: &before,
+                holder: &holder,
+                around: None,
+            };
+            let place = records.key_of(0);
+            for name in names_of_ops(ops) {
+                there.put_back(&place, &name, &|by, _| is_from(by, &place), false, ops);
+            }
+        }
+        self.with_others(chain, left, &before)
+    }
+
+    /// `core/scope.py::with_other_nodes`: *chain* with the nodes that are in *now* where it has
+    /// those that were *left*. A step finds a node at several paths.
+    fn with_others(&self, chain: &CtxChain, left: Vec<(String, Value)>, now: &NodeRef) -> CtxChain {
+        let others: Vec<(Value, Value, Option<Value>)> = left
+            .into_iter()
+            .map(|(name, there)| {
+                let new = self.store.child(now, &key(&name)).ok().flatten();
+                (key(&name), there, new.map(|new| self.store.snapshot(&new)))
+            })
+            .filter(|(_, there, new)| new.as_ref() != Some(there))
+            .collect();
+        if others.is_empty() {
+            return chain.clone();
+        }
+        let path = self.path.to_string();
+        let mut names: BTreeSet<String> = path.split('.').map(str::to_string).collect();
+        names.insert("prime".to_string());
+        let mut ctx = super::live_ctx(chain, self.store);
+        match replace_nodes(&mut ctx, &names, &others) {
+            true => vec![CtxSource::Frozen(ctx)],
+            false => chain.clone(),
+        }
+    }
+}
+
+/// Whether *ctx* had one of the nodes that *others* names, each with what takes its place.
+fn replace_nodes(
+    ctx: &mut Value,
+    names: &BTreeSet<String>,
+    others: &[(Value, Value, Option<Value>)],
+) -> bool {
+    let Some(ctx) = ctx.as_dict_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for name in names.iter().map(|name| key(name)) {
+        if others.iter().all(|(other, ..)| *other != name) {
+            if let Some(inner) = ctx.get_mut(&name) {
+                changed |= replace_nodes(inner, names, others);
+            }
+        }
+    }
+    for (name, there, new) in others {
+        if ctx.get(name) != Some(there) {
+            continue;
+        }
+        changed = true;
+        match new {
+            Some(new) => {
+                ctx.insert(name.clone(), new.clone());
+            }
+            None => {
+                ctx.shift_remove(name);
+            }
+        }
+    }
+    changed
 }

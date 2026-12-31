@@ -389,6 +389,17 @@ pub(crate) fn take_back_known(
     true
 }
 
+/// A copy of the `meta.writes` of *node*, in the `meta` of a node of its own.
+pub(super) fn copy_of_writes(store: &Store, node: &NodeRef) -> NodeRef {
+    let copy = crate::store::new_node();
+    let meta = crate::store::new_node();
+    if let Some(writes) = with_writes(store, node, |writes| writes.clone()) {
+        store.set_leaf(&meta, key("writes"), Value::Dict(writes));
+    }
+    copy.borrow_mut().insert(key("meta"), Slot::Node(meta));
+    copy
+}
+
 /// The place of the step that wrote *name* last, and its number, in the list that *place* is in.
 pub(crate) fn last_writer(
     store: &Store,
