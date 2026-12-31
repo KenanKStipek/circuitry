@@ -2126,6 +2126,8 @@ export type RunHead_Deserialize = {
 	label?: string | null,
 	/**  The document's file name. */
 	document: string,
+	/**  Another number when there is more to know of the steps in the document: `run_document` has them. */
+	document_reads: number,
 	engine: string,
 	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
 	model?: string | null,
@@ -2157,6 +2159,8 @@ export type RunHead_Serialize = {
 	label: string | null,
 	/**  The document's file name. */
 	document: string,
+	/**  Another number when there is more to know of the steps in the document: `run_document` has them. */
+	document_reads: number,
 	engine: string,
 	/**  What its steps have asked so far, `qwen3:8b`, or `3 models`. */
 	model: string | null,

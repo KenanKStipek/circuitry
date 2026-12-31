@@ -1,6 +1,6 @@
 import type { Outline, RunView, Step } from "../core/core";
 import type { StepId } from "../drawing/overlay";
-import { loopOf, WHILE, type Bar, type Decision, type Place, type Plan } from "../runs/on-document";
+import { loopOf, placeOfRow, WHILE, type Bar, type Decision, type Place, type Plan } from "../runs/on-document";
 import { allSteps } from "../write/steps";
 
 // From what the timeline and the story tell of to the step that it is about, and what the pane on the right shows of it.
@@ -19,11 +19,6 @@ function placeOfPlan(outline: Outline | undefined, step: StepId | null, row: str
   if (step === null) return null;
   const asks = outline && stepAt(outline, step)?.steps[0];
   return { step: asks?.document_path ?? step, row: asks?.name ? `${row}.inner.${asks.name.text}` : row };
-}
-
-function placeOfRow(view: RunView, id: string): Place | null {
-  const row = view.steps.find((step) => step.id === id);
-  return row?.step ? { step: row.step, row: id } : null;
 }
 
 export function placeOfBar(view: RunView, { row, kind, end }: Bar): Place | null {

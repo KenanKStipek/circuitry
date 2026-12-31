@@ -12,12 +12,13 @@ use electricity_ask::check_answer;
 use electricity_ask::folder::{OpenQuestion, QuestionsOfRun, timestamp};
 use electricity_value::{Dict, Value};
 use studio_core::answer_form::{FieldDraft, refused};
+use studio_core::document::Step;
 use studio_core::places::Places;
 use studio_core::questions::{AnswerSent, Became, QuestionLine, Questions};
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
-use studio_core::run_view::{RunStatus, RunView};
-use studio_core::runs::{News, RunOptions, Runs};
+use studio_core::run_view::{RunStatus, RunView, StepStatus};
+use studio_core::runs::{News, RunInput, RunOptions, Runs};
 use studio_core::settings::SettingsFile;
 use studio_core::shell::Environment;
 
@@ -1102,6 +1103,191 @@ exit 1
             };
             registry::write_entry(&self.desk.places.registry, &entry).unwrap();
             child
+        }
+    }
+
+    /// `release.yml` uses `parts/person.yml` for each of two people, that one uses `sure.yml`, which
+    /// asks and says only its answer, and the last question is in a library of the person's own.
+    fn release(desk: &Desk) -> PathBuf {
+        let project = desk.places.home.join("project");
+        for folder in ["parts", "library"] {
+            std::fs::create_dir_all(project.join(folder)).unwrap();
+        }
+        let ask = "{type: tool, name: NAME, provider: ask, params: {question: 'For {{input.who}}?', \
+                   options: [now, later]}}";
+        let library = serde_json::json!([{
+            "type": "folder", "name": "mine", "path": project.join("library")
+        }]);
+        for (name, text) in [
+            (
+                "release.yml",
+                format!(
+                    "runtime: {{library: {{sources: {library}}}}}\n\
+                     effects:\n\
+                     - type: loop\n  \
+                       name: each\n  \
+                       each: {{in: input.people, as: person}}\n  \
+                       body:\n  \
+                       - {{type: use, name: part, path: parts/person.yml, inputs: {{who: '{{{{person}}}}'}}}}\n\
+                     - {{type: use, name: last, ref: 'mine:end', inputs: {{who: all}}}}\n"
+                ),
+            ),
+            (
+                "parts/person.yml",
+                "effects:\n\
+                 - {type: yield, name: hello, template: 'Hello {{input.who}}'}\n\
+                 - {type: use, name: gate, path: sure.yml, inputs: {who: '{{input.who}}'}}\n"
+                    .to_string(),
+            ),
+            (
+                "parts/sure.yml",
+                format!(
+                    "interface: {{outputs: {{value: '{{{{prime.sure.value}}}}'}}}}\n\
+                     effects:\n\
+                     - {}\n\
+                     - type: if\n  \
+                       name: when\n  \
+                       if: {{mode: cel, expr: \"state.prime.sure.value == 'now'\"}}\n  \
+                       then: [{{type: yield, name: sent, template: '{{{{prime.sure.value}}}}'}}]\n  \
+                       else: [{{type: yield, name: kept, template: '{{{{input.who}}}}'}}]\n",
+                    ask.replace("NAME", "sure")
+                ),
+            ),
+            (
+                "library/end.yml",
+                format!(
+                    "interface: {{outputs: {{value: '{{{{prime.all.value}}}}'}}}}\n\
+                     effects:\n\
+                     - {}\n\
+                     - type: if\n  \
+                       name: fine\n  \
+                       if: {{mode: cel, expr: \"state.prime.all.value == 'now'\"}}\n  \
+                       then: [{{type: yield, name: ship, template: a}}]\n  \
+                       else: [{{type: yield, name: hold, template: b}}]\n",
+                    ask.replace("NAME", "all")
+                ),
+            ),
+        ] {
+            std::fs::write(project.join(name), text).unwrap();
+        }
+        project.join("release.yml")
+    }
+
+    /// Each step in the drawing of the open run: its name, and its status in the last pass.
+    fn drawn(page: &Page, run: &str) -> Vec<(String, Option<StepStatus>)> {
+        fn all(steps: &[Step], view: &RunView, found: &mut Vec<(String, Option<StepStatus>)>) {
+            for step in steps {
+                let mut rows = view.steps.iter().rev();
+                let row = rows.find(|row| row.step.as_ref() == Some(&step.document_path));
+                let name = step.name.as_ref().unwrap().text.clone();
+                found.push((name, row.map(|row| row.status)));
+                all(&step.steps, view, found);
+            }
+        }
+        let document = page.runs.document(run).unwrap().unwrap();
+        let mut found = Vec::new();
+        all(
+            &document.outline.steps,
+            page.view.as_ref().unwrap(),
+            &mut found,
+        );
+        found
+    }
+
+    #[test]
+    fn the_steps_of_used_documents_are_known_when_one_asks_after_a_restart_and_at_the_end() {
+        use StepStatus::{Asks, Done, Skipped, Waiting};
+        let with = |all: &[(&str, StepStatus)]| {
+            let all = all.iter().map(|(name, it)| (name.to_string(), Some(*it)));
+            all.collect::<Vec<_>>()
+        };
+        for (engine, _) in engines() {
+            let desk = Desk::new();
+            let document = release(&desk);
+            let mut page = desk.open();
+            let options = RunOptions {
+                allow: page.runs.before_run(&document, None).unwrap().asks,
+                engine: Some(engine),
+                ..RunOptions::default()
+            };
+            let people = RunInput {
+                name: "people".to_string(),
+                value: r#"["Ann", "Bob"]"#.to_string(),
+            };
+            let run = page.runs.start(&document, None, &[people], &options);
+            let run = run.unwrap();
+            page.runs.open(&run).unwrap();
+            let asks_at = |step: &'static str| {
+                move |page: &Page| {
+                    let view = page.view.as_ref();
+                    let mut rows = view.into_iter().flat_map(|view| &view.steps);
+                    let asks = rows.any(|row| row.id == step && row.status == Asks);
+                    let mut lines = page.questions.questions.iter();
+                    asks && lines.any(|line| line.step == step && line.paused.is_none())
+                }
+            };
+            page.wait("Ann's", asks_at("prime.each.iter_0.part.gate.sure"));
+            let ann = page.questions.questions[0].id.clone();
+            let sent = page.runs.answer(&ann, &[chosen(0)]);
+            assert_eq!(sent, Ok(AnswerSent::Taken));
+            page.wait("Bob's", asks_at("prime.each.iter_1.part.gate.sure"));
+            let asked = drawn(&page, &run);
+            let waits = [("last", Waiting), ("all", Waiting), ("fine", Waiting)];
+            assert_eq!(asked[8..11], with(&waits), "{engine:?}");
+            let read = page.runs.step(&run, "prime.each.iter_1.part.hello");
+            let read = read.unwrap().unwrap().reads;
+            assert_eq!((&*read[0].reference, &*read[0].short), ("input.who", "Bob"));
+
+            end(&asking(&desk), libc::SIGKILL);
+            drop(page);
+            let mut page = desk.open();
+            let line = page.wait_for_a_paused_question();
+            page.runs.open(&run).unwrap();
+            page.wait("its view", |page| page.status() == Some(RunStatus::Paused));
+            assert_eq!(drawn(&page, &run), asked, "{engine:?}");
+            let sent = page.runs.answer(&line.id, &[chosen(1)]).unwrap();
+            let AnswerSent::GoesOn(run) = sent else {
+                panic!("{engine:?}: {sent:?}");
+            };
+            page.runs.open(&run).unwrap();
+            page.wait("the last", asks_at("prime.last.all"));
+            let last = page.questions.questions[0].id.clone();
+            let sent = page.runs.answer(&last, &[chosen(0)]);
+            assert_eq!(sent, Ok(AnswerSent::Taken));
+            page.wait("its end", |page| page.status() == Some(RunStatus::Ended));
+            // Only the earlier run knows what came of Ann's answer.
+            let at_the_end = |page: &Page| {
+                let mut drawn = drawn(page, &run);
+                assert_eq!(drawn.remove(6), ("sent".to_string(), None));
+                drawn
+            };
+            let ended = [
+                ("each", Done),
+                ("part", Done),
+                ("hello", Done),
+                ("gate", Done),
+                ("sure", Done),
+                ("when", Done),
+                ("kept", Done),
+                ("last", Done),
+                ("all", Done),
+                ("fine", Done),
+                ("ship", Done),
+                ("hold", Skipped),
+            ];
+            assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
+
+            // It is the run of these texts, whatever becomes of the files.
+            for name in ["parts/person.yml", "parts/sure.yml", "library/end.yml"] {
+                let file = document.with_file_name(name);
+                let text = "effects: [{type: yield, name: new, template: x}]";
+                std::fs::write(file, text).unwrap();
+            }
+            drop(page);
+            let mut page = desk.open();
+            page.runs.open(&run).unwrap();
+            page.wait("its view", |page| page.view.is_some());
+            assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
         }
     }
 }

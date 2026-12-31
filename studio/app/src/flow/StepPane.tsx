@@ -9,6 +9,7 @@ import { Markdown } from "../kit/Markdown";
 import { visible } from "../kit/quoted";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "../kit/tabs";
 import { timeText } from "../runs/clock";
+import { placeOfRow } from "../runs/on-document";
 import { aboutWait, silenceOf } from "../runs/silence";
 import { useStudio } from "../studio";
 import { stayAtEnd } from "./stay-at-end";
@@ -272,8 +273,8 @@ function Reply(props: { detail: StepDetail }) {
 function Reads(props: { detail: StepDetail }) {
   const { watching } = useStudio();
   const go = (id: string) => {
-    const row = watching.run()?.steps.find((row) => row.id === id);
-    if (row?.step) watching.select(row.step, id);
+    const place = placeOfRow(watching.run()!, id);
+    if (place) watching.select(place.step, id);
   };
   return (
     <dl class="reads">
