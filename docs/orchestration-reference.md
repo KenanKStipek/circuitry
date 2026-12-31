@@ -3943,6 +3943,14 @@ children are each checked (and skipped) independently instead, since they
 have no "later in the chain" to protect. A branch that didn't finish goes on
 inside, by the same rules as anywhere else, if it has a name or is an `if`.
 
+**A run that waited for an answer is different.** It was killed or put aside, so it hasn't ended,
+and nobody has asked for another try. If it goes on, with `cof answer` or with the `--resume
+<run-id>` of such a run, a step that had failed counts as ended, too: it isn't run again, and
+neither is what came after it. Its failure stays what it was, for `on_error`, for a `finally:` and
+for the exit code. A `finally:` goes on where it was as well. [After a
+restart](./plugins/ask.md#after-a-restart) has the details. All of the rest here is the same for
+both.
+
 <a id="branches-that-share-a-name"></a>
 In a `flow: tree` group that didn't finish, branches that have a step's name in common begin
 again, also one that had finished, because the state has only one of the two steps. That counts

@@ -259,6 +259,8 @@ The totals of a run that went on are those of the second part. Add the first one
 
 **An error was skipped, and now the rest runs again.** A step with `on_error: skip` that failed isn't done. It is tried once more, and everything after it in the same chain runs too, even what was fine. In a group that has come to its end this doesn't matter: the group is done, and it is kept as a whole. That is one more reason to put a step that may fail into a group, as `related` in `context`.
 
+This is only so if the run had ended. One that waited for your answer when the computer was restarted is still the same run, and you haven't asked it to try anything again. With `cof answer` it goes on behind the question. A step that had failed stays failed, and nothing before the question runs a second time.
+
 **It fails again, at the same place.** `--resume` doesn't repair anything. If the reason is still there, you get the same message, but at least at once and without paying for the steps before it.
 
 **The wrong run goes on.** `last` is the last run of any document, in any folder. If that was another one, `cof` says so and stops. If it was the same document with another issue, it can't know that you meant a different one. In a script, always use `--state` with the file.

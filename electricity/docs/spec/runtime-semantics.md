@@ -1696,7 +1696,8 @@ else, §1.4). Shares the **same state node/scope** as the dynamic's own body
 effect's name is a duplicate-name **compile** error, same as two body
 siblings colliding. Always runs **sequentially**, regardless of the
 dynamic's own `flow:`, and **never** skipped by `--resume` (cleanup must
-re-run every time the body finishes, resumed or not). Runs on **every** exit
+re-run every time the body finishes, resumed or not; after a restart, §8.5, it goes on where it
+was). Runs on **every** exit
 from the body — success, an absorbed failure, or an unabsorbed one — and
 also on cancellation (best-effort: `finally:` runs even for a
 `KeyboardInterrupt`/`SigTermInterrupt`, caught via `except BaseException`,
@@ -2048,7 +2049,35 @@ writes — `completed_passes`, `completed_at`, `value.termination` `{"reason":
 (SIGHUP)"`) as both the error and the detail, never the empty `str()` of the
 exception; then it re-raises the same exception, so exit code, cleanup and
 `finally:` are unchanged. electricity's `exec/loop_.rs` does the same for
-`VmError::Cancelled`. A `finally:` effect is **never** skipped by resume (§6.4).
+`VmError::Cancelled`. A `finally:` effect is **never** skipped by resume (§6.4), but see below.
+
+**After a restart** (#1258, #1259) nobody has asked for another try: a run that goes on with one that
+was killed or put aside while a question was open (`cof answer`, `--resume <run-id>` of such a
+run). There, an effect that ended **with an error** isn't run again either
+(`core/resume.py` `has_ended`, `exec/ended.rs`). Only `RegionResume` and what is around it ask for
+this (`AFTER_RESTART_KEY` in the runtime configuration, `Resume::AfterRestart`), so a `--resume` of a
+run that has ended is as above.
+
+- If `on_error` had passed over the error, the node is reused as it is. Otherwise the error is
+  raised again where the effect stands (`failure_to_hand_on`), with the text of its `meta.error`:
+  so the `on_error`, `stop_on_error`, `retries` and `finally:` around it, the error of the run and its
+  exit code are those of a run in one go. An `if` whose `on_error` isn't `fail` notes
+  `meta.branch_failed`, because that `on_error` is only about its condition.
+- It hasn't ended if there is no `completed_at`, if it is a tool in the pause between two tries
+  (`attempts` without `retries_used`), if it had failed before this try began (`try_since` in the
+  run's `run.json`: the run was one with `--resume`, and hadn't got there yet), or if electricity
+  couldn't run it (`meta.refused`).
+- A `flow: tree` group that isn't over notes its failures in `meta.failed_branches`, a list of
+  `{at, type}` in the order in which they came: the group's own text needs both. They are gone
+  when it ends. With `stop_on_error`, the branches that had begun go on, and no other one begins.
+- A chain loop with `on_error: continue` also keeps its `failed_passes`.
+- A `use` keeps the result that its `expect` had given, and a finished one isn't checked for other
+  inputs.
+- A `finally:` goes on after its last effect that had ended, if no effect of the body ran. From
+  the first one on that has no name, or a name that the body has as well, all of it runs again.
+- A program that ends by SIGTERM or SIGKILL while a question is open can have been ended by a
+  shutdown that this process hasn't noticed yet. So its step waits for a second before it counts
+  as failed (`wait_for_shutdown`).
 
 An interrupted **`flow: tree` `dynamic`** (#1238) merges what its branches did, in the order of
 the document, once each one that had started has returned: `core/dynamic.py`'s `bring_together`,
