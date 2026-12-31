@@ -400,7 +400,8 @@ osi's run directory has no earlier one, so osi leaves a state there
 itself: `runtime.last_run` with an id, the times and no effects
 (`oscilloscope_core::refused`). That way the history and Runs have the
 start that failed, too. Circuitry Studio does the same in its runs'
-folders. The state has the hash that the engine would have written, or,
+folders, but not for a start that somebody stopped there before its
+first step. The state has the hash that the engine would have written, or,
 for a document that can't be loaded, that of its bytes, so that osi
 doesn't say that the document has changed.
 
