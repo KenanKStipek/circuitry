@@ -1301,6 +1301,24 @@ exit 1
             page.runs.open(&run).unwrap();
             page.wait("its view", |page| page.view.is_some());
             assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
+            let drawn = page.runs.document(&run).unwrap().unwrap();
+            assert_eq!(drawn.left_out, [""; 0]);
+
+            // Of a run that somebody else started nobody has the texts.
+            let its = desk.places.studio_state.join("runs").join(&run);
+            let elsewhere = desk.folder.path().join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            for name in ["state.json", "events.jsonl"] {
+                std::fs::copy(its.join(name), elsewhere.join(name)).unwrap();
+            }
+            let other = page.runs.choose_files(&elsewhere).unwrap();
+            page.view = None;
+            page.runs.open(&other).unwrap();
+            page.wait("the other view", |page| page.view.is_some());
+            let drawn = page.runs.document(&other).unwrap().unwrap();
+            assert_eq!(drawn.left_out, ["mine:end", "parts/person.yml"]);
+            let last = &drawn.outline.steps[1];
+            assert!(last.uses.is_some() && last.steps.is_empty(), "{last:?}");
         }
     }
 

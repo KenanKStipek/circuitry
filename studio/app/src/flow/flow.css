@@ -396,6 +396,10 @@
     font-size: 14.5px;
     line-height: 23px;
   }
+  .left-out {
+    flex: none;
+    margin-bottom: 9px;
+  }
   .why-failed {
     flex: none;
     margin-bottom: 9px;

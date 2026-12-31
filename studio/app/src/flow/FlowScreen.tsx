@@ -1,9 +1,10 @@
-import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Drawing } from "../drawing/Drawing";
 import type { StepId } from "../drawing/overlay";
 import { Pane } from "../frame/Pane";
 import { Split, type SplitPart } from "../frame/Split";
 import { Drawer } from "../kit/drawer";
+import { Quoted } from "../kit/quoted";
 import { overlayOf } from "../runs/on-document";
 import { RUN_STATUS } from "../runs/status";
 import { WhyItFailed } from "../runs/WhyRefused";
@@ -26,6 +27,26 @@ export function FlowScreen() {
   return (
     <Show when={watching.run() !== null} fallback={<EmptyScreen tab="flow" />}>
       <Flow />
+    </Show>
+  );
+}
+
+/** The steps of a used document that changed since the run wouldn't be those that ran. */
+function LeftOut(props: { all: string[] }) {
+  return (
+    <Show when={props.all.length > 0}>
+      <p class="muted left-out">
+        {props.all.length === 1 ? "This document has" : "These documents have"} changed since the run, so{" "}
+        {props.all.length === 1 ? "its" : "their"} steps aren’t shown:{" "}
+        <For each={props.all}>
+          {(name, index) => (
+            <>
+              <Show when={index() > 0}>, </Show>
+              <Quoted text={name} />
+            </>
+          )}
+        </For>
+      </p>
     </Show>
   );
 }
@@ -90,6 +111,7 @@ function Flow() {
     return (
       <Pane title="Flow" about={says()} active>
         <WhyItFailed view={view()} />
+        <LeftOut all={watching.document()?.left_out ?? []} />
         <Show
           when={outline()}
           fallback={

@@ -2102,6 +2102,11 @@ export type RunDocument_Deserialize = {
 	outline: Outline_Deserialize,
 	/**  Its path in the open folder, if it is there: what runs it again. */
 	file?: string | null,
+	/**
+	 *  The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+	 *  files have changed since the run, and what ran isn't known.
+	 */
+	left_out: string[],
 };
 
 /**  The document that a run is of, as it was when the run began. */
@@ -2109,6 +2114,11 @@ export type RunDocument_Serialize = {
 	outline: Outline_Serialize,
 	/**  Its path in the open folder, if it is there: what runs it again. */
 	file: string | null,
+	/**
+	 *  The documents that it uses, as its steps write them, whose steps aren't in the outline: their
+	 *  files have changed since the run, and what ran isn't known.
+	 */
+	left_out: string[],
 };
 
 export type RunGroup = "running" | 

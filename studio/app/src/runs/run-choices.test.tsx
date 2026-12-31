@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { settle } from "@ui-sdk/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import type { BeforeRun, Core, ElectricityReport, Engines, OnlyInCof } from "../core/core";
+import { standInCore } from "../core/stand-in-core";
 import { open } from "../test/open-studio";
 import { QWEN } from "../test/run-model";
 
@@ -533,4 +534,21 @@ it("lists the runs, selects one with the arrow keys and dismisses it", async () 
   await key("Enter");
   await vi.waitFor(() => expect(studio.screen()).toBe("flow"));
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("wait.yml");
+});
+
+it("names the used documents that have changed since the run, whose steps aren't drawn", async () => {
+  const { studio } = await open();
+  await studio.openRun("issue");
+  await settle();
+  expect(screen.queryByText(/changed since the run/)).toBeNull();
+  cleanup();
+  const standIn = standInCore(new URLSearchParams("platform=linux"));
+  const runDocument: Core["runDocument"] = async (run) => ({
+    ...(await standIn.runDocument(run))!,
+    left_out: ["parts/a.yml", "mine:end"],
+  });
+  const other = await open("", { ...standIn, runDocument });
+  await other.studio.openRun("issue");
+  const said = await screen.findByText(/changed since the run/);
+  expect(said.textContent).toBe("These documents have changed since the run, so their steps aren’t shown: parts/a.yml, mine:end");
 });

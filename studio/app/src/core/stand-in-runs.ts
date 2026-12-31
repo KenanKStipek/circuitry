@@ -467,7 +467,8 @@ export function standInRuns(
     chooseRun: async () => "failed",
     async runDocument(run) {
       const { outline, last } = await opened(run);
-      return { outline, file: ["issue.yml", "release.yml"].includes(last.run.document) ? last.run.document : null };
+      const file = ["issue.yml", "release.yml"].includes(last.run.document) ? last.run.document : null;
+      return { outline, file, left_out: [] };
     },
     async runStep(run, id) {
       const [step, now] = [(await opened(run)).steps[id], rowNow(run, id)];

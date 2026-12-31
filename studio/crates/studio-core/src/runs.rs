@@ -144,6 +144,9 @@ pub struct RanDocument {
     /// Where it is, or was.
     pub path: Option<PathBuf>,
     pub outline: Outline,
+    /// The documents that it uses, as its steps write them, whose steps aren't in the outline: the
+    /// files have changed since the run, and nobody has kept what ran.
+    pub left_out: Vec<String>,
 }
 
 /// The earlier run beside the one that goes on in it.
@@ -817,6 +820,7 @@ impl Runs {
         let reader = &open.ok_or("This run isn't open")?.run.reader;
         let (text, files) = (reader.document_text(), reader.files.clone());
         let used = (reader.document_reads > 0).then(|| reader.used.clone());
+        let left_out = BTreeSet::from_iter(reader.plan.left_out().map(str::to_string));
         // The rest takes a moment, and the run goes on meanwhile.
         drop(state);
         let path = files.document.as_ref().or(files.document_copy.as_ref());
@@ -831,6 +835,7 @@ impl Runs {
                 None => document::check(folder, &name, &text, None).outline,
             },
             path: files.document,
+            left_out: Vec::from_iter(left_out),
         }))
     }
 
