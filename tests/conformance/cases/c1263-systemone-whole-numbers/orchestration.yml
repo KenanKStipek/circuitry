@@ -1,0 +1,25 @@
+name: c1263-systemone-whole-numbers
+effects:
+  - type: tool
+    name: decide
+    provider: systemone
+    expect: "value.safe.noul > 0.5"
+    params:
+      model: typesafe-1
+      state: "looks fine"
+      questions:
+        safe: {type: noul, instructions: "Is it safe?"}
+        verdict:
+          type: choice
+          instructions: "What should the reviewer do?"
+          criteria: {approve: "Nothing blocks it.", reject: "It should not land."}
+  - type: if
+    name: gate
+    if:
+      mode: cel
+      strict: true
+      expr: "state.prime.decide.value.verdict.confidence >= 0.7 && state.prime.decide.value.verdict.probabilities.reject < 0.5"
+    then:
+      - {type: tool, name: way, provider: cel, params: {expr: "'then'"}}
+    else:
+      - {type: tool, name: way, provider: cel, params: {expr: "'else'"}}

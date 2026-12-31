@@ -1,0 +1,22 @@
+name: c1269-text-that-saves-a-file
+effects:
+  - type: tool
+    name: image_dir
+    provider: validate_yaml
+    params: {yaml: "effects: [{type: tool, name: a, provider: comfyui, params: {prompt: an apple, image_dir: out}}]"}
+  - type: tool
+    name: save_to
+    provider: validate_yaml
+    params: {yaml: "effects: [{type: tool, name: a, provider: http, params: {url: 'http://localhost', save_to: a.bin}}]"}
+  - type: tool
+    name: s3
+    provider: validate_yaml
+    params: {yaml: "effects: [{type: tool, name: a, provider: s3, params: {mode: get, bucket: b, key: k, path: a.bin}}]"}
+  - type: tool
+    name: a_secret
+    provider: validate_yaml
+    params: {yaml: "effects: [{type: tool, name: a, provider: http, params: {url: 'http://localhost', headers: {X-Key: {secret: key}}}}]"}
+  - type: tool
+    name: a_file
+    provider: validate_yaml
+    params: {yaml: "effects: [{type: prompt, name: a, template: {file: a.txt}}]"}

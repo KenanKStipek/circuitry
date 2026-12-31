@@ -137,7 +137,7 @@ _DATETIME_ATTRS = _DATE_ATTRS | frozenset({"hour", "minute", "second", "microsec
 def _get_key(
     key: str, scopes: list[Any], warn: bool = False, *, _bare_fallback: bool = True
 ) -> Any:
-    """chevron's own ``_get_key`` (``renderer.py``), with two changes: a
+    """chevron's own ``_get_key`` (``renderer.py``), with three changes: a
     ``getattr`` hit resolves only a ``datetime.date``/``datetime.datetime``
     value's own ``year``/``month``/``day``/``hour``/``minute``/``second``/
     ``microsecond`` fields; every other attribute — a method, a dunder, any
@@ -145,7 +145,8 @@ def _get_key(
     ``AttributeError`` would be, instead of being returned; and, once every
     scope has missed, a bare reference whose first segment names an effect
     of an enclosing container falls back to that container's own dotted
-    path (#778, see :func:`push_bare_effect_scope`) before giving up.
+    path (#778, see :func:`push_bare_effect_scope`) before giving up; and the
+    nearest scope is wrapped with :func:`_wrap_container` (#1265).
 
     Mustache has no concept of a method call; a tag whose name happens to
     match one of its scope's methods (``title`` inside ``{{#title}}``,
@@ -163,8 +164,11 @@ def _get_key(
     fallback could in principle recurse (a document is free to name an
     effect the same as a container's own path segment).
     """
+    # An item of a list becomes a scope as it is. In place, because the section of a flag leaves
+    # ``True`` on top, and chevron then takes what is under it for ``{{.}}`` by itself (#1265).
+    scopes[0] = _wrap_container(scopes[0])
     if key == ".":
-        return _wrap_container(scopes[0])
+        return scopes[0]
 
     for outer_scope in scopes:
         current = outer_scope

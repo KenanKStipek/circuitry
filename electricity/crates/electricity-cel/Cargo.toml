@@ -10,10 +10,12 @@ description = "CEL evaluation for electricity, behind Circuitry's own strict/non
 [dependencies]
 electricity-value = { path = "../electricity-value" }
 # The CEL engine itself (DESIGN.md §7.2): chosen over cel-core for its
-# larger user base and active maintenance. `regex` backs `matches()`
-# (§7.3); `chrono` is needed for its Timestamp type. `ext_encoders`
-# (base64.encode/decode) is default but unused here, so it's dropped.
-cel = { version = "0.15", default-features = false, features = ["regex", "chrono"] }
+# larger user base and active maintenance. `chrono` is needed for its
+# Timestamp type. `ext_encoders` (base64.encode/decode) is default but
+# unused here, so it's dropped, and so is `regex`: `matches()` is this
+# crate's own (`re2.rs`, §7.3).
+cel = { version = "0.15", default-features = false, features = ["chrono"] }
+regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 indexmap = "2"
 # `logger.warning` parity for the absent-path convention (DESIGN.md §7.2):

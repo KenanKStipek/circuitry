@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1269",
+  "description": "A plan runs as a limited document, so the planner's own check still refuses one that saves a file, and the planner repairs it.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "config": "config.json",
+  "expect": "success"
+}

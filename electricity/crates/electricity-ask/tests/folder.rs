@@ -732,18 +732,25 @@ fn the_run_that_goes_on_has_the_folder_and_its_questions() {
     let before = paused(&place);
     let mut run = place.run();
     run.take_over(&before).unwrap();
+    assert!(!before.folder.exists());
+    // Nobody waits for an answer to them yet.
+    assert!(look_at_runs_in(&questions).unwrap().is_empty());
+    assert!(!run.has_answer("prime.b", &form(None)));
+    assert!(goes_on_at(&mut run, "prime.b", None).is_empty());
+    assert!(goes_on_at(&mut run, "prime.go", None).is_empty());
+    assert!(run.has_answer("prime.b", &form(None)));
+    assert!(!run.has_answer("prime.b", &form(Some("Another"))));
+    assert!(!run.has_answer("prime.go", &form(None)));
+    assert!(look_at_runs_in(&questions).unwrap().is_empty());
+
+    let again = run.ask(asks("prime.go", form(None))).unwrap();
     let there = place.waiting();
     assert_eq!(there.folder, questions.join("run-1"));
+    assert_eq!(there.questions.len(), 1);
     assert_eq!(text_in(&there.data, "run_id"), "run-1");
     assert_eq!(text_in(&there.data, "continues"), "dead");
     assert_eq!(went_on_in(&questions, "dead"), Some(there.data));
     assert_eq!(went_on_in(&questions, "run-1"), None);
-    assert!(!before.folder.exists());
-    assert!(run.has_answer("prime.b", &form(None)));
-    assert!(!run.has_answer("prime.b", &form(Some("Another"))));
-    assert!(!run.has_answer("prime.go", &form(None)));
-
-    let again = run.ask(asks("prime.go", form(None))).unwrap();
     assert_eq!(again.id, "run-1/1");
     assert_eq!(text_in(&again.data, "asked_at"), "then");
     assert_eq!(again.remaining, Some(Duration::from_secs(5)));
@@ -754,6 +761,92 @@ fn the_run_that_goes_on_has_the_folder_and_its_questions() {
     assert_eq!(text_in(&other.data, "asked_at"), "now");
     assert_eq!(text_in(&other.data, "filled_in"), "yes");
     assert_eq!(other.answer(), None);
+}
+
+/// The numbers of the questions that count for no step any more.
+fn goes_on_at(run: &mut QuestionsOfRun, path: &str, asked: Option<&str>) -> Vec<String> {
+    let gone = run.step_begins(path, true, asked);
+    let name = |it: &std::path::Path| it.file_name().unwrap().to_string_lossy().into_owned();
+    gone.iter().map(|it| name(&it.folder)).collect()
+}
+
+#[test]
+fn a_step_that_begins_anew_has_no_answer_from_before() {
+    let (place, _) = made();
+    let mut run = place.run();
+    run.take_over(&paused(&place)).unwrap();
+    // Not even if it had gone on, and what is around it makes another attempt.
+    assert!(goes_on_at(&mut run, "prime.b", Some("dead/2")).is_empty());
+    assert!(run.has_answer("prime.b", &form(None)));
+    let gone = run.step_begins("prime.b", false, Some("dead/2"));
+    assert!(gone.len() == 1 && gone[0].is_answered());
+    assert!(!run.has_answer("prime.b", &form(None)));
+    // Nor has one that says nothing of itself.
+    for path in ["prime.b", "prime.go"] {
+        let asked = run.ask(asks(path, form(None))).unwrap();
+        assert!(asked.answer().is_none() && !asked.id.ends_with("/1"));
+        assert_eq!(text_in(&asked.data, "asked_at"), "now");
+        assert!(!asked.data.contains_key(&Value::from("filled_in")));
+    }
+    drop(run);
+    assert!(place.is_empty());
+}
+
+#[test]
+fn of_two_questions_at_one_path_the_state_says_which_is_the_one_of_the_step() {
+    for (asked, goes) in [
+        (Some("dead/5"), vec!["2"]),
+        (Some("dead/2"), vec!["5"]),
+        (Some("run-0/2"), vec!["5"]),
+        (Some("dead/7"), vec!["2", "5"]),
+        (None, vec!["2", "5"]),
+    ] {
+        let (place, _) = made();
+        let before = paused(&place);
+        let other = std::fs::read_to_string(before.folder.join("2/question.json")).unwrap();
+        let other = other.replace("dead/2", "dead/5");
+        written(&before.folder, &[("5/question.json", &other)]);
+        let mut run = place.run();
+        run.take_over(&before).unwrap();
+        assert_eq!(goes_on_at(&mut run, "prime.b", asked), goes);
+        assert_eq!(run.has_answer("prime.b", &form(None)), goes == ["5"]);
+    }
+}
+
+#[test]
+fn what_is_left_of_half_a_question_goes_when_the_run_goes_on() {
+    let answer = r#"{"v": 1, "answer": "typed", "from": "osi", "at": "now"}"#;
+    for name in ["7", ".7"] {
+        for files in [&[][..], &["answer.json"], &["answer.json", "refused.json"]] {
+            let (place, questions) = made();
+            let before = paused(&place);
+            std::fs::create_dir(before.folder.join(name)).unwrap();
+            for file in files {
+                written(&before.folder, &[(&format!("{name}/{file}"), answer)]);
+            }
+            let mut run = place.run();
+            run.take_over(&before).unwrap();
+            let is_there = |name: &str| questions.join("run-1").join(name).exists();
+            assert!(!is_there("7") && !is_there(".7"), "{name} {files:?}");
+            // Its number isn't given again.
+            let new = run.ask(asks("prime.new", form(None))).unwrap();
+            assert_eq!(new.id, "run-1/8");
+            drop((new, run));
+            assert!(place.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_question_goes_that_was_answered_from_elsewhere() {
+    let (place, questions) = made();
+    let mut run = place.run();
+    run.take_over(&paused(&place)).unwrap();
+    goes_on_at(&mut run, "prime.go", None);
+    run.needs_no_person("prime.go");
+    run.needs_no_person("prime.b"); // Whose step hasn't begun.
+    let is_there = |number: &str| questions.join("run-1").join(number).exists();
+    assert_eq!((is_there("1"), is_there("2")), (false, true));
 }
 
 /// The run *before* had died right after it had taken an answer to its first question.
@@ -788,6 +881,7 @@ fn a_run_that_dies_once_it_has_an_answer_does_not_ask_again() {
         let kept = KeptState::new(move || state.clone(), as_text, |_| {});
         let mut run = place.run().with_state(Some(Rc::new(kept)));
         run.take_over(&found).unwrap();
+        assert!(goes_on_at(&mut run, "prime.go", Some("dead/1")).is_empty());
         // If its step has ended, nobody needs the answer any more, and nobody sees it.
         assert_eq!(run.has_answer("prime.go", &form(None)), !ended);
         let own = questions.join("run-1");

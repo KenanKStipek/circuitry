@@ -14,13 +14,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..ask.step import known_when_it_runs
 from ..generated_doc import _normalize_name
 from ..secrets import is_secret_ref
 from .document_check import near_miss, only_close_name
+from .document_text import Document
 from .finding import Finding, Rename, Replace
 from .output_limit import MAX_OUTPUT_MB
 from .provider_names import PlacedEffect, placed_effects
@@ -28,7 +31,14 @@ from .provider_names import PlacedEffect, placed_effects
 if TYPE_CHECKING:
     from ..plugins.tool_params import OneOf, Param, ToolParams, When
 
-__all__ = ["ParamProblem", "ToolParamFindings", "param_problems", "tool_param_findings"]
+__all__ = [
+    "ParamProblem",
+    "ToolParamFindings",
+    "misspelled_params",
+    "misspelled_params_of_used_documents",
+    "param_problems",
+    "tool_param_findings",
+]
 
 #: These look at all of their ``params`` themselves when a document is checked,
 #: with sentences of their own.
@@ -85,6 +95,8 @@ class ParamProblem:
     #: What to write instead: the name of the parameter for ``unknown-key``,
     #: else its value.
     meant: str | None = None
+    #: The step is refused for it whatever way the value came (``Param.strict``).
+    is_strict: bool = False
 
 
 class ToolParamFindings(NamedTuple):
@@ -105,6 +117,67 @@ def tool_param_findings(
             finding = _placed(problem, placed)
             is_error = problem.is_error and not placed.is_absorbed
             (found.errors if is_error else found.warnings).append(finding)
+    return found
+
+
+def misspelled_params(findings: Iterable[Finding]) -> list[Finding]:
+    """Those of the warnings that a run says too, before its first step (#1267):
+    of the names that no tool has."""
+    return [finding for finding in findings if finding.code == "unknown-key"]
+
+
+def misspelled_params_of_used_documents(
+    document: Any,
+    *,
+    root_path: Document,
+    runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
+    file_cache: dict[Path, bytes] | None = None,
+    is_left_out: Callable[[PlacedEffect], bool] = lambda _: False,
+) -> list[Finding]:
+    """The same of every document that *document* uses, itself or through
+    another, each once and with its path. The place is that of the step of
+    *document* that leads there. What a template names isn't known yet. *came_in*
+    as in :func:`circuitry.core.cycle_check.iter_use_children`."""
+    from ..cli.library_sources import LibraryRegistry, LibrarySourceError
+    from .cycle_check import _start, _text_in, follow_use, load_orch
+    from .library_ref import build_registry
+
+    registry: LibraryRegistry | None = None
+    with suppress(LibrarySourceError):  # Not this check's to say.
+        registry = build_registry(runtime)
+    root_folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
+    seen: set[tuple[Path, Path | None]] = set()
+    found: list[Finding] = []
+
+    def look_into(used: Any, folder: Path | None, came_in: Path | None, step: str | None) -> None:
+        for placed in placed_effects(used):
+            effect = placed.effect
+            if _normalize_name(effect.get("type")) != "use":
+                continue
+            if step is None and is_left_out(placed):
+                continue
+            own_step = step if step is not None else placed.inline_in or placed.place
+            named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
+            kind, value = next((each for each in named if each[1]), ("", ""))
+            there = value and follow_use(
+                kind, value, parent_dir=folder, came_in=came_in, registry=registry,
+                runtime=runtime,
+            )  # fmt: skip
+            if not there or (there.path, there.came_in) in seen:
+                continue
+            seen.add((there.path, there.came_in))
+            child = load_orch(there.named, file_cache=file_cache)
+            shown = there.path
+            if root_folder is not None and shown.is_relative_to(root_folder):
+                shown = shown.relative_to(root_folder)
+            for sentence in misspelled_params(tool_param_findings(child).warnings):
+                finding = Finding(f"{shown}: {sentence}", "child-document", own_step)
+                if finding not in found:
+                    found.append(finding)
+            look_into(child, there.path.parent, there.came_in, own_step)
+
+    look_into(document, root_folder, came_in, None)
     return found
 
 
@@ -198,6 +271,10 @@ class _Step:
     def is_open(self, value: Any) -> bool:
         return self._is_open(value) or is_secret_ref(value)
 
+    def _is_open_for(self, param: Param, value: Any) -> bool:
+        # A secret isn't filled in where only a text will do.
+        return self._is_open(value) if param.strict else self.is_open(value)
+
     def is_given(self, name: str) -> bool:
         return name in self.beside or self.params.get(name) is not None
 
@@ -208,7 +285,7 @@ class _Step:
             param = self.known.get(key) if isinstance(key, str) else None
             if param is None:
                 self._unknown(key, mode, meant)
-            elif value is None or self.is_open(value) or self.has_params_json:
+            elif value is None or self._is_open_for(param, value) or self.has_params_json:
                 continue
             elif param.name == self.table.mode_param and self.table.modes:
                 if not _is_nothing(value):
@@ -217,7 +294,9 @@ class _Step:
                 continue
             elif not param.counts_in(mode.name):
                 self._not_in_this_mode(param, mode)
-            elif _is_nothing(value) or not self._is_beside_what_it_needs(param):
+            elif _counts_as_nothing(param, value) or not self._is_beside_what_it_needs(
+                param, value
+            ):
                 continue
             else:
                 self._value(param, value)
@@ -338,10 +417,12 @@ class _Step:
             param.name,
         )
 
-    def _is_beside_what_it_needs(self, param: Param) -> bool:
+    def _is_beside_what_it_needs(self, param: Param, value: Any) -> bool:
         when = param.only_with
         if when is None or self._holds(when) is not False:
             return True
+        if _is_nothing(value):
+            return False
         ignored = "" if when.refused else ": it is ignored"
         self._add(
             f"the tool {self.tool!r} takes {param.name!r} only{self._with(when)}{ignored}.",
@@ -413,10 +494,12 @@ class _Step:
                 return
             ignored = ": it is ignored" if param.leaves_out else ""
             self._add(
-                f"{name} has to be {_a_kind(param)}, not {_A_VALUE[kind]}{ignored}.",
+                f"{name} has to be {_a_kind(param)}, not {_A_VALUE[kind]}{ignored}."
+                f"{_how_to_write_it(param, kind)}",
                 "wrong-type",
                 not param.leaves_out,
                 param.name,
+                is_strict=param.strict,
             )
             return
         for index, entry in enumerate(value) if isinstance(value, list) else ():
@@ -468,8 +551,9 @@ class _Step:
         *,
         entry: int | None = None,
         meant: str | None = None,
+        is_strict: bool = False,
     ) -> None:
-        self.found.append(ParamProblem(sentence, code, is_error, key, entry, meant))
+        self.found.append(ParamProblem(sentence, code, is_error, key, entry, meant, is_strict))
 
 
 class _Mode(NamedTuple):
@@ -495,10 +579,26 @@ def _a_kind(param: Param) -> str:
     return " or ".join(_A_KIND[kind] for kind in param.kinds)
 
 
+def _how_to_write_it(param: Param, kind: str) -> str:
+    """What makes a text of a value of *kind*, for a *param* that takes nothing else."""
+    if kind in ("list", "mapping"):
+        return " {from: <path>, as: json} passes it as JSON text." if param.or_json else ""
+    if param.takes_only_text:
+        return ' Put it in quotes, or write "{{prime.<step>.value}}" for the value of a step.'
+    return ""
+
+
 def _is_nothing(value: Any) -> bool:
     """Whether *value* is empty, false or 0. Many tools take that as if it weren't
     there, and a template can render to it; one that refuses it says so itself."""
     return not (value.strip() if isinstance(value, str) else value)
+
+
+def _counts_as_nothing(param: Param, value: Any) -> bool:
+    """Whether the tool takes *value* as if *param* weren't there. For a strict
+    text, only an empty text can be that."""
+    is_strict_text = param.strict and param.kind == "text"
+    return _is_nothing(value) and (isinstance(value, str) or not is_strict_text)
 
 
 def _kind_of(value: Any) -> str:

@@ -222,6 +222,36 @@ def test_a_chain_loops_growing_shared_state_does_not_make_later_iterations_rende
     assert calls < n * 20, calls
 
 
+ROW = {"name": "Ann & Bo", "done": True, "late": False, "note": None}
+
+
+@pytest.mark.parametrize(
+    "section",
+    ["{{#rows}}{{#done}}%s{{/done}}{{/rows}}", "{{#rows}}{{^late}}%s{{/late}}{{/rows}}"],
+)
+def test_the_item_of_a_list_is_json_in_the_section_of_a_flag(section: str) -> None:
+    """#1265: it was written as Python does, ``{'name': 'Ann & Bo', 'done': True, ...}``."""
+    text = '{"name": "Ann & Bo", "done": true, "late": false, "note": null}'
+    escaped = text.replace("&", "&amp;").replace('"', "&quot;")
+    ctx = {"rows": [ROW]}
+
+    assert render_template(section % "{{.}}", ctx, escape=False) == text
+    assert render_template(section % "{{.}}", ctx) == escaped
+    # Both of these are the flag itself, in electricity as well.
+    assert render_template(section % "{{{.}}} {{&.}}", ctx) == "True True"
+
+
+def test_a_list_in_a_list_is_json_in_the_section_of_a_flag() -> None:
+    ctx = {"rows": [[True, None], ["a"]], "on": True}
+    assert render_template("{{#rows}}{{#on}}{{.}}{{/on}}{{/rows}}", ctx, escape=False) == '[true, null]["a"]'
+
+
+def test_a_render_leaves_the_items_of_the_state_as_they_are() -> None:
+    rows = [dict(ROW)]
+    render_template("{{#rows}}{{#done}}{{.}}{{/done}}{{/rows}}", {"rows": rows})
+    assert type(rows[0]) is dict
+
+
 def test_splice_text_matches_what_a_bare_tag_would_render() -> None:
     assert splice_text(["a", "b"]) == '["a", "b"]'
     assert splice_text({"k": 1}) == '{"k": 1}'

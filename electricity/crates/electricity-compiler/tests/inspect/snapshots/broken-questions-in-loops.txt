@@ -1,0 +1,131 @@
+name "Questions in loops" 1:7-1:25
+loop - [effects[0]] 3:5-7:79
+    field type 3:5-3:9 = 3:11-3:15
+    field each 4:5-4:9 = 4:11-4:38
+    field body 5:5-5:9 = 6:7-7:79
+    reads input.pages 4:16-4:27 in effects[0].each.in -> -
+    Body
+      tool go 6:28-6:30 [effects[0].body[0]] 6:9-6:88
+          state prime.go
+          field type 6:10-6:14 = 6:16-6:20
+          field name 6:22-6:26 = 6:28-6:30
+          field provider 6:32-6:40 = 6:42-6:45
+          field params 6:47-6:53 = 6:55-6:87
+    Body
+      tool sure 7:28-7:32 [effects[0].body[1]] 7:9-7:79
+          state prime.sure
+          field type 7:10-7:14 = 7:16-7:20
+          field name 7:22-7:26 = 7:28-7:32
+          field provider 7:34-7:42 = 7:44-7:47
+          field params 7:49-7:55 = 7:57-7:78
+loop - [effects[1]] 9:5-20:96
+    field type 9:5-9:9 = 9:11-9:15
+    field while 10:5-10:10 = 10:12-10:37
+    field max_iterations 11:5-11:19 = 11:21-11:22
+    field body 12:5-12:9 = 13:7-20:96
+    while cel "true" 10:30-10:36
+    limit max_iterations 2 11:21-11:22
+    Body
+      if - [effects[1].body[0]] 13:9-20:96
+          field type 13:9-13:13 = 13:15-13:17
+          field if 14:9-14:11 = 14:13-14:38
+          field then 15:9-15:13 = 16:11-20:96
+          if cel "true" 14:31-14:37
+          Then
+            loop - [effects[1].body[0].then[0]] 16:13-20:96
+                field type 16:13-16:17 = 16:19-16:23
+                field flow 17:13-17:17 = 17:19-17:23
+                field each 18:13-18:17 = 18:19-18:46
+                field body 19:13-19:17 = 20:15-20:96
+                reads input.pages 18:24-18:35 in effects[1].body[0].then[0].each.in -> -
+                Body
+                  tool either 20:36-20:42 [effects[1].body[0].then[0].body[0]] 20:17-20:96
+                      state prime.either
+                      field type 20:18-20:22 = 20:24-20:28
+                      field name 20:30-20:34 = 20:36-20:42
+                      field provider 20:44-20:52 = 20:54-20:61
+                      field params 20:63-20:69 = 20:71-20:95
+loop - [effects[2]] 22:5-30:87
+    field type 22:5-22:9 = 22:11-22:15
+    field each 23:5-23:9 = 23:11-23:38
+    field body 24:5-24:9 = 25:7-30:87
+    reads input.pages 23:16-23:27 in effects[2].each.in -> -
+    Body
+      loop tries 26:15-26:20 [effects[2].body[0]] 25:9-30:87
+          state prime.tries
+          field type 25:9-25:13 = 25:15-25:19
+          field name 26:9-26:13 = 26:15-26:20
+          field while 27:9-27:14 = 27:16-27:41
+          field max_iterations 28:9-28:23 = 28:25-28:26
+          field body 29:9-29:13 = 30:11-30:87
+          while cel "true" 27:34-27:40
+          limit max_iterations 2 28:25-28:26
+          Body
+            tool again 30:32-30:37 [effects[2].body[0].body[0]] 30:13-30:87
+                state prime.tries.iter_<N>.again
+                field type 30:14-30:18 = 30:20-30:24
+                field name 30:26-30:30 = 30:32-30:37
+                field provider 30:39-30:47 = 30:49-30:52
+                field params 30:54-30:60 = 30:62-30:86
+loop pages 33:11-33:16 [effects[3]] 32:5-36:90
+    state prime.pages
+    field type 32:5-32:9 = 32:11-32:15
+    field name 33:5-33:9 = 33:11-33:16
+    field each 34:5-34:9 = 34:11-34:38
+    field body 35:5-35:9 = 36:7-36:90
+    reads input.pages 34:16-34:27 in effects[3].each.in -> -
+    Body
+      tool fine 36:28-36:32 [effects[3].body[0]] 36:9-36:90
+          state prime.pages.iter_<N>.fine
+          field type 36:10-36:14 = 36:16-36:20
+          field name 36:22-36:26 = 36:28-36:32
+          field provider 36:34-36:42 = 36:44-36:47
+          field params 36:49-36:55 = 36:57-36:89
+loop - [effects[4]] 37:5-40:56
+    field type 37:5-37:9 = 37:11-37:15
+    field each 38:5-38:9 = 38:11-38:38
+    field body 39:5-39:9 = 40:7-40:56
+    reads input.pages 38:16-38:27 in effects[4].each.in -> -
+    Body
+      yield said 40:29-40:33 [effects[4].body[0]] 40:9-40:56
+          state prime.said
+          field type 40:10-40:14 = 40:16-40:21
+          field name 40:23-40:27 = 40:29-40:33
+          field template 40:35-40:43 = 40:45-40:55
+          reads page 40:48-40:52 in effects[4].body[0].template -> effects[4]
+dynamic whole 43:11-43:16 [effects[5]] 42:5-49:104
+    state prime.whole
+    field type 42:5-42:9 = 42:11-42:18
+    field name 43:5-43:9 = 43:11-43:16
+    field resume 44:5-44:11 = 44:13-44:20
+    field effects 45:5-45:12 = 46:7-49:104
+    Effects
+      loop - [effects[5].effects[0]] 46:9-49:104
+          field type 46:9-46:13 = 46:15-46:19
+          field each 47:9-47:13 = 47:15-47:42
+          field body 48:9-48:13 = 49:11-49:104
+          reads input.pages 47:20-47:31 in effects[5].effects[0].each.in -> -
+          Body
+            tool from_the_start 49:32-49:46 [effects[5].effects[0].body[0]] 49:13-49:104
+                state prime.whole.from_the_start
+                field type 49:14-49:18 = 49:20-49:24
+                field name 49:26-49:30 = 49:32-49:46
+                field provider 49:48-49:56 = 49:58-49:61
+                field params 49:63-49:69 = 49:71-49:103
+loop - [finally[0]] 51:5-54:95
+    field type 51:5-51:9 = 51:11-51:15
+    field each 52:5-52:9 = 52:11-52:38
+    field body 53:5-53:9 = 54:7-54:95
+    reads input.pages 52:16-52:27 in finally[0].each.in -> -
+    Body
+      tool at_the_end 54:28-54:38 [finally[0].body[0]] 54:9-54:95
+          state prime.at_the_end
+          field type 54:10-54:14 = 54:16-54:20
+          field name 54:22-54:26 = 54:28-54:38
+          field provider 54:40-54:48 = 54:50-54:53
+          field params 54:55-54:61 = 54:63-54:94
+undeclared input pages - 4:16-4:27
+Warning AsksAgain [effects[0].type] 3:5-3:9 effects[0]: this loop has no name, so after a restart it begins again, and 'go' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.
+Warning AsksAgain [effects[1].type] 9:5-9:9 effects[1]: this loop has no name, so after a restart it begins again, and 'either' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.
+Warning AsksAgain [effects[1].body[0].then[0].type] 16:13-16:17 effects[1].body[0].then[0]: this loop has no name, so after a restart it begins again, and 'either' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.
+Warning AsksAgain [effects[2].type] 22:5-22:9 effects[2]: this loop has no name, so after a restart it begins again, and 'again' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.

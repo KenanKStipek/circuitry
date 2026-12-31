@@ -14,7 +14,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
-from .tool_params import Param, ToolParams, When
+from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams, When
 
 
 def _coerce_addr_list(value: Any, *, field: str) -> list[str]:
@@ -37,14 +37,14 @@ PARAMS = ToolParams(
     takes=(
         Param("host", "text", "The mail server to send it with.", needed=True),
         Param("port", "int", "The port of the mail server.", default=587),
-        Param("username", "text", "The name to log in with.", default_about="doesn't log in", takes_too=("any",)),
-        Param("password", "text", "The password to log in with.", only_with=When("username"), needed_with=When("username"), takes_too=("any",)),
+        Param("username", "text", "The name to log in with.", default_about="doesn't log in", takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("password", "text", "The password to log in with.", only_with=When("username"), needed_with=When("username"), takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("use_tls", "bool", "Encrypts the connection.", default=True),
         Param("from_addr", "text", "Whose email it is.", needed=True),
         Param("to", "text | list[text]", "Who gets it: one address, or a list.", needed=True),
         Param("cc", "text | list[text]", "Who gets a copy.", default_about="nobody"),
         Param("bcc", "text | list[text]", "Who gets a copy that the others don't see.", default_about="nobody"),
-        Param("subject", "text", "The line above the email.", default="", takes_too=("any",)),
+        Param("subject", "text", "The line above the email.", default="", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("body", "text", "The email itself.", needed=True),
         Param("content_type", "text", "What the `body` is: plain text, or HTML.", values=CONTENT_TYPES, default="text/plain"),
     ),

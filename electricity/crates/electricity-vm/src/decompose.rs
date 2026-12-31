@@ -1127,13 +1127,27 @@ pub(crate) async fn maybe_decompose(
         String::new(),
         true,
     );
-    let planner_run_ctx = child_run_ctx(
-        run_ctx,
-        &planner_settings_value,
-        run_ctx.decomposition_depth,
-        &planner_program.prompts,
-        &planner_program.effect_names,
+    // The plan may not do all that a document of the user's may, and the
+    // planner can only repair what its own check says.
+    let mut planner_config = match run_ctx.runtime_config {
+        Value::Dict(config) => config.clone(),
+        _ => Dict::new(),
+    };
+    planner_config.insert(
+        Value::from(electricity_compiler::library::CHECKS_A_PLAN_KEY),
+        Value::Bool(true),
     );
+    let planner_config = Value::Dict(planner_config);
+    let planner_run_ctx = RunContext {
+        runtime_config: &planner_config,
+        ..child_run_ctx(
+            run_ctx,
+            &planner_settings_value,
+            run_ctx.decomposition_depth,
+            &planner_program.prompts,
+            &planner_program.effect_names,
+        )
+    };
 
     let (planner_store, planner_result) = run_isolated(
         &planner_program,

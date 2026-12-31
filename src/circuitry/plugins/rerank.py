@@ -20,7 +20,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_int
-from .tool_params import Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
 _DEFAULT_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
@@ -43,7 +43,7 @@ PARAMS = ToolParams(
         Param("query", "text", "The question.", needed=True),
         Param("candidates", "list[text]", "The texts to put in order.", needed=True),
         Param("top_k", "int", "How many to give at most, the best first.", default_about="all of them"),
-        Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL, takes_too=("any",)),
+        Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL, takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("device", "text", "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).", default_about="the fastest that is there", leaves_out=True),
     ),
     extra="rerank",

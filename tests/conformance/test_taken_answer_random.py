@@ -8,6 +8,11 @@ one goes through, whichever engine it is of. Then three things have to be so:
 * No step ran twice, but for one that was cut off.
 * Nothing is left in the folder.
 
+In every other play, something around the questions begins again after a restart: a loop
+without a name, or a group with ``resume: restart`` (#1255). Then a step may run twice, and its
+question may be asked again. But no answer counts for a draft that wasn't there when it was
+given: each says which question it is for, and the step after it writes both down.
+
 ``python -m tests.conformance.test_taken_answer_random <electricity> <first seed> <how many>``
 runs more of them.
 """
@@ -72,6 +77,35 @@ effects:
       - {{type: dynamic, name: b, effects: [{_step("draft", "b")}, {_ASKS}, {_step("publish", "b")}]}}
   - {_step("last")}
 """
+#: Every draft is another one, and its question doesn't say which. An answer can be any text.
+_NEW_DRAFT = (
+    "{type: tool, name: draft, provider: shell, params: {command: sh, allowed_commands: [sh], "
+    "args: [-c, 'draft=draft-$$-$CIRCUITRY_RUN_ID; echo $draft >> drafts; printf %s $draft']}}"
+)
+_ASKS_FOR_TEXT = "{type: tool, name: go, provider: ask, params: {question: Go on?}}"
+_ACTS = (
+    "{type: tool, name: act, provider: shell, params: {command: sh, allowed_commands: [sh], "
+    "args: [-c, 'echo \"$1=$2\" >> acts', sh, '{{prime.draft.value}}', '{{prime.go.value}}']}}"
+)
+_PAGE = f"{_NEW_DRAFT}, {_ASKS_FOR_TEXT}, {_ACTS}"
+_IN_ALL = _PAGE.replace("{{prime.", "{{prime.all.")
+_EACH = "each: {in: prime.list.value, as: part}"
+_TWICE = "while: {mode: cel, expr: 'true'}, max_iterations: 2"
+#: What begins again as a whole, with its drafts and its questions.
+_BEGINS_AGAIN = {
+    "each": f"{{type: loop, {_EACH}, body: [{_PAGE}]}}",
+    "while": f"{{type: loop, {_TWICE}, body: [{_PAGE}]}}",
+    "tree": f"{{type: loop, flow: tree, {_EACH}, body: [{_PAGE}]}}",
+    "group in each": f"{{type: loop, {_EACH}, body: [{{type: dynamic, name: all, effects: [{_IN_ALL}]}}]}}",
+    "if in tree": f"{{type: loop, flow: tree, {_EACH}, body: [{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{_PAGE}]}}]}}",
+    "restart": f"{{type: dynamic, name: all, resume: restart, effects: [{_IN_ALL}]}}",
+    "each in restart": f"{{type: dynamic, name: all, resume: restart, effects: [{{type: loop, {_EACH}, body: [{_IN_ALL}]}}]}}",
+    "each in a pass": f"{{type: loop, name: outer, {_TWICE}, body: [{{type: loop, {_EACH}, body: [{_PAGE}]}}]}}",
+    "used": "{type: use, name: part, path: part.yml}",
+}
+_PARTS = "{type: tool, name: list, provider: cel, params: {expr: \"['a', 'b']\"}}"
+#: These two go on, whatever is between them.
+_BEFORE, _AFTER = (_ASKS_FOR_TEXT.replace("name: go", f"name: {name}") for name in ("before", "after"))
 _STEPS = ["draft-a", "draft-b", "last", "publish-a", "publish-b"]
 
 
@@ -88,14 +122,17 @@ class _Play:
         #: Whether each run dies as soon as nobody sees a question any more that has its answer.
         #: With this much to write, the end of the step isn't saved by then.
         self._aims = seed % 2 == 0
-        self._is_tree = self._random.random() < 0.5
-        (runs.work / "doc.yml").write_text(_AT_THE_SAME_TIME if self._is_tree else _ONE_AFTER_THE_OTHER)
-        (runs.work / "long").write_text("x" * (3_000_000 if self._aims else self._random.choice((0, 300_000))))
-        self._given: set[str] = set()
         #: What happened, in the order of time.
         self.told: list[str] = []
+        self._write()
+        (runs.work / "long").write_text("x" * (3_000_000 if self._aims else self._random.choice((0, 300_000))))
+        self._given: set[str] = set()
         self.wrong: list[str] = []
         self.kills: Counter[str] = Counter()
+
+    def _write(self) -> None:
+        self._is_tree = self._random.random() < 0.5
+        (self._runs.work / "doc.yml").write_text(_AT_THE_SAME_TIME if self._is_tree else _ONE_AFTER_THE_OTHER)
 
     def run(self) -> None:
         run = self._start("doc.yml")
@@ -134,23 +171,24 @@ class _Play:
         return paused[0] if paused else ""
 
     def _answer_all(self) -> None:
-        for file in self._runs.shown("question.json"):
-            question = file.parent
+        for question in self._runs.waiting():
             try:
-                path = json.loads(file.read_text())["path"]
-                if (question / "answer.json").exists() or not file.exists():
-                    continue
-                if path in self._given:
-                    self.wrong.append(f"{path} is asked for again")
+                path = json.loads((question / "question.json").read_text())["path"]
+                answer = self._answer_to(path)
                 written = question / ("." + "0" * 16)
                 written.write_text(
-                    json.dumps({"v": 1, "answer": "go", "from": "cof answer", "at": "2099-01-01T00:00:00+00:00"})
+                    json.dumps({"v": 1, "answer": answer, "from": "cof answer", "at": "2099-01-01T00:00:00+00:00"})
                 )
                 written.rename(question / "answer.json")
             except FileNotFoundError:
                 continue  # The run has taken the folder over, or the answer.
             self._given.add(path)
-            self.told.append(f"answered {path}")
+            self.told.append(f"answered {path}: {answer}")
+
+    def _answer_to(self, path: str) -> str:
+        if path in self._given:
+            self.wrong.append(f"{path} is asked for again")
+        return "go"
 
     def _seen(self) -> set[str]:
         """All that is in the folder, but for the files that have no name of their own yet."""
@@ -174,6 +212,7 @@ class _Play:
         what = "an answer that is taken"
         while self._aims and answered and not ending.done():
             assert time.monotonic() < until, f"nobody takes the answer; {self.told}"
+            self._answer_what_comes_first()
             there = {file.parent.name for file in self._runs.shown("question.json")}
             if not (self._runs.questions / name).exists() and not there & answered:
                 break
@@ -189,6 +228,9 @@ class _Play:
         if not ending.done():
             self.kills[what] += 1
         self._kill((run, ending))
+
+    def _answer_what_comes_first(self) -> None:
+        """So that the run gets to the step whose question has its answer."""
 
     def _kill(self, started: tuple[subprocess.Popen[str], Future[tuple[int, str]]]) -> None:
         run, ending = started
@@ -221,19 +263,61 @@ class _Play:
             self.wrong.append(f"these are left: {left}")
 
 
+class _PlayThatBeginsAgain(_Play):
+    def _write(self) -> None:
+        self._kind = self._random.choice([*_BEGINS_AGAIN])
+        inside = self._random.choice([kind for kind in _BEGINS_AGAIN if kind != "used"])
+        self._is_tree = "tree" in (inside if self._kind == "used" else self._kind)
+        steps = [_LONG, _PARTS, _BEFORE, _BEGINS_AGAIN[self._kind], _AFTER]
+        for name, own in (("doc.yml", steps), ("part.yml", [_PARTS, _BEGINS_AGAIN[inside]])):
+            (self._runs.work / name).write_text("effects:\n" + "".join(f"  - {step}\n" for step in own))
+        #: By answer, the drafts that were there when it was given.
+        self._drafts: dict[str, list[str]] = {}
+        self.told.append(f"{self._kind} {inside if self._kind == 'used' else ''}")
+
+    def _lines(self, name: str) -> list[str]:
+        file = self._runs.work / name
+        return file.read_text().split() if file.exists() else []
+
+    def _answer_to(self, path: str) -> str:
+        if path in ("prime.before", "prime.after"):
+            return super()._answer_to(path)
+        answer = f"answer-{len(self._drafts)}"
+        self._drafts[answer] = self._lines("drafts")
+        return answer
+
+    def _answer_what_comes_first(self) -> None:
+        self._answer_all()
+
+    def _look(self) -> None:
+        acts = [act.split("=") for act in self._lines("acts")]
+        for draft, answer in acts:
+            seen = self._drafts.get(answer, [])
+            if draft not in (seen if self._is_tree else seen[-1:]):
+                self.wrong.append(f"{answer} was given when there was {seen}, and counts for {draft}")
+        if twice := [answer for answer, times in Counter(answer for _, answer in acts).items() if times > 1]:
+            self.wrong.append(f"these count twice: {twice}")
+        if not acts or not {"prime.before", "prime.after"} <= self._given:
+            self.wrong.append(f"only {acts} happened")
+        if left := sorted(each for each in self._seen() if "/" in each):
+            self.wrong.append(f"these are left: {left}")
+
+
 def _played(folder: Path, electricity: Path, seed: int) -> _Play:
     runs = _Runs(folder, electricity)
     with ThreadPoolExecutor() as pool:
         try:
-            play = _Play(runs, pool, seed)
+            # Whether it aims depends on the seed as well.
+            begins_again = seed // 2 % 2 == 1
+            play = (_PlayThatBeginsAgain if begins_again else _Play)(runs, pool, seed)
             play.run()
             return play
         finally:
             runs.close()
 
 
-@pytest.mark.parametrize("seed", range(12))
-def test_a_run_that_is_killed_while_it_goes_on_asks_nothing_again(
+@pytest.mark.parametrize("seed", range(24))
+def test_a_run_that_is_killed_while_it_goes_on_takes_each_answer_for_what_it_was_given_to(
     seed: int, tmp_path: Path, electricity_binary: Path  # noqa: F811
 ) -> None:
     play = _played(tmp_path, electricity_binary, seed)

@@ -36,6 +36,15 @@ impl<'a> StepQuestion<'a> {
         self.id().is_some() && self.answered_at().is_none()
     }
 
+    /// False if it is from before a restart, and the run *run_id*, which goes on, hasn't asked it
+    /// again. Nobody waits for its answer then.
+    pub fn is_of(self, run_id: Option<&str>) -> bool {
+        let its_run = self.id().and_then(|id| Some(id.rsplit_once('/')?.0));
+        its_run
+            .zip(run_id)
+            .is_none_or(|(its_run, run_id)| its_run == run_id)
+    }
+
     /// When it had its answer.
     pub fn answered_at(self) -> Option<&'a str> {
         self.text("answered_at")
@@ -556,6 +565,17 @@ mod tests {
         let default = StepQuestion::of(&default).unwrap();
         assert_eq!((default.is_open(), default.waited_ms()), (false, None));
         assert!(StepQuestion::of(&of(Value::Null)).is_none());
+    }
+
+    #[test]
+    fn a_question_is_the_runs_own_once_that_has_asked_it() {
+        let of = |id: &str, run_id| {
+            let meta = json!({"question": {"id": id, "asked_at": "t"}});
+            StepQuestion::of(&meta).unwrap().is_of(run_id)
+        };
+        assert!(of("run-2/1", Some("run-2")) && !of("run-1/1", Some("run-2")));
+        // Nobody knows better.
+        assert!(of("run-1/1", None) && of("odd", Some("run-2")));
     }
 
     #[test]

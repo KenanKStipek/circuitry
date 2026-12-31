@@ -1,0 +1,40 @@
+name: yield-dot-in-flag-section
+interface:
+  inputs:
+    show: {type: boolean, default: true}
+    rows:
+      type: array
+      default:
+        - {name: "Ann & <Bo>", done: true, late: false, note: null, tags: [true, null]}
+        - {name: Cy, done: false, late: true, note: 1.5, tags: []}
+    lists:
+      type: array
+      default: [[true, null], [{a: false}]]
+effects:
+  - {type: yield, name: item, template: "{{#input.rows}}{{.}} {{{.}}}\n{{/input.rows}}"}
+  - {type: yield, name: flag, template: "{{#input.rows}}{{#done}}{{.}}{{/done}}{{/input.rows}}"}
+  - {type: yield, name: inverted, template: "{{#input.rows}}{{^done}}{{.}}{{/done}}{{/input.rows}}"}
+  - {type: yield, name: outer_flag, template: "{{#input.rows}}{{#input.show}}{{.}}\n{{/input.show}}{{/input.rows}}"}
+  - {type: yield, name: lists, template: "{{#input.lists}}{{#input.show}}{{.}}\n{{/input.show}}{{/input.lists}}"}
+  - {type: yield, name: the_flag_itself, template: "{{#input.rows}}{{#done}}{{{.}}} {{&.}}{{/done}}{{/input.rows}}"}
+  - {type: yield, name: two_flags, template: "{{#input.rows}}{{#done}}{{#input.show}}{{.}}{{/input.show}}{{/done}}{{/input.rows}}"}
+  - type: loop
+    name: each_row
+    each: {in: input.rows, as: row}
+    body:
+      - {type: yield, name: named, template: "{{#row.done}}{{#input.show}}{{{row}}}{{/input.show}}{{/row.done}}"}
+  - type: tool
+    name: in_params
+    provider: json
+    params:
+      mode: stringify
+      input: "{{#input.rows}}{{#done}}{{.}}{{/done}}{{/input.rows}}"
+  - type: tool
+    name: in_params_json
+    provider: json
+    params: {mode: stringify}
+    params_json: '{"input": "{{#input.rows}}{{#done}}{{.}}{{/done}}{{/input.rows}}"}'
+  - type: tool
+    name: read_back
+    provider: json
+    params: {mode: parse, input: {from: prime.flag.value}}

@@ -19,7 +19,7 @@ from ..core.prompt_files import NotFollowed, real_path
 from ..curl_support import curl_failure_message, probe_head, redact_host_url, run_curl
 from ..preflight import CheckResult
 from .base import LIMITED_WRITE_FIX, ToolResult, _as_int
-from .tool_params import Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
 # ---------------------------------------------------------------------------
 # Validation helpers
@@ -158,19 +158,19 @@ PARAMS = ToolParams(
     group="Pictures, sound and documents",
     about="Makes a picture with ComfyUI.",
     takes=(
-        Param("prompt", "text", "What the picture shows. It can also stand beside `params`, as the step's own `prompt`.", needed=True, takes_too=("any",)),
-        Param("model", "text", "Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`.", default_about="the one in your config; without one, it is needed", takes_too=("any",)),
-        Param("negative_prompt", "text", "What the picture should not show.", default="", takes_too=("any",)),
+        Param("prompt", "text", "What the picture shows. It can also stand beside `params`, as the step's own `prompt`.", needed=True, takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("model", "text", "Which checkpoint to use, by the name of its file. It can also stand beside `params`, as the step's own `model`.", default_about="the one in your config; without one, it is needed", takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("negative_prompt", "text", "What the picture should not show.", default="", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("width", "int", "How wide, in pixels. With a `reference_image` the picture is as large as that one.", default=512),
         Param("height", "int", "How high, in pixels.", default=512),
         Param("steps", "int", "How many times to work on the picture. More take longer.", default=20),
         Param("cfg", "number", "How closely to follow the prompt.", default=7.0),
-        Param("sampler_name", "text", "ComfyUI's name for the way to work on the picture.", default="euler", takes_too=("any",)),
-        Param("scheduler", "text", "ComfyUI's name for how much to change in each step.", default="normal", takes_too=("any",)),
+        Param("sampler_name", "text", "ComfyUI's name for the way to work on the picture.", default="euler", takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("scheduler", "text", "ComfyUI's name for how much to change in each step.", default="normal", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("seed", "int", "The same number gives the same picture again.", default_about="a different one each time"),
         Param("reference_image", "text", "The path of a picture to start from.", default_about="starts from nothing"),
         Param("denoise", "number", "How much to change the `reference_image`: from 0, not at all, to 1, everything.", default_about="1.0, or 0.8 with a `reference_image`"),
-        Param("workflow", "mapping", "A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing.", default_about="one that fits the parameters above", takes_too=("any",)),
+        Param("workflow", "mapping", "A whole ComfyUI workflow of your own, as its API takes it. It is used as it is: `model`, `width` and the others then do nothing.", default_about="one that fits the parameters above", strict=True),
         Param("image_output", "text", "What to give: `path` saves the picture and gives its path, `base64` gives the picture itself as text, `url` gives its address on your ComfyUI.", values=IMAGE_OUTPUTS, default_about="the one in your config, else `path`", trusted_only="A document from a library, and a plan that a model makes during a run, can't save the picture. A document from a library has to say `base64`; a plan can also say `url`."),
         Param("image_dir", "text", "The folder to save the picture in, somewhere in the working folder.", default_about="the one in your config, else `./output/images`", trusted_only="A document from a library, and a plan that a model makes during a run, can't set it."),
     ),

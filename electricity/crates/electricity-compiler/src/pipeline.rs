@@ -901,6 +901,15 @@ pub(crate) fn check_document(
                 child_check::child_findings(document, path, trusted, runtime, &known);
             checked.errors = errors;
             checked.warnings.extend(warnings);
+            let entry = Entry::File(path);
+            let misspelled = tool_param_check::misspelled_params_of_used_documents(
+                document,
+                entry,
+                None,
+                runtime,
+                &|_| false,
+            );
+            checked.warnings.extend(misspelled);
         }
     }
     checked

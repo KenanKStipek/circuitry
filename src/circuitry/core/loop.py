@@ -47,6 +47,7 @@ from .resume import (
     RegionResume,
     Resume,
     begin_step,
+    beginning_again,
     effect_completed_ok,
     forget_effects,
     forget_ends,
@@ -581,6 +582,9 @@ class LoopRuntime:
             node = None
             meta = None
             child_store = store
+            self.runtime_config = beginning_again(
+                self.runtime_config, "the loop around it has no name and began again"
+            )
             iterations_effects = []
             if self.record_key is not None:
                 steps = self._body_names()
@@ -2226,7 +2230,11 @@ Answer (yes/no):"""
             # all, and treating it as the pivot would re-run every
             # already-completed sibling after it.
             effect_resume = begin_step(
-                iter_store, effect, effect_key, region.goes_into(body_idx, existing_node)
+                iter_store,
+                effect,
+                effect_key,
+                region.goes_into(body_idx, existing_node),
+                runtime_config=self.runtime_config,
             )
             if not is_report:
                 if region.asks_nodes:

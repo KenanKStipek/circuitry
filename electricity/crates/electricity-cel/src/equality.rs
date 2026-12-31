@@ -24,9 +24,11 @@
 //! that by attempting [`strict_eq`] (celpy's exact-type rule, applied
 //! recursively) first and falling back the same way on `Err`.
 //!
-//! `in` has no such fallback (`evaluation.py`'s `operator_in`): a type
-//! mismatch it can't look past raises outright rather than deciding
-//! `false` (`1 in [1.0]`, `state.x in ['a', 'b']` with `x` an int).
+//! `in` compares two numbers of different kinds as `==` does (`1 in [1.0]`,
+//! [`element_eq`], issue #1263). For everything else it has no such fallback
+//! (`evaluation.py`'s `operator_in`): a type mismatch it can't look past
+//! raises outright rather than deciding `false` (`state.x in ['a', 'b']`
+//! with `x` an int, `[1] in [[1.0]]`).
 //! [`strict_in_fn`] reproduces that directly — but only for a mismatch
 //! that actually raises in celpy. `operator_in`'s own `c == item` is a
 //! plain Python `==`, which already resolves the two-sided `NotImplemented`
@@ -245,6 +247,15 @@ fn spec_eq(a: &Value, b: &Value) -> bool {
         .unwrap_or_else(|()| is_numeric(a) && is_numeric(b) && numeric_f64(a) == numeric_f64(b))
 }
 
+/// Whether *element* of a container is *item*, for `in`: two numbers compare as
+/// [`spec_eq`] has it, and the rest as [`strict_eq`] does.
+fn element_eq(element: &Value, item: &Value) -> Result<bool, ()> {
+    if is_numeric(element) && is_numeric(item) {
+        return Ok(spec_eq(element, item));
+    }
+    strict_eq(element, item)
+}
+
 /// Whether *kind* is one `cel` never materializes cheaply — the only
 /// ones whose [`Value::try_from`] conversion from a borrowed `&dyn Val`
 /// walks and clones every element rather than just the one value
@@ -330,8 +341,8 @@ fn strict_ne_fn(ftx: &FunctionContext) -> Result<Value, ExecutionError> {
 /// `in`, matching celpy's `operator_in`: `true` as soon as a strict match
 /// is found; otherwise, the type error the scan hit along the way if it
 /// hit one, else `false`. Unlike `==`/`!=`, there's no top-level fallback
-/// here — `1 in [1.0]` and `state.x in ['a', 'b']` with `x` an int both
-/// raise in celpy, not just decide `false`. A bare `string`
+/// here but for two numbers ([`element_eq`]) — `state.x in ['a', 'b']` with
+/// `x` an int raises in celpy, not just decides `false`. A bare `string`
 /// or `bytes` operand iterates its characters or bytes the same way a
 /// `for c in container` loop over a celpy `str`/`bytes` does —
 /// `'lo' in 'hello'` is `false` (no
@@ -373,7 +384,7 @@ fn strict_in_fn(ftx: &FunctionContext) -> Result<Value, ExecutionError> {
     if let Some(list) = container_ref.downcast_ref::<BorrowedList>() {
         for element in list.inner() {
             let element = Value::try_from(element.as_ref())?;
-            match strict_eq(&element, &item) {
+            match element_eq(&element, &item) {
                 Ok(true) => return Ok(Value::Bool(true)),
                 Ok(false) => {}
                 Err(()) => had_error = true,
@@ -386,7 +397,7 @@ fn strict_in_fn(ftx: &FunctionContext) -> Result<Value, ExecutionError> {
         // whole map would otherwise pay for no reason.
         for key in map.inner().keys() {
             let key_value = Value::try_from(key.inner())?;
-            match strict_eq(&key_value, &item) {
+            match element_eq(&key_value, &item) {
                 Ok(true) => return Ok(Value::Bool(true)),
                 Ok(false) => {}
                 Err(()) => had_error = true,
@@ -432,7 +443,7 @@ fn strict_in_fn(ftx: &FunctionContext) -> Result<Value, ExecutionError> {
     }
     if had_error {
         // An element whose type genuinely can't compare to `item`
-        // (`1 in [1.0]`) -- cof's own text for this one path is this
+        // (`1 in ['a']`) -- cof's own text for this one path is this
         // bare phrase, untouched by its own cleanup (`_error_text`
         // only rewords a "found no matching overload for ..." shape,
         // which celpy's `operator_in` doesn't raise here), so this
@@ -505,8 +516,13 @@ mod tests {
     }
 
     #[test]
-    fn in_raises_on_a_numeric_type_mismatch() {
-        assert!(eval("1 in [1.0]").is_err());
+    fn in_compares_numbers_of_two_kinds_as_equality_does() {
+        assert_eq!(eval("1 in [1.0]"), Ok(Value::Bool(true)));
+        assert_eq!(eval("1.0 in [2, 1u]"), Ok(Value::Bool(true)));
+        assert_eq!(eval("1.5 in [1, 2]"), Ok(Value::Bool(false)));
+        assert_eq!(eval("1.0 in {1: 'a'}"), Ok(Value::Bool(true)));
+        assert!(eval("1 in ['a', 2.0]").is_err());
+        assert!(eval("[1] in [[1.0]]").is_err());
     }
 
     #[test]
@@ -569,7 +585,7 @@ mod tests {
         // differential corpus still never pins (DESIGN.md §1/§12, the
         // third-party-library carve-out).
         assert_eq!(
-            eval("1 in [1.0]"),
+            eval("1 in ['a']"),
             Err("Error executing function '__electricity_strict_in': no such overload".to_string())
         );
     }
