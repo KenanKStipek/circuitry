@@ -107,6 +107,7 @@ from ..core.runtime_plugins import (
     load_plugins,
 )
 from ..core.saved_state import compact_last_aliases, link_last_refs
+from ..core.scope import SeenFromBranches
 from ..core.state_ns import migrate_legacy_state
 from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
 from ..core.stop_after import RunStopped, StopAfter
@@ -1716,6 +1717,13 @@ def run(req: RunRequest) -> RunResult:
                 environment=cfg.environment,
                 label=run_label,
             )
+            run_thread = threading.get_ident()
+
+            def _state_at(path: str) -> dict[str, Any]:
+                """The state for what a plugin is told at *path*. In a branch, others run."""
+                if threading.get_ident() == run_thread:
+                    return state
+                return SeenFromBranches(store_lock, path).now(state)
 
             def _notify_plugins_start(
                 effect_path: str, effect_node: dict[str, Any]
@@ -1723,7 +1731,7 @@ def run(req: RunRequest) -> RunResult:
                 invoke_plugins(
                     plugins=plugins,
                     hook_name="on_effect_start",
-                    state=state,
+                    state=_state_at(effect_path),
                     context=_plugin_ctx,
                     effect_path=effect_path,
                     effect_node=effect_node,
@@ -1735,7 +1743,7 @@ def run(req: RunRequest) -> RunResult:
                 invoke_plugins(
                     plugins=plugins,
                     hook_name="on_effect_complete",
-                    state=state,
+                    state=_state_at(effect_path),
                     context=_plugin_ctx,
                     effect_path=effect_path,
                     effect_result=effect_result,
@@ -1747,7 +1755,7 @@ def run(req: RunRequest) -> RunResult:
                 invoke_plugins(
                     plugins=plugins,
                     hook_name="on_report",
-                    state=state,
+                    state=_state_at(path),
                     context=_plugin_ctx,
                     report=build_report_payload(
                         path=path, level=level, message=message, data=data

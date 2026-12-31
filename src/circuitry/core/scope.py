@@ -1,9 +1,69 @@
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .store import Store
+
+#: What a ``meta`` has of the steps in its group: one entry for each that has no name, and one
+#: for each node that can be written again (``core.resume``).
+_NOTES_OF_STEPS = ("unnamed", "writes")
+
+
+class SeenFromBranches:
+    """What steps that run at the same time read of the containers around them (#1293).
+
+    A branch writes into a store of its own. Only the ``meta`` of the containers around it
+    changes while it runs: each branch notes there what it did, and a loop its progress.
+    Python stops whoever goes through a mapping that grows meanwhile, as an expression, a
+    template or a tool does with the state. So a branch reads copies of these containers,
+    and shares all that is in them, which nobody writes to. That costs the same however
+    much the state holds.
+
+    *path* is that of the innermost container around. Whatever adds something to these notes
+    or takes it away holds *lock*, the store's.
+    """
+
+    def __init__(self, lock: threading.RLock, path: str) -> None:
+        self._lock = lock
+        # A pass, and a document of its own, call the outermost one "prime".
+        self._names = {"prime", *path.split(".")}
+        self._notes_of_steps: dict[int, dict[str, Any]] = {}
+
+    def now(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        """*ctx* with the containers as they are now. The notes of their steps stay as they
+        were the first time, or many passes would copy those of all the others."""
+        with self._lock:
+            return self._with_copies(ctx)
+
+    def _with_copies(self, node: dict[str, Any]) -> dict[str, Any]:
+        node = dict(node)
+        for name in self._names:
+            inner = node.get(name)
+            if isinstance(inner, dict):
+                inner = node[name] = self._with_copies(inner)
+                if isinstance(meta := inner.get("meta"), dict):
+                    inner["meta"] = self._copy_of_meta(meta)
+        return node
+
+    def _copy_of_meta(self, meta: dict[str, Any]) -> dict[str, Any]:
+        notes = self._notes_of_steps.get(id(meta))
+        if notes is None:
+            notes = self._notes_of_steps[id(meta)] = {
+                key: {step: _copy(note) for step, note in meta[key].items()}
+                for key in _NOTES_OF_STEPS
+                if isinstance(meta.get(key), dict)
+            }
+        return {
+            key: notes[key] if key in notes else _copy(value)
+            for key, value in meta.items()
+            if key in notes or key not in _NOTES_OF_STEPS
+        }
+
+
+def _copy(value: Any) -> Any:
+    return value.copy() if isinstance(value, (dict, list)) else value
 
 
 def scope_ctx(ctx: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:
