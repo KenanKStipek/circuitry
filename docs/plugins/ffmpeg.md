@@ -23,8 +23,8 @@ plugins) — unset, behaviour is unchanged.
 | --- | --- | --- | --- |
 | `input` | text | **an error** | The path of the file to convert. |
 | `output` | text | **an error** | The path of the new file. Its ending says what kind. One that is there is replaced. |
-| `flags` | text | an empty text | Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`. |
-| `extra_inputs` | list of texts | none | The paths of more files to use, for instance a sound track. |
+| `flags` | text or list of texts | an empty text | Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. In a list, each entry is one word. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`. |
+| `extra_inputs` | list of texts or text | none | The paths of more files to use, for instance a sound track. A text is one path. |
 | `filter_complex` | text | nothing | A filter graph, in ffmpeg's own language. |
 | `vf_drawtext` | mapping | nothing | Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`. |
 | `map` | text | ffmpeg's own choice | Which picture or sound goes into the new file, such as `0:v`. |

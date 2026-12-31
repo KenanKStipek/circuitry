@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1262",
+  "description": "A value from the run that a program's input or folder can't be fails the step before the program starts, once: `retries` don't run it again.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

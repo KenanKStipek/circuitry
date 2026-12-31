@@ -49,6 +49,8 @@ from circuitry.ask import form
 from circuitry.ask.sources import Answer
 from circuitry.cli.app import app
 from circuitry.core.compiler import compile_orchestration
+from circuitry.core.store.store import Store
+from circuitry.core.tool import ToolDefinition, ToolRuntime
 from circuitry.core.tool_param_check import ParamProblem, param_problems
 from circuitry.generated_doc import generated_document_errors
 from circuitry.plugins import cel, embed, rerank
@@ -771,9 +773,6 @@ def test_the_check_says_what_the_tool_does_with_a_value_of_another_kind(
 ) -> None:
     param = TABLES[tool].param(name)
     base = _needed(tool, mode) if name == TABLES[tool].mode_param else _with(tool, mode, param)
-    if name == "cwd":  # The name of a folder can look like any value.
-        for value in ANOTHER_KIND.values():
-            Path(str(value)).mkdir()
     files = outside.files()
 
     def run(params: dict[str, Any]) -> Outcome:
@@ -789,11 +788,49 @@ def test_the_check_says_what_the_tool_does_with_a_value_of_another_kind(
             # A text can be wrong in many ways that only the tool knows of.
             assert what == "text" or _did_its_work(outcome) or (tool, name) in NOT_SAID, what
             continue
+        if problems[0].is_strict:
+            continue  # It never gets to the tool: the next test.
         if problems[0].is_error:
             assert not _did_its_work(outcome), what
         elif problems[0].code == "wrong-type":
             left_out = {key: value for key, value in base.items() if key != name}
             assert outcome.seen == run(left_out).seen, what
+
+
+#: What no tool gets that takes only a text, not even an empty one.
+NO_TEXT: tuple[Any, ...] = (["zz"], [], {"zz": "1"}, {}, {"secret": "zz"}, 3, 0, True, False)
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode", "name"),
+    [
+        (tool, mode, param.name)
+        for tool, mode in CHECKED_BY_THE_TABLE
+        for param in TABLES[tool].params
+        if param.counts_in(mode) and param.strict
+    ],
+)
+def test_a_value_of_another_kind_from_the_run_never_gets_to_the_tool(
+    tool: str, mode: str | None, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    param = TABLES[tool].param(name)
+
+    def build(**_: Any) -> Any:
+        raise AssertionError("the tool was built")
+
+    monkeypatch.setattr("circuitry.plugins.factory.build_plugin", build)
+    params = _with(tool, mode, param) | {name: {"from": "input.given"}}
+    values = NO_TEXT if param.takes_only_text else (["zz"], {"zz": "1"}, "zz", 3)
+    refused = 0
+    for value in values:
+        if not any(problem.key == name for problem in _said(tool, params | {name: value})):
+            continue
+        step = ToolDefinition(name="step", provider=tool, params=params)
+        store = Store(state={"input": {"given": value}})
+        with pytest.raises(ValueError, match=f"^Tool effect 'step': '{name}' of the tool '{tool}' has to be "):
+            ToolRuntime(step).execute(store=store, ctx=store.state)
+        refused += 1
+    assert refused == len(values) if param.takes_only_text else refused
 
 
 @pytest.mark.parametrize(("tool", "mode"), TOOLS_AND_MODES)
@@ -1121,7 +1158,10 @@ def test_a_step_with_nothing_in_a_parameter_is_only_refused_where_the_tool_does_
 ) -> None:
     files = outside.files()
     for params in _steps_with_nothing_in_one(tool, mode):
-        errors = [problem.sentence for problem in _said(tool, params) if problem.is_error]
+        problems = _said(tool, params)
+        if any(problem.is_strict for problem in problems):
+            continue  # It never gets to the tool.
+        errors = [problem.sentence for problem in problems if problem.is_error]
         if errors:
             outcome = _run(tool, params, outside)
             outside.put_back(files)

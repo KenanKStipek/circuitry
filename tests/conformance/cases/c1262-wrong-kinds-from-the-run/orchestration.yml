@@ -1,0 +1,10 @@
+name: c1262-wrong-kinds-from-the-run
+effects:
+  - {type: tool, name: rows, provider: json, params: {input: '["b", "a"]'}}
+  - {type: tool, name: none, provider: json, params: {input: '[]'}}
+  - {type: tool, name: year, provider: json, params: {input: '2026'}}
+  - {type: tool, name: from_a_step, provider: shell, on_error: continue, retries: {max_attempts: 3, backoff_ms: 1}, params: {command: cat, stdin: {from: prime.rows.value}}}
+  - {type: tool, name: an_empty_one, provider: shell, on_error: continue, params: {command: cat, stdin: {from: prime.none.value}}}
+  - {type: tool, name: from_params_json, provider: shell, on_error: continue, params: {command: ls}, params_json: '{"cwd": {{prime.year.value}}}'}
+  - {type: tool, name: another_folder, provider: shell, on_error: continue, params: {command: ls, cwd: {from: prime.year.value}}}
+  - {type: tool, name: as_text, provider: shell, params: {command: cat, stdin: {from: prime.rows.value, as: json}}}

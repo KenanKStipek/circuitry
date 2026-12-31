@@ -1,0 +1,20 @@
+{"v":1,"seq":0,"ts":"2026-12-31T10:34:04.572Z","ev":"run_start","run_id":"0666c3a2-76ec-4d6c-ab40-326865b3b79a","orchestration":"orchestration.yml","label":"c1262-wrong-kinds-from-the-run","config":null,"engine":"cof 0.4.1","pid":21660}
+{"v":1,"seq":1,"ts":"2026-12-31T10:34:04.574Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2026-12-31T10:34:04.575Z","ev":"start","id":1,"path":"prime.rows"}
+{"v":1,"seq":3,"ts":"2026-12-31T10:34:04.575Z","ev":"end","id":1,"path":"prime.rows","ok":true,"ms":0}
+{"v":1,"seq":4,"ts":"2026-12-31T10:34:04.575Z","ev":"start","id":2,"path":"prime.none"}
+{"v":1,"seq":5,"ts":"2026-12-31T10:34:04.575Z","ev":"end","id":2,"path":"prime.none","ok":true,"ms":0}
+{"v":1,"seq":6,"ts":"2026-12-31T10:34:04.575Z","ev":"start","id":3,"path":"prime.year"}
+{"v":1,"seq":7,"ts":"2026-12-31T10:34:04.576Z","ev":"end","id":3,"path":"prime.year","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2026-12-31T10:34:04.576Z","ev":"start","id":4,"path":"prime.from_a_step"}
+{"v":1,"seq":9,"ts":"2026-12-31T10:34:04.576Z","ev":"end","id":4,"path":"prime.from_a_step","ok":false,"ms":0,"error":"Tool effect 'from_a_step': 'stdin' of the tool 'shell' has to be a text, not a list. {from: <path>, as: json} passes it as JSON text."}
+{"v":1,"seq":10,"ts":"2026-12-31T10:34:04.576Z","ev":"start","id":5,"path":"prime.an_empty_one"}
+{"v":1,"seq":11,"ts":"2026-12-31T10:34:04.576Z","ev":"end","id":5,"path":"prime.an_empty_one","ok":false,"ms":0,"error":"Tool effect 'an_empty_one': 'stdin' of the tool 'shell' has to be a text, not a list. {from: <path>, as: json} passes it as JSON text."}
+{"v":1,"seq":12,"ts":"2026-12-31T10:34:04.576Z","ev":"start","id":6,"path":"prime.from_params_json"}
+{"v":1,"seq":13,"ts":"2026-12-31T10:34:04.576Z","ev":"end","id":6,"path":"prime.from_params_json","ok":false,"ms":0,"error":"Tool effect 'from_params_json': 'cwd' of the tool 'shell' has to be a text, not a number. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step."}
+{"v":1,"seq":14,"ts":"2026-12-31T10:34:04.576Z","ev":"start","id":7,"path":"prime.another_folder"}
+{"v":1,"seq":15,"ts":"2026-12-31T10:34:04.576Z","ev":"end","id":7,"path":"prime.another_folder","ok":false,"ms":0,"error":"Tool effect 'another_folder': 'cwd' of the tool 'shell' has to be a text, not a number. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step."}
+{"v":1,"seq":16,"ts":"2026-12-31T10:34:04.576Z","ev":"start","id":8,"path":"prime.as_text"}
+{"v":1,"seq":17,"ts":"2026-12-31T10:34:04.599Z","ev":"end","id":8,"path":"prime.as_text","ok":true,"ms":23}
+{"v":1,"seq":18,"ts":"2026-12-31T10:34:04.600Z","ev":"end","id":0,"path":"prime","ok":true,"ms":25}
+{"v":1,"seq":19,"ts":"2026-12-31T10:34:04.600Z","ev":"run_end","ok":true}

@@ -47,6 +47,8 @@ pub struct ParamProblem {
     /// What to write instead: the name of the parameter for
     /// [`Code::UnknownKey`], else its value.
     meant: Option<String>,
+    /// The step is refused for it whatever way the value came.
+    pub is_strict: bool,
 }
 
 impl ParamProblem {
@@ -222,7 +224,19 @@ struct Step<'a> {
 
 impl Step<'_> {
     fn is_open(&self, value: &Value) -> bool {
-        (!self.given.is_rendered && known_when_it_runs(value)) || is_secret_ref(value)
+        self.is_filled_in(value) || is_secret_ref(value)
+    }
+
+    fn is_open_for(&self, param: &Param, value: &Value) -> bool {
+        // A secret isn't filled in where only a text will do.
+        match param.strict {
+            true => self.is_filled_in(value),
+            false => self.is_open(value),
+        }
+    }
+
+    fn is_filled_in(&self, value: &Value) -> bool {
+        !self.given.is_rendered && known_when_it_runs(value)
     }
 
     fn param(&self, name: &str) -> Option<&Value> {
@@ -242,7 +256,8 @@ impl Step<'_> {
                 self.unknown(key, mode, &mut meant);
                 continue;
             };
-            if *value == Value::None || self.is_open(value) || self.given.has_params_json {
+            if *value == Value::None || self.is_open_for(param, value) || self.given.has_params_json
+            {
                 continue;
             }
             if Some(&param.name) == table.mode_param.as_ref() {
@@ -253,7 +268,7 @@ impl Step<'_> {
                 continue;
             } else if !param.counts_in(mode.name) {
                 self.not_in_this_mode(param, mode);
-            } else if is_nothing(value) {
+            } else if counts_as_nothing(param, value) {
                 continue;
             } else if self.is_beside_what_it_needs(param) {
                 self.value(param, value);
@@ -546,11 +561,13 @@ impl Step<'_> {
                 ""
             };
             let sentence = format!(
-                "{name} has to be {}, not {}{ignored}.",
+                "{name} has to be {}, not {}{ignored}.{}",
                 a_kind(param),
-                kind.shown()
+                kind.shown(),
+                how_to_write_it(param, kind)
             );
-            self.about(param, sentence, Code::WrongType, !param.leaves_out);
+            self.about(param, sentence, Code::WrongType, !param.leaves_out)
+                .is_strict = param.strict;
             return;
         }
         let Value::List(entries) = value else {
@@ -648,6 +665,7 @@ impl Step<'_> {
             key: key.cloned(),
             entry: None,
             meant: None,
+            is_strict: false,
         });
         self.found.last_mut().expect("it was pushed just now")
     }
@@ -763,6 +781,25 @@ fn is_nothing(value: &Value) -> bool {
     match value {
         Value::Str(text) => py_strip(text).is_empty(),
         value => !is_truthy(value),
+    }
+}
+
+/// Whether the tool takes *value* as if *param* weren't there.
+fn counts_as_nothing(param: &Param, value: &Value) -> bool {
+    is_nothing(value) && (value.as_str().is_some() || !param.takes_only_text())
+}
+
+/// What makes a text of a value of *kind*, for a *param* that takes nothing else.
+fn how_to_write_it(param: &Param, kind: Kind) -> &'static str {
+    match kind {
+        Kind::List | Kind::Mapping if param.or_json => {
+            " {from: <path>, as: json} passes it as JSON text."
+        }
+        Kind::List | Kind::Mapping => "",
+        _ if param.takes_only_text() => {
+            " Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step."
+        }
+        _ => "",
     }
 }
 

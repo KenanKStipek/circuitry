@@ -35,7 +35,11 @@ KINDS: dict[str, str] = {
 }
 
 #: The kinds of values that a document can have, for :attr:`Param.takes_too`.
-VALUE_KINDS: tuple[str, ...] = ("text", "number", "bool", "list", "mapping", "any")
+VALUE_KINDS: tuple[str, ...] = ("text", "number", "bool", "date", "list", "mapping", "any")
+
+#: What the text of a parameter can also be, as each has one way to be written
+#: as a text: for :attr:`Param.takes_too`.
+WRITTEN_AS_TEXT: tuple[str, ...] = ("number", "bool", "date")
 
 #: What the tools are for, in the order that a person reads them.
 GROUPS: tuple[str, ...] = (
@@ -107,6 +111,12 @@ class Param:
     #: What becomes of a value that is none of these: the tool leaves it out.
     #: Without this, it refuses the step.
     leaves_out: bool = False
+    #: Whether a value of another kind is refused just before the tool is called,
+    #: too, whatever way it came: the tool itself would do something else with it.
+    #: Where only a text will do, an empty list, ``false`` and 0 are no text either.
+    strict: bool = False
+    #: Whether a list or a mapping can be meant as JSON text here.
+    or_json: bool = False
     #: Whether what is in a list can be of any kind.
     any_entries: bool = False
     #: It only counts then.
@@ -123,6 +133,10 @@ class Param:
     @property
     def kinds(self) -> tuple[str, ...]:
         return tuple(self.kind.split(" | "))
+
+    @property
+    def takes_only_text(self) -> bool:
+        return self.strict and self.kind == "text" and not self.takes_too
 
     @property
     def also_takes(self) -> tuple[str, ...]:

@@ -1,0 +1,10 @@
+{
+  "spec_case": "issue #1262",
+  "description": "A value that a tool would do something else with is said before the first step: an input or a folder that is no text, a header that is no list.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "failure",
+  "error_compare": "exact"
+}

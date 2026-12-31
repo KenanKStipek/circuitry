@@ -85,6 +85,8 @@ class ParamProblem:
     #: What to write instead: the name of the parameter for ``unknown-key``,
     #: else its value.
     meant: str | None = None
+    #: The step is refused for it whatever way the value came (``Param.strict``).
+    is_strict: bool = False
 
 
 class ToolParamFindings(NamedTuple):
@@ -198,6 +200,10 @@ class _Step:
     def is_open(self, value: Any) -> bool:
         return self._is_open(value) or is_secret_ref(value)
 
+    def _is_open_for(self, param: Param, value: Any) -> bool:
+        # A secret isn't filled in where only a text will do.
+        return self._is_open(value) if param.strict else self.is_open(value)
+
     def is_given(self, name: str) -> bool:
         return name in self.beside or self.params.get(name) is not None
 
@@ -208,7 +214,7 @@ class _Step:
             param = self.known.get(key) if isinstance(key, str) else None
             if param is None:
                 self._unknown(key, mode, meant)
-            elif value is None or self.is_open(value) or self.has_params_json:
+            elif value is None or self._is_open_for(param, value) or self.has_params_json:
                 continue
             elif param.name == self.table.mode_param and self.table.modes:
                 if not _is_nothing(value):
@@ -217,7 +223,7 @@ class _Step:
                 continue
             elif not param.counts_in(mode.name):
                 self._not_in_this_mode(param, mode)
-            elif _is_nothing(value) or not self._is_beside_what_it_needs(param):
+            elif _counts_as_nothing(param, value) or not self._is_beside_what_it_needs(param):
                 continue
             else:
                 self._value(param, value)
@@ -413,10 +419,12 @@ class _Step:
                 return
             ignored = ": it is ignored" if param.leaves_out else ""
             self._add(
-                f"{name} has to be {_a_kind(param)}, not {_A_VALUE[kind]}{ignored}.",
+                f"{name} has to be {_a_kind(param)}, not {_A_VALUE[kind]}{ignored}."
+                f"{_how_to_write_it(param, kind)}",
                 "wrong-type",
                 not param.leaves_out,
                 param.name,
+                is_strict=param.strict,
             )
             return
         for index, entry in enumerate(value) if isinstance(value, list) else ():
@@ -468,8 +476,9 @@ class _Step:
         *,
         entry: int | None = None,
         meant: str | None = None,
+        is_strict: bool = False,
     ) -> None:
-        self.found.append(ParamProblem(sentence, code, is_error, key, entry, meant))
+        self.found.append(ParamProblem(sentence, code, is_error, key, entry, meant, is_strict))
 
 
 class _Mode(NamedTuple):
@@ -495,10 +504,24 @@ def _a_kind(param: Param) -> str:
     return " or ".join(_A_KIND[kind] for kind in param.kinds)
 
 
+def _how_to_write_it(param: Param, kind: str) -> str:
+    """What makes a text of a value of *kind*, for a *param* that takes nothing else."""
+    if kind in ("list", "mapping"):
+        return " {from: <path>, as: json} passes it as JSON text." if param.or_json else ""
+    if param.takes_only_text:
+        return ' Put it in quotes, or write "{{prime.<step>.value}}" for the value of a step.'
+    return ""
+
+
 def _is_nothing(value: Any) -> bool:
     """Whether *value* is empty, false or 0. Many tools take that as if it weren't
     there, and a template can render to it; one that refuses it says so itself."""
     return not (value.strip() if isinstance(value, str) else value)
+
+
+def _counts_as_nothing(param: Param, value: Any) -> bool:
+    """Whether the tool takes *value* as if *param* weren't there."""
+    return _is_nothing(value) and (isinstance(value, str) or not param.takes_only_text)
 
 
 def _kind_of(value: Any) -> str:

@@ -21,7 +21,7 @@ from typing import Any
 from .. import http_conventions
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool, http_error_excerpt
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 _DEFAULT_UA = "circuitry/0.1 (+https://github.com/kenankstipek/circuitry)"
 
@@ -39,7 +39,7 @@ PARAMS = ToolParams(
     takes=(
         Param("url", "text", "The address of the page.", needed=True),
         Param("timeout_ms", "ms", "How long to wait for the server, each time that it is quiet. It can't be longer than the step has.", default_about="as long as the step has"),
-        Param("user_agent", "text", "What to tell the server about who asks.", default=_DEFAULT_UA, takes_too=("any",)),
+        Param("user_agent", "text", "What to tell the server about who asks.", default=_DEFAULT_UA, takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("include_images", "bool", "Keeps the links to pictures.", modes=("text", "markdown"), default=False),
         Param("fail_on_error", "bool", "Fails the step when the server answers with an error (400 or more). With `false` the step goes on, and `meta.status_code` has the number.", default=True),
     ),
