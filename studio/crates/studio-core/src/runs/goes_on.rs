@@ -144,6 +144,9 @@ impl Own {
             self.goes_on_in_its_files(pid);
             return After::Another;
         }
+        if self.put_aside.is_dying(places, &run_id) {
+            return After::Paused;
+        }
         let is_paused = self.put_aside.is_paused(places, &run_id);
         if self.folder.note.stop_asked {
             // It was ended while it waited, for it couldn't be asked: it isn't meant to go on.

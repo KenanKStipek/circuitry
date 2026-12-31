@@ -676,6 +676,7 @@ fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is
 
 #[cfg(unix)]
 mod after_a_restart {
+    use std::os::fd::AsRawFd;
     use std::path::Path;
 
     use studio_core::document::Step;
@@ -1025,6 +1026,58 @@ exit 1
                 page.status_of(&run) == Some(RunStatus::Ended)
             });
             assert_eq!(page.list.lines.len(), 1, "{:?}", page.list.lines);
+        }
+    }
+
+    /// A process that dies has no command line any more before it gives back the lock on its questions.
+    /// A run that this Studio hasn't started itself is looked at in just that moment.
+    #[test]
+    fn a_run_that_dies_while_it_waits_is_paused_and_not_lost() {
+        for ((engine, _), is_stopped) in engines().flat_map(|it| [(it.clone(), false), (it, true)])
+        {
+            let desk = Desk::new();
+            let document = ship(&desk);
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.wait_for_a_question();
+            drop(page);
+            let there = asking(&desk);
+            end(&there, libc::SIGKILL);
+            wait_for("its end", || asking(&desk).is_paused.then_some(()));
+            let note = desk
+                .places
+                .studio_state
+                .join("runs")
+                .join(&run)
+                .join("run.json");
+            if is_stopped {
+                let text = std::fs::read_to_string(&note).unwrap();
+                let mut text: serde_json::Value = serde_json::from_str(&text).unwrap();
+                text["stop_asked"] = true.into();
+                std::fs::write(&note, text.to_string()).unwrap();
+            }
+
+            let mut lock = std::fs::OpenOptions::new();
+            let lock = lock.read(true).write(true).open(there.folder.join("lock"));
+            let lock = lock.unwrap();
+            // SAFETY: a plain `flock` on a descriptor that is open.
+            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+            let mut page = desk.open();
+            page.runs.show_list(true);
+            // The Studio looks after its runs once in a second.
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(lock);
+            let ends = if is_stopped {
+                RunStatus::Stopped
+            } else {
+                RunStatus::Paused
+            };
+            page.wait("what has become of it", |page| {
+                page.status_of(&run) == Some(ends)
+            });
+            // What somebody has stopped isn't meant to go on.
+            let left = look_at_all_runs_in(&desk.places.questions).unwrap();
+            assert_eq!(left.len(), usize::from(!is_stopped), "{left:?}");
         }
     }
 
