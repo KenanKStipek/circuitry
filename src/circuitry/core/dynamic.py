@@ -6,7 +6,7 @@ import signal
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -824,6 +824,7 @@ class DynamicRuntime:
                             # waits for a branch even if some other bug kept
                             # it out of `futures` itself.
                             wait_for_cancelled_branches(all_submitted)
+                            self._raise_what_stopped(all_submitted)
                             # Every future is done, so this only reaps finished worker
                             # threads. It is one region with the merge: a signal in
                             # between would lose what the branches did.
@@ -1181,6 +1182,18 @@ class DynamicRuntime:
                 store.fire_branch_settled(self.defn.name)
             if self.defn.stop_on_error and tree_errors:
                 break
+
+    @staticmethod
+    def _raise_what_stopped(futures: Sequence[Future[Any]]) -> None:
+        """Raise the stop that ended one of *futures*, which are all done, in place of
+        the failure of another one. ``_await_tree_branches`` doesn't look at those that
+        end after the first failure under ``stop_on_error``, and only the main thread is
+        interrupted by a signal: a tree in a branch of another one has to ask."""
+        raise_if_interrupted_outside_cleanup()
+        for future in futures:
+            ended_by = None if future.cancelled() else future.exception()
+            if ended_by is not None and not isinstance(ended_by, Exception):
+                raise ended_by
 
     def _execute_chain(
         self,

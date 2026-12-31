@@ -3939,7 +3939,8 @@ children are each checked (and skipped) independently instead, since they
 have no "later in the chain" to protect. A branch that didn't finish goes on
 inside, by the same rules as anywhere else, if it has a name or is an `if`. It begins again
 if another branch has a step with its name, or with a name of a step in that `if`, because
-both write the same node.
+both write the same node. After a stop (Ctrl-C, SIGTERM, a closed terminal or a limit of
+the run), the whole dynamic begins again if two of its branches have a step of the same name.
 
 A **named** loop in **chain** flow (every `while`; an `each` loop not
 running `flow: tree`) resumes at its first unfinished pass: finished

@@ -177,22 +177,48 @@ def test_a_branch_that_was_cut_off_goes_on_as_in_a_chain(
     assert left["tree"] == left["chain"]
 
 
+def _in_a_branch(group: str) -> str:
+    return _group("around", group, flow="tree")
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["", "in a branch"])
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
 def test_the_stop_is_the_error_also_when_a_branch_had_failed(
-    runs: _Runs, first: str, second: str  # noqa: F811
+    runs: _Runs, first: str, second: str, nested: bool  # noqa: F811
 ) -> None:
     fails = _writes("fails", "fails", then="; test -e fast")
     branches = [_step("done"), _group("cut", _step("one"), _slow("two")), fails, _step("never")]
     group = _group("all", *branches, flow="tree", more="max_concurrency: 2, stop_on_error: true, ")
     # `fails` begins when `done` has ended, and `never` doesn't begin because of it.
-    left = _stopped(runs, first, _document(group), "two", "fails")["all"]
+    prime = _stopped(runs, first, _document(_in_a_branch(group) if nested else group), "two", "fails")
+    left = prime["around"]["all"] if nested else prime["all"]
     assert left["meta"]["error"] == "Interrupted (Ctrl-C/SIGINT)"
     assert _is_done(left["done"]) and _is_done(left["cut"]["one"])
     assert left["fails"]["meta"]["error"] and left["fails"]["meta"]["completed_at"]
     assert "never" not in left
     again, ended = _goes_on(runs, second)
     assert sorted(again) == ["fails", "never", "two"]
-    assert _is_done(ended["all"])
+    assert _is_done(ended["around"]["all"] if nested else ended["all"])
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["", "in a branch"])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_group_with_a_shared_name_begins_again_also_when_a_branch_had_failed(
+    runs: _Runs, first: str, second: str, nested: bool  # noqa: F811
+) -> None:
+    slow = _writes("same", "slow", then=_SLOW)
+    fails = _writes("fails", "fails", then="; test -e fast")
+    # `fails` begins when the `if` has ended.
+    more = "max_concurrency: 2, stop_on_error: true, "
+    group = _group("all", slow, _if(_writes("same", "other")), fails, flow="tree", more=more)
+    document = _document(_in_a_branch(group) if nested else group)
+    prime = _stopped(runs, first, document, "slow", "other", "fails")
+    left = prime["around"]["all"] if nested else prime["all"]
+    assert left["meta"]["error"] == "Interrupted (Ctrl-C/SIGINT)"
+    assert list(left) == ["value", "meta"]
+    again, ended = _goes_on(runs, second)
+    assert sorted(again) == ["fails", "other", "slow"]
+    assert _is_done(ended["around"]["all"] if nested else ended["all"])
 
 
 @pytest.mark.parametrize(("first", "second"), _PAIRS)
