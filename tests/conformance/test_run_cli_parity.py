@@ -1332,6 +1332,8 @@ def test_a_text_run_as_another_document_does_the_same_on_both_engines(
                 if "runtime" in state
             ]
             text = json.dumps([printed, stash, kept]).replace(str(case_dir), "<case>")
+            # The other engine can come to it a minute later.
+            text = re.sub(r"had finished at [0-9]{2}:[0-9]{2}", "had finished", text)
             told[engine].append((result.returncode, json.loads(text)))
         started = json.loads((case_dir / "e.jsonl").read_text(encoding="utf-8").splitlines()[0])
         assert started["orchestration"] == "issue.yml"
