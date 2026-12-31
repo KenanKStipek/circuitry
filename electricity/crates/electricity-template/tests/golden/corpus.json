@@ -1889,6 +1889,322 @@
           [
             {
               "t": "str",
+              "v": "items"
+            },
+            {
+              "t": "list",
+              "v": [
+                {
+                  "t": "dict",
+                  "v": [
+                    [
+                      {
+                        "t": "str",
+                        "v": "on"
+                      },
+                      {
+                        "t": "bool",
+                        "v": true
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "off"
+                      },
+                      {
+                        "t": "bool",
+                        "v": false
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "n"
+                      },
+                      {
+                        "t": "none"
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "t": "list",
+                  "v": [
+                    {
+                      "t": "bool",
+                      "v": true
+                    },
+                    {
+                      "t": "str",
+                      "v": "<b>"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "t": "str",
+              "v": "yes"
+            },
+            {
+              "t": "bool",
+              "v": true
+            }
+          ]
+        ]
+      },
+      "label": "template",
+      "render_err": null,
+      "render_ok": "{&quot;on&quot;: true, &quot;off&quot;: false, &quot;n&quot;: null}",
+      "template": "{{#items}}{{#on}}{{.}}{{/on}}{{/items}}"
+    },
+    {
+      "ctx": {
+        "t": "dict",
+        "v": [
+          [
+            {
+              "t": "str",
+              "v": "items"
+            },
+            {
+              "t": "list",
+              "v": [
+                {
+                  "t": "dict",
+                  "v": [
+                    [
+                      {
+                        "t": "str",
+                        "v": "on"
+                      },
+                      {
+                        "t": "bool",
+                        "v": true
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "off"
+                      },
+                      {
+                        "t": "bool",
+                        "v": false
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "n"
+                      },
+                      {
+                        "t": "none"
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "t": "list",
+                  "v": [
+                    {
+                      "t": "bool",
+                      "v": true
+                    },
+                    {
+                      "t": "str",
+                      "v": "<b>"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "t": "str",
+              "v": "yes"
+            },
+            {
+              "t": "bool",
+              "v": true
+            }
+          ]
+        ]
+      },
+      "label": "template",
+      "render_err": null,
+      "render_ok": "{&quot;on&quot;: true, &quot;off&quot;: false, &quot;n&quot;: null}[true, &quot;&lt;b&gt;&quot;]",
+      "template": "{{#items}}{{^off}}{{.}}{{/off}}{{/items}}"
+    },
+    {
+      "ctx": {
+        "t": "dict",
+        "v": [
+          [
+            {
+              "t": "str",
+              "v": "items"
+            },
+            {
+              "t": "list",
+              "v": [
+                {
+                  "t": "dict",
+                  "v": [
+                    [
+                      {
+                        "t": "str",
+                        "v": "on"
+                      },
+                      {
+                        "t": "bool",
+                        "v": true
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "off"
+                      },
+                      {
+                        "t": "bool",
+                        "v": false
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "n"
+                      },
+                      {
+                        "t": "none"
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "t": "list",
+                  "v": [
+                    {
+                      "t": "bool",
+                      "v": true
+                    },
+                    {
+                      "t": "str",
+                      "v": "<b>"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "t": "str",
+              "v": "yes"
+            },
+            {
+              "t": "bool",
+              "v": true
+            }
+          ]
+        ]
+      },
+      "label": "template",
+      "render_err": null,
+      "render_ok": "{&quot;on&quot;: true, &quot;off&quot;: false, &quot;n&quot;: null} True True[true, &quot;&lt;b&gt;&quot;] True True",
+      "template": "{{#items}}{{#yes}}{{.}} {{{.}}} {{&.}}{{/yes}}{{/items}}"
+    },
+    {
+      "ctx": {
+        "t": "dict",
+        "v": [
+          [
+            {
+              "t": "str",
+              "v": "items"
+            },
+            {
+              "t": "list",
+              "v": [
+                {
+                  "t": "dict",
+                  "v": [
+                    [
+                      {
+                        "t": "str",
+                        "v": "on"
+                      },
+                      {
+                        "t": "bool",
+                        "v": true
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "off"
+                      },
+                      {
+                        "t": "bool",
+                        "v": false
+                      }
+                    ],
+                    [
+                      {
+                        "t": "str",
+                        "v": "n"
+                      },
+                      {
+                        "t": "none"
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "t": "list",
+                  "v": [
+                    {
+                      "t": "bool",
+                      "v": true
+                    },
+                    {
+                      "t": "str",
+                      "v": "<b>"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "t": "str",
+              "v": "yes"
+            },
+            {
+              "t": "bool",
+              "v": true
+            }
+          ]
+        ]
+      },
+      "label": "template",
+      "render_err": null,
+      "render_ok": "True",
+      "template": "{{#items}}{{#yes}}{{#on}}{{.}}{{/on}}{{/yes}}{{/items}}"
+    },
+    {
+      "ctx": {
+        "t": "dict",
+        "v": [
+          [
+            {
+              "t": "str",
               "v": "b"
             },
             {
