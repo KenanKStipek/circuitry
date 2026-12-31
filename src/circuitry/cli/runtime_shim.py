@@ -1449,7 +1449,7 @@ def run(req: RunRequest) -> RunResult:
         if goes_on:
             saved_root = state.get(root_def.name)
             drop_bad_writes(saved_root)
-            forget_dry_run(saved_root, earlier)
+            forget_dry_run(saved_root, earlier, takes_back=req.resume)
         if not req.validate_only and (req.from_path is not None or req.set_values):
             rewound = rewind(
                 root_def,

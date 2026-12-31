@@ -182,7 +182,7 @@ pub(crate) fn prepare(
     if resume || steps.starts_at_a_step() {
         let prime = store.child(&store.root, &root_key).ok().flatten();
         let mut prime = prime.map_or(Value::None, |prime| store.saved(&prime));
-        if drop_bad_writes(&mut prime) | forget_dry_run(&mut prime, earlier) {
+        if drop_bad_writes(&mut prime) | forget_dry_run(&mut prime, earlier, resume) {
             let slot = electricity_vm::Slot::Node(hydrate_resumed_state(prime));
             store.root.borrow_mut().insert(root_key.clone(), slot);
         }
