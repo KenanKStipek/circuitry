@@ -592,6 +592,9 @@ pub struct Differ {
     /// issue #433) needs the very latest snapshot available, even one
     /// `diff` hasn't been handed yet this tick.
     preview: BTreeMap<String, SeenNode>,
+    /// How many `↻` lines each leaf has got in the pass that began at that
+    /// `created_at`. A try that failed between two looks at the state had none.
+    retries_told: BTreeMap<String, (Option<String>, u64)>,
     /// `End{ok: true}` lines still waiting on their node's own state
     /// (#545) — see [`PendingEnd`].
     pending_ends: Vec<PendingEnd>,
@@ -652,6 +655,7 @@ impl Differ {
             event_failed: BTreeSet::new(),
             path_failed_without_id: BTreeSet::new(),
             preview: BTreeMap::new(),
+            retries_told: BTreeMap::new(),
             pending_ends: Vec::new(),
             pending_questions: Vec::new(),
             answered: BTreeMap::new(),
@@ -1182,6 +1186,9 @@ impl Differ {
             let seen_node = &seen[path];
             let is_container = seen_node.container;
             let event_sourced = self.event_sourced.contains(path);
+            if !is_container {
+                lines.extend(self.missed_retries(path, node, event_sourced));
+            }
             match self.last.get(path) {
                 None => {
                     if is_container {
@@ -1410,6 +1417,52 @@ impl Differ {
         self.last = seen;
         sort_log_lines(&mut lines);
         lines
+    }
+}
+
+impl Differ {
+    /// The `↻` lines of the leaf at `path` that no look at the state has seen: its node
+    /// says how often it was tried again once it has ended.
+    fn missed_retries(&mut self, path: &str, node: &NodeMeta, event_sourced: bool) -> Vec<LogLine> {
+        let prev = self.last.get(path);
+        // Whether `diff` itself has a line for it now. An older engine moved
+        // `created_at` for each try.
+        let tried_again = prev.is_some_and(|prev| {
+            let moved = prev.created_at.is_some() && prev.created_at != node.created_at;
+            match (prev.is_running(), node.is_running()) {
+                (true, true) => moved,
+                (false, true) => prev.error.is_some() && !moved,
+                (false, false) => {
+                    !event_sourced && !moved && prev.completed_at != node.completed_at
+                }
+                (true, false) => false,
+            }
+        });
+        let goes_on = prev.is_some_and(|prev| prev.is_running() && node.is_running());
+        let told = self.retries_told.entry(path.to_string()).or_default();
+        if told.0 != node.created_at {
+            let before = if goes_on { told.1 } else { 0 };
+            *told = (node.created_at.clone(), before);
+        }
+        told.1 += u64::from(tried_again);
+        let used = node.meta.get("retries_used").and_then(Value::as_u64);
+        let missed = match used {
+            Some(used) if !node.is_running() => used.saturating_sub(told.1),
+            _ => return Vec::new(),
+        };
+        told.1 += missed;
+        let ended = |try_: u64| {
+            let attempts = node.meta.get("attempts")?.as_array()?;
+            let ended = attempts.get(try_ as usize)?.get("completed_at")?.as_str()?;
+            Some(ended.to_string())
+        };
+        let line = |try_| LogLine {
+            ts: ended(try_).or_else(|| node.completed_at.clone()),
+            text: format!("↻ {path} retry"),
+            kind: LogKind::Retry,
+            path: Some(path.to_string()),
+        };
+        (0..missed).map(line).collect()
     }
 }
 
@@ -3853,6 +3906,68 @@ mod tests {
             lines.iter().any(|l| l.text == "↻ prime.flaky retry"),
             "{lines:?}"
         );
+    }
+
+    /// A leaf that was tried `tries` times, as it is once it has ended.
+    fn ended_after(tries: u32) -> Value {
+        let tried: Vec<Value> = (1..=tries)
+            .map(|n| json!({"created_at": format!("t{n}"), "completed_at": format!("t{n}5")}))
+            .collect();
+        json!({"prime": {"value": null, "meta": {"completed_at": null},
+            "flaky": {"value": "x", "meta": {"created_at": "t1", "completed_at": "t9",
+                "provider": "shell", "error": null, "retries_used": tries - 1,
+                "attempts": tried}}
+        }})
+    }
+
+    fn retries_in(lines: &[LogLine]) -> Vec<Option<&str>> {
+        let retries = lines.iter().filter(|line| line.kind == LogKind::Retry);
+        retries.map(|line| line.ts.as_deref()).collect()
+    }
+
+    #[test]
+    fn a_try_that_failed_between_two_looks_at_the_state_still_has_its_line() {
+        // Both failed at once, and only the end is seen.
+        let mut differ = Differ::new();
+        let lines = differ.diff(&ended_after(3), &PlanTree::empty());
+        assert_eq!(retries_in(&lines), [Some("t15"), Some("t25")], "{lines:?}");
+        // They aren't told a second time.
+        assert!(differ.diff(&ended_after(3), &PlanTree::empty()).is_empty());
+
+        // The events have said that the step ran: they never tell of a retry.
+        let mut differ = Differ::new();
+        let began = Event::Start {
+            ts: "t1".to_string(),
+            id: Some(0),
+            path: "prime.flaky".to_string(),
+            label: None,
+        };
+        differ.diff_event(&began, &PlanTree::empty(), &RunModel::new());
+        let lines = differ.diff(&ended_after(2), &PlanTree::empty());
+        assert_eq!(retries_in(&lines), [Some("t15")], "{lines:?}");
+    }
+
+    #[test]
+    fn a_retry_that_was_seen_has_one_line_and_not_a_second_one_at_the_end() {
+        let node = |completed_at: Value, error: Value| {
+            json!({"prime": {"value": null, "meta": {"completed_at": null},
+                "flaky": {"value": null, "meta": {"created_at": "t1", "provider": "shell",
+                    "completed_at": completed_at, "error": error}}
+            }})
+        };
+        let running = node(Value::Null, Value::Null);
+        let failed = node(json!("t15"), json!("no"));
+        let mut differ = Differ::new();
+        let mut told = Vec::new();
+        for state in [&running, &failed, &running, &ended_after(2)] {
+            told.extend(differ.diff(state, &PlanTree::empty()));
+        }
+        assert_eq!(retries_in(&told).len(), 1, "{told:?}");
+        // The next pass of a loop, at the same path, is another count.
+        let mut next = ended_after(2);
+        next["prime"]["flaky"]["meta"]["created_at"] = json!("u1");
+        next["prime"]["flaky"]["meta"]["completed_at"] = json!("u9");
+        assert_eq!(retries_in(&differ.diff(&next, &PlanTree::empty())).len(), 1);
     }
 
     #[test]

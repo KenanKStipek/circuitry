@@ -99,7 +99,8 @@ only fill in keys that are still unset (`setdefault`, not overwrite).
 
 There is no orchestration or config layer for it — `--out` has never had
 one. A profile's `out:` only supplies a default for runs that don't pass
-`--out` explicitly; the flag always wins. See
+`--out` explicitly; the flag always wins. A dry run (`--dry-run`) doesn't write to it:
+what is saved there is of a real run. See
 [Persistence](#persistence) below for why this is a separate key from
 `persistence:` rather than a fifth backend.
 

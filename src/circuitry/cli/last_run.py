@@ -4,9 +4,11 @@
 after every run, successful or not (credential-shaped ``-e`` and ``--set`` values
 redacted first — see :mod:`circuitry.cli.redaction`) so ``cof run --last``
 can repeat it and ``cof run --resume last`` can find the failed run's own
-``--out`` to resume from (#270). The TUI's Runs view offers the same
-replay from a keypress, so the *location* of that file and the rules for
-reading it back live here rather than inside the CLI command that happens
+``--out`` to resume from (#270). A dry run is no run to repeat, and is left out. A
+command that was refused before its first step is kept, for ``--last``, with the last
+run that began beside it (:data:`LAST_BEGUN`), for ``--resume last``. The TUI's Runs
+view offers the same replay from a keypress, so the *location* of that file and the
+rules for reading it back live here rather than inside the CLI command that happens
 to write it.
 
 Reading is total: a missing stash is ``None`` and an unreadable one is a
@@ -25,14 +27,19 @@ from .config import GLOBAL_CONFIG_DIR
 from .redaction import REDACTED
 
 __all__ = [
+    "LAST_BEGUN",
     "LAST_RUN_PATH",
     "LastRun",
+    "arguments_last_begun",
     "read_last_run",
     "state_from_env_pairs",
 ]
 
 #: Where ``cof run`` stashes the arguments ``--last`` replays.
 LAST_RUN_PATH = GLOBAL_CONFIG_DIR / "last-run.json"
+
+#: The arguments of the last run that began, or null, if the stashed one never did.
+LAST_BEGUN = "last_begun"
 
 #: What a replay refuses to do, and why, when the stash holds redacted values.
 REDACTED_REFUSAL = (
@@ -54,6 +61,25 @@ class LastRun:
     @property
     def ok(self) -> bool:
         return not self.error
+
+    @property
+    def never_began(self) -> bool:
+        """Whether this command was refused before its first step."""
+        return LAST_BEGUN in self.args
+
+    @property
+    def begun(self) -> LastRun | None:
+        """The last run that got to its first step, the one that ``--resume last``
+        means: this one, or the one that is kept in it."""
+        if not self.never_began:
+            return self
+        args = self.args[LAST_BEGUN]
+        return LastRun(path=self.path, args=args) if isinstance(args, dict) else None
+
+    @property
+    def command(self) -> dict[str, Any]:
+        """The arguments of what was typed last, whether it began or not."""
+        return {key: value for key, value in self.args.items() if key != LAST_BEGUN}
 
     @property
     def orchestration(self) -> str:
@@ -268,6 +294,12 @@ def read_last_run(path: Path | None = None) -> LastRun | None:
     if not isinstance(args, dict):
         return LastRun(path=target, error=f"{target} does not hold a JSON object.")
     return LastRun(path=target, args=args)
+
+
+def arguments_last_begun(stash: LastRun | None) -> dict[str, Any] | None:
+    """What a refused run keeps of *stash*, which it replaces."""
+    begun = stash.begun if stash is not None and stash.ok else None
+    return begun.args if begun is not None else None
 
 
 def state_from_env_pairs(pairs: list[str] | None) -> dict[str, Any]:

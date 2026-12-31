@@ -21,14 +21,16 @@ def _write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _write_library_asset(lib_root: Path, asset_id: str, version: str, template: str) -> None:
+def _write_library_asset(
+    lib_root: Path, asset_id: str, version: str, template: str, *, asks: bool = True
+) -> None:
     _write(
         lib_root / asset_id / f"{version}.yml",
         (
-            "adapter: openai\n"
+            f"{'adapter: openai' if asks else ''}\n"
             "model: gpt-4o-mini\n"
             "effects:\n"
-            "  - type: prompt\n"
+            f"  - type: {'prompt' if asks else 'yield'}\n"
             "    name: greet\n"
             f"    template: \"{template}\"\n"
         ),
@@ -214,7 +216,7 @@ def test_run_library_accepts_skip_preflight_and_profile_flags(
     monkeypatch.chdir(tmp_path)
     lib_root = tmp_path / "library"
     config_path = tmp_path / "config.json"
-    _write_library_asset(lib_root, "welcome", "1.0.0", "hello")
+    _write_library_asset(lib_root, "welcome", "1.0.0", "hello", asks=False)
     _write_config(config_path, lib_root)
     # The user's own, which one that came with the asset can't stand in for.
     _write(tmp_path / "profiles" / "fast.yml", "out: runs/from-profile.json\n")
@@ -227,7 +229,7 @@ def test_run_library_accepts_skip_preflight_and_profile_flags(
         app,
         [
             "run-library", "welcome", "--version", "1.0.0",
-            "--config", str(config_path), "--dry-run",
+            "--config", str(config_path),
             "--skip-preflight", "--no-scoring", "--no-routing", "--no-decompose",
             "--profile", "fast",
         ],
@@ -253,14 +255,14 @@ def test_run_library_stashes_for_last_with_no_trust(
     monkeypatch.setattr(app_module, "_LAST_RUN_PATH", fake_home / "last-run.json")
     lib_root = tmp_path / "library"
     config_path = tmp_path / "config.json"
-    _write_library_asset(lib_root, "welcome", "1.0.0", "hello-{{name}}")
+    _write_library_asset(lib_root, "welcome", "1.0.0", "hello-{{name}}", asks=False)
     _write_config(config_path, lib_root)
 
     first = runner.invoke(
         app,
         [
             "run-library", "welcome", "--version", "1.0.0",
-            "--config", str(config_path), "--dry-run", "-e", "name=world",
+            "--config", str(config_path), "-e", "name=world",
         ],
     )
     assert first.exit_code == 0, first.output
@@ -308,7 +310,7 @@ def test_run_library_replay_via_last_carries_the_capability_gate(
         app,
         [
             "run-library", "welcome", "--version", "1.0.0",
-            "--config", str(config_path), "--dry-run",
+            "--config", str(config_path),
             "--allow-capabilities", "shell",
         ],
     )
@@ -357,7 +359,7 @@ def test_run_library_service_profile_reapplied_on_last_replay(
     # actually under test, not shadowed by a higher-precedence document value.
     _write(
         lib_root / "welcome" / "1.0.0.yml",
-        "effects:\n  - type: prompt\n    name: greet\n    template: \"hello\"\n",
+        "effects:\n  - type: yield\n    name: greet\n    template: \"hello\"\n",
     )
     cfg = {
         "default_adapter": "openai",
@@ -380,7 +382,7 @@ def test_run_library_service_profile_reapplied_on_last_replay(
         app,
         [
             "run-library", "welcome", "--version", "1.0.0",
-            "--config", str(config_path), "--dry-run",
+            "--config", str(config_path),
             "--service-profile", "svc-a", "--json",
         ],
     )

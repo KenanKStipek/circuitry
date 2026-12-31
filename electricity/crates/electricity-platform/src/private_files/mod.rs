@@ -15,9 +15,9 @@ pub use system::{
     access, create_dir, is_link_loop, modified, not_through_links, private, replace_within,
     st_mode, temp_dir, try_lock, try_share_lock, unlock, without_waiting,
 };
-pub use whole_file::{NewFile, replace_file, write_whole};
+pub use whole_file::{NewFile, replace_file, why_not_written, write_whole};
 
-use system::{is_out_of_room, own_as, to_replace};
+use system::{is_out_of_room, may_create_in, own_as, to_replace};
 
 use std::path::Path;
 use std::time::Duration;

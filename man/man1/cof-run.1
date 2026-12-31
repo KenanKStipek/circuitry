@@ -34,7 +34,8 @@ Pretty-print JSON when writing/printing.
 Print resulting state JSON to stdout.
 .TP
 .B --dry-run
-Skip adapter calls; validate/plan only.
+Go through the document without asking a model or running a tool. Saves
+nothing but to an --out that is named with it, and is never the last run.
 .TP
 .B --json
 Machine-readable output only (minimal logs).

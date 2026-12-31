@@ -159,12 +159,10 @@ pub struct RunRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunResult {
     pub ok: bool,
-    /// A loaded profile's own `out:` (issue #495) -- honoured
-    /// by the caller (`electricity-cli`'s own `main`) only when no
-    /// `--out` was given; `None` whenever this run never resolved a
-    /// profile, or resolved one with no `out:` of its own, or failed
-    /// before effective settings were ever computed (that failure's
-    /// own `--out` is the plain `--out` only, DESIGN §6.11).
+    /// Where the caller writes the state (`electricity-cli`'s own `main`):
+    /// `--out`, or else a loaded profile's own `out:` (issue #495), or else
+    /// the file that a `--resume` took it from. `None` for a run that never
+    /// began.
     pub out_path: Option<PathBuf>,
     /// The final saved state (`core/saved_state.py`'s own shape) --
     /// present whenever `--out`/stdout would have written one.
@@ -194,6 +192,10 @@ pub struct RunResult {
     /// checks this and skips, matching that -- a refused resume must
     /// never overwrite the stash it just read.
     pub resume_refused: bool,
+    /// Whether the run got to its first step. If not, it was refused (a wrong option, a
+    /// missing input, a failed preflight, a document that isn't valid), and `out_path` is
+    /// `None`: what is saved there is of an earlier run.
+    pub began: bool,
 }
 
 impl RunResult {
@@ -265,6 +267,7 @@ mod tests {
             signal: None,
             limit: None,
             resume_refused: false,
+            began: true,
         };
         let token = CancellationToken::new();
         assert!(result(true).after_a_late_signal(&token).ok);

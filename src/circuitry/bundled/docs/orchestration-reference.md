@@ -558,7 +558,7 @@ A config can give an adapter a name of its own, with settings of its own: a diff
   | A malformed setting the target's own builder rejects (e.g. `max_tokens: "x"`) | the builder's own message, prefixed `runtime.adapters.<alias>: ` unless it already names the alias's own block (the `env`/`unset_env`/`extra_args` errors above always do) |
 
   A name that sets no `adapter` is not an alias, whatever else it sets.
-- **Validated up front.** Every alias in the run's merged runtime (config plus a by-path document's) is built up front, whether or not the document uses it. `cof check` lists one error per broken alias, in name order, even with `--skip-preflight`. `cof run` fails before the first effect with an `Invalid adapter aliases:` block, one line per broken alias, and writes `--out` like any other configuration error. Preflight never sees an invalid alias; `cof doctor` is unchanged (one row per alias). An `api_key_env` is checked the same way, for every adapter entry, built-in or alias, in name order, whether or not any effect selects it: a malformed one on an *alias's own* block fails while the alias itself is being built, so it already appears under `Invalid adapter aliases:` (building the alias raises the identical text below); a malformed one on a *built-in* adapter's own block has no such build step of its own, so it surfaces under a separate `Invalid adapter api_key_env:` block instead, with the text `runtime.adapters.<name>.api_key_env must be an environment variable name, got <repr>`. Either way the text names whichever block actually set it, never twice.
+- **Validated up front.** Every alias in the run's merged runtime (config plus a by-path document's) is built up front, whether or not the document uses it. `cof check` lists one error per broken alias, in name order, even with `--skip-preflight`. `cof run` fails before the first effect with an `Invalid adapter aliases:` block, one line per broken alias, and leaves `--out` alone like any other configuration error. Preflight never sees an invalid alias; `cof doctor` is unchanged (one row per alias). An `api_key_env` is checked the same way, for every adapter entry, built-in or alias, in name order, whether or not any effect selects it: a malformed one on an *alias's own* block fails while the alias itself is being built, so it already appears under `Invalid adapter aliases:` (building the alias raises the identical text below); a malformed one on a *built-in* adapter's own block has no such build step of its own, so it surfaces under a separate `Invalid adapter api_key_env:` block instead, with the text `runtime.adapters.<name>.api_key_env must be an environment variable name, got <repr>`. Either way the text names whichever block actually set it, never twice.
 - **`cof check` and `cof doctor`** check the alias's own dependencies — binary and login for `pi`/`claude_code`, credential env var otherwise — reported under the alias's own name.
 - **Secrecy.** `env` values are blanked in the `runtime.effective_settings` snapshot of the saved state (the variable names stay) and appear in no event, log, error message or "Applied host settings" line (which lists key paths, such as `runtime.adapters.claude_alt.env`, never values). Treat `env` as host configuration all the same: put a secret in a file the CLI reads, not in a value that config.json holds.
 - **Trust.** An alias is adapter configuration, so the trust boundary is unchanged. A document run by path may define aliases in its `runtime.adapters`, and they are listed in "Applied host settings"; a limited document's `runtime.adapters` is ignored, so an effect of it that names an alias only that document defines fails as an unknown adapter. With `enabled_adapters` set, though, a document — trusted or not — can no longer define or retarget an adapter alias at all: its own `runtime.adapters.<name>.adapter` key is ignored, with the warning `runtime.adapters.<name>.adapter from <document> ignored: with enabled_adapters set, only config defines adapter aliases`; other keys in the same block (a `base_url` override, say) still apply. Without `enabled_adapters`, a document keeps the power described above.
@@ -3100,7 +3100,7 @@ On a terminal, `cof run` and `cof run-library` show the declared outputs when a 
 
 The line `Totals:` below it has the time, the number of effects that ran, the tokens, and the cost if an adapter reports one. An effect in a loop counts once for each pass, one that failed counts, and so does everything that the document of a `use` ran. The effects around others count as well: a `dynamic`, a `use`, a `reflector`, and an `if` or a `loop` that has a name. An effect that is disabled, or that `--resume` kept, didn't run. `runtime.last_run.totals.effects_run` in the state is a higher number: it also counts the documents (the run's own, and the planning and each plan of a `reflector`) and the disabled effects. `osi` and Circuitry Studio show that one.
 
-For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
+For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state, or `null` if none has it. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
 
 ---
 
@@ -3939,10 +3939,8 @@ refusing `--last`. Beside `--last`, the options that say how the run is
 shown and saved count (`--out`, `--live-state`, `--events`, `--label`,
 `--tail` and the like), and the stash keeps them for the next `--last` or
 `--resume last`; any other option, or a document, is an error that names
-it. `cof run --last --dry-run` is a look at the last run: it writes only to a
-file that you name beside it, and saves nothing in `runtime.persistence`, so the
-next `--last` is the real run again. Runtime plugins, such as `jsonl-file`, hear
-of it as of any dry run.
+it. `cof run --last --dry-run` is a look at the last run: like any
+[dry run](#after-a-dry-run), it is no run itself for the next `--last`.
 The stash also records the absolute working directory
 the run itself used; a bare `--last` replayed from a *different* directory
 resolves the stashed `orchestration`/`--config`/`--state` paths against
@@ -4130,7 +4128,7 @@ comparison is exact: resolved the same way the child's own `meta.inputs`
 was recorded, then compared as JSON values — a declared default filled in
 or a declared type coerced counts as unchanged if the resolved value
 ends up the same either way. A finished `use` with no recorded
-`meta.inputs` at all — a dry-run record, or a state saved before this
+`meta.inputs` at all — a state saved before this
 check existed — has nothing to compare against, so it always reruns this
 way, even with no `-e` given at all. Unaffected: a tree-flow branch
 (below), and a `use` whose own saved node didn't finish (continuing
@@ -4141,7 +4139,11 @@ value, not only one a changed `use` input came from — prints one
 (Python `repr`), in the interface's declared order and then any
 undeclared ones sorted, and says that every other finished effect keeps
 its saved results; a resume whose run inputs are unchanged prints
-nothing new. In a `use` that didn't finish, `--resume` continues *inside*
+nothing new. The document of a finished `use` isn't a reason to run it again: like any
+other finished effect, it keeps its result, also if what it ran has changed since. The
+run then warns, once for each such document, with its name and the path of the first
+`use` that kept it, and so does a run with [`--from`](#run-from-a-step).
+In a `use` that didn't finish, `--resume` continues *inside*
 the child whenever the saved state holds the child's effects. It does if the
 `use` was still running when the state was saved: the run was killed, waited
 for an answer, or ended there by `--until`. After a failure or an interrupt, the state holds
@@ -4170,6 +4172,24 @@ branch continues inside its child by the same rules, at any depth, and so does o
 branch of a `flow: tree` dynamic (including a `flow: tree` root). A `use` inside a pass or
 branch that runs from its start reruns from its start.
 
+**When everything is done.** A resumed run that finds nothing left to do says so in a
+warning, and when the last step had ended: `Nothing to do: this run had finished at
+14:03.` It is a success, with exit code 0. The steps of the document's own `finally:` don't
+count here: they run every time. If you had expected it to go on, `last` may not
+be the run that you mean: one that was killed has saved nothing.
+
+<a id="after-a-dry-run"></a>
+**After a dry run** (`--dry-run`), everything is as it was before. It is never the last
+run for `--last` and `--resume last`, saves nothing in `runtime.persistence`, and writes
+its state only to an `--out` that is named with it: not to a profile's `out:`, and not to
+the file that it goes on with, which `--out` and `--live-state` can't name either. So `cof
+run doc.yml --resume last --dry-run --verbose` is a look at what is left to do: it names
+those steps, and in the state that `--json` prints they have `meta.dry_run: true`. Runtime plugins, such as
+`jsonl-file`, hear of a dry run as of any other. If a run goes on with the state of a dry
+run, or with one that a dry run of version 0.4.1 or earlier has written over, a step that
+was only dry-run counts as not done, for `--resume` and for `--from`, and so do the groups
+and loops around it.
+
 <a id="resume-restart"></a>
 **`resume: restart`.** A scope whose first effects acquire something its
 `finally:` releases (start a server, take a lock, apply a migration) cannot
@@ -4197,7 +4217,7 @@ wrote:
 | `--resume` form | Source |
 |---|---|
 | `--state <file> --resume <anything>` | that file, read directly — the value after `--resume` is ignored |
-| `--resume last` | the most recent run's own `--out` file, found through the `--last` stash (`~/.config/circuitry/last-run.json`), shared by cof and electricity; that file already carries its own resolved `input.*`, so nothing from the stash's `-e` args is replayed on top of it |
+| `--resume last` | the `--out` file of the most recent run that got to its first step, found through the `--last` stash (`~/.config/circuitry/last-run.json`), shared by cof and electricity; that file already carries its own resolved `input.*`, so nothing from the stash's `-e` args is replayed on top of it |
 | `--resume <run-id>`, of a run that waits for an answer | what the run has left beside its question when it was [put aside](./plugins/ask.md#after-a-restart). The beginning of the id is enough, and the document needn't be named. This is looked for first. The new run names the earlier one in `runtime.last_run.continues` |
 | `--resume <run-id>`, of any other run | looked up in the orchestration's configured `runtime.persistence` backend, scoped to that same orchestration path — a run that *failed* is looked up and found here too, not only one that succeeded |
 
@@ -4324,6 +4344,15 @@ so `--state run.json --resume x` (with no `--out` of its own) still saves
 progress back to `run.json`, rather than risking losing it all again on a
 second interruption.
 
+A run that is refused before its first step doesn't touch the file: because of a wrong
+option, an input that is missing, a profile that isn't there, a failed preflight, a
+consent that nobody gave, or a document that isn't valid. What an earlier run had saved
+there stays, `--resume last` still means that run, and `state_out` in the
+[summary](#interface) is `null`. (`--last` repeats what was typed last, so also the
+command that was refused.) And if it can be seen before the first step that the file
+can't be written, because it is a folder, is read-only, or would be in a folder where
+nothing may be created, the run is refused for that.
+
 The file that `--out` names is whole at any time. The state is written to a new
 file beside it, `.run.json.<letters and digits>.tmp`, which then takes its
 name. So a run that is killed at that moment, or finds the disk full, leaves
@@ -4334,12 +4363,16 @@ link. What can't be replaced like this is written in place, so a kill at that
 moment can cut it off: `/dev/stdout`, a named pipe, a file in a folder in which
 `cof` may not create one, a file of another user, a file that is mounted by
 itself (into a container, say), and, on Linux, a file with an access control
-list.
+list. A hard link doesn't stay one: the other name keeps the old state. Into a pipe, use
+`--quiet` with `/dev/stdout`, or the summary of the run comes after the state:
+`cof run doc.yml --out /dev/stdout --quiet | jq .prime`.
 
 **Safety.** `--resume` refuses to continue against a document that changed
 since the saved run — it compares content hashes (`document_content_digest`),
 so it also catches a referenced prompt file (`{file: ...}`) changing, not
-just the orchestration YAML's own bytes — unless you pass `--force`; a
+just the orchestration YAML's own bytes — unless you pass `--force`. The documents that
+it uses aren't part of this: one that hadn't finished begins again if it has changed, and
+one that had finished is kept, with a warning (both above). A
 saved state with no recorded hash at all refuses the same way, since there
 is then no way to tell whether the document changed. A state saved by a
 release before this digest existed still
@@ -4405,8 +4438,9 @@ file, the run is refused before it starts. The inputs are those of the earlier r
 for the steps that run now. Beside `--last`, `--from` and `--set` start from the
 state that the last run saved with `--out`, and `--until` alone repeats the last
 run up to that step. The run that they start is the new last run. A document
-that has changed is refused as with `--resume`, wherever the change is;
-`--force` goes on anyway. With `cof run --dry-run`, you see what would be reused and
+that has changed is refused as with `--resume`, wherever in it the change is;
+`--force` goes on anyway. If a document that a reused `use` ran has changed, its result is
+kept, and the run warns. With `cof run --dry-run`, you see what would be reused and
 nothing runs or is saved.
 
 **What the state says.** The run has an id of its own, and

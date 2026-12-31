@@ -260,7 +260,7 @@ def test_what_a_text_uses_from_a_library_asks_as_always(library: str) -> None:
     said = cof("run", "tries/changed.yml", *where, code=1)
     assert "needs capabilities nobody has consented to: shell" in said
     # Before anything runs.
-    assert "first" not in Path("run.json").read_text(encoding="utf-8")
+    assert not Path("run.json").exists()
 
 
 def test_a_document_of_a_library_is_no_text_of_your_own(library: str) -> None:

@@ -22,8 +22,9 @@ a `stop_on_error` cancellation, a failed `finally:`) — records the
 failure's message, not a state: generation never writes `expected.json`
 from `--out` for one of these, only from the CLI's own
 `{"ok": false, "error": ...}` stdout. It also records `--out` itself
-(`expected.out.json`), since `cof run` writes one on any failure, not
-only on success.
+(`expected.out.json`) if the run had begun: `cof run` writes one for a
+failed step, not only on success, and none for a run that is refused before
+its first step. Such a case has no `expected.out.json`.
 
 `--out`'s own run id/timestamps/durations are freshly generated on every
 invocation (`cof run` doesn't replay history), so regenerating a case that
@@ -209,7 +210,7 @@ def _generate_success(
     *,
     server: Any,
     replacements: list[tuple[str, str]],
-) -> dict[str, bytes]:
+) -> dict[str, bytes | None]:
     home_dir = tmp_root / "home"
     home_dir.mkdir(exist_ok=True)
     out_path = tmp_root / "out.json"
@@ -294,7 +295,7 @@ def _generate_failure(
     *,
     server: Any,
     replacements: list[tuple[str, str]],
-) -> dict[str, bytes]:
+) -> dict[str, bytes | None]:
     home_dir = tmp_root / "home"
     home_dir.mkdir(exist_ok=True)
     out_path = tmp_root / "out.json"
@@ -316,32 +317,31 @@ def _generate_failure(
     _check_error_not_pinning_third_party_text(case_dir, metadata, error)
     payload = {"error": error}
     text = json.dumps(payload, indent=2, ensure_ascii=True, sort_keys=True) + "\n"
-    # `cof run` writes `--out` on any failure too (run-wiring step 20,
-    # issue #431): a load/check failure gets a minimal seed state plus
-    # whatever of `runtime`/`effective_settings` got resolved before the
-    # failure; a run failure gets the full state as it stood when the run
-    # gave up. Either way it varies by *which* step failed. Captured and
-    # normalized the same way a success case's state is, so electricity's
-    # own `--out` on the matching failure can be compared against it, not
-    # just the error text.
-    files = {
+    # `cof run` writes `--out` for a run that failed, too: the full state as it
+    # stood when the run gave up. Captured and normalized the same way a success
+    # case's state is, so electricity's own `--out` on the matching failure can be
+    # compared against it, not just the error text. A run that never got to its
+    # first step (a load/check failure) writes none (#1275).
+    state = (
+        _redact_and_reserialize(out_path.read_bytes(), pretty=False, replacements=replacements)
+        if out_path.exists()
+        else None
+    )
+    files: dict[str, bytes | None] = {
         "expected.json": text.encode("utf-8"),
-        "expected.out.json": _redact_and_reserialize(
-            out_path.read_bytes(), pretty=False, replacements=replacements
-        ),
+        "expected.out.json": state,
         "expected.warnings.txt": _warnings_text(result.stderr, metadata),
     }
     if metadata.get("compare_run_warnings"):
         files["expected.run_warnings.txt"] = _run_warnings_text(result.stderr)
     third_party_text = metadata.get("third_party_text", [])
-    if third_party_text:
-        _check_third_party_text_not_redundant(
-            case_dir, third_party_text, json.loads(files["expected.out.json"])
-        )
+    if third_party_text and state is not None:
+        _check_third_party_text_not_redundant(case_dir, third_party_text, json.loads(state))
     return files
 
 
-def generate_case(case_dir: Path) -> dict[str, bytes]:
+def generate_case(case_dir: Path) -> dict[str, bytes | None]:
+    """What each file of the case has to hold; None for one that mustn't be there."""
     metadata = harness.load_case(case_dir)
     with tempfile.TemporaryDirectory(prefix="circuitry-conformance-gen-") as tmp:
         tmp_root = Path(tmp)
@@ -362,7 +362,7 @@ def generate_case(case_dir: Path) -> dict[str, bytes]:
 
 def _content_is_current(
     current: bytes | None,
-    generated: bytes,
+    generated: bytes | None,
     *,
     filename: str,
     third_party_text: list[dict[str, str]],
@@ -386,8 +386,8 @@ def _content_is_current(
     masks a case's own curl-version-dependent leaf the same way the
     pytest runners do, before any of these comparisons -- otherwise a
     case that legitimately varies there would always show as stale."""
-    if current is None:
-        return False
+    if current is None or generated is None:
+        return current is generated
     if current == generated:
         return True
     if filename.endswith(".jsonl"):
@@ -431,7 +431,7 @@ def _content_is_current(
     return True
 
 
-def _try_case(case_dir: Path) -> dict[str, bytes] | Exception:
+def _try_case(case_dir: Path) -> dict[str, bytes | None] | Exception:
     try:
         return generate_case(case_dir)
     except Exception as exc:
@@ -521,7 +521,10 @@ def main() -> int:
                 # timestamp and duration differ on *every* invocation, so
                 # writing unconditionally would make every regeneration (even
                 # of an untouched case) a noisy diff.
-                target.write_bytes(content)
+                if content is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(content)
 
     if args.check and stale:
         print(

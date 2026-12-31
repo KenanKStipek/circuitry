@@ -1722,14 +1722,17 @@ fn a_refused_document_has_its_reason_before_the_run_in_the_run_and_in_the_list()
     page.runs.show_list(true);
     page.wait("lines", |page| page.list.lines.len() == refused.len());
     for (id, error) in refused {
-        let line = page.line(&id).unwrap();
+        let line = page.line(&id).unwrap().clone();
         assert_eq!(line.status, RunStatus::Failed);
         assert_eq!(line.error.as_ref(), Some(&error));
         page.view = None;
         page.runs.open(&id).unwrap();
         page.wait("run", |page| page.view.is_some());
         let run = &page.view.as_ref().unwrap().run;
+        assert_eq!(run.status, RunStatus::Failed);
         assert_eq!(run.error.as_ref(), Some(&error));
+        assert!(!run.name.is_empty() && run.name == line.name, "{run:?}");
+        assert!(run.ended.is_some() && run.time.is_some(), "{run:?}");
     }
 }
 

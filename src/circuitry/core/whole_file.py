@@ -159,3 +159,38 @@ def _file_behind(path: Path) -> Path | None:
             return None
         path = folder / os.readlink(path)
     return None
+
+
+def why_not_written(path: Path) -> str | None:
+    """Why :func:`write_whole` can't write to *path*, as far as that shows without trying,
+    or None. A pipe or a device isn't opened: that can wait, or do something."""
+    try:
+        found = os.stat(path)
+    except FileNotFoundError:
+        return _why_not_made(path)
+    except OSError as exc:
+        return exc.strerror
+    if stat.S_ISDIR(found.st_mode):
+        return os.strerror(errno.EISDIR)
+    if stat.S_ISREG(found.st_mode):
+        try:
+            os.close(os.open(path, os.O_WRONLY))
+        except OSError as exc:
+            return exc.strerror
+    return None
+
+
+def _why_not_made(path: Path) -> str | None:
+    file = _file_behind(path)
+    folder = path.parent if file is None else file.parent
+    if not path.is_symlink():
+        # The folders that aren't there are made with the file.
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+    if not folder.exists():
+        return os.strerror(errno.ENOENT)
+    if not folder.is_dir():
+        return os.strerror(errno.ENOTDIR)
+    if not os.access(folder, os.W_OK | os.X_OK):
+        return os.strerror(errno.EACCES)
+    return None

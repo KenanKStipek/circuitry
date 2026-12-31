@@ -1205,6 +1205,8 @@ mod after_the_run {
 #[cfg(unix)]
 mod what_a_run_waits_for {
     use super::*;
+    use std::io::Read;
+    use std::time::Instant;
 
     /// A run whose `shell` gets a secret from a program that notes the pids of
     /// itself and of one that it starts, and waits for the file `go`, or for the
@@ -1345,16 +1347,17 @@ mod what_a_run_waits_for {
             let out = home.path.join("out.json");
             let mut child = spawn(&home, &config, &document, &["--out", out.to_str().unwrap()]);
             let model = model.try_clone().unwrap();
-            let _asked = within_30_seconds("no adapter was asked", move || model.accept().unwrap());
+            let asked = within_30_seconds("no adapter was asked", move || model.accept().unwrap());
+            let since = Instant::now();
             child.send(signum);
+            // The check gives up after two seconds by itself.
+            let hung_up = move || (&asked.0).read_to_end(&mut Vec::new());
+            within_30_seconds("it still waits", hung_up).unwrap();
+            assert!(since.elapsed() < Duration::from_millis(1500));
             let status = child.wait_timeout(Duration::from_secs(30));
             assert_eq!(status.expect("it goes on").code(), Some(code));
-            let state = fs::read_to_string(&out).unwrap();
-            let state: serde_json::Value = serde_json::from_str(&state).unwrap();
-            // The check gives up after two seconds by itself.
-            let took = &state["runtime"]["last_run"]["totals"]["wall_time_s"];
-            assert!(took.as_f64().unwrap() < 2.0, "{took}");
-            assert!(state["prime"].is_null(), "{state}");
+            // It never began, so there is nothing to save.
+            assert!(!out.exists());
         }
     }
 }

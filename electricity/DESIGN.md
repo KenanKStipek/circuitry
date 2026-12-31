@@ -136,8 +136,9 @@ last-run.json`, not an electricity-only path of its own: every run (success or f
 with the same keys, key order and JSON formatting `cof run`'s own `_save_last_run` does, so a
 stash either engine wrote replays on the other, and in the TUI's own Runs view. `--last` replays
 the stashed run's own arguments, all but `--allow-capabilities`, which approves one run and is
-never stashed; `--resume last` resumes from that run's own `--out` file
-instead (§6.8), with the same refusals and messages as the reference. §13's own rows for issue
+never stashed; `--resume last` resumes from the `--out` file of the last run that got to its first
+step (§6.8; a command that is refused before that keeps that run beside itself, as `last_begun`,
+until `--last` repeats it and it begins, #1275), with the same refusals and messages as the reference. §13's own rows for issue
 #760 record the few places this still diverges (a stashed setting electricity's own CLI has no
 flag for refuses the replay outright, rather than dropping it; the surrounding stdout frame for a
 `--resume last` refusal).
@@ -1191,6 +1192,10 @@ nothing. A bare `--resume <run-id>` has no single file of its own to default to 
 through the persistence backend, not a file path), so it gets no such default — `--out` must be
 given explicitly or nothing is written.
 
+**A state of a dry run.** electricity makes none, but goes on with one that `cof` has left. Before
+`--resume` or `--from` looks at the state, `electricity-vm`'s `dry_steps` takes back that its steps
+have ended, as `core/dry_steps.py` does (#1272).
+
 **Auto-load from persistence.** When `runtime.persistence` is configured and enabled, and the run
 was started with **neither** `--state` **nor** an explicit `initial_state` (library) **nor any
 `-e` flag at all** — i.e. a completely bare invocation, not merely a non-`--resume` one — the VM
@@ -1240,8 +1245,8 @@ keeps its result here, where Circuitry usually drops it: the reference promises 
 from before the signal stays the run's own, with exit code `1` (#799).
 
 A signal during the checks before a run (preflight) ends the one that waits for its adapter, and no
-other one begins. The run ends as interrupted, with `--out` and the summary, and without `--events`
-or `--live-state`, which begin with the first step, as in Circuitry (#1153).
+other one begins. The run ends as interrupted, with the summary, and without `--out`, `--events`
+and `--live-state`: the files begin with the first step, as in Circuitry (#1153, #1275).
 
 A signal that comes while the run's files are being written changes the exit code and the summary
 alone: `--out` and `run_end` can already say that the run finished, which its steps have. One that
@@ -1276,7 +1281,8 @@ electricity's own stdout matches `cof run`'s byte for byte — success with `--o
 `{"ok": true, "error": null, "warnings": [...], "state_out": ...}` (#1113), or nothing when the
 command line has `--quiet`; success without `--out` prints the final state as JSON; a run failure prints
 `{"ok": false, "error": ..., "warnings": [...], "state_out": ...}` and nothing else, regardless of
-`--out`. A run failure's own error therefore never reaches stderr — it is already in that stdout
+`--out`. For a run that never got to its first step, `state_out` is `null` and `--out` is left alone
+(#1275). A run failure's own error therefore never reaches stderr — it is already in that stdout
 payload — so stderr during a run carries two kinds of line: `Warning: ...` (from `--events`/
 `--live-state` write failures folded into `result.warnings` at the end, plus any "Applied host
 settings" notice from step 6) and `WARNING: ...` (Circuitry's own `logging` module, at its
@@ -1431,7 +1437,7 @@ chain/tree `each` tightened from 15x to 8x, matching `while`'s own bound, once a
 
 ### 6.10 Run-level state (`runtime.last_run`, `effective_settings`, `plugins`)
 
-Every `--out` — not just a successful one — carries framework-level metadata next to the
+Every `--out` — not just that of a successful run — carries framework-level metadata next to the
 orchestration's own `prime`/`input` trees, written once at run start and updated at every exit
 path. electricity reproduces every key, since a diff against `cof run --out` otherwise fails on
 these before it ever reaches the orchestration's own state:
@@ -1460,8 +1466,8 @@ these before it ever reaches the orchestration's own state:
   `runtime.last_run` into existence if it is not already there and fills in its `.completed_at`/
   `.totals` (updating an older `last_run` carried in from `--state` rather than replacing it), and
   does the matching `setdefault` for `runtime.plugins.{configured, loaded, events}`, appending the
-  `on_run_failure` event for every plugin that loaded. `--out` is written with that partial
-  record, the same as any other in-run failure (§6.9).
+  `on_run_failure` event for every plugin that loaded. That partial record is the state that an
+  embedder or a plugin gets. `--out` isn't written: the run never got to its first step (#1275).
 - **`runtime.last_run`**: `{run_id, orchestration_path, document_hash, dry_run, validate_only,
   verbose, started_at, completed_at}`, and `text_path` after `orchestration_path` for a run with
   `--as` (the file that the text came from). `document_hash` is `document_content_digest`: SHA-256
@@ -1585,30 +1591,16 @@ for how the file itself is located:
   failure, not a pre-run one. electricity checks the profile path at that same point in its own
   pipeline (state/orchestration/allowlist/consent, then the profile, then `interface.inputs`),
   not earlier — matching where the reference's own failure happens, not just its outcome — so a
-  profile that doesn't resolve writes the partial `--out` record §6.10's correction describes,
-  and exits `1`, not nothing, exactly as the reference does. electricity matches
-  that outcome (writes `--out`, exits `1`) for a profile path that doesn't resolve, rather than
+  profile that doesn't resolve has the partial record that §6.10's correction describes as its
+  state, and exits `1` with the summary, exactly as the reference does, rather than
   grouping it into the pre-run bucket the way an unreadable *config* path is (§6.9) — the two
   look similar but the reference's own failure point for each is different. Schema validation and
   an unknown effect path are both in-run failures for the same reason, and both happen while the
-  profile is still loading — *before* `resolve_effective_settings` has run at all. **A failure at
-  or before that point writes its `--out` record to only the plain `--out` path given on this
-  run, never the profile's own `out:` or the resume default** — the reference's `resolved_out`
-  (what the failure handler actually writes to) starts as the caller's own `--out` and is only
-  refined to include a profile's `out:` once `resolve_effective_settings` runs, which is *after*
-  the profile has already loaded successfully; a profile that fails before that point never
-  reaches its own refinement, so its failure writes wherever `--out` alone pointed (or nowhere, if
-  `--out` was never given) rather than the profile's own `out:` or §6.8's resume default.
-  electricity matches that: a load/schema/effect-path failure's `--out` resolution uses only the
-  plain `--out` value, the same narrower resolution the reference has at that point in its own
-  run. **An unresolvable routing pin or a denied profile `provider:` override is different**: both
-  are checked only once the run's full effective settings are known (§9.7, below), which is
-  *after* `resolved_out` has already been refined to the profile's own `out:` (issue
-  #495) — so a routing-pin or provider-denial failure's `--out` record goes to the profile's own
-  `out:` (or §6.8's resume default, if the profile set no `out:` of its own), exactly like any
-  other in-run failure once effective settings exist. electricity matches that ordering: its own
-  routing-pin/provider-denial checks run after `resolved_out` is set from `effective.out`, so
-  their failures write to the same place the reference's would.
+  profile is still loading — *before* `resolve_effective_settings` has run at all. None of these
+  failures writes `--out`, the profile's own `out:` or the resume default, and neither does **an
+  unresolvable routing pin or a denied profile `provider:` override**, which are checked only once
+  the run's full effective settings are known (§9.7, below): the run never got to its first step
+  (#1275).
 - **Schema and parsing.** electricity carries a synced copy of `schema/profile.schema.json`,
   checked the same way as the orchestration schema (§4 step 3);
   Draft7-validated the same way, word-for-word on Circuitry's own validation-failure message

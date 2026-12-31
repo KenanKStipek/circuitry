@@ -75,22 +75,14 @@ fn a_propagating_tool_error_has_a_nonzero_returncode() {
 }
 
 #[test]
-fn an_allowlist_refusal_has_a_nonzero_returncode_and_writes_no_prime_state() {
+fn an_allowlist_refusal_has_a_nonzero_returncode_and_writes_no_state() {
     let cases = load_corpus_at(GOLDEN);
     let case = cases
         .iter()
         .find(|case| case.name == "allowlist_refusal")
         .expect("allowlist_refusal case");
     assert_ne!(case.result.returncode, 0);
-    let state = case
-        .result
-        .state
-        .as_ref()
-        .expect("a state is still written");
-    assert!(
-        state.get("prime").is_none(),
-        "an allowlist denial fires no effect_start, so `prime` should carry no partial state"
-    );
+    assert!(case.result.state.is_none(), "the run never began");
 }
 
 #[test]
@@ -216,14 +208,6 @@ effects:
       input: \"{}\"
 ";
 
-const ALLOWLIST_REFUSAL_DOC: &str = "\
-effects:
-  - type: tool
-    name: denied
-    provider: json
-    params: {mode: stringify, input: {a: 1}}
-";
-
 const PARAMS_JSON_MERGE_DOC: &str = "\
 effects:
   - type: tool
@@ -329,11 +313,6 @@ async fn electricity_run_orchestration_matches_the_corpus_state() {
         ("retries_expect_exhausts", RETRIES_EXPECT_EXHAUSTS_DOC, "{}"),
         ("retries_expect_passes", RETRIES_EXPECT_PASSES_DOC, "{}"),
         ("cel_expect_raises", CEL_EXPECT_RAISES_DOC, "{}"),
-        (
-            "allowlist_refusal",
-            ALLOWLIST_REFUSAL_DOC,
-            "{\"enabled_tools\": []}",
-        ),
         ("params_json_merge", PARAMS_JSON_MERGE_DOC, "{}"),
         ("non_string_param_keys", NON_STRING_PARAM_KEYS_DOC, "{}"),
         (

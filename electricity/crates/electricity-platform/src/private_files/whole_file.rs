@@ -1,7 +1,10 @@
 //! `core/whole_file.py`, ported: files of which nobody ever finds half. Each is
 //! written under another name beside its place, and then renamed.
 
-use super::{REPLACE_WAIT, is_out_of_room, own_as, private, replace_within, to_replace};
+use super::{
+    REPLACE_WAIT, is_out_of_room, may_create_in, own_as, private, replace_within, to_replace,
+};
+use crate::errors::strerror;
 use std::fs::{File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Write};
@@ -105,6 +108,49 @@ fn replaced(path: &Path, body: &[u8]) -> io::Result<bool> {
     Ok(false)
 }
 
+/// Why [`write_whole`] can't write to *path*, as far as that shows without trying, or
+/// `None`. A pipe or a device isn't opened: that can wait, or do something.
+pub fn why_not_written(path: &Path) -> Option<String> {
+    let found = match path.metadata() {
+        Ok(found) => found,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return why_not_made(path),
+        Err(err) => return Some(strerror(&err)),
+    };
+    if found.is_dir() {
+        return Some("Is a directory".to_string());
+    }
+    if !found.is_file() {
+        return None;
+    }
+    let opened = OpenOptions::new().write(true).open(path);
+    opened.err().map(|err| strerror(&err))
+}
+
+fn why_not_made(path: &Path) -> Option<String> {
+    let file = match file_behind(path) {
+        Ok(Some(file)) => file,
+        Err(err) if path.is_symlink() => return Some(strerror(&err)),
+        _ => path.to_path_buf(),
+    };
+    let mut folder = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    if !path.is_symlink() {
+        // The folders that aren't there are made with the file.
+        while !folder.as_os_str().is_empty() && !folder.exists() {
+            folder.pop();
+        }
+    }
+    if folder.as_os_str().is_empty() {
+        folder.push(".");
+    }
+    let why = match folder.metadata() {
+        Err(_) => "No such file or directory",
+        Ok(found) if !found.is_dir() => "Not a directory",
+        Ok(_) if !may_create_in(&folder) => "Permission denied",
+        Ok(_) => return None,
+    };
+    Some(why.to_string())
+}
+
 /// The file to which the links from *path* lead, which needn't be there yet. `None` if
 /// something else is there, or a link of the system's own to what a program has open:
 /// `/dev/stdout`.
@@ -198,6 +244,29 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn what_cannot_be_written_shows_before_and_nothing_is_left_behind() {
+        let dir = folder("before");
+        let (file, near) = (dir.join("file"), dir.join("near"));
+        fs::write(&file, "old").unwrap();
+        symlink(Path::new("gone/7.json"), &near);
+        let why = |path: &Path| why_not_written(path);
+        for good in [&file, &dir.join("new"), &dir.join("new/er/file")] {
+            assert_eq!(why(good), None, "{}", good.display());
+        }
+        assert_eq!(why(&dir).as_deref(), Some("Is a directory"));
+        assert_eq!(why(&near).as_deref(), Some("No such file or directory"));
+        #[cfg(unix)]
+        {
+            let below = why(&file.join("x"));
+            assert_eq!(below.as_deref(), Some("Not a directory"));
+            assert_eq!(why(Path::new("/dev/stdout")), None);
+        }
+        assert_eq!(names(&dir), ["file", "near"]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     // On Windows a file that is just being replaced can't be looked at.
     #[cfg(unix)]
     #[test]
@@ -266,6 +335,7 @@ mod tests {
             let file = dir.join("file");
             fs::write(&file, "old").unwrap();
             set_mode(&file, 0o444);
+            assert_eq!(why_not_written(&file).as_deref(), Some("Permission denied"));
             let refused = write_whole(&file, b"new").unwrap_err();
             assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
             assert_eq!(fs::read_to_string(&file).unwrap(), "old");
@@ -278,8 +348,14 @@ mod tests {
             let file = dir.join("file");
             fs::write(&file, "a longer old text").unwrap();
             set_mode(&dir, 0o500);
+            let beside = why_not_written(&dir.join("new/file"));
+            let here = why_not_written(&file);
             let written = write_whole(&file, b"new");
             set_mode(&dir, 0o700);
+            if unsafe { libc::geteuid() } != 0 {
+                assert_eq!(beside.as_deref(), Some("Permission denied"));
+            }
+            assert_eq!(here, None);
             written.unwrap();
             assert_eq!(fs::read_to_string(&file).unwrap(), "new");
             fs::remove_dir_all(&dir).unwrap();
