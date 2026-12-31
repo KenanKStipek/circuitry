@@ -1930,6 +1930,7 @@ async fn attempt_once<R: ParamsCtx>(
         .with_display_depth(crate::complexity::depth::use_child_root(
             frame.display_depth(),
         ))
+        .restarting(name, use_op.resume_mode)
         .push_use(loaded.identity.clone())
         .with_document_tool_providers(
             child_tool_providers,
@@ -1954,8 +1955,7 @@ async fn attempt_once<R: ParamsCtx>(
             return Err(refused(refusal, wrong, |errors| errors.join("; ")));
         }
     } else {
-        let wrong =
-            electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document, None);
+        let wrong = electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document);
         if !wrong.is_empty() {
             return Err(not_retried(validation_failed_text(&loaded.label, &wrong)));
         }

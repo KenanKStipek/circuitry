@@ -391,7 +391,7 @@ _CEL_PARSE_ERROR_RE = re.compile(
 #: `cannot use ... as a key`/`duplicate key` (`mapinits`), `undeclared
 #: reference to`/`cannot compare ... to ...`/`cannot apply ... to ...`
 #: (`_error_text`'s own undeclared-reference and overload branches),
-#: `no such overload` and the `min()`-of-empty-sequence text (the `all`/
+#: `matches() can't read the pattern` (`_matches`), `no such overload` and the `min()`-of-empty-sequence text (the `all`/
 #: `exists`/`min` macro handling). Checked against the `tp` group's own
 #: text before it is ever masked -- a match here is left alone entirely,
 #: the same carve-out `_SCHEMA_WELL_FORMEDNESS_KNOWN_RE` gives Circuitry's
@@ -415,6 +415,7 @@ _CEL_EVAL_OWN_TEXT_RE = re.compile(
     r"|cannot compare (?:a|an) \w+ to (?:a|an) \w+"
     r"|cannot apply '[^']*' to .+"
     r"|no such overload"
+    r"|matches\(\) can't read the pattern .+"
     r"|Attempt to reduce an empty sequence or a sequence with a None value"
 )
 

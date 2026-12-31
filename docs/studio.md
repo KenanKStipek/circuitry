@@ -232,7 +232,7 @@ After the answer, the step shows it, with where it was given and how long the ru
 
 If the computer restarts while a run waits for you, or the run's engine is gone for another reason, nothing is lost. The run is **Paused**: it isn't running, and it stays in the list with its question under **Waiting for You**.
 
-- **Your answer starts it again.** The form says so before you type. The Studio shows the new run on the Flow, and what was done isn't done again. Nothing starts by itself, whatever you open or look at.
+- **Your answer starts it again.** The form says so before you type. The Studio shows the new run on the Flow, and what was done isn't done again. Nothing starts by itself, whatever you open or look at. Where something around the question begins again, such as a loop without a name, you are asked again, and [your answer isn't used](plugins/ask.md#after-a-restart).
 - **The earlier run** then says which one it went on in, and the new one says which run it goes on with.
 - **If it can't go on,** the Studio says why instead of showing the form, for example because its document has changed since.
 - **If it doesn't start,** for example because a key is missing, your answer is kept. The run is still under **Waiting for You**, and `g`, or **▶ Go On** on the Flow, tries again without asking you again.

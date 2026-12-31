@@ -176,6 +176,61 @@ test("saves what is typed, and only then", async ({ page }) => {
   expect(await onDisk(page)).toMatch(/^# mine\n# issue\.yml/);
 });
 
+// With 6.44.0 to 6.44.5 of @codemirror/view a key at the end of a line with a message below it took the
+// line break after it, and joined the next line to this one. So package.json holds 6.43.15: a newer one
+// is good when these tests pass with it.
+test.describe("a key at the end of a line with something said below it adds only itself", () => {
+  /** Makes something to say, and gives words of its line. */
+  const SAID = {
+    "a problem": async (page: Page) => {
+      await misspell(page);
+      return "max_iteratoins";
+    },
+    "a warning": async (page: Page) => {
+      await page.locator(".cm-line", { hasText: "name: patch" }).click();
+      await page.keyboard.press("End");
+      for (const _letter of "patch") await page.keyboard.press("Backspace");
+      await page.keyboard.type("change");
+      return "template: |";
+    },
+    "a mark for what only cof can run": async (page: Page) => {
+      await page.getByRole("treeitem", { name: "release.yml" }).click();
+      return "web_fetch";
+    },
+    "a problem in the last line": async (page: Page) => {
+      const file = join(import.meta.dirname, "../../crates/studio-core/tests/drawings/mistakes.yml");
+      const text = readFileSync(file, "utf8").trimEnd();
+      await page.evaluate((text) => window.studioDisk.set("mistakes.yml", text), text);
+      await page.getByRole("treeitem", { name: "mistakes.yml" }).click();
+      return text.split("\n").at(-1)!.trim();
+    },
+  };
+  for (const [what, say] of Object.entries(SAID)) {
+    for (const typed of ["s", " # keep"]) {
+      test(`${what}, “${typed}”`, async ({ page }) => {
+        await open(page);
+        const line = page.locator(".cm-line:has(+ .problem-room)", { hasText: await say(page) });
+        await line.click();
+        const path = (await page.getByRole("heading", { level: 1 }).textContent())!;
+        const saved = async () => {
+          await page.keyboard.press("Control+s");
+          await expect(page.getByText("main, edited")).toHaveCount(0);
+          return (await onDisk(page, path))!.split("\n");
+        };
+        const before = await saved();
+        const words = (await line.textContent())!;
+        if (what.endsWith("last line")) expect(before.at(-1)).toBe(words);
+        await page.keyboard.press("End");
+        // Each key finds the page as the one before it left it.
+        await page.keyboard.type(typed, { delay: 50 });
+        const now = await saved();
+        expect(now.filter((line, at) => line !== before[at])).toEqual([words + typed]);
+        expect(now.length).toBe(before.length);
+      });
+    }
+  }
+});
+
 test("a file that another program changes is read again, or asked about when it has changes here", async ({ page }) => {
   await open(page);
   await writeOnDisk(page, "# theirs\n");

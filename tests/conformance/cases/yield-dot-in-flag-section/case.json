@@ -1,0 +1,6 @@
+{
+  "spec_case": "electricity/docs/spec/runtime-semantics.md §3, issue #1265",
+  "description": "{{.}} in the section of a flag, also an inverted one, is the item of the list around it as JSON, unescaped in a yield, escaped in params and params_json. {{{.}}} and {{&.}} are the flag itself there.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

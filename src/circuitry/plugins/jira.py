@@ -18,7 +18,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 
 def _jira_client(timeout_seconds: int) -> Any:
@@ -48,11 +48,11 @@ PARAMS = ToolParams(
     takes=(
         Param("key", "text", "Which issue, such as `PROJ-123`.", modes=("get_issue", "transition"), needed=True),
         Param("jql", "text", "What to search for, in Jira's own search language, such as `project = PROJ AND status = Open`.", modes=("search",), needed=True),
-        Param("fields", "list[text]", "Which fields of each issue to give.", modes=("search",), default_about="Jira's own choice", takes_too=("any",), any_entries=True),
+        Param("fields", "list[text]", "Which fields of each issue to give.", modes=("search",), default_about="Jira's own choice", takes_too=("text",), strict=True, any_entries=True),
         Param("project", "text", "The key of the project for the new issue, such as `PROJ`.", modes=("create_issue",), needed=True),
         Param("summary", "text", "The title of the new issue.", modes=("create_issue",), needed=True),
         Param("description", "text", "The text of the new issue.", modes=("create_issue",), default_about="none", leaves_out=True),
-        Param("issuetype", "text", "What kind of issue, by the names of your project.", modes=("create_issue",), default="Task", takes_too=("any",)),
+        Param("issuetype", "text", "What kind of issue, by the names of your project.", modes=("create_issue",), default="Task", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("status", "text", "The status to move the issue to, such as `Done`.", modes=("transition",), needed=True),
     ),
     extra="jira",

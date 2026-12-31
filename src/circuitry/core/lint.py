@@ -15,6 +15,7 @@ authored orchestrations) converge on one spelling per construct:
   the tool receives ``str()`` of that value, not the text the author wrote
 * paths of state that read nothing, or not what they look like
   (:mod:`circuitry.core.path_lint`)
+* an ``ask`` in a loop without a name, which begins again after a restart
 * expressions that do what CEL doesn't have, and will be errors
   (:mod:`circuitry.core.cel_lint`)
 
@@ -28,6 +29,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ..ask.step import is_ask
 from .cel_lint import cel_warnings, input_kinds
 from .finding import Finding, Replace
 from .path_lint import CHILD_KEYS, StatePaths
@@ -82,6 +84,7 @@ def lint_orchestration(orch: Any) -> list[str]:
     inputs = input_kinds(orch)
     _walk(effects, path="effects", warnings=warnings, paths=paths, inputs=inputs)
     _walk(orch.get("finally"), path="finally", warnings=warnings, paths=paths, inputs=inputs)
+    warnings.extend(_loops_that_ask_again(effects, "effects"))
     prompts = orch.get("prompts")
     for name, text in prompts.items() if isinstance(prompts, Mapping) else ():
         if isinstance(text, str):
@@ -169,6 +172,41 @@ def _each_effect(effects: Any, path: str) -> Iterator[tuple[str, Mapping[str, An
             yield here, effect
             for key in CHILD_KEYS:
                 yield from _each_effect(effect.get(key), f"{here}.{key}")
+
+
+def _loops_that_ask_again(effects: Any, path: str) -> Iterator[Finding]:
+    """The loops without a name that have an ``ask`` in them, however deep. A resumed run
+    begins them again (``core.resume.beginning_again``). So it does with a ``finally:``, with
+    a reflector's own steps and with what has ``resume: restart``, but in these a name for
+    the loop is no way out."""
+    if not isinstance(effects, Sequence) or isinstance(effects, (str, bytes)):
+        return
+    for index, effect in enumerate(effects):
+        if not isinstance(effect, Mapping) or effect.get("resume") == "restart":
+            continue
+        here = f"{path}[{index}]"
+        effect_type = _lowered(effect.get("type"))
+        if effect_type == "reflector":
+            continue
+        if effect_type == "loop" and effect.get("name") in (None, ""):
+            within = _each_effect(effect.get("body"), f"{here}.body")
+            asks = (it for _, it in within if _lowered(it.get("type")) == "tool" and is_ask(it.get("provider")))
+            if (first := next(asks, None)) is not None:
+                yield Finding(
+                    f"{here}: this loop has no name, so after a restart it begins again, and "
+                    f"'{first.get('name')}' in it asks again, whatever was answered. Give the loop a "
+                    "name, and the run goes on in the pass in which it was.",
+                    "asks-again",
+                    here,
+                    key="type",
+                )
+        for key in CHILD_KEYS:
+            if key != "finally":
+                yield from _loops_that_ask_again(effect.get(key), f"{here}.{key}")
+
+
+def _lowered(text: Any) -> str:
+    return text.strip().lower() if isinstance(text, str) else ""
 
 
 def splitting_merge_warnings(orch: Any, runtime: Mapping[str, Any] | None) -> list[str]:

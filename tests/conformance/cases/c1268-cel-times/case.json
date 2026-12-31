@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1268",
+  "description": "A whole number of seconds since 1970 is a time in both engines, and so is a text with small letters for T and Z. What works instead of a date without a time, of days in a duration, of a condition that isn't true or false in `filter()` and of `x.min()`, which only `cof` can evaluate, gives the same in both.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "cli_args": ["-e", "day=2026-01-02"]
+}

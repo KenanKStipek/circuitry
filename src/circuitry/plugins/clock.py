@@ -9,7 +9,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
-from .tool_params import Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
 #: ISO 8601, with the offset from UTC.
 DEFAULT_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
@@ -18,7 +18,7 @@ PARAMS = ToolParams(
     group="Values and text",
     about="Tells the time.",
     takes=(
-        Param("format", "text", "How to write the time, with the codes of `strftime`: `%Y-%m-%d` is the date.", default=DEFAULT_FORMAT, takes_too=("any",)),
+        Param("format", "text", "How to write the time, with the codes of `strftime`: `%Y-%m-%d` is the date.", default=DEFAULT_FORMAT, takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("timezone", "text", "The time zone, such as `Europe/Berlin`.", default="UTC"),
         Param("epoch", "bool", "Gives the seconds since 1970 as a number. `format` then does nothing.", default=False),
     ),

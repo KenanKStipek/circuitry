@@ -39,6 +39,7 @@
       "loop-reference": "a path into a loop that doesn't mean what it looks like",
       "sibling-reference": "a step reads another that runs at the same time",
       "whole-step": "a text takes a whole step, not its value",
+      "asks-again": "a question in a loop without a name, which begins again after a restart",
       "no-effect": "the setting does nothing here",
       "not-a-string": "YAML reads an argument as something other than text",
       "missing-merge-template": "a prompt that may be split can't be merged",
@@ -424,6 +425,43 @@
         "message": "top level: 'effects' is a required property",
         "document_path": "",
         "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "file": "electricity/crates/electricity-compiler/tests/inspect/documents/questions-in-loops.yml",
+    "problems": [
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[0]: this loop has no name, so after a restart it begins again, and 'go' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[0].type",
+        "span": "2:4@38-2:8@42",
+        "fix": null
+      },
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[1]: this loop has no name, so after a restart it begins again, and 'either' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[1].type",
+        "span": "8:4@302-8:8@306",
+        "fix": null
+      },
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[1].body[0].then[0]: this loop has no name, so after a restart it begins again, and 'either' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[1].body[0].then[0].type",
+        "span": "15:12@463-15:16@467",
+        "fix": null
+      },
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[2]: this loop has no name, so after a restart it begins again, and 'again' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[2].type",
+        "span": "21:4@708-21:8@712",
         "fix": null
       }
     ]
@@ -8218,6 +8256,21 @@
     ]
   },
   {
+    "name": "a question in a loop without a name",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: loop\n    while: {mode: cel, expr: 'true'}\n    max_iterations: 2\n    body:\n      - type: dynamic\n        name: page\n        effects:\n          - {type: tool, name: go, provider: ask, params: {question: Go on?}}\n",
+    "problems": [
+      {
+        "code": "asks-again",
+        "severity": "warning",
+        "message": "effects[0]: this loop has no name, so after a restart it begins again, and 'go' in it asks again, whatever was answered. Give the loop a name, and the run goes on in the pass in which it was.",
+        "document_path": "effects[0].type",
+        "span": "1:4@13-1:8@17",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "near miss of a type",
     "entry": "doc.yml",
     "text": "effects:\n  - {type: promt, name: a, template: x}\n",
@@ -9099,634 +9152,863 @@
     ]
   },
   {
-    "name": "parameters that tools refuse, or leave out",
+    "name": "misspelled parameters of used documents, each found by two ways",
     "entry": "a.yml",
     "files": {
-      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {mode: open, file: notes.txt}}\n  - {type: tool, name: s1, provider: FS, params: {mode: WRITE, path: a, contnt: x, 'enc-oding': y}}\n  - {type: tool, name: s2, provider: fs, params: {mode: 5, path: a}}\n  - {type: tool, name: s3, provider: fs, params: {path: null}}\n  - {type: tool, name: s4, provider: fs, params: {path: 2024-01-01, 3: x, true: y}}\n  - {type: tool, name: s5, provider: notion, params: {title: x, content: y, mode: create_page}}\n  - {type: tool, name: s6, provider: notion, params: {mode: query_database, databse_id: x}}\n  - {type: tool, name: s7, provider: uuid, params: {version: 5}}\n  - {type: tool, name: s8, provider: uuid, params: {version: '5', namespace: dns}}\n  - {type: tool, name: s9, provider: uuid, params: {version: 2}}\n  - {type: tool, name: s10, provider: gzip, params: {input: a, from_path: 'true'}}\n  - {type: tool, name: s11, provider: gcalendar, params: {mode: create_event, summary: s, start: 1, end: [x]}}\n  - {type: tool, name: s12, provider: agent, params: {prompt: x, engine: pi, permission_mode: plan, trust_project_settings: 1}}\n  - {type: tool, name: s13, provider: agent, params: {prompt: {a: b}, engine: cloude_code, env: x, tools: [a, null]}}\n  - {type: tool, name: s14, provider: web_search, params: {query: x, engine: searxng, include_domains: [a.b], query_param: z}}\n  - {type: tool, name: s15, provider: web_search, params: {query: x, recency: days}}\n  - {type: tool, name: s16, provider: http, params: {url: x, json: 1, body: x, headers: x, redirects: Never}}\n  - {type: tool, name: s17, provider: weather, params: {json: true, format: x}}\n  - {type: tool, name: s18, provider: weather, params: {json: false, format: x}}\n  - {type: tool, name: s19, provider: regex, params: {pattern: a, input: b, flags: [ignorecase, NO]}}\n  - {type: tool, name: s20, provider: regex, params: {pattern: a, input: b, mode: sub, count: many}}\n  - {type: tool, name: s21, provider: service, params: {actoin: stop, name: a}}\n  - {type: tool, name: s22, provider: service, params: {action: start, name: [a], command: [], ports: [80, x]}}\n  - {type: tool, name: s23, provider: s3, params: {mode: put, bucket: b, key: k}}\n  - {type: tool, name: s24, provider: s3, params: {mode: put, bucket: b, key: k, content: x, path: y}}\n  - {type: tool, name: s25, provider: surrealdb, params: {mode: select}}\n  - {type: tool, name: s26, provider: mcp, params: {server: s, operation: cal}}\n  - {type: tool, name: s27, provider: mcp, params: {server: s}}\n  - {type: tool, name: s28, provider: systemone, params: {model: m, questions: {a: {type: noul, instructions: x}}, state: x, timeout: 1}}\n  - {type: tool, name: s29, provider: rss, params: {url: x, limit: 9999999999999999999999999999999999999999999999999999999999999999999999x, max_output_mbs: 1}}\n  - {type: tool, name: s30, provider: http, params: {url: x, parse: yaml}}\n  - {type: tool, name: s31, provider: github, params: {repo: a/b, mode: list_issues, state: merged}}\n  - {type: tool, name: s32, provider: comfyui, params: {prompt: x, image_output: file}}\n  - {type: tool, name: s33, provider: system_info, params: {sections: [cpu, cpus]}}\n  - {type: tool, name: s34, provider: playwright, params: {url: x, mode: steps}}\n  - {type: tool, name: s35, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: e}}\n  - {type: tool, name: s36, provider: vector_search, params: {mode: add, collection: a, documents: [b], ids: c, embeddings: d, metadatas: e}}\n  - {type: tool, name: s37, provider: vector_search, params: {mode: delete, collection: a, ids_to_delete: [b], where: c}}\n  - {type: tool, name: s38, provider: vector_search, params: {collection: a, query_text: b, where: [c]}}\n  - {type: tool, name: s39, provider: http, params: {url: x, method: DELETE, params: id=5}}\n  - {type: tool, name: s40, provider: gpg, params: {mode: sign, input: a, signer: 0x12345678}}\n  - {type: tool, name: s41, provider: gpg, params: {mode: decrypt, input: a, output: [b]}}\n  - {type: tool, name: s42, provider: ffmpeg, params: {input: a, output: b, vf_drawtext: c}}\n  - {type: tool, name: s43, provider: github, params: {repo: a/b, mode: create_issue, title: c, labels: bug}}\n  - {type: tool, name: s44, provider: linear, params: {mode: list_issues, team: 7}}\n  - {type: tool, name: s45, provider: linear, params: {mode: list_issues, state: [a]}}\n  - {type: tool, name: s46, provider: gdrive, params: {mode: list, query: 5}}\n  - {type: tool, name: s47, provider: gdrive, params: {mode: upload, path: a, parent_id: 5}}\n  - {type: tool, name: s48, provider: slack, params: {channel: a, text: b, thread_ts: 1700000000.123400}}\n  - {type: tool, name: s49, provider: slack, params: {channel: a, text: b, blocks: x}}\n  - {type: tool, name: s50, provider: gpg, params: {recipient: a, inptu: b}}\n  - {type: tool, name: s51, provider: gpg, params: {mode: verify, signature: a}}\n  - {type: tool, name: s52, provider: gpg, params: {mode: sign, from_path: true}}\n  - {type: tool, name: s53, provider: hash, params: {input: x, algorithm: éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé}}\n"
+      "a.yml": "effects:\n  - type: dynamic\n    name: g\n    effects:\n      - {type: use, name: u, path: b.yml}\n  - {type: use, name: v, path: sub/c.yml}\n  - type: use\n    name: w\n    inline: |\n      effects:\n        - {type: use, name: x, path: d.yml}\n",
+      "b.yml": "effects:\n  - {type: tool, name: a, on_error: skip, provider: fs, params: {mode: read, pth: a}}\n  - {type: use, name: u, path: sub/c.yml}\n",
+      "sub/c.yml": "effects:\n  - {type: tool, name: a, provider: json, params: {input: '[1]', indent: 2, zz: 1}}\n",
+      "d.yml": "effects:\n  - {type: tool, name: a, provider: hash, params: {input: a, algoritm: md5}}\n"
     },
     "problems": [
       {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "b.yml: effects[0]: the tool 'fs' has no parameter 'pth' — did you mean 'path', which it needs?",
+        "document_path": "effects[0].effects[0]",
+        "span": "4:8@60-4:41@93",
+        "fix": null
+      },
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "sub/c.yml: effects[0]: the tool 'json' has no parameter 'zz': it is ignored. In mode 'parse' it takes 'mode' and 'input'.",
+        "document_path": "effects[0].effects[0]",
+        "span": "4:8@60-4:41@93",
+        "fix": null
+      },
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "d.yml: effects[0]: the tool 'hash' has no parameter 'algoritm' — did you mean 'algorithm'? As written it is ignored.",
+        "document_path": "effects[2]",
+        "span": "6:4@140-10:43@234",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "library sources that are wrong, and nothing from a library",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "runtime: {library: {sources: [{type: nope}]}}\neffects:\n  - {type: tool, name: a, provider: hash, params: {input: a}}\n"
+    },
+    "problems": [
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from a.yml: runtime.library.sources",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "parameters that tools refuse, or leave out",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: tool, name: s0, provider: shell, params: {command: cat, stdin: [a]}}\n  - {type: tool, name: s1, provider: shell, params: {command: cat, stdin: []}}\n  - {type: tool, name: s2, provider: sed, params: {args: [p], stdin: {a: 1}}}\n  - {type: tool, name: s3, provider: sed, params: {args: [p], stdin: 5}}\n  - {type: tool, name: s4, provider: shell, params: {command: pwd, cwd: 2026}}\n  - {type: tool, name: s5, provider: shell, params: {command: pwd, cwd: 2026-01-02}}\n  - {type: tool, name: s6, provider: shell, params: {command: pwd, cwd: false}}\n  - {type: tool, name: s7, provider: service, params: {action: start, name: a, command: [ls], cwd: [a]}}\n  - {type: tool, name: s8, provider: csv, params: {mode: write, input: [[1]], header: 'a,b'}}\n  - {type: tool, name: s9, provider: tar, params: {mode: extract, archive: a, destination: [x]}}\n  - {type: tool, name: s10, provider: zip, params: {mode: extract, archive: a, destination: 0}}\n  - {type: tool, name: s11, provider: ffmpeg, params: {input: a, output: b, flags: {a: 1}}}\n  - {type: tool, name: s12, provider: ffmpeg, params: {input: a, output: b, extra_inputs: 3}}\n  - {type: tool, name: s13, provider: http, params: {url: x, body: 5}}\n  - {type: tool, name: s14, provider: http, params: {url: x, body: 0}}\n  - {type: tool, name: s15, provider: http, params: {url: x, body: {}}}\n  - {type: tool, name: s16, provider: s3, params: {mode: put, bucket: a, key: b, content: false}}\n  - {type: tool, name: s17, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, subject: []}}\n  - {type: tool, name: s18, provider: clock, params: {format: {}}}\n  - {type: tool, name: s19, provider: web_search, params: {query: x, query_param: []}}\n  - {type: tool, name: s20, provider: s3, params: {mode: put, bucket: a, key: b, content: 5}}\n  - {type: tool, name: s21, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, subject: [a]}}\n  - {type: tool, name: s22, provider: fs, params: {mode: open, file: notes.txt}}\n  - {type: tool, name: s23, provider: FS, params: {mode: WRITE, path: a, contnt: x, 'enc-oding': y}}\n  - {type: tool, name: s24, provider: fs, params: {mode: 5, path: a}}\n  - {type: tool, name: s25, provider: fs, params: {path: null}}\n  - {type: tool, name: s26, provider: fs, params: {path: 2024-01-01, 3: x, true: y}}\n  - {type: tool, name: s27, provider: notion, params: {title: x, content: y, mode: create_page}}\n  - {type: tool, name: s28, provider: notion, params: {mode: query_database, databse_id: x}}\n  - {type: tool, name: s29, provider: uuid, params: {version: 5}}\n  - {type: tool, name: s30, provider: uuid, params: {version: '5', namespace: dns}}\n  - {type: tool, name: s31, provider: uuid, params: {version: 2}}\n  - {type: tool, name: s32, provider: gzip, params: {input: a, from_path: 'true'}}\n  - {type: tool, name: s33, provider: gcalendar, params: {mode: create_event, summary: s, start: 1, end: [x]}}\n  - {type: tool, name: s34, provider: agent, params: {prompt: x, engine: pi, permission_mode: plan, trust_project_settings: 1}}\n  - {type: tool, name: s35, provider: agent, params: {prompt: {a: b}, engine: cloude_code, env: x, tools: [a, null]}}\n  - {type: tool, name: s36, provider: web_search, params: {query: x, engine: searxng, include_domains: [a.b], query_param: z}}\n  - {type: tool, name: s37, provider: web_search, params: {query: x, recency: days}}\n  - {type: tool, name: s38, provider: http, params: {url: x, json: 1, body: x, headers: x, redirects: Never}}\n  - {type: tool, name: s39, provider: weather, params: {json: true, format: x}}\n  - {type: tool, name: s40, provider: weather, params: {json: false, format: x}}\n  - {type: tool, name: s41, provider: regex, params: {pattern: a, input: b, flags: [ignorecase, NO]}}\n  - {type: tool, name: s42, provider: regex, params: {pattern: a, input: b, mode: sub, count: many}}\n  - {type: tool, name: s43, provider: service, params: {actoin: stop, name: a}}\n  - {type: tool, name: s44, provider: service, params: {action: start, name: [a], command: [], ports: [80, x]}}\n  - {type: tool, name: s45, provider: s3, params: {mode: put, bucket: b, key: k}}\n  - {type: tool, name: s46, provider: s3, params: {mode: put, bucket: b, key: k, content: x, path: y}}\n  - {type: tool, name: s47, provider: surrealdb, params: {mode: select}}\n  - {type: tool, name: s48, provider: mcp, params: {server: s, operation: cal}}\n  - {type: tool, name: s49, provider: mcp, params: {server: s}}\n  - {type: tool, name: s50, provider: systemone, params: {model: m, questions: {a: {type: noul, instructions: x}}, state: x, timeout: 1}}\n  - {type: tool, name: s51, provider: rss, params: {url: x, limit: 9999999999999999999999999999999999999999999999999999999999999999999999x, max_output_mbs: 1}}\n  - {type: tool, name: s52, provider: http, params: {url: x, parse: yaml}}\n  - {type: tool, name: s53, provider: github, params: {repo: a/b, mode: list_issues, state: merged}}\n  - {type: tool, name: s54, provider: comfyui, params: {prompt: x, image_output: file}}\n  - {type: tool, name: s55, provider: system_info, params: {sections: [cpu, cpus]}}\n  - {type: tool, name: s56, provider: playwright, params: {url: x, mode: steps}}\n  - {type: tool, name: s57, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: e}}\n  - {type: tool, name: s58, provider: vector_search, params: {mode: add, collection: a, documents: [b], ids: c, embeddings: d, metadatas: e}}\n  - {type: tool, name: s59, provider: vector_search, params: {mode: delete, collection: a, ids_to_delete: [b], where: c}}\n  - {type: tool, name: s60, provider: vector_search, params: {collection: a, query_text: b, where: [c]}}\n  - {type: tool, name: s61, provider: http, params: {url: x, method: DELETE, params: id=5}}\n  - {type: tool, name: s62, provider: gpg, params: {mode: sign, input: a, signer: 0x12345678}}\n  - {type: tool, name: s63, provider: gpg, params: {mode: decrypt, input: a, output: [b]}}\n  - {type: tool, name: s64, provider: ffmpeg, params: {input: a, output: b, vf_drawtext: c}}\n  - {type: tool, name: s65, provider: github, params: {repo: a/b, mode: create_issue, title: c, labels: bug}}\n  - {type: tool, name: s66, provider: linear, params: {mode: list_issues, team: 7}}\n  - {type: tool, name: s67, provider: linear, params: {mode: list_issues, state: [a]}}\n  - {type: tool, name: s68, provider: gdrive, params: {mode: list, query: 5}}\n  - {type: tool, name: s69, provider: gdrive, params: {mode: upload, path: a, parent_id: 5}}\n  - {type: tool, name: s70, provider: slack, params: {channel: a, text: b, thread_ts: 1700000000.123400}}\n  - {type: tool, name: s71, provider: slack, params: {channel: a, text: b, blocks: x}}\n  - {type: tool, name: s72, provider: gpg, params: {recipient: a, inptu: b}}\n  - {type: tool, name: s73, provider: gpg, params: {mode: verify, signature: a}}\n  - {type: tool, name: s74, provider: gpg, params: {mode: sign, from_path: true}}\n  - {type: tool, name: s75, provider: hash, params: {input: x, algorithm: éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé}}\n"
+    },
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0]: 'stdin' of the tool 'shell' has to be a text, not a list. {from: <path>, as: json} passes it as JSON text.",
+        "document_path": "effects[0].params.stdin",
+        "span": "1:74@83-1:77@86",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[1]: 'stdin' of the tool 'shell' has to be a text, not a list. {from: <path>, as: json} passes it as JSON text.",
+        "document_path": "effects[1].params.stdin",
+        "span": "2:74@163-2:76@165",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[2]: 'stdin' of the tool 'sed' has to be a text, not a mapping. {from: <path>, as: json} passes it as JSON text.",
+        "document_path": "effects[2].params.stdin",
+        "span": "3:69@237-3:75@243",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[3]: 'stdin' of the tool 'sed' has to be a text, not a number. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step.",
+        "document_path": "effects[3].params.stdin",
+        "span": "4:69@315-4:70@316",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[4]: 'cwd' of the tool 'shell' has to be a text, not a number. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step.",
+        "document_path": "effects[4].params.cwd",
+        "span": "5:72@391-5:76@395",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[5]: 'cwd' of the tool 'shell' has to be a text, not a date. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step.",
+        "document_path": "effects[5].params.cwd",
+        "span": "6:72@470-6:82@480",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[6]: 'cwd' of the tool 'shell' has to be a text, not true or false. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step.",
+        "document_path": "effects[6].params.cwd",
+        "span": "7:72@555-7:77@560",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[7]: 'cwd' of the tool 'service' has to be a text, not a list.",
+        "document_path": "effects[7].params.cwd",
+        "span": "8:99@662-8:102@665",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[8]: 'header' of the tool 'csv' has to be a list of texts, not a text.",
+        "document_path": "effects[8].params.header",
+        "span": "9:86@754-9:91@759",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[9]: 'destination' of the tool 'tar' has to be a text, not a list.",
+        "document_path": "effects[9].params.destination",
+        "span": "10:91@853-10:94@856",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[10]: 'destination' of the tool 'zip' has to be a text, not a number. Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step.",
+        "document_path": "effects[10].params.destination",
+        "span": "11:92@951-11:93@952",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[11]: 'flags' of the tool 'ffmpeg' has to be a text or a list of texts, not a mapping.",
+        "document_path": "effects[11].params.flags",
+        "span": "12:83@1038-12:89@1044",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[12]: 'extra_inputs' of the tool 'ffmpeg' has to be a list of texts or a text, not a number.",
+        "document_path": "effects[12].params.extra_inputs",
+        "span": "13:90@1137-13:91@1138",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[13]: 'body' of the tool 'http' has to be a text, not a number.",
+        "document_path": "effects[13].params.body",
+        "span": "14:67@1208-14:68@1209",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[14]: 'body' of the tool 'http' has to be a text, not a number.",
+        "document_path": "effects[14].params.body",
+        "span": "15:67@1279-15:68@1280",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[15]: 'body' of the tool 'http' has to be a text, not a mapping.",
+        "document_path": "effects[15].params.body",
+        "span": "16:67@1350-16:69@1352",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[16]: 'content' of the tool 's3' has to be a text, not true or false.",
+        "document_path": "effects[16].params.content",
+        "span": "17:90@1445-17:95@1450",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[17]: 'subject' of the tool 'email_smtp' has to be a text, not a list.",
+        "document_path": "effects[17].params.subject",
+        "span": "18:107@1560-18:109@1562",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[18]: 'format' of the tool 'clock' has to be a text, not a mapping.",
+        "document_path": "effects[18].params.format",
+        "span": "19:62@1627-19:64@1629",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[19]: 'query_param' of the tool 'web_search' has to be a text, not a list.",
+        "document_path": "effects[19].params.query_param",
+        "span": "20:82@1714-20:84@1716",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[20]: 'content' of the tool 's3' has to be a text, not a number.",
+        "document_path": "effects[20].params.content",
+        "span": "21:90@1809-21:91@1810",
+        "fix": null
+      },
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[21]: 'subject' of the tool 'email_smtp' has to be a text, not a list.",
+        "document_path": "effects[21].params.subject",
+        "span": "22:107@1920-22:110@1923",
+        "fix": null
+      },
+      {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[0]: 'mode' of the tool 'fs' can't be 'open'. It can be 'read', 'write', 'append', 'list', 'stat', 'exists' or 'delete'.",
-        "document_path": "effects[0].params.mode",
-        "span": "1:56@65-1:60@69",
+        "message": "effects[22]: 'mode' of the tool 'fs' can't be 'open'. It can be 'read', 'write', 'append', 'list', 'stat', 'exists' or 'delete'.",
+        "document_path": "effects[22].params.mode",
+        "span": "23:57@1983-23:61@1987",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[0]: the tool 'fs' needs 'path', a text.",
-        "document_path": "effects[0].params",
-        "span": "1:49@58-1:78@87",
+        "message": "effects[22]: the tool 'fs' needs 'path', a text.",
+        "document_path": "effects[22].params",
+        "span": "23:50@1976-23:79@2005",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[1]: the tool 'fs' has no parameter 'contnt' — did you mean 'content', which it needs?",
-        "document_path": "effects[1].params.contnt",
-        "span": "2:72@161-2:78@167",
+        "message": "effects[23]: the tool 'fs' has no parameter 'contnt' — did you mean 'content', which it needs?",
+        "document_path": "effects[23].params.contnt",
+        "span": "24:73@2080-24:79@2086",
         "fix": [
-          "2:72@161-2:78@167",
+          "24:73@2080-24:79@2086",
           "content"
         ]
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[2]: 'mode' of the tool 'fs' has to be a text, not a number.",
-        "document_path": "effects[2].params.mode",
-        "span": "3:56@245-3:57@246",
+        "message": "effects[24]: 'mode' of the tool 'fs' has to be a text, not a number.",
+        "document_path": "effects[24].params.mode",
+        "span": "25:57@2165-25:58@2166",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[3]: the tool 'fs' needs 'path', a text.",
-        "document_path": "effects[3].params",
-        "span": "4:49@307-4:61@319",
+        "message": "effects[25]: the tool 'fs' needs 'path', a text.",
+        "document_path": "effects[25].params",
+        "span": "26:50@2228-26:62@2240",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[4]: 'path' of the tool 'fs' has to be a text, not a date.",
-        "document_path": "effects[4].params.path",
-        "span": "5:56@377-5:66@387",
+        "message": "effects[26]: 'path' of the tool 'fs' has to be a text, not a date.",
+        "document_path": "effects[26].params.path",
+        "span": "27:57@2299-27:67@2309",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[5]: the tool 'notion' needs 'properties', a mapping, in mode 'create_page'.",
-        "document_path": "effects[5].params",
-        "span": "6:53@458-6:94@499",
+        "message": "effects[27]: the tool 'notion' needs 'properties', a mapping, in mode 'create_page'.",
+        "document_path": "effects[27].params",
+        "span": "28:54@2381-28:95@2422",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[5]: the tool 'notion' needs 'data_source_id' or 'parent_id' in mode 'create_page'.",
-        "document_path": "effects[5].params",
-        "span": "6:53@458-6:94@499",
+        "message": "effects[27]: the tool 'notion' needs 'data_source_id' or 'parent_id' in mode 'create_page'.",
+        "document_path": "effects[27].params",
+        "span": "28:54@2381-28:95@2422",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[6]: the tool 'notion' has no parameter 'databse_id' — did you mean 'database_id', which it needs?",
-        "document_path": "effects[6].params.databse_id",
-        "span": "7:76@577-7:86@587",
+        "message": "effects[28]: the tool 'notion' has no parameter 'databse_id' — did you mean 'database_id', which it needs?",
+        "document_path": "effects[28].params.databse_id",
+        "span": "29:77@2501-29:87@2511",
         "fix": [
-          "7:76@577-7:86@587",
+          "29:77@2501-29:87@2511",
           "database_id"
         ]
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[7]: the tool 'uuid' needs 'namespace', a text, when 'version' is 5.",
-        "document_path": "effects[7].params",
-        "span": "8:51@644-8:63@656",
+        "message": "effects[29]: the tool 'uuid' needs 'namespace', a text, when 'version' is 5.",
+        "document_path": "effects[29].params",
+        "span": "30:52@2569-30:64@2581",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[7]: the tool 'uuid' needs 'name', a text, when 'version' is 5.",
-        "document_path": "effects[7].params",
-        "span": "8:51@644-8:63@656",
+        "message": "effects[29]: the tool 'uuid' needs 'name', a text, when 'version' is 5.",
+        "document_path": "effects[29].params",
+        "span": "30:52@2569-30:64@2581",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[8]: the tool 'uuid' needs 'name', a text, when 'version' is 5.",
-        "document_path": "effects[8].params",
-        "span": "9:51@709-9:81@739",
+        "message": "effects[30]: the tool 'uuid' needs 'name', a text, when 'version' is 5.",
+        "document_path": "effects[30].params",
+        "span": "31:52@2635-31:82@2665",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[9]: 'version' of the tool 'uuid' can't be 2. It can be 1, 4 or 5.",
-        "document_path": "effects[9].params.version",
-        "span": "10:61@802-10:62@803",
+        "message": "effects[31]: 'version' of the tool 'uuid' can't be 2. It can be 1, 4 or 5.",
+        "document_path": "effects[31].params.version",
+        "span": "32:62@2729-32:63@2730",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[10]: the tool 'gzip' needs 'output', a text, when 'from_path' is true.",
-        "document_path": "effects[10].params",
-        "span": "11:52@858-11:81@887",
+        "message": "effects[32]: the tool 'gzip' needs 'output', a text, when 'from_path' is true.",
+        "document_path": "effects[32].params",
+        "span": "33:52@2785-33:81@2814",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[11]: 'start' of the tool 'gcalendar' has to be a text or a mapping, not a number.",
-        "document_path": "effects[11].params.start",
-        "span": "12:97@986-12:98@987",
+        "message": "effects[33]: 'start' of the tool 'gcalendar' has to be a text or a mapping, not a number.",
+        "document_path": "effects[33].params.start",
+        "span": "34:97@2913-34:98@2914",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[11]: 'end' of the tool 'gcalendar' has to be a text or a mapping, not a list.",
-        "document_path": "effects[11].params.end",
-        "span": "12:105@994-12:108@997",
+        "message": "effects[33]: 'end' of the tool 'gcalendar' has to be a text or a mapping, not a list.",
+        "document_path": "effects[33].params.end",
+        "span": "34:105@2921-34:108@2924",
         "fix": null
       },
       {
         "code": "no-effect",
         "severity": "error",
-        "message": "effects[12]: the tool 'agent' takes 'permission_mode' only when 'engine' is 'claude_code'.",
-        "document_path": "effects[12].params.permission_mode",
-        "span": "13:77@1077-13:92@1092",
+        "message": "effects[34]: the tool 'agent' takes 'permission_mode' only when 'engine' is 'claude_code'.",
+        "document_path": "effects[34].params.permission_mode",
+        "span": "35:77@3004-35:92@3019",
         "fix": null
       },
       {
         "code": "no-effect",
         "severity": "error",
-        "message": "effects[12]: the tool 'agent' takes 'trust_project_settings' only when 'engine' is 'claude_code'.",
-        "document_path": "effects[12].params.trust_project_settings",
-        "span": "13:100@1100-13:122@1122",
+        "message": "effects[34]: the tool 'agent' takes 'trust_project_settings' only when 'engine' is 'claude_code'.",
+        "document_path": "effects[34].params.trust_project_settings",
+        "span": "35:100@3027-35:122@3049",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[13]: 'engine' of the tool 'agent' can't be 'cloude_code' — did you mean 'claude_code'? It can be 'pi' or 'claude_code'.",
-        "document_path": "effects[13].params.engine",
-        "span": "14:78@1206-14:89@1217",
+        "message": "effects[35]: 'engine' of the tool 'agent' can't be 'cloude_code' — did you mean 'claude_code'? It can be 'pi' or 'claude_code'.",
+        "document_path": "effects[35].params.engine",
+        "span": "36:78@3133-36:89@3144",
         "fix": [
-          "14:78@1206-14:89@1217",
+          "36:78@3133-36:89@3144",
           "claude_code"
         ]
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[13]: 'env' of the tool 'agent' has to be a mapping, not a text.",
-        "document_path": "effects[13].params.env",
-        "span": "14:96@1224-14:97@1225",
+        "message": "effects[35]: 'env' of the tool 'agent' has to be a mapping, not a text.",
+        "document_path": "effects[35].params.env",
+        "span": "36:96@3151-36:97@3152",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[13]: 'tools' of the tool 'agent' has to be a list of texts, and entry 2 is empty.",
-        "document_path": "effects[13].params.tools[1]",
-        "span": "14:110@1238-14:114@1242",
+        "message": "effects[35]: 'tools' of the tool 'agent' has to be a list of texts, and entry 2 is empty.",
+        "document_path": "effects[35].params.tools[1]",
+        "span": "36:110@3165-36:114@3169",
         "fix": null
       },
       {
         "code": "no-effect",
         "severity": "error",
-        "message": "effects[14]: the tool 'web_search' takes 'include_domains' only when 'engine' is 'brave', 'tavily' or 'exa'.",
-        "document_path": "effects[14].params.include_domains",
-        "span": "15:86@1332-15:101@1347",
+        "message": "effects[36]: the tool 'web_search' takes 'include_domains' only when 'engine' is 'brave', 'tavily' or 'exa'.",
+        "document_path": "effects[36].params.include_domains",
+        "span": "37:86@3259-37:101@3274",
         "fix": null
       },
       {
         "code": "no-effect",
         "severity": "error",
-        "message": "effects[14]: the tool 'web_search' takes 'query_param' only when 'engine' is 'duckduckgo'.",
-        "document_path": "effects[14].params.query_param",
-        "span": "15:110@1356-15:121@1367",
+        "message": "effects[36]: the tool 'web_search' takes 'query_param' only when 'engine' is 'duckduckgo'.",
+        "document_path": "effects[36].params.query_param",
+        "span": "37:110@3283-37:121@3294",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[15]: 'recency' of the tool 'web_search' can't be 'days' — did you mean 'day'? It can be 'day', 'week', 'month' or 'year'.",
-        "document_path": "effects[15].params.recency",
-        "span": "16:78@1451-16:82@1455",
+        "message": "effects[37]: 'recency' of the tool 'web_search' can't be 'days' — did you mean 'day'? It can be 'day', 'week', 'month' or 'year'.",
+        "document_path": "effects[37].params.recency",
+        "span": "38:78@3378-38:82@3382",
         "fix": [
-          "16:78@1451-16:82@1455",
+          "38:78@3378-38:82@3382",
           "day"
         ]
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[16]: 'headers' of the tool 'http' has to be a mapping, not a text.",
-        "document_path": "effects[16].params.headers",
-        "span": "17:88@1546-17:89@1547",
+        "message": "effects[38]: 'headers' of the tool 'http' has to be a mapping, not a text.",
+        "document_path": "effects[38].params.headers",
+        "span": "39:88@3473-39:89@3474",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[16]: 'redirects' of the tool 'http' can't be 'Never' — did you mean 'never'? It can be 'follow', 'never' or 'strip_auth'.",
-        "document_path": "effects[16].params.redirects",
-        "span": "17:102@1560-17:107@1565",
+        "message": "effects[38]: 'redirects' of the tool 'http' can't be 'Never' — did you mean 'never'? It can be 'follow', 'never' or 'strip_auth'.",
+        "document_path": "effects[38].params.redirects",
+        "span": "39:102@3487-39:107@3492",
         "fix": [
-          "17:102@1560-17:107@1565",
+          "39:102@3487-39:107@3492",
           "never"
         ]
       },
       {
         "code": "conflicting-keys",
         "severity": "error",
-        "message": "effects[16]: the tool 'http' takes 'json' or 'body', not both.",
-        "document_path": "effects[16].params.body",
-        "span": "17:70@1528-17:74@1532",
+        "message": "effects[38]: the tool 'http' takes 'json' or 'body', not both.",
+        "document_path": "effects[38].params.body",
+        "span": "39:70@3455-39:74@3459",
         "fix": null
       },
       {
         "code": "conflicting-keys",
         "severity": "error",
-        "message": "effects[17]: the tool 'weather' takes 'format' or 'json', not both.",
-        "document_path": "effects[17].params.json",
-        "span": "18:56@1624-18:60@1628",
+        "message": "effects[39]: the tool 'weather' takes 'format' or 'json', not both.",
+        "document_path": "effects[39].params.json",
+        "span": "40:56@3551-40:60@3555",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[19]: 'flags' of the tool 'regex' has to be a list of texts, and entry 2 is true or false.",
-        "document_path": "effects[19].params.flags[1]",
-        "span": "20:96@1825-20:98@1827",
+        "message": "effects[41]: 'flags' of the tool 'regex' has to be a list of texts, and entry 2 is true or false.",
+        "document_path": "effects[41].params.flags[1]",
+        "span": "42:96@3752-42:98@3754",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[20]: 'count' of the tool 'regex' has to be a whole number, not a text.",
-        "document_path": "effects[20].params.count",
-        "span": "21:94@1925-21:98@1929",
+        "message": "effects[42]: 'count' of the tool 'regex' has to be a whole number, not a text.",
+        "document_path": "effects[42].params.count",
+        "span": "43:94@3852-43:98@3856",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[20]: the tool 'regex' needs 'replacement', a text, in mode 'sub'.",
-        "document_path": "effects[20].params",
-        "span": "21:53@1884-21:99@1930",
+        "message": "effects[42]: the tool 'regex' needs 'replacement', a text, in mode 'sub'.",
+        "document_path": "effects[42].params",
+        "span": "43:53@3811-43:99@3857",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[21]: the tool 'service' has no parameter 'actoin' — did you mean 'action', which it needs?",
-        "document_path": "effects[21].params.actoin",
-        "span": "22:56@1988-22:62@1994",
+        "message": "effects[43]: the tool 'service' has no parameter 'actoin' — did you mean 'action', which it needs?",
+        "document_path": "effects[43].params.actoin",
+        "span": "44:56@3915-44:62@3921",
         "fix": [
-          "22:56@1988-22:62@1994",
+          "44:56@3915-44:62@3921",
           "action"
         ]
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[22]: 'name' of the tool 'service' has to be a text, not a list.",
-        "document_path": "effects[22].params.name",
-        "span": "23:77@2089-23:80@2092",
+        "message": "effects[44]: 'name' of the tool 'service' has to be a text, not a list.",
+        "document_path": "effects[44].params.name",
+        "span": "45:77@4016-45:80@4019",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[22]: 'ports' of the tool 'service' has to be a list of whole numbers, and entry 2 is a text.",
-        "document_path": "effects[22].params.ports[1]",
-        "span": "23:107@2119-23:108@2120",
+        "message": "effects[44]: 'ports' of the tool 'service' has to be a list of whole numbers, and entry 2 is a text.",
+        "document_path": "effects[44].params.ports[1]",
+        "span": "45:107@4046-45:108@4047",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[23]: the tool 's3' needs 'content' or 'path' in mode 'put'.",
-        "document_path": "effects[23].params",
-        "span": "24:50@2174-24:80@2204",
+        "message": "effects[45]: the tool 's3' needs 'content' or 'path' in mode 'put'.",
+        "document_path": "effects[45].params",
+        "span": "46:50@4101-46:80@4131",
         "fix": null
       },
       {
         "code": "conflicting-keys",
         "severity": "error",
-        "message": "effects[24]: the tool 's3' takes 'content' or 'path', not both.",
-        "document_path": "effects[24].params.path",
-        "span": "25:93@2299-25:97@2303",
+        "message": "effects[46]: the tool 's3' takes 'content' or 'path', not both.",
+        "document_path": "effects[46].params.path",
+        "span": "47:93@4226-47:97@4230",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[25]: the tool 'surrealdb' needs 'target', 'record' or 'table' in mode 'select'.",
-        "document_path": "effects[25].params",
-        "span": "26:57@2366-26:71@2380",
+        "message": "effects[47]: the tool 'surrealdb' needs 'target', 'record' or 'table' in mode 'select'.",
+        "document_path": "effects[47].params",
+        "span": "48:57@4293-48:71@4307",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[26]: 'operation' of the tool 'mcp' can't be 'cal' — did you mean 'call'? It can be 'call' or 'list_tools'.",
-        "document_path": "effects[26].params.operation",
-        "span": "27:74@2456-27:77@2459",
+        "message": "effects[48]: 'operation' of the tool 'mcp' can't be 'cal' — did you mean 'call'? It can be 'call' or 'list_tools'.",
+        "document_path": "effects[48].params.operation",
+        "span": "49:74@4383-49:77@4386",
         "fix": [
-          "27:74@2456-27:77@2459",
+          "49:74@4383-49:77@4386",
           "call"
         ]
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[27]: the tool 'mcp' needs 'tool', a text, in operation 'call'.",
-        "document_path": "effects[27].params",
-        "span": "28:51@2513-28:62@2524",
+        "message": "effects[49]: the tool 'mcp' needs 'tool', a text, in operation 'call'.",
+        "document_path": "effects[49].params",
+        "span": "50:51@4440-50:62@4451",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[29]: 'limit' of the tool 'rss' has to be a whole number, not a text.",
-        "document_path": "effects[29].params.limit",
-        "span": "30:67@2731-30:138@2802",
+        "message": "effects[51]: 'limit' of the tool 'rss' has to be a whole number, not a text.",
+        "document_path": "effects[51].params.limit",
+        "span": "52:67@4658-52:138@4729",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[30]: 'parse' of the tool 'http' can't be 'yaml'. It can be 'auto', 'json' or 'text'.",
-        "document_path": "effects[30].params.parse",
-        "span": "31:68@2892-31:72@2896",
+        "message": "effects[52]: 'parse' of the tool 'http' can't be 'yaml'. It can be 'auto', 'json' or 'text'.",
+        "document_path": "effects[52].params.parse",
+        "span": "53:68@4819-53:72@4823",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[31]: 'state' of the tool 'github' can't be 'merged'. It can be 'open', 'closed' or 'all'.",
-        "document_path": "effects[31].params.state",
-        "span": "32:92@2991-32:98@2997",
+        "message": "effects[53]: 'state' of the tool 'github' can't be 'merged'. It can be 'open', 'closed' or 'all'.",
+        "document_path": "effects[53].params.state",
+        "span": "54:92@4918-54:98@4924",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[32]: 'image_output' of the tool 'comfyui' can't be 'file'. It can be 'path', 'base64' or 'url'.",
-        "document_path": "effects[32].params.image_output",
-        "span": "33:81@3081-33:85@3085",
+        "message": "effects[54]: 'image_output' of the tool 'comfyui' can't be 'file'. It can be 'path', 'base64' or 'url'.",
+        "document_path": "effects[54].params.image_output",
+        "span": "55:81@5008-55:85@5012",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[33]: 'sections' of the tool 'system_info' can't be 'cpus' — did you mean 'cpu'? It can be 'cpu', 'memory', 'disk', 'network', 'boot' or 'load'.",
-        "document_path": "effects[33].params.sections[1]",
-        "span": "34:76@3164-34:80@3168",
+        "message": "effects[55]: 'sections' of the tool 'system_info' can't be 'cpus' — did you mean 'cpu'? It can be 'cpu', 'memory', 'disk', 'network', 'boot' or 'load'.",
+        "document_path": "effects[55].params.sections[1]",
+        "span": "56:76@5091-56:80@5095",
         "fix": [
-          "34:76@3164-34:80@3168",
+          "56:76@5091-56:80@5095",
           "cpu"
         ]
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[34]: the tool 'playwright' needs 'steps', a list of mappings, in mode 'steps'.",
-        "document_path": "effects[34].params",
-        "span": "35:58@3230-35:79@3251",
+        "message": "effects[56]: the tool 'playwright' needs 'steps', a list of mappings, in mode 'steps'.",
+        "document_path": "effects[56].params",
+        "span": "57:58@5157-57:79@5178",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[35]: the tool 'email_smtp' needs 'password', a text, with 'username'.",
-        "document_path": "effects[35].params",
-        "span": "36:58@3311-36:110@3363",
+        "message": "effects[57]: the tool 'email_smtp' needs 'password', a text, with 'username'.",
+        "document_path": "effects[57].params",
+        "span": "58:58@5238-58:110@5290",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[36]: 'ids' of the tool 'vector_search' has to be a list of texts, not a text.",
-        "document_path": "effects[36].params.ids",
-        "span": "37:109@3474-37:110@3475",
+        "message": "effects[58]: 'ids' of the tool 'vector_search' has to be a list of texts, not a text.",
+        "document_path": "effects[58].params.ids",
+        "span": "59:109@5401-59:110@5402",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[36]: 'embeddings' of the tool 'vector_search' has to be a list, not a text.",
-        "document_path": "effects[36].params.embeddings",
-        "span": "37:124@3489-37:125@3490",
+        "message": "effects[58]: 'embeddings' of the tool 'vector_search' has to be a list, not a text.",
+        "document_path": "effects[58].params.embeddings",
+        "span": "59:124@5416-59:125@5417",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[36]: 'metadatas' of the tool 'vector_search' has to be a list of mappings, not a text.",
-        "document_path": "effects[36].params.metadatas",
-        "span": "37:138@3503-37:139@3504",
+        "message": "effects[58]: 'metadatas' of the tool 'vector_search' has to be a list of mappings, not a text.",
+        "document_path": "effects[58].params.metadatas",
+        "span": "59:138@5430-59:139@5431",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[37]: 'where' of the tool 'vector_search' has to be a mapping, not a text.",
-        "document_path": "effects[37].params.where",
-        "span": "38:118@3625-38:119@3626",
+        "message": "effects[59]: 'where' of the tool 'vector_search' has to be a mapping, not a text.",
+        "document_path": "effects[59].params.where",
+        "span": "60:118@5552-60:119@5553",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[38]: 'where' of the tool 'vector_search' has to be a mapping, not a list.",
-        "document_path": "effects[38].params.where",
-        "span": "39:99@3728-39:102@3731",
+        "message": "effects[60]: 'where' of the tool 'vector_search' has to be a mapping, not a list.",
+        "document_path": "effects[60].params.where",
+        "span": "61:99@5655-61:102@5658",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[39]: 'params' of the tool 'http' has to be a mapping, not a text.",
-        "document_path": "effects[39].params.params",
-        "span": "40:85@3819-40:89@3823",
+        "message": "effects[61]: 'params' of the tool 'http' has to be a mapping, not a text.",
+        "document_path": "effects[61].params.params",
+        "span": "62:85@5746-62:89@5750",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[40]: 'signer' of the tool 'gpg' has to be a text, not a number.",
-        "document_path": "effects[40].params.signer",
-        "span": "41:82@3908-41:92@3918",
+        "message": "effects[62]: 'signer' of the tool 'gpg' has to be a text, not a number.",
+        "document_path": "effects[62].params.signer",
+        "span": "63:82@5835-63:92@5845",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[41]: 'output' of the tool 'gpg' has to be a text, not a list.",
-        "document_path": "effects[41].params.output",
-        "span": "42:85@4006-42:88@4009",
+        "message": "effects[63]: 'output' of the tool 'gpg' has to be a text, not a list.",
+        "document_path": "effects[63].params.output",
+        "span": "64:85@5933-64:88@5936",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[42]: 'vf_drawtext' of the tool 'ffmpeg' has to be a mapping, not a text.",
-        "document_path": "effects[42].params.vf_drawtext",
-        "span": "43:89@4101-43:90@4102",
+        "message": "effects[64]: 'vf_drawtext' of the tool 'ffmpeg' has to be a mapping, not a text.",
+        "document_path": "effects[64].params.vf_drawtext",
+        "span": "65:89@6028-65:90@6029",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[43]: 'labels' of the tool 'github' has to be a list of texts, not a text.",
-        "document_path": "effects[43].params.labels",
-        "span": "44:104@4209-44:107@4212",
+        "message": "effects[65]: 'labels' of the tool 'github' has to be a list of texts, not a text.",
+        "document_path": "effects[65].params.labels",
+        "span": "66:104@6136-66:107@6139",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[44]: 'team' of the tool 'linear' has to be a text, not a number.",
-        "document_path": "effects[44].params.team",
-        "span": "45:80@4295-45:81@4296",
+        "message": "effects[66]: 'team' of the tool 'linear' has to be a text, not a number.",
+        "document_path": "effects[66].params.team",
+        "span": "67:80@6222-67:81@6223",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[45]: 'state' of the tool 'linear' has to be a text, not a list.",
-        "document_path": "effects[45].params.state",
-        "span": "46:81@4380-46:84@4383",
+        "message": "effects[67]: 'state' of the tool 'linear' has to be a text, not a list.",
+        "document_path": "effects[67].params.state",
+        "span": "68:81@6307-68:84@6310",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[46]: 'query' of the tool 'gdrive' has to be a text, not a number.",
-        "document_path": "effects[46].params.query",
-        "span": "47:74@4460-47:75@4461",
+        "message": "effects[68]: 'query' of the tool 'gdrive' has to be a text, not a number.",
+        "document_path": "effects[68].params.query",
+        "span": "69:74@6387-69:75@6388",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[47]: 'parent_id' of the tool 'gdrive' has to be a text, not a number.",
-        "document_path": "effects[47].params.parent_id",
-        "span": "48:89@4553-48:90@4554",
+        "message": "effects[69]: 'parent_id' of the tool 'gdrive' has to be a text, not a number.",
+        "document_path": "effects[69].params.parent_id",
+        "span": "70:89@6480-70:90@6481",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[48]: 'thread_ts' of the tool 'slack' has to be a text, not a number.",
-        "document_path": "effects[48].params.thread_ts",
-        "span": "49:86@4643-49:103@4660",
+        "message": "effects[70]: 'thread_ts' of the tool 'slack' has to be a text, not a number.",
+        "document_path": "effects[70].params.thread_ts",
+        "span": "71:86@6570-71:103@6587",
         "fix": null
       },
       {
         "code": "wrong-type",
         "severity": "error",
-        "message": "effects[49]: 'blocks' of the tool 'slack' has to be a list of mappings, not a text.",
-        "document_path": "effects[49].params.blocks",
-        "span": "50:83@4746-50:84@4747",
+        "message": "effects[71]: 'blocks' of the tool 'slack' has to be a list of mappings, not a text.",
+        "document_path": "effects[71].params.blocks",
+        "span": "72:83@6673-72:84@6674",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "error",
-        "message": "effects[50]: the tool 'gpg' has no parameter 'inptu' — did you mean 'input', which it needs?",
-        "document_path": "effects[50].params.inptu",
-        "span": "51:66@4816-51:71@4821",
+        "message": "effects[72]: the tool 'gpg' has no parameter 'inptu' — did you mean 'input', which it needs?",
+        "document_path": "effects[72].params.inptu",
+        "span": "73:66@6743-73:71@6748",
         "fix": [
-          "51:66@4816-51:71@4821",
+          "73:66@6743-73:71@6748",
           "input"
         ]
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[51]: the tool 'gpg' needs 'input', a text, when 'from_path' is false.",
-        "document_path": "effects[51].params",
-        "span": "52:51@4878-52:79@4906",
+        "message": "effects[73]: the tool 'gpg' needs 'input', a text, when 'from_path' is false.",
+        "document_path": "effects[73].params",
+        "span": "74:51@6805-74:79@6833",
         "fix": null
       },
       {
         "code": "missing-key",
         "severity": "error",
-        "message": "effects[52]: the tool 'gpg' needs 'input', a text, in mode 'sign'.",
-        "document_path": "effects[52].params",
-        "span": "53:51@4959-53:80@4988",
+        "message": "effects[74]: the tool 'gpg' needs 'input', a text, in mode 'sign'.",
+        "document_path": "effects[74].params",
+        "span": "75:51@6886-75:80@6915",
         "fix": null
       },
       {
         "code": "invalid-value",
         "severity": "error",
-        "message": "effects[53]: 'algorithm' of the tool 'hash' can't be 'éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé...'. It can be 'md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha3_256', 'sha3_512', 'blake2b' or 'blake2s'.",
-        "document_path": "effects[53].params.algorithm",
-        "span": "54:74@5064-54:144@5204",
+        "message": "effects[75]: 'algorithm' of the tool 'hash' can't be 'éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé...'. It can be 'md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha3_256', 'sha3_512', 'blake2b' or 'blake2s'.",
+        "document_path": "effects[75].params.algorithm",
+        "span": "76:74@6991-76:144@7131",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[0]: the tool 'fs' has no parameter 'file': it is ignored. It takes 'mode', 'path', 'content', 'encoding', 'create_dirs' and 'recursive'.",
-        "document_path": "effects[0].params.file",
-        "span": "1:62@71-1:66@75",
+        "message": "effects[22]: the tool 'fs' has no parameter 'file': it is ignored. It takes 'mode', 'path', 'content', 'encoding', 'create_dirs' and 'recursive'.",
+        "document_path": "effects[22].params.file",
+        "span": "23:63@1989-23:67@1993",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[1]: the tool 'fs' has no parameter 'enc-oding' — did you mean 'encoding'? As written it is ignored.",
-        "document_path": "effects[1].params['enc-oding']",
-        "span": "2:83@172-2:94@183",
+        "message": "effects[23]: the tool 'fs' has no parameter 'enc-oding' — did you mean 'encoding'? As written it is ignored.",
+        "document_path": "effects[23].params['enc-oding']",
+        "span": "24:84@2091-24:95@2102",
         "fix": [
-          "2:84@173-2:93@182",
+          "24:85@2092-24:94@2101",
           "encoding"
         ]
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[4]: the tool 'fs' has no parameter 3: it is ignored. In mode 'read' it takes 'mode', 'path' and 'encoding'.",
-        "document_path": "effects[4].params",
-        "span": "5:49@370-5:82@403",
+        "message": "effects[26]: the tool 'fs' has no parameter 3: it is ignored. In mode 'read' it takes 'mode', 'path' and 'encoding'.",
+        "document_path": "effects[26].params",
+        "span": "27:50@2292-27:83@2325",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[4]: the tool 'fs' has no parameter True: it is ignored. In mode 'read' it takes 'mode', 'path' and 'encoding'.",
-        "document_path": "effects[4].params",
-        "span": "5:49@370-5:82@403",
+        "message": "effects[26]: the tool 'fs' has no parameter True: it is ignored. In mode 'read' it takes 'mode', 'path' and 'encoding'.",
+        "document_path": "effects[26].params",
+        "span": "27:50@2292-27:83@2325",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[5]: the tool 'notion' has no parameter 'title': it is ignored. In mode 'create_page' it takes 'mode', 'parent_id', 'data_source_id' and 'properties'.",
-        "document_path": "effects[5].params.title",
-        "span": "6:54@459-6:59@464",
+        "message": "effects[27]: the tool 'notion' has no parameter 'title': it is ignored. In mode 'create_page' it takes 'mode', 'parent_id', 'data_source_id' and 'properties'.",
+        "document_path": "effects[27].params.title",
+        "span": "28:55@2382-28:60@2387",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[5]: the tool 'notion' has no parameter 'content': it is ignored. In mode 'create_page' it takes 'mode', 'parent_id', 'data_source_id' and 'properties'.",
-        "document_path": "effects[5].params.content",
-        "span": "6:64@469-6:71@476",
+        "message": "effects[27]: the tool 'notion' has no parameter 'content': it is ignored. In mode 'create_page' it takes 'mode', 'parent_id', 'data_source_id' and 'properties'.",
+        "document_path": "effects[27].params.content",
+        "span": "28:65@2392-28:72@2399",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[28]: the tool 'systemone' has no parameter 'timeout': it is ignored. It takes 'model', 'questions', 'state', 'state_file' and 'within'.",
-        "document_path": "effects[28].params.timeout",
-        "span": "29:125@2651-29:132@2658",
+        "message": "effects[50]: the tool 'systemone' has no parameter 'timeout': it is ignored. It takes 'model', 'questions', 'state', 'state_file' and 'within'.",
+        "document_path": "effects[50].params.timeout",
+        "span": "51:125@4578-51:132@4585",
         "fix": null
       },
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "effects[29]: the tool 'rss' has no parameter 'max_output_mbs' — did you mean 'max_output_mb'? As written it is ignored.",
-        "document_path": "effects[29].params.max_output_mbs",
-        "span": "30:140@2804-30:154@2818",
+        "message": "effects[51]: the tool 'rss' has no parameter 'max_output_mbs' — did you mean 'max_output_mb'? As written it is ignored.",
+        "document_path": "effects[51].params.max_output_mbs",
+        "span": "52:140@4731-52:154@4745",
         "fix": [
-          "30:140@2804-30:154@2818",
+          "52:140@4731-52:154@4745",
           "max_output_mb"
         ]
       }
@@ -9903,7 +10185,7 @@
     "name": "parameters that are right, or not known yet",
     "entry": "a.yml",
     "files": {
-      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {mode: '{{input.mode}}', content: x, path: a}}\n  - {type: tool, name: s1, provider: fs, params: {'{{input.key}}': a}}\n  - {type: tool, name: s2, provider: fs, params: {mode: {from: input.mode}, path: {from: input.path}, recursive: true}}\n  - {type: tool, name: s3, provider: rss, params: {url: '{{input.url}}', limit: '{{input.limit}}', max_output_mb: 3}}\n  - {type: tool, name: s4, provider: http, params: {url: x, headers: {a: {secret: k}}, save_to: a, within: {from: input.within}, max_bytes: 5}}\n  - {type: tool, name: s5, provider: http, params: {url: x, headers: [[a, b]], params: {}, body: 5}}\n  - {type: tool, name: s6, provider: shell, params: {command: ls, args: [-n, 5, true], cwd: null, allow_nonzero: 'no'}}\n  - {type: tool, name: s7, provider: web_search, params: {query: x, recency: week, query_param: q}}\n  - {type: tool, name: s8, provider: regex, params: {pattern: a, input: b, mode: sub, replacement: c, flags: [IgnoreCase, '{{input.flag}}'], count: ' 1 '}}\n  - {type: tool, name: s9, provider: port_check, params: {host: a, port: ' 80 ', timeout_ms: 1.5e3}}\n  - {type: tool, name: s10, provider: clock, params: {epoch: 1, format: 5}}\n  - {type: tool, name: s11, provider: json, params: {mode: Extract, path: a}}\n  - {type: tool, name: s12, provider: json, params: {mode: '', input: x}}\n  - {type: tool, name: s13, provider: uuid, params: {version: '{{input.version}}', name: a}}\n  - {type: tool, name: s14, provider: wikipedia, params: {title: x, mode: ' '}}\n  - {type: tool, name: s15, provider: ffmpeg, params: {input: a, output: b, flags: -an, filter_complex: z}}\n  - {type: tool, name: s16, provider: comfyui, params: {prompt: x, seed: '7'}}\n  - {type: tool, name: s17, provider: gpg, params: {recipient: a, input: ''}}\n  - {type: tool, name: s18, provider: gpg, params: {mode: verify, signature: a, from_path: true}}\n  - {type: tool, name: s19, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: '', password: ''}}\n  - {type: tool, name: s20, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: '{{input.user}}'}}\n  - {type: tool, name: s21, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: {from: input.user, default: null}}}\n  - {type: tool, name: s22, provider: agent, params: {prompt: x, thinking: low, engine: '{{input.engine}}', tools: []}}\n  - {type: tool, name: s23, provider: agent, params: {prompt: x, engine: claude_code, thinking: ''}}\n  - {type: tool, name: s24, provider: agent, params: {prompt: x, engine: pi, permission_mode: ' '}}\n  - {type: tool, name: s25, provider: agent, params: {prompt: x, engine: '', thinking: low}}\n  - {type: tool, name: s26, provider: agent, params: {prompt: x, engine: ' pi ', thinking: low}}\n  - {type: tool, name: s27, provider: web_search, params: {query: x, engine: duckduckgo, include_domains: [], recency: ''}}\n  - {type: tool, name: s28, provider: web_search, params: {query: x, engine: '', recency: week}}\n  - {type: tool, name: s29, provider: weather, params: {json: true, format: ''}}\n  - {type: tool, name: s30, provider: surrealdb, params: {mode: select, target: '', record: 'a:b'}}\n  - {type: tool, name: s31, provider: fs, params: {path: a, encoding: false}}\n  - {type: tool, name: s32, provider: uuid, params: {version: 0}}\n  - {type: tool, name: s33, provider: service, params: {action: start, name: a, command: [ls], cwd: 2026}}\n  - {type: tool, name: s34, provider: slack, params: {mode: false, channel: a, text: b}}\n  - {type: tool, name: s35, provider: github, params: {mode: 0, repo: a/b}}\n  - {type: tool, name: s36, provider: gdrive, params: {mode: []}}\n  - {type: tool, name: s37, provider: http, params: {url: x, method: POST, json: {from: input.data, default: null}, body: {from: input.text, default: null}}}\n  - {type: tool, name: s38, provider: http, params: {url: x, method: POST, json: {a: 1}, body: {from: input.text, default: null}}}\n  - {type: tool, name: s39, provider: webhook, params: {url: x, json: {from: input.data, default: null}, data: {from: input.text, default: null}}}\n  - {type: tool, name: s40, provider: s3, params: {mode: put, bucket: b, key: k, content: {from: input.text, default: null}, path: y}}\n  - {type: tool, name: s41, provider: weather, params: {json: true, format: '{{input.format}}'}}\n  - {type: tool, name: s42, provider: weather, params: {json: {from: input.json}, format: x}}\n  - {type: tool, name: s43, provider: surrealdb, params: {mode: select, target: '{{input.t}}', record: 'a:b'}}\n  - {type: tool, name: s44, provider: surrealdb, params: {mode: select, target: 'a', record: '{{input.r}}'}}\n  - {type: tool, name: s45, provider: ffmpeg, params: {input: a, output: b, filter_complex: '{{input.filter}}', flags: [-an]}}\n"
+      "a.yml": "effects:\n  - {type: tool, name: s0, provider: fs, params: {mode: '{{input.mode}}', content: x, path: a}}\n  - {type: tool, name: s1, provider: fs, params: {'{{input.key}}': a}}\n  - {type: tool, name: s2, provider: fs, params: {mode: {from: input.mode}, path: {from: input.path}, recursive: true}}\n  - {type: tool, name: s3, provider: rss, params: {url: '{{input.url}}', limit: '{{input.limit}}', max_output_mb: 3}}\n  - {type: tool, name: s4, provider: http, params: {url: x, headers: {a: {secret: k}}, save_to: a, within: {from: input.within}, max_bytes: 5}}\n  - {type: tool, name: s5, provider: http, params: {url: x, headers: [[a, b]], params: {}, body: '5'}}\n  - {type: tool, name: s6, provider: shell, params: {command: ls, args: [-n, 5, true], cwd: null, allow_nonzero: 'no'}}\n  - {type: tool, name: s7, provider: web_search, params: {query: x, recency: week, query_param: q}}\n  - {type: tool, name: s8, provider: regex, params: {pattern: a, input: b, mode: sub, replacement: c, flags: [IgnoreCase, '{{input.flag}}'], count: ' 1 '}}\n  - {type: tool, name: s9, provider: port_check, params: {host: a, port: ' 80 ', timeout_ms: 1.5e3}}\n  - {type: tool, name: s10, provider: clock, params: {epoch: 1, format: 5}}\n  - {type: tool, name: s11, provider: json, params: {mode: Extract, path: a}}\n  - {type: tool, name: s12, provider: json, params: {mode: '', input: x}}\n  - {type: tool, name: s13, provider: uuid, params: {version: '{{input.version}}', name: a}}\n  - {type: tool, name: s14, provider: wikipedia, params: {title: x, mode: ' '}}\n  - {type: tool, name: s15, provider: ffmpeg, params: {input: a, output: b, flags: -an, filter_complex: z}}\n  - {type: tool, name: s16, provider: comfyui, params: {prompt: x, seed: '7'}}\n  - {type: tool, name: s17, provider: gpg, params: {recipient: a, input: ''}}\n  - {type: tool, name: s18, provider: gpg, params: {mode: verify, signature: a, from_path: true}}\n  - {type: tool, name: s19, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: '', password: ''}}\n  - {type: tool, name: s20, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: '{{input.user}}'}}\n  - {type: tool, name: s21, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, username: {from: input.user, default: null}}}\n  - {type: tool, name: s22, provider: agent, params: {prompt: x, thinking: low, engine: '{{input.engine}}', tools: []}}\n  - {type: tool, name: s23, provider: agent, params: {prompt: x, engine: claude_code, thinking: ''}}\n  - {type: tool, name: s24, provider: agent, params: {prompt: x, engine: pi, permission_mode: ' '}}\n  - {type: tool, name: s25, provider: agent, params: {prompt: x, engine: '', thinking: low}}\n  - {type: tool, name: s26, provider: agent, params: {prompt: x, engine: ' pi ', thinking: low}}\n  - {type: tool, name: s27, provider: web_search, params: {query: x, engine: duckduckgo, include_domains: [], recency: ''}}\n  - {type: tool, name: s28, provider: web_search, params: {query: x, engine: '', recency: week}}\n  - {type: tool, name: s29, provider: weather, params: {json: true, format: ''}}\n  - {type: tool, name: s30, provider: surrealdb, params: {mode: select, target: '', record: 'a:b'}}\n  - {type: tool, name: s31, provider: fs, params: {path: a, encoding: false}}\n  - {type: tool, name: s32, provider: uuid, params: {version: 0}}\n  - {type: tool, name: s33, provider: service, params: {action: start, name: a, command: [ls], cwd: '2026'}}\n  - {type: tool, name: s34, provider: shell, params: {command: cat, stdin: {from: input.rows, as: json}, cwd: ''}}\n  - {type: tool, name: s35, provider: csv, params: {mode: write, input: [[1]], header: ''}}\n  - {type: tool, name: s36, provider: ffmpeg, params: {input: a, output: b, flags: [-crf, 23], extra_inputs: a, map: 0}}\n  - {type: tool, name: s37, provider: http, params: {url: x, body: []}}\n  - {type: tool, name: s38, provider: web_search, params: {query: x, engine: brave, query_param: []}}\n  - {type: tool, name: s39, provider: http, params: {url: x, body: ''}}\n  - {type: tool, name: s40, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, subject: 0}}\n  - {type: tool, name: s41, provider: email_smtp, params: {host: a, from_addr: b, to: c, body: d, subject: 2026-01-02}}\n  - {type: tool, name: s42, provider: slack, params: {mode: false, channel: a, text: b}}\n  - {type: tool, name: s43, provider: github, params: {mode: 0, repo: a/b}}\n  - {type: tool, name: s44, provider: gdrive, params: {mode: []}}\n  - {type: tool, name: s45, provider: http, params: {url: x, method: POST, json: {from: input.data, default: null}, body: {from: input.text, default: null}}}\n  - {type: tool, name: s46, provider: http, params: {url: x, method: POST, json: {a: 1}, body: {from: input.text, default: null}}}\n  - {type: tool, name: s47, provider: webhook, params: {url: x, json: {from: input.data, default: null}, data: {from: input.text, default: null}}}\n  - {type: tool, name: s48, provider: s3, params: {mode: put, bucket: b, key: k, content: {from: input.text, default: null}, path: y}}\n  - {type: tool, name: s49, provider: weather, params: {json: true, format: '{{input.format}}'}}\n  - {type: tool, name: s50, provider: weather, params: {json: {from: input.json}, format: x}}\n  - {type: tool, name: s51, provider: surrealdb, params: {mode: select, target: '{{input.t}}', record: 'a:b'}}\n  - {type: tool, name: s52, provider: surrealdb, params: {mode: select, target: 'a', record: '{{input.r}}'}}\n  - {type: tool, name: s53, provider: ffmpeg, params: {input: a, output: b, filter_complex: '{{input.filter}}', flags: [-an]}}\n"
     },
     "problems": [
       {
@@ -9911,7 +10193,7 @@
         "severity": "warning",
         "message": "effects[6]: params.args[1] is not a string — YAML read it as the int 5, so the tool receives the text '5'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
         "document_path": "effects[6].params.args[1]",
-        "span": "7:77@736-7:78@737",
+        "span": "7:77@738-7:78@739",
         "fix": null
       },
       {
@@ -9919,7 +10201,7 @@
         "severity": "warning",
         "message": "effects[6]: params.args[2] is not a string — YAML read it as the bool True, so the tool receives the text 'True'. Quote it to pass exactly what you wrote (unquoted, YAML turns 0x1 into 1, off into false and -0 into 0).",
         "document_path": "effects[6].params.args[2]",
-        "span": "7:80@739-7:84@743",
+        "span": "7:80@741-7:84@745",
         "fix": null
       }
     ]

@@ -20,7 +20,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
-from .tool_params import Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
 _DEFAULT_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -47,7 +47,7 @@ PARAMS = ToolParams(
     about="Turns text into vectors.",
     takes=(
         Param("input", "text | list[text]", "The text, or several of them. The result is always a list with one vector for each.", needed=True),
-        Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL, takes_too=("any",)),
+        Param("model", "text", "Which model, by its name on Hugging Face. It is downloaded the first time.", default=_DEFAULT_MODEL, takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("normalize", "bool", "Makes all vectors equally long, so that they can be compared.", default=True),
         Param("device", "text", "Where to compute: `cpu`, `cuda` (a graphics card from NVIDIA) or `mps` (a Mac's).", default_about="the fastest that is there", leaves_out=True),
     ),

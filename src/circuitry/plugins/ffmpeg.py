@@ -17,7 +17,7 @@ from ._subprocess import (
     resolve_plugin_binary,
 )
 from .base import ToolResult, _of_kind
-from .tool_params import OneOf, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, OneOf, Param, ToolParams
 
 _SHELL_METACHARACTERS = ("&&", "||", "|", ";", ">", "<", "`", "$(", "\n")
 
@@ -117,11 +117,11 @@ PARAMS = ToolParams(
     takes=(
         Param("input", "text", "The path of the file to convert.", needed=True),
         Param("output", "text", "The path of the new file. Its ending says what kind. One that is there is replaced.", needed=True),
-        Param("flags", "text", "Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`.", default="", takes_too=("any",)),
-        Param("extra_inputs", "list[text]", "The paths of more files to use, for instance a sound track.", default_about="none", takes_too=("text", "mapping"), any_entries=True),
+        Param("flags", "text | list[text]", "Options for the new file, as on the command line of `ffmpeg`, such as `-vn -b:a 192k`. In a list, each entry is one word. Beside `filter_complex` or `vf_drawtext` they can't have a filter of their own, such as `-vf`.", default="", strict=True, any_entries=True),
+        Param("extra_inputs", "list[text] | text", "The paths of more files to use, for instance a sound track. A text is one path.", default_about="none", strict=True, any_entries=True),
         Param("filter_complex", "text", "A filter graph, in ffmpeg's own language."),
         Param("vf_drawtext", "mapping", "Writes a text on the video. `text` is what to write; `x`, `y`, `fontsize`, `fontcolor`, `fontfile` and the others are named as in ffmpeg's `drawtext`."),
-        Param("map", "text", "Which picture or sound goes into the new file, such as `0:v`.", default_about="ffmpeg's own choice", takes_too=("any",)),
+        Param("map", "text", "Which picture or sound goes into the new file, such as `0:v`.", default_about="ffmpeg's own choice", takes_too=WRITTEN_AS_TEXT, strict=True),
     ),
     one_of=(OneOf(("filter_complex", "vf_drawtext"), needed=False, more="first"),),
     programs=("ffmpeg",),
@@ -164,8 +164,12 @@ class FfmpegPlugin:
         if not output_path or not isinstance(output_path, str):
             raise ValueError("FfmpegPlugin requires params['output'] as a non-empty string.")
 
-        flags = str(params.get("flags") or "").strip()
-        extra_inputs: list[Any] = params.get("extra_inputs") or []
+        flags = params.get("flags") or ""
+        words = [str(word) for word in flags] if isinstance(flags, list) else None
+        flags = " ".join(words) if words is not None else str(flags).strip()
+        extra_inputs = params.get("extra_inputs") or []
+        if not isinstance(extra_inputs, list):
+            extra_inputs = [extra_inputs]
         filter_complex: str | None = params.get("filter_complex")
         map_out: str | None = params.get("map")
         vf_drawtext: dict[str, Any] | None = _of_kind(
@@ -189,7 +193,7 @@ class FfmpegPlugin:
         for extra in extra_inputs:
             cmd += ["-i", str(extra)]
 
-        args = shlex.split(flags)
+        args = words if words is not None else shlex.split(flags)
         filter_param: str | None = None
         if filter_complex is not None:
             filter_param = "filter_complex"

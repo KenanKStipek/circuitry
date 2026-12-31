@@ -822,6 +822,24 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_that_asks_and_has_no_name_is_a_warning_at_the_loop() {
+        let text = "name: Pages\n\
+             effects:\n\
+             \x20 - type: loop\n\
+             \x20   each: {in: input.pages, as: page}\n\
+             \x20   body:\n\
+             \x20     - {type: tool, name: go, provider: ask, params: {question: Publish it?}}\n";
+        let folder = folder(&[("a.yml", text)]);
+        let asks_again = |text: &str| -> Vec<String> {
+            let found = check(folder.path(), "a.yml", text, None).problems;
+            let found = found.into_iter().filter(|it| it.code == "asks-again");
+            found.map(|it| it.document_path).collect()
+        };
+        assert_eq!(asks_again(text), ["effects[0].type"]);
+        assert!(asks_again(&text.replace("type: loop", "type: loop\n    name: pages")).is_empty());
+    }
+
+    #[test]
     fn a_use_of_what_is_no_file_or_too_long_stays_one_step() {
         let long = format!(
             "effects: [{{type: yield, name: a, value: 1}}]\n{}",

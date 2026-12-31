@@ -88,11 +88,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
+from functools import cmp_to_key
 from functools import reduce as functools_reduce
 from typing import Any, cast
 
 import celpy
 import lark
+import re2
 from celpy import celtypes
 from celpy.evaluation import (
     CELEvalError,
@@ -418,7 +420,10 @@ class _StateEvaluator(Evaluator):
         return _StateEvaluator(ast, self.activation, self._marks)
 
     def function_eval(self, name_token: lark.Token, exprlist: Any = None) -> Any:
-        return super().function_eval(_called(name_token), exprlist)
+        result = super().function_eval(_called(name_token), exprlist)
+        if name_token.value in ONLY_METHODS and not isinstance(result, CELEvalError):
+            return _old_way(called_as_function(name_token.value)) or result
+        return result
 
     def method_eval(self, object: Any, method_ident: lark.Token, exprlist: Any = None) -> Any:
         result = super().method_eval(object, _called(method_ident), exprlist)
@@ -700,6 +705,7 @@ class _StateEvaluator(Evaluator):
                 filtered: list[Any] = []
                 for item in member_list:
                     value = sub_expr(item)
+                    value = _yes_or_no(name, value)
                     if isinstance(value, CELEvalError):
                         return value
                     if value:
@@ -727,6 +733,7 @@ class _StateEvaluator(Evaluator):
                 count = 0
                 for item in member_list:
                     value = sub_expr(item)
+                    value = _yes_or_no(name, value)
                     if isinstance(value, CELEvalError):
                         return value
                     if bool(value):
@@ -738,7 +745,8 @@ class _StateEvaluator(Evaluator):
                 return functools_reduce(reduce_expr, member_list, initial_value)
             # name == "min"
             try:
-                return min(member_list)
+                smallest = min(member_list, key=cmp_to_key(_smaller_first))
+                return _old_way(HAS_NO_MIN) or smallest
             except ValueError as ex:
                 err = (
                     "Attempt to reduce an empty sequence or a sequence with a "
@@ -752,6 +760,13 @@ class _StateEvaluator(Evaluator):
         return self.method_eval(
             member, cast(lark.Token, ident), cast(Any, expr_iter)
         )
+
+
+def _yes_or_no(macro: str, value: Any) -> Any:
+    """What the condition of *macro* gives, which can be anything here."""
+    if isinstance(value, (*_BOOL, CELEvalError)):
+        return value
+    return _old_way(not_yes_or_no(macro)) or value
 
 
 def _mark_unset(
@@ -779,7 +794,7 @@ def _marks_of_null_questions(
 
 
 # ---------------------------------------------------------------------------
-# What still works, and will be an error (#1185, #1232, #1237)
+# What still works, and will be an error (#1185, #1232, #1237, #1268)
 # ---------------------------------------------------------------------------
 
 
@@ -886,6 +901,51 @@ def more_than_one(function: str) -> str:
 
 def called_as_method(function: str) -> str:
     return f"CEL has no x.{function}(), which works here. Write {function}(x)"
+
+
+def called_as_function(method: str) -> str:
+    return f"CEL has no {method}(x), which works here. Write x.{method}()"
+
+
+def no_conversion(name: str) -> str:
+    return f"CEL makes no {name} with {name}(x), which works here. Write x for an x that is a {name}"
+
+
+LIST_CONTAINS = (
+    "contains() looks into a text in CEL, and into a list and a map here, too. "
+    "Write 'a' in x for x.contains('a')"
+)
+
+
+def not_yes_or_no(macro: str) -> str:
+    return (
+        f"the condition of {macro}() gives true or false in CEL, and here it can give anything, "
+        "which counts as true if it isn't empty, 0 or null. Write x != '', x != 0 or x != null"
+    )
+
+
+HAS_NO_MIN = (
+    "CEL has no x.min(), which works here. "
+    "Write x.filter(a, x.all(b, a <= b))[0] for the smallest value in x"
+)
+NOT_A_WHOLE_TIME = (
+    "timestamp() reads only a date with a time and a zone in CEL, such as "
+    "'2026-01-02T00:00:00Z', and more than that here. Write all three, as in "
+    "timestamp(x + 'T00:00:00Z') for a date x"
+)
+TIME_AS_UINT = "uint() reads no time in CEL, and one here. Write uint(int(x)) for a time x"
+UNIT_OF_DURATION = (
+    "duration() reads only numbers with the units h, m, s, ms, us and ns in CEL, and more than "
+    "that here. Write 24h for 1d"
+)
+NUMBER_AS_DURATION = (
+    "duration() reads a text with a unit in CEL, and a number of seconds here. "
+    "Write duration(string(x) + 's') for a whole number x"
+)
+LONG_DURATION = (
+    "a duration in CEL has at most 292 years, which are 2562047h, and here it can have more. "
+    "Count with a number of hours or days instead"
+)
 
 
 def text_as_list(macro: str) -> str:
@@ -1581,7 +1641,42 @@ def _in(item: Any, container: Any) -> Any:
     if may_meet and isinstance(container, (list, Mapping)):
         for each in container:
             _look_for_python_text(item, each)
-    return base_functions["_in_"](item, container)
+    result = base_functions["_in_"](item, container)
+    if isinstance(result, CELEvalError) and _numeric(item) and isinstance(container, (list, Mapping)):
+        # cel-python compares a number only with those of its own kind.
+        others = [each for each in container if not _of_two_kinds(item, each)]
+        if len(others) < len(container):
+            if any(_spec_eq(item, each) for each in container if _of_two_kinds(item, each)):
+                return celtypes.BoolType(True)
+            return base_functions["_in_"](item, celtypes.ListType(others))
+    return result
+
+
+def _of_two_kinds(one: Any, other: Any) -> bool:
+    """Whether they are two numbers, and not both ``int``, ``uint`` or ``double``."""
+    kinds = {_number_kind(one), _number_kind(other)}
+    return len(kinds) == 2 and None not in kinds
+
+
+def _comparison(name: str, op: Callable[[Any, Any], bool]) -> Callable[[Any, Any], Any]:
+    """The operator *name*, which cel-python has for an ``int`` on the left only with
+    another ``int``. Python compares numbers of two kinds as they are on the number
+    line, without making a double of the whole one (#1263)."""
+
+    def wrapped(left: Any, right: Any) -> Any:
+        if _of_two_kinds(left, right):
+            return celtypes.BoolType(op(_of_python(left), _of_python(right)))
+        return base_functions[name](left, right)
+
+    return wrapped
+
+
+def _smaller_first(left: Any, right: Any) -> int:
+    return -1 if _FUNCTIONS["_<_"](left, right) else 0
+
+
+def _of_python(number: Any) -> int | float:
+    return float(number) if isinstance(number, float) else int(number)
 
 
 def _spec_eq(left: Any, right: Any) -> Any:
@@ -1720,12 +1815,47 @@ def _of_one_value(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
     """The function *name* of CEL. In cel-python some of them take more than one value."""
 
     def wrapped(source: Any, *others: Any) -> Any:
-        result = convert(source, *others)
+        try:
+            result = convert(source, *others)
+        except ValueError as ex:
+            if name not in _READS or not isinstance(source, str):
+                raise
+            unread = CELEvalError(_READS[name])
+            unread.__cause__ = ex
+            return unread
         if others and not isinstance(result, CELEvalError):
             return _old_way(more_than_one(name)) or result
         return result
 
     return wrapped
+
+
+#: The functions of CEL that are only called as ``x.contains('a')``. cel-python
+#: has ``contains(x, 'a')``, too.
+ONLY_METHODS = frozenset(
+    {
+        "contains", "endsWith", "getDate", "getDayOfMonth", "getDayOfWeek", "getDayOfYear",
+        "getFullYear", "getHours", "getMilliseconds", "getMinutes", "getMonth", "getSeconds",
+        "startsWith",
+    }
+)
+
+
+#: What each of them says of a text that it can't read.
+_READS = {
+    "bool": "bool() reads only a text such as 'true' or 'false'",
+    "double": "double() reads only a number in a text, such as '1.5'",
+    "duration": "duration() reads only numbers with a unit in a text, such as '90s' or '1h30m'",
+    "int": (
+        "int() reads only a whole number in a text, such as '12', "
+        "from -9223372036854775808 to 9223372036854775807"
+    ),
+    "timestamp": (
+        "timestamp() reads only a date with a time and a zone in a text, "
+        "such as '2026-01-02T03:04:05Z'"
+    ),
+    "uint": "uint() reads only a whole number in a text, such as '12', from 0 to 18446744073709551615",
+}
 
 
 #: The texts that CEL reads as a number, and those that it reads as true or false.
@@ -1751,6 +1881,8 @@ def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
             reason = null_as_value(name)
         elif isinstance(source, bytes):
             reason = bytes_as_text(name)
+        elif name == "uint" and isinstance(source, datetime.datetime):
+            reason = TIME_AS_UINT
         elif isinstance(source, str):
             reason = _why_no_number(name, source)
         return number if reason is None else _old_way(reason) or number
@@ -1791,6 +1923,55 @@ def _to_bool(source: Any) -> Any:
     return value if reason is None else _old_way(reason) or value
 
 
+_WHOLE_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})"
+)
+_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+def _to_time(source: Any, *others: Any) -> Any:
+    """``timestamp()``, for which cel-python takes many forms of a date, such as
+    one without a time or a zone, and no seconds since 1970, which CEL has."""
+    if _number_kind(source) == "int" and not others:
+        try:
+            return celtypes.TimestampType(_EPOCH + datetime.timedelta(seconds=int(source)))
+        except OverflowError:
+            return CELEvalError("a time goes from the year 1 to the year 9999")
+    if not isinstance(source, str):
+        return celtypes.TimestampType(source, *others)
+    whole = _WHOLE_TIME.fullmatch(source)
+    try:
+        time = celtypes.TimestampType(source.upper() if whole else source, *others)
+    except (AttributeError, OverflowError) as ex:
+        # pendulum also reads 'P1D' and '2026-01-01/2026-02-01', which are no time.
+        raise ValueError("not a time") from ex
+    try:
+        time.astimezone(datetime.timezone.utc)
+    except OverflowError as ex:
+        raise ValueError("before the year 1 or after the year 9999") from ex
+    return time if whole else _old_way(NOT_A_WHOLE_TIME) or time
+
+
+_DURATION_IN_UNITS = re.compile(r"[+-]?(([0-9]+\.?[0-9]*|\.[0-9]+)(h|m|s|ms|us|ns))+")
+#: CEL has an ``int`` of nanoseconds for a duration.
+_LONGEST_DURATION = datetime.timedelta(microseconds=2**63 // 1000 + 1)
+
+
+def _to_duration(source: Any, *others: Any) -> Any:
+    """``duration()``, for which cel-python takes days and numbers, too, and no ``0``."""
+    if isinstance(source, str) and source in ("0", "-0"):
+        return celtypes.DurationType(0)
+    duration = celtypes.DurationType(source, *others)
+    reason = None
+    if isinstance(source, int):
+        reason = NUMBER_AS_DURATION
+    elif isinstance(source, str) and not _DURATION_IN_UNITS.fullmatch(source):
+        reason = UNIT_OF_DURATION
+    elif abs(duration) > _LONGEST_DURATION:
+        reason = LONG_DURATION
+    return duration if reason is None else _old_way(reason) or duration
+
+
 def why_not_read(function: str, given: str | None) -> str | None:
     """Why the function *function* of CEL has no answer to the text or null
     *given*, if it works here."""
@@ -1803,6 +1984,39 @@ def why_not_read(function: str, given: str | None) -> str | None:
     finally:
         _old_ways.reset(token)
     return old.reasons[0] if old.reasons else None
+
+
+def _contains(container: Any, item: Any) -> Any:
+    """``contains()``, which cel-python has for a list and a map, too."""
+    result = base_functions["contains"](container, item)
+    if isinstance(result, CELEvalError) or isinstance(container, (str, bytes)):
+        return result
+    return _old_way(LIST_CONTAINS) or result
+
+
+def _same(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
+    """The function *name*, which CEL has only as a type."""
+
+    def wrapped(*given: Any) -> Any:
+        result = convert(*given)
+        return _old_way(no_conversion(name)) or result
+
+    return wrapped
+
+
+_QUIET = re2.Options()
+#: Or RE2 writes what is wrong with a pattern to stderr by itself.
+_QUIET.log_errors = False
+
+
+def _matches(text: Any, pattern: Any) -> Any:
+    try:
+        return celtypes.BoolType(re2.compile(pattern, _QUIET).search(text) is not None)
+    except re2.error as ex:
+        said = ex.args[0] if ex.args else ""
+        # What is wrong, and after a colon where: "missing ): (foo".
+        reason = (said.decode() if isinstance(said, bytes) else str(said)).split(": ")[0]
+        return CELEvalError(f"matches() can't read the pattern {str(pattern)!r}: {reason}")
 
 
 def _called(name: lark.Token) -> lark.Token:
@@ -1883,6 +2097,9 @@ def _double_text(number: float) -> str:
 #: ``CELEvalError`` operand (an unset read, or any other) is the result
 #: outright, rather than becoming celpy's own "no such overload" error.
 #:
+#: ``<``, ``<=``, ``>``, ``>=`` and ``in`` take numbers of two kinds, which celpy
+#: has only for a ``double`` or a ``uint`` on the left, and not for ``in`` (#1263).
+#:
 #: The arithmetic and the conversions to numbers and texts are CEL's, and not
 #: Python's (#1232, #1237).
 #: Their names have an ``@`` because ``int`` by itself is a type, which
@@ -1891,6 +2108,10 @@ _FUNCTIONS: dict[str, Any] = {
     "_==_": _spec_eq,
     "_!=_": _spec_ne,
     "_in_": _in,
+    "_<_": _comparison("_<_", operator.lt),
+    "_<=_": _comparison("_<=_", operator.le),
+    "_>_": _comparison("_>_", operator.gt),
+    "_>=_": _comparison("_>=_", operator.ge),
     "-_": _negate,
     "_+_": _arithmetic("+", operator.add),
     "_-_": _arithmetic("-", operator.sub),
@@ -1898,13 +2119,17 @@ _FUNCTIONS: dict[str, Any] = {
     "_/_": _arithmetic("/", _divide),
     "_%_": _arithmetic("%", operator.mod),
     "_[_]": _propagate_first_error(operator.getitem),
-    "@bool": _to_bool,
+    "@bool": _of_one_value("bool", _to_bool),
     "@bytes": _of_one_value("bytes", celtypes.BytesType),
     "@double": _to_number("double", celtypes.DoubleType),
-    "@duration": _of_one_value("duration", celtypes.DurationType),
+    "@duration": _of_one_value("duration", _to_duration),
     "@int": _to_number("int", celtypes.IntType),
     "@string": _of_one_value("string", _to_text),
-    "@timestamp": _of_one_value("timestamp", celtypes.TimestampType),
+    "@list": _same("list", celtypes.ListType),
+    "@map": _same("map", celtypes.MapType),
+    "contains": _contains,
+    "matches": _matches,
+    "@timestamp": _of_one_value("timestamp", _to_time),
     "@uint": _to_number("uint", celtypes.UintType),
 }
 

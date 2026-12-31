@@ -1263,7 +1263,7 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
         };
     };
     match electricity_config::resolve_config(config_path, &env_vars) {
-        Ok(cfg) => run_orchestration_with_config(cfg, req, token).await,
+        Ok(cfg) => run_orchestration_with_config(cfg, req, token, &|_| {}).await,
         Err(err) => RunResult {
             ok: false,
             out_path: None,
@@ -1288,10 +1288,13 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
 /// #442) a second time, where a single `cof run` only ever logs it once
 /// -- so this function trusts *cfg* instead of resolving it again, and
 /// is the only way to reach the rest of this run without doing so.
+/// *say_at_once* gets what is to be said before the first step (#1267), in that
+/// moment; [`RunResult::warnings`] has it as well.
 pub async fn run_orchestration_with_config(
     cfg: CircuitryConfig,
     req: &RunRequest,
     token: &CancellationToken,
+    say_at_once: &dyn Fn(&str),
 ) -> RunResult {
     let run_t0 = Instant::now();
     let mut warnings: Vec<String> = req.config_warnings.clone();
@@ -2279,11 +2282,6 @@ pub async fn run_orchestration_with_config(
             Ok(program) => program,
             Err(err) => fail!(err.to_string()),
         };
-    // This span's own file-read cache has done its job (#405) -- dropped
-    // explicitly, here, rather than left to this `async fn`'s own eventual
-    // (possibly much later, possibly cross-thread) completion.
-    drop(_file_cache);
-
     // `core/compiler.py::_compile_allow_tools`'s own unknown-provider
     // check (#772) -- `electricity-compiler` cannot make it itself (that
     // crate cannot depend on `electricity-tools`, a circular
@@ -2315,10 +2313,25 @@ pub async fn run_orchestration_with_config(
     }
 
     let of_profile = profile.as_ref().map(|profile| &profile.effects);
-    let wrong_params =
-        electricity_compiler::tool_param_check::tool_param_refusals(&loaded.document, of_profile);
-    if !wrong_params.is_empty() {
-        fail!(electricity_compiler::RunCheckError::Structural(wrong_params).to_string());
+    let params = electricity_compiler::tool_param_check::tool_params_of_run(
+        &loaded.document,
+        of_profile,
+        loaded.entry(),
+        loaded.came_in.as_deref(),
+        effective.runtime.as_ref(),
+    );
+    // This span's own file-read cache has done its job (#405) -- dropped
+    // explicitly, here, rather than left to this `async fn`'s own eventual
+    // (possibly much later, possibly cross-thread) completion.
+    drop(_file_cache);
+    if !params.refusals.is_empty() {
+        fail!(electricity_compiler::RunCheckError::Structural(params.refusals).to_string());
+    }
+    // The tool ignores it, so the run goes on with something else than what was
+    // meant: worth to be known before it is done (#1267).
+    for warning in params.misspelled {
+        say_at_once(&warning);
+        warnings.push(warning);
     }
 
     // Resolved before the refusal walker below needs it (whether
@@ -2798,6 +2811,7 @@ pub async fn run_orchestration_with_config(
             RunTerminal::of_run(),
             token.clone(),
         )
+        .warning_in(Rc::clone(&kept_warnings))
     });
     let answers = answers.or_of(people);
 

@@ -19,7 +19,7 @@ from typing import Any
 
 from ..preflight import CheckResult
 from .base import ToolResult, _as_int, _of_kind
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 _SCOPES = ("https://www.googleapis.com/auth/drive",)
 
@@ -51,7 +51,7 @@ PARAMS = ToolParams(
         Param("query", "text", "Which files, in Drive's own search language, such as `name contains 'report'`.", modes=("list",), default_about="all that the account can see"),
         Param("page_size", "int", "How many files to give at most.", modes=("list",), default=50),
         Param("path", "text", "The path of the file to upload.", modes=("upload",), needed=True),
-        Param("name", "text", "What to call it in Drive.", modes=("upload",), default_about="its own name", takes_too=("any",)),
+        Param("name", "text", "What to call it in Drive.", modes=("upload",), default_about="its own name", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("parent_id", "text", "The id of the folder in Drive to put it in.", modes=("upload",), default_about="the top folder"),
         Param("mime_type", "text", "What kind of file it is, such as `application/pdf`.", modes=("upload",), default_about="found out from its name", leaves_out=True),
         Param("file_id", "text", "Which file: the `id` that `list` gives.", modes=("download", "delete"), needed=True),

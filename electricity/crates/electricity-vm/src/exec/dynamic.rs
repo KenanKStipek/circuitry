@@ -219,7 +219,7 @@ pub(crate) fn execute_dynamic<'a>(
         } else {
             scoped_frame.within(name)
         };
-        let frame = &scoped_frame;
+        let frame = &scoped_frame.restarting(name, op.resume_mode);
 
         // Only that of a document: a finished group in one is skipped by what is around it.
         let had_finished = resume.is_saved() && super::effect_completed_ok(store, &dyn_node);
@@ -886,7 +886,10 @@ fn execute_tree<'a>(
                         existing if is_completed => Some(existing),
                         // It goes on inside, as in a chain. A copy: the group's own node
                         // stays as it was until its branches come together.
-                        crate::Slot::Node(n) if super::noted::can_go_on(branch_op) => {
+                        crate::Slot::Node(n)
+                            if (super::noted::can_go_on(branch_op)
+                                || super::tool::is_question(branch_op)) =>
+                        {
                             Some(crate::store::hydrate_slot(store.saved(&n)))
                         }
                         _ => None,

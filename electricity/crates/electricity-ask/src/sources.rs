@@ -113,6 +113,13 @@ impl Answers {
         self.entry(path).is_some()
     }
 
+    /// [`People::step_begins`].
+    pub fn step_begins(&self, path: &str, goes_on: bool, asked: Option<&str>, began_again: &str) {
+        if let Some(people) = &self.people {
+            people.step_begins(path, goes_on, asked, began_again);
+        }
+    }
+
     /// The next answer for the step at *path*, which asks *question*, or None if
     /// there is none: of several, that with the most pass numbers. It may wait for
     /// a line, or for a person.
@@ -124,6 +131,20 @@ impl Answers {
     ///
     /// Why there is no answer, although there should be one.
     pub async fn take(
+        &self,
+        path: &str,
+        question: &Question<'_>,
+        stop: Option<&CancellationToken>,
+    ) -> Result<Option<Answer>, String> {
+        let answer = self.next(path, question, stop).await?;
+        let is_from_elsewhere = !matches!(answer, None | Some(Answer::Waited(_)));
+        if let (Some(people), true) = (&self.people, is_from_elsewhere) {
+            people.needs_no_person(path);
+        }
+        Ok(answer)
+    }
+
+    async fn next(
         &self,
         path: &str,
         question: &Question<'_>,

@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1264",
+  "description": "`matches()` reads the patterns of RE2 in both engines: `\\w`, `\\d`, `\\s` and `\\b` and their opposites are ASCII only, also in a `[...]`, and the rest goes by characters. What another syntax has for something else is a text (`a{,2}`, `\\<`, `&&`), and what RE2 doesn't have is an error that says so.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "cli_args": ["-e", "name=Zo\u00eb"]
+}

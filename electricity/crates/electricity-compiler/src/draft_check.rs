@@ -61,7 +61,12 @@ fn errors_of(
 
     let mut compiled = None;
     if run_compile {
-        let origin = DocumentOrigin::Generated;
+        // The user's own, as for `cof check` (#1269): whoever drafts a document
+        // saves it and runs it by its path.
+        let origin = match get(runtime, library::CHECKS_A_PLAN_KEY) {
+            Some(_) => DocumentOrigin::Generated,
+            None => DocumentOrigin::Draft,
+        };
         let program = match compile_document(document, &origin) {
             Ok(program) => program,
             Err(err) => return vec![format!("Compile error: {err}")],

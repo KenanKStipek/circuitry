@@ -1,0 +1,9 @@
+{
+  "spec_case": "issue #1262",
+  "description": "`flags` of ffmpeg as a list: each entry is one word, with a space in it, too. `extra_inputs` as a text is one path.",
+  "engines": [
+    "python",
+    "electricity"
+  ],
+  "expect": "success"
+}

@@ -19,7 +19,7 @@ from ..core.cancellation import run_tracked
 from ..preflight import CheckResult
 from ._subprocess import ProcessExitError, resolve_binary
 from .base import ToolResult, _as_bool
-from .tool_params import Mode, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
 _PATCH_CANDIDATES = ("patch",)
 
@@ -46,8 +46,8 @@ PARAMS = ToolParams(
         Param("from_path", "bool", "`from` is the path of a file to read.", modes=("diff",), default=False),
         Param("to_path", "bool", "`to` is the path of a file to read.", modes=("diff",), default=False),
         Param("context", "int", "How many unchanged lines to show around each change.", modes=("diff",), default=3),
-        Param("from_label", "text", "What the diff calls the old text.", modes=("diff",), default="a", takes_too=("any",)),
-        Param("to_label", "text", "What the diff calls the new text.", modes=("diff",), default="b", takes_too=("any",)),
+        Param("from_label", "text", "What the diff calls the old text.", modes=("diff",), default="a", takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("to_label", "text", "What the diff calls the new text.", modes=("diff",), default="b", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("patch", "text", "The diff to apply.", modes=("patch",), needed=True),
         Param("target", "text", "The path of the file to change.", modes=("patch",), needed=True),
     ),

@@ -35,9 +35,12 @@ impl Moment<'_> {
         StepQuestion::of(self.flat.get(path)?.meta)
     }
 
-    /// It waits for a person, if it runs at all.
+    /// It waits for a person, if it runs at all. A run that goes on after a restart hasn't come to
+    /// each question from before yet.
     pub(crate) fn asks(&self, path: &str) -> bool {
-        self.question_of(path).is_some_and(StepQuestion::is_open)
+        let run_id = (!self.is_paused()).then(|| self.reader.run_id()).flatten();
+        self.question_of(path)
+            .is_some_and(|question| question.is_open() && question.is_of(run_id))
     }
 
     pub(crate) fn asked_step(&self, path: &str) -> Option<AskedStep> {

@@ -404,8 +404,9 @@ def test_surrealdb_roundtrip_checks_the_record_with_one_cel_step(
     assert result.state["prime"]["result"]["value"] is agrees
 
 
+@pytest.mark.parametrize("confidence", [0.9, 1])
 def test_classify_then_route_answers_on_the_chosen_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    confidence: float, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     query = 'What\'s the difference between "dynamic" & reflector?'
     state, prompts = _run(
@@ -415,7 +416,9 @@ def test_classify_then_route_answers_on_the_chosen_branch(
         folder="patterns",
         inputs={"query": query},
         replies={
-            "prime.triage.classify": [{"text": '{"label": "comparison", "confidence": 0.9}'}],
+            "prime.triage.classify": [
+                {"text": json.dumps({"label": "comparison", "confidence": confidence})}
+            ],
             "prime.answer.response": [{"text": "THE CONTRAST"}],
         },
     )
@@ -423,7 +426,7 @@ def test_classify_then_route_answers_on_the_chosen_branch(
     # {from: input.query} hands the classifier the query as typed, with no
     # HTML escaping of its quotes and ampersand.
     assert prompts["prime.triage.classify"][0].endswith(f"Content:\n{query}\n")
-    assert prime["triage"]["value"] == {"label": "comparison", "confidence": 0.9}
+    assert prime["triage"]["value"] == {"label": "comparison", "confidence": confidence}
     assert prompts["prime.answer.response"][0].startswith("Compare the two concepts")
     assert prime["answer"]["response"]["value"] == "THE CONTRAST"
 

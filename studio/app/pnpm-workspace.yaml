@@ -4,3 +4,9 @@
 minimumReleaseAge: 4320
 packages:
   - .
+# From 6.44.0 on, @codemirror/view takes the line break after a line with a message below it when
+# somebody types at its end (#1282, still so in 6.44.5). tests/write.spec.ts tries it: take a newer
+# version when these tests pass with it, and only one version may be in the lock file.
+updateConfig:
+  ignoreDependencies:
+    - "@codemirror/view"

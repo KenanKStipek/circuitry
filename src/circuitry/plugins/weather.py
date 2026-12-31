@@ -15,14 +15,14 @@ from .. import http_conventions
 from ..curl_support import curl_failure_message, run_curl
 from ..preflight import CheckResult
 from .base import ToolResult, _as_bool
-from .tool_params import OneOf, Param, ToolParams
+from .tool_params import WRITTEN_AS_TEXT, OneOf, Param, ToolParams
 
 PARAMS = ToolParams(
     group="The internet",
     about="Looks up the weather.",
     takes=(
-        Param("location", "text", "A city, the code of an airport, or a place as `@latitude,longitude`.", default_about="where your internet address is", takes_too=("any",)),
-        Param("format", "text", "What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature.", default_about="a small picture of the weather, in letters", takes_too=("any",)),
+        Param("location", "text", "A city, the code of an airport, or a place as `@latitude,longitude`.", default_about="where your internet address is", takes_too=WRITTEN_AS_TEXT, strict=True),
+        Param("format", "text", "What to say, with the codes of wttr.in: `%C` is the sky, `%t` the temperature.", default_about="a small picture of the weather, in letters", takes_too=WRITTEN_AS_TEXT, strict=True),
         Param("json", "bool", "Gives the whole forecast as data.", default=False),
     ),
     one_of=(OneOf(("format", "json"), needed=False),),
