@@ -251,6 +251,8 @@ _IN_A_PASS = _loop(_loop(*_AB, of="outer.parts"), name="outer", flow="chain")
     ("document", "path", "items", "others", "then"),
     [
         (_loop(*_AB), "prime.files.iter_1", ["0", "1"], ["0", "new"], ["a-new"]),
+        (_loop(*_AB, flow="chain"), "prime.files.iter_0", ["0", "1"], ["new", "1"], ["a-new"]),
+        (_loop(*_AB, flow="chain"), "prime.files.iter_1", ["0", "1"], ["new", "1"], ["a-1", "a-new", "b-new"]),
         (_USED, "prime.it.files.iter_1", ["0", "1"], None, []),
         (
             _IN_A_PASS,
@@ -261,7 +263,7 @@ _IN_A_PASS = _loop(_loop(*_AB, of="outer.parts"), name="outer", flow="chain")
             ["a-0", "a-new", "b-0"],
         ),
     ],
-    ids=["a loop", "in a used document", "in a pass"],
+    ids=["a loop", "in turn", "in turn, after another item", "in a used document", "in a pass"],
 )
 def test_resume_until_a_step_in_a_pass(
     two: _Two, document: str, path: str, items: list[Any], others: list[Any] | None, then: list[str]

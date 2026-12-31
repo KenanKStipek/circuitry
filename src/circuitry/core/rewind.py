@@ -56,7 +56,13 @@ from .resume import (
     written_again,
 )
 from .scope import scope_ctx
-from .tree_passes import begun_passes, finished_passes, has_finished_passes, item_digest
+from .tree_passes import (
+    begun_passes,
+    finished_passes,
+    has_finished_passes,
+    item_digest,
+    passes_with_the_same_items,
+)
 from .use import UseDefinition
 
 __all__ = [
@@ -1551,19 +1557,24 @@ def _resume_keeps_inside(
         finished = _numbers(meta.get("completed_passes"))
         body = saved.get(rest[0])
         each = effect.each_def
-        items = collection_at(each.in_path, scope)[0][n : n + 1] if each else []
+        items = collection_at(each.in_path, scope)[0] if each else []
+        digests = meta.get("item_digests")
+        item = items[n : n + 1]
+        # A pass runs again if another item is at its place now. In a loop whose passes run in
+        # turn, so do all after it.
         if is_parallel(effect):
             finished = sorted(finished_passes(meta))
-            # Another item at its place now, and the pass runs again.
             is_kept = n in begun_passes(meta) and [meta["item_digests"][n]] == [
-                item_digest(item) for item in items
+                item_digest(i) for i in item
             ]
         else:
             is_kept = {*range(n)} <= {*finished}
+            if each and isinstance(digests, list):
+                is_kept = is_kept and passes_with_the_same_items(digests, items) > n
         if not isinstance(body, dict) or not is_kept:
             return False
         if each:
-            scope = {**scope, each.as_name: items[0] if items else None}
+            scope = {**scope, each.as_name: item[0] if item else None}
         return n in finished or _resume_keeps(
             effect.body, body, saved, f"{rest[0]}.", rest[1:], load, scope=scope
         )

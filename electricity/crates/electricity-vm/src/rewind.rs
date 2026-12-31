@@ -2171,25 +2171,36 @@ fn resume_keeps_inside(
                 return false;
             };
             let mut scope = scope.clone();
-            let mut item = None;
+            let mut items: &[Value] = &[];
             if let LoopSpec::Each {
                 in_path, as_name, ..
             } = spec
             {
-                item = scope.collection_at(in_path).get(n as usize);
+                items = scope.collection_at(in_path);
                 scope.names.remove(as_name.as_str());
+                let item = items.get(n as usize);
                 scope
                     .names
                     .extend(item.map(|item| (as_name.as_str(), item)));
             }
+            let in_turn = || (0..n).all(|i| finished.contains(&i));
+            let is_each = matches!(spec, LoopSpec::Each { .. });
+            let is_same = |(digest, item): (&Value, &Value)| {
+                digest.as_str().is_some() && *digest == item_digest(item)
+            };
+            // A pass runs again if another item is at its place now. In a loop whose passes run
+            // in turn, so do all after it.
             let is_kept = match (tree, get(meta, "item_digests")) {
-                (false, _) => (0..n).all(|i| finished.contains(&i)),
-                // Another item at its place now, and the pass runs again.
-                (true, Some(Value::List(digests))) => digests
-                    .get(n as usize)
-                    .filter(|digest| digest.as_str().is_some())
-                    .is_some_and(|digest| Some(digest) == item.map(item_digest).as_ref()),
+                (true, Some(Value::List(digests))) => {
+                    let mut passes = digests.iter().zip(items);
+                    passes.nth(n as usize).is_some_and(is_same)
+                }
                 (true, _) => false,
+                (false, Some(Value::List(digests))) if is_each => {
+                    let same = digests.iter().zip(items).take_while(|pass| is_same(*pass));
+                    in_turn() && same.count() > n as usize
+                }
+                (false, _) => in_turn(),
             };
             if !is_kept {
                 return false;
