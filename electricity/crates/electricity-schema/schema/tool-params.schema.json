@@ -130,8 +130,8 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "enum": ["text", "number", "bool", "list", "mapping", "any"] },
-          "description": "The kinds of values that the tool takes beside its own, as it makes what it needs of them; any is all of them."
+          "items": { "enum": ["text", "number", "bool", "date", "list", "mapping", "any"] },
+          "description": "The kinds of values that the tool takes beside its own, as it makes what it needs of them. A date is what YAML reads in 2026-01-31 without quotes; any is all of them."
         },
         "leaves_out": {
           "const": true,
@@ -140,6 +140,14 @@
         "any_entries": {
           "const": true,
           "description": "What is in the list can be of any kind. Without this key the tool refuses an entry of another kind than the list's."
+        },
+        "strict": {
+          "const": true,
+          "description": "A value of any other kind is refused before the tool begins, also one that is only known when the step runs, as the tool would do something else with it. A text that takes nothing beside texts (no takes_too) refuses an empty list or mapping, false and 0 too."
+        },
+        "or_json": {
+          "const": true,
+          "description": "A list or a mapping can go in as JSON text: {from: <path>, as: json}."
         },
         "only_with": {
           "$ref": "#/$defs/When",
