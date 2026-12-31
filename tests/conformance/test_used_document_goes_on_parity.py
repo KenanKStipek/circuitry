@@ -235,9 +235,9 @@ def test_an_if_without_a_name_goes_on_in_a_branch_if_its_names_are_its_own(
     runs.dies(run)
     runs.answer()
     _goes_on(runs, second)
-    # The state can't say whose node it is that both can write. So the `if` begins again, and
-    # the branch that has ended doesn't.
-    assert sorted(runs.log()) == ["after", "other", *["upload"] * (1 if name == "other" else 2)]
+    # The state can't say whose node it is that both can write. So both branches begin again.
+    times = 1 if name == "other" else 2
+    assert sorted(runs.log()) == ["after", *["other"] * times, *["upload"] * times]
 
 
 _FIRST = _ASKS.replace("name: go", "name: first")
