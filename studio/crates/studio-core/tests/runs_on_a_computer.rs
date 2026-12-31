@@ -1579,9 +1579,8 @@ fn a_run_that_failed_in_a_used_document_names_it_as_it_is_seen_from_the_project(
     page.runs.open(&id).unwrap();
     page.wait("failure", |page| page.status() == Some(RunStatus::Failed));
     let error = page.view.as_ref().unwrap().run.error.as_ref().unwrap();
-    let gate = Path::new("flows").join("gate.yml");
-    let named = format!("Orchestration {} validation failed", gate.display());
-    assert!(error.contains(&named), "{error}");
+    let named = "Orchestration flows/gate.yml validation failed";
+    assert!(error.replace('\\', "/").contains(named), "{error}");
     assert!(!error.contains(home), "{error}");
     page.wait("line", |page| {
         let line = page.line(&id);

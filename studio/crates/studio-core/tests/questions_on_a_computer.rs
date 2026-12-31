@@ -12,13 +12,12 @@ use electricity_ask::check_answer;
 use electricity_ask::folder::{OpenQuestion, QuestionsOfRun, timestamp};
 use electricity_value::{Dict, Value};
 use studio_core::answer_form::{FieldDraft, refused};
-use studio_core::document::Step;
 use studio_core::places::Places;
 use studio_core::questions::{AnswerSent, Became, QuestionLine, Questions};
 use studio_core::run_list::{RunGroup, RunLine, RunList};
 use studio_core::run_reader::Computer;
-use studio_core::run_view::{RunStatus, RunView, StepStatus};
-use studio_core::runs::{GoOnWith, News, RunInput, RunOptions, Runs, TryWith};
+use studio_core::run_view::{RunStatus, RunView};
+use studio_core::runs::{News, RunOptions, Runs};
 use studio_core::settings::SettingsFile;
 use studio_core::shell::Environment;
 
@@ -678,6 +677,10 @@ fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is
 #[cfg(unix)]
 mod after_a_restart {
     use std::path::Path;
+
+    use studio_core::document::Step;
+    use studio_core::run_view::StepStatus;
+    use studio_core::runs::{GoOnWith, RunInput, TryWith};
 
     use super::*;
     use electricity_ask::folder::{WaitingRun, look_at_all_runs_in};
