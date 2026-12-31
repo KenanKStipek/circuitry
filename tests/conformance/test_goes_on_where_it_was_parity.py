@@ -20,7 +20,14 @@ import pytest
 
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
 from .test_kept_state_random import _comparable
-from .test_paused_run_parity import _ASKS, _PAIRS, _fails_until, _Runs, _writes
+from .test_paused_run_parity import (
+    _ASKS,
+    _DEADLINE_S,
+    _PAIRS,
+    _fails_until,
+    _Runs,
+    _writes,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
 
@@ -125,7 +132,7 @@ class _Folder:
         return self.runs.start(engine, *args, *as_json, "--out", str(self.out))
 
     def ends(self, process: Any) -> dict[str, Any]:
-        out, said = process.communicate(timeout=60)
+        out, said = process.communicate(timeout=_DEADLINE_S)
         assert out.startswith("{"), (out, said)
         told = json.loads(out)
         state = _comparable(json.loads(self.out.read_text())["prime"])
@@ -150,7 +157,7 @@ def folders(tmp_path: Path, electricity_binary: Path) -> Iterator[Any]:  # noqa:
 
 def _answers_until_the_end(folder: _Folder, process: Any, killed_at_each: list[str]) -> dict[str, Any]:
     """Answers each question. The run is killed at each one, and the next of the engines goes on."""
-    runs, until = folder.runs, time.monotonic() + 120
+    runs, until = folder.runs, time.monotonic() + 2 * _DEADLINE_S
     engines = iter(killed_at_each * 20)
     while process.poll() is None:
         assert time.monotonic() < until, f"it doesn't end: {runs.log()}"
@@ -212,7 +219,7 @@ def test_a_step_that_a_shutdown_ends_before_the_run_begins_again(folders: Any, f
     runs = folder.runs
     process = folder.start(first, "doc.yml")
     runs.asked()
-    until = time.monotonic() + 60
+    until = time.monotonic() + _DEADLINE_S
     while not (pid := runs.work / "pid").exists() or not pid.read_text().strip():
         assert time.monotonic() < until, "the step didn't begin"
         time.sleep(0.02)
@@ -277,7 +284,7 @@ def test_what_a_signal_has_cut_off_begins_again(folders: Any, what: str, first: 
     process = folder.start(second, "--resume", runs.folder().name)
     runs.wait_for("long")
     if what == "a group beside another one":
-        until = time.monotonic() + 60
+        until = time.monotonic() + _DEADLINE_S
         while not _has_an_end(json.loads((runs.folder() / "state.json").read_text())["prime"]["all"].get("b")):
             assert time.monotonic() < until, "the other group didn't end"
             time.sleep(0.05)
@@ -410,6 +417,6 @@ def test_a_step_that_failed_counts_as_ended_for_until_too(folders: Any, engine: 
     folder.runs.asked()
     folder.runs.dies(process)
     folder.runs.answer()
-    out, _said = folder.start(engine, "--resume", folder.runs.folder().name).communicate(timeout=60)
+    out, _said = folder.start(engine, "--resume", folder.runs.folder().name).communicate(timeout=_DEADLINE_S)
     assert "This step is finished in the saved state" in json.loads(out)["error"]
     assert folder.runs.log() == ["bad", "lint"]

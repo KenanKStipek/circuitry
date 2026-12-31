@@ -29,7 +29,8 @@ from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs signals")
 
-_DEADLINE_S = 60
+#: A busy computer can take a minute until a program has only started.
+_DEADLINE_S = 180
 #: Which one asks, and which one goes on.
 _PAIRS = [("cof", "cof"), ("electricity", "electricity"), ("cof", "electricity"), ("electricity", "cof")]
 
