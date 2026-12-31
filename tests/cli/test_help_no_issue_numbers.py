@@ -35,8 +35,9 @@ OSI_BINARY_ENV_VAR = "OSI_BINARY"
 
 #: `#123` and the bare "issue 123" form (case-insensitive) -- the two
 #: shapes issue #776's own first comment found across `cof`, `electricity`
-#: and `osi` before PR #769 removed them.
-_ISSUE_NUMBER = re.compile(r"#\d+|issue\s+\d+", re.IGNORECASE)
+#: and `osi` before PR #769 removed them. Not the `PATH#2` of `cof answer --step`,
+#: which is the second question at a step.
+_ISSUE_NUMBER = re.compile(r"(?<!\w)#\d+|issue\s+\d+", re.IGNORECASE)
 
 
 def _assert_no_issue_numbers(label: str, text: str) -> None:
