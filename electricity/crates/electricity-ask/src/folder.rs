@@ -38,6 +38,9 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// After that, a file that isn't whole stays so: whoever wrote it has died.
 const WRITTEN_WITHIN: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(50);
+/// How long the run that goes on with a paused one waits for its lock. Whoever lists the runs has
+/// it for a moment, to see whether the run is there.
+const LOOKED_AT: Duration = Duration::from_secs(1);
 const MAX_FROM: usize = 40;
 
 /// All that a run's folder has besides those of its questions. `run.json` goes last:
@@ -430,8 +433,15 @@ fn not_taken(folder: &Path, err: std::io::Error) -> FolderError {
 }
 
 fn lock_of_paused(folder: &Path) -> Result<File, FolderError> {
-    let held = try_to_lock(&folder.join("lock")).map_err(|err| not_taken(folder, err))?;
-    held.ok_or_else(goes_on_already)
+    let since = Instant::now();
+    loop {
+        let held = try_to_lock(&folder.join("lock")).map_err(|err| not_taken(folder, err))?;
+        match held {
+            Some(held) => return Ok(held),
+            None if since.elapsed() >= LOOKED_AT => return Err(goes_on_already()),
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 fn is_held(path: &Path) -> bool {

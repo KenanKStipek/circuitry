@@ -704,6 +704,54 @@ fn an_answer_stays_beside_a_question_whose_run_is_not_there() {
     assert_eq!(leave(go), Outcome::Gone);
 }
 
+/// The lock of a paused run in other hands, as long as the file is there.
+fn lock_of(run: &WaitingRun) -> std::fs::File {
+    let mut options = std::fs::File::options();
+    let options = options.read(true).write(true).create(true).truncate(false);
+    options.open(run.folder.join("lock")).unwrap()
+}
+
+#[test]
+fn whoever_lists_the_runs_keeps_none_from_going_on() {
+    for is_forgotten in [false, true] {
+        let (place, _) = made();
+        let before = paused(&place);
+        // To see whether the run is there.
+        let looks = lock_of(&before);
+        assert!(electricity_platform::private_files::try_share_lock(&looks).unwrap());
+        let looking = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(looks);
+        });
+        if is_forgotten {
+            forget(&before).unwrap();
+            assert!(place.is_empty());
+        } else {
+            place.run().take_over(&before).unwrap();
+            assert!(!before.folder.exists());
+        }
+        looking.join().unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)] // No folder in which a file is open gets another name elsewhere.
+fn whoever_was_faster_has_the_folder() {
+    let (place, questions) = made();
+    let before = paused(&place);
+    let held = lock_of(&before);
+    assert!(electricity_platform::private_files::try_lock(&held).unwrap());
+    let (from, to) = (before.folder.clone(), questions.join("run-7"));
+    let faster = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::rename(from, to).unwrap();
+    });
+    let taken = place.run().take_over(&before);
+    assert_eq!(taken, Err(goes_on_already()));
+    faster.join().unwrap();
+    drop(held);
+}
+
 #[test]
 fn a_paused_run_is_forgotten_unless_it_goes_on() {
     let (place, _) = made();

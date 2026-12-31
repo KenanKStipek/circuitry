@@ -813,6 +813,25 @@ def test_an_interrupt_ends_a_run_that_waits(runs: _Runs, engine: str) -> None:
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_run_goes_on_although_somebody_lists_the_runs_just_then(runs: _Runs, engine: str) -> None:
+    fcntl = pytest.importorskip("fcntl")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {_writes('draft', 'draft')}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    # What osi, the Studio and `cof answer` do to see whether the run is there, only longer.
+    looks = os.open(runs.folder() / "lock", os.O_RDWR)
+    fcntl.flock(looks, fcntl.LOCK_SH)
+    run = runs.start(engine, "--resume", runs.folder().name)
+    time.sleep(0.6)
+    os.close(looks)
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == ["draft"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_only_one_run_goes_on(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)
     run = runs.start(engine, "doc.yml")
