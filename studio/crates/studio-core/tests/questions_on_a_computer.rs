@@ -1308,6 +1308,11 @@ exit 1
             // It is the run of these texts, whatever becomes of the files. Of a run that somebody
             // else started nobody has the texts.
             let its = desk.places.studio_state.join("runs").join(&run);
+            // The engine tells the end of a run before it has written its state.
+            wait_for("its state", || {
+                let state = std::fs::read_to_string(its.join("state.json")).ok()?;
+                serde_json::from_str::<serde_json::Value>(&state).ok()
+            });
             let elsewhere = desk.folder.path().join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
             for name in ["state.json", "events.jsonl"] {
