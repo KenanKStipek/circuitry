@@ -51,5 +51,8 @@ describe("keys", () => {
   it("knows a text field", () => {
     expect(isTyping(document.createElement("input"))).toBe(true);
     expect(isTyping(document.createElement("button"))).toBe(false);
+    for (const type of ["radio", "checkbox"]) {
+      expect(isTyping(Object.assign(document.createElement("input"), { type }))).toBe(false);
+    }
   });
 });

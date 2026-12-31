@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
-from circuitry.ask.folder import all_runs
+from circuitry.ask.folder import QuestionsOfRun, all_runs
 
 from .on_terminal import OnTerminal
 from .test_ask_parity import electricity_binary  # noqa: F401  (the fixture)
@@ -107,8 +107,8 @@ class _Runs:
         )  # fmt: skip
         return done.returncode, " ".join((done.stderr + done.stdout).split())
 
-    def on_a_terminal(self, *args: str, cwd: Path) -> OnTerminal:
-        env = {**self._env, "TERM": "xterm-256color"}
+    def on_a_terminal(self, *args: str, cwd: Path, **env: str) -> OnTerminal:
+        env = {**self._env, "TERM": "xterm-256color", **env}
         return OnTerminal([*self._engines["cof"], *args], cwd=cwd, env=env, size=(80, 24))
 
     def start(self, engine: str, *args: str, cwd: Path | None = None, **env: str) -> subprocess.Popen[str]:
@@ -1006,6 +1006,123 @@ def test_the_next_question_is_asked_where_the_first_one_was_answered(runs: _Runs
     assert runs.log() == ["last"]
     # The first run went into a pipe, and this one doesn't.
     assert '"last_run"' not in terminal.written or engine == "electricity"
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_resume_of_a_run_that_is_there_names_it_as_cof_answer_takes_it(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n")
+    runs.start("cof", "doc.yml")
+    run_id = runs.asked().parent.name
+    code, said = runs.end(runs.start(engine, "--resume", run_id[:3]))
+    assert code != 0
+    assert f"This run is still there, and waits: answer it with cof answer {run_id[:8]}" in said
+    # Of two, nobody is told to answer the one that is found first.
+    held = QuestionsOfRun(f"{run_id[:3]}-another", dict)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("CIRCUITRY_QUESTIONS_DIR", str(runs.questions))
+        held.ask({"path": "prime.go"})
+        code, said = runs.end(runs.start(engine, "--resume", run_id[:3]))
+        held.close()
+    assert code != 0
+    assert f"Several runs begin with '{run_id[:3]}': give more of the id." in said
+
+
+_PAY_ANN_AND_BOB = "\n".join(
+    f"      - {{type: if, if: {{mode: cel, expr: 'true'}}, then: [{{type: tool, name: ok, provider: ask, "
+    f"params: {{question: Pay {who}?}}}}]}}"
+    for who in ("Ann", "Bob")
+)
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_form_for_one_of_two_questions_at_one_path_names_the_new_one(
+    runs: _Runs, engine: str, tmp_path: Path
+) -> None:
+    document = f"effects:\n  - type: dynamic\n    name: both\n    flow: tree\n    effects:\n{_PAY_ANN_AND_BOB}\n"
+    (runs.work / "doc.yml").write_text(document)
+
+    def asks_both() -> dict[str, str]:
+        """The number of each question, once the run that is there has asked both."""
+        until = time.monotonic() + _DEADLINE_S
+        while time.monotonic() < until:
+            found = {}
+            for file in runs.shown("question.json"):
+                with contextlib.suppress(FileNotFoundError):
+                    question = json.loads(file.read_text())
+                    if question["id"].startswith(file.parts[-3]):
+                        found[question["form"]["title"]] = file.parts[-2]
+            if len(found) == 2:
+                return found
+            time.sleep(0.02)
+        raise AssertionError(f"the two questions never came: {runs.shown('question.json')}")
+
+    run = runs.start(engine, "doc.yml")
+    numbers = asks_both()
+    runs.dies(run)
+    earlier = runs.folder().name
+    step = f"prime.both.ok#{numbers['Pay Bob?']}"
+    terminal = runs.on_a_terminal("answer", earlier, "--step", step, cwd=tmp_path)
+    try:
+        terminal.shows("Pay Bob?")
+        terminal.type("typed")
+        terminal.shows("typed")
+        runs.start(engine, "--resume", earlier)
+        assert terminal.ends() == 1
+        [folder] = runs.questions.iterdir()
+        now = asks_both()
+        assert not set(now.values()) & set(numbers.values())
+        told = " ".join(terminal.screen.split())
+        assert f"It has asked at prime.both.ok again: cof answer {folder.name[:8]}" in told
+    finally:
+        terminal.close()
+    code, said = runs.answering(folder.name[:8], "yes", "--step", f"prime.both.ok#{now['Pay Bob?']}", cwd=tmp_path)
+    assert code == 0, said
+    assert f"no step '{step}' waits" in runs.answering(folder.name[:8], "yes", "--step", step, cwd=tmp_path)[1]
+
+
+def _question_of(runs: _Runs, earlier: str) -> Path:
+    """The folder of the question, once the run that goes on after *earlier* has asked it."""
+    until = time.monotonic() + _DEADLINE_S
+    while time.monotonic() < until:
+        for file in runs.shown("question.json"):
+            with contextlib.suppress(FileNotFoundError):
+                if file.parts[-3] != earlier and json.loads(file.read_text())["id"].startswith(file.parts[-3]):
+                    return file.parent
+        time.sleep(0.02)
+    raise AssertionError(f"no other run asks after {earlier}")
+
+
+@pytest.mark.parametrize("forms", ["drawn", "plain"])
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_form_goes_along_when_somebody_else_goes_on_with_the_run(
+    runs: _Runs, engine: str, forms: str, tmp_path: Path
+) -> None:
+    fields = "{why: {question: Why?}, how: {question: How?}}"
+    ask = f"{{type: tool, name: go, provider: ask, params: {{countdown: 2h, fields: {fields}}}}}"
+    says = _writes("says", "{{prime.go.value.why}}-{{prime.go.value.how}}")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {ask}\n  - {says}\n")
+    run = runs.start(engine, "doc.yml")
+    earlier = runs.asked().parent.name
+    runs.dies(run)
+    terminal = runs.on_a_terminal("answer", cwd=tmp_path, CIRCUITRY_FORMS=forms)
+    try:
+        terminal.shows("Why?")
+        terminal.type("typed-before\r")
+        terminal.shows("How?", "typed-before")
+        goes_on = runs.start(engine, "--resume", earlier)
+        question = _question_of(runs, earlier)
+        # It has gone along: what was typed counts there, too, so the countdown stands.
+        terminal.waits_for((question / "hold.json").exists, "the countdown stands in the run that goes on")
+        terminal.type("typed-after\r")
+        if forms == "plain":
+            terminal.shows("Your answers:")
+            terminal.type("\r")
+        assert terminal.ends() == 0
+        assert f"doc.yml ({question.parent.name[:8]}): prime.go has its answer: why: typed-before" in terminal.screen
+    finally:
+        terminal.close()
+    code, said = runs.end(goes_on)
+    assert (code, runs.log()) == (0, ["typed-before-typed-after"]), said
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])

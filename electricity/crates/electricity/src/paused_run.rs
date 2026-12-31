@@ -50,14 +50,15 @@ pub fn find_paused(run_id: &str) -> Result<Option<WaitingRun>, String> {
     {
         return Ok(Some(named.swap_remove(exact)));
     }
-    if named.len() > 1 {
+    if named.len() > 1 || (named.is_empty() && there.len() > 1) {
         return Err(format!(
             "Several runs begin with '{run_id}': give more of the id."
         ));
     }
-    if named.is_empty() && !there.is_empty() {
+    if let (None, Some(run)) = (named.first(), there.first()) {
+        let id: String = text_of(run, "run_id").chars().take(8).collect();
         return Err(format!(
-            "This run is still there, and waits: answer it with cof answer {run_id}"
+            "This run is still there, and waits: answer it with cof answer {id}"
         ));
     }
     Ok(named.pop())

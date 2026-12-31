@@ -409,6 +409,21 @@ describe("the commands", () => {
     expect(studio.paletteOpen()).toBe(true);
   });
 
+  it("of the window before a run start it once, whether the menu, the page or both hear them", async () => {
+    for (const heardBy of [["menu"], ["menu", "page"], ["page", "menu"]]) {
+      const startRun = vi.fn<Core["startRun"]>(async () => "issue");
+      const { press, chooseInMenu, studio } = await open({ core: { startRun } });
+      await press("o", { ctrlKey: true });
+      await vi.waitFor(() => expect(studio.writing.documentPath()).toBe("issue.yml"));
+      await studio.runDocument();
+      (await screen.findByRole("textbox", { name: "issue optional" })).focus();
+      const hear = (by: string) => (by === "menu" ? chooseInMenu("run.start") : press("Enter", { ctrlKey: true }));
+      await Promise.all(heardBy.map(hear));
+      expect(startRun, heardBy.join()).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+  });
+
   it("can't be started past an open dialog, except the one that opened it", async () => {
     const { press, chooseInMenu, studio } = await open();
     for (const [opener, isOpen] of [

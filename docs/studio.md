@@ -117,12 +117,19 @@ A mistake is said under its line, in the words of `cof check`, with a fix where 
 
 ## Running a document
 
-Press **▶ Run**. The Studio saves the document, runs it, and shows each step while it works, what every step wrote, and what the run used. **■ Stop** ends a run, and the earlier ones stay in the list on the **Runs** screen. A run goes on when you close the window; if you quit the Studio, it asks what to do with it.
+Press **▶ Run**. The Studio saves the document and every open file that it uses, runs it, and shows each step while it works, what every step wrote, and what the run used. **■ Stop** ends a run, and the earlier ones stay in the list on the **Runs** screen. A run goes on when you close the window; if you quit the Studio, it asks what to do with it.
+
+A run reads the files on the disk, so what you have typed is saved first: in the document, in the files that its prompts are in, and in the documents that it uses. Other open files stay as they are. You can still undo what you typed.
+
+- **Another program has changed one of these files meanwhile.** Nothing runs. The Studio shows the file, and you choose between the two texts.
+- **Only the run knows which files it reads**, for example because a path has a tag in it, or because a tool can read files. If an open file isn't saved then, the window before the run names it.
+
+The same is so for **▶ Run Again**, and before you try a step or go on from one.
 
 Before a document runs, the Studio asks what there is to ask:
 
 - **It needs more than a model**, for example to start programs or to reach other computers. The Studio lists what it needs, and which step needs it. Nothing runs until you press **Allow and Run**. Your yes holds for this document until it needs something else.
-- **It has inputs.** There is a field for each, with what you gave the last time.
+- **It has inputs.** There is a field for each, with what you gave the last time. Enter goes to the next field, and at last to the button. Shift+Enter begins a new line, and in a field with several lines Enter does so too. `⌘↵` (on Windows and Linux `Ctrl+Enter`) runs it from anywhere in the window.
 - **It runs with `cof`.** Nothing is wrong with it: [it has something that `electricity` doesn't have yet](#a-document-that-runs-with-cof).
 
 It runs with the config and the keys that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
@@ -165,7 +172,7 @@ To try a step or to go on from one, `cof` has to be 0.4.0 or newer.
 
 The window before a run says which model it will have, and where that comes from: `qwen3:8b Ollama, from your settings`. If there is nothing to ask, **▶ Run** starts at once; the arrow beside it, **Run With…** (`⇧⌘↵`, on Windows and Linux `Ctrl+Shift+Enter`), opens the window anyway. When the pointer rests on **▶ Run**, its hint has the model too.
 
-**Change…** opens the list of models. Type a part of a name, choose with the arrow keys, and press Enter. The list has:
+**Change…** opens the list of models. Type a part of a model's name, or the beginning of its adapter's, choose with the arrow keys, and press Enter. The list has:
 
 - the models of Ollama on this computer, and those that your settings name,
 - what `pi` and Claude Code have, if they are installed. The Studio asks them once at its start, which takes some seconds, and again with **Look Again**,
@@ -207,7 +214,7 @@ A document can ask you something in the middle of a run, with an [`ask`](plugins
 
 - **On the Flow,** the form takes the place of the step's details, and the step says **waits for you**. A question that comes up while you look at the run is selected at once, unless you are typing somewhere else.
 - **On the Runs screen,** **Waiting for You** is on top, with every question on this computer, the oldest first. A run that you started in a terminal is there too.
-- **On every other screen,** the first line of the window says what waits and for how long. `a` leads there from anywhere, and from one question to the next.
+- **On every other screen,** the first line of the window says what waits and for how long. `a` leads there from anywhere, and from one question to the next, also after `esc`. While you type in a field, it is a letter.
 - **While the window is in the background,** the app's icon asks for your attention once for each question. On macOS it has the number of questions, on Windows a dot, and on Linux the number where the desktop can show it.
 
 In the form, `1` to `9` choose, and Tab goes to the next field. A field with more than eight options has a line to search in. `⌘↵` (on Windows and Linux `Ctrl+Enter`) sends the answer, or goes to the next page of a form that has several. If something is missing or doesn't fit, the form says so at the field, and nothing is sent.
@@ -240,7 +247,7 @@ A step that didn't do what you want can be tried again without the rest of the d
 **`r`, Try Step**, on the Flow, in the Store, or in the Write screen for a step that has run. On the left is the step's prompt, which you can change, and what the step read in the run. On the right are the replies side by side, the run's own first, each with its time, tokens and cost, and with what the question right after it answers.
 
 - `⌘↵` tries the step with the prompt as it is now, and with the model of the selected reply. For the run's own reply that is the model that it had, also when you have chosen another one for the document since. `m` opens the same list of models as before a run. Up to four tries go at once.
-- `⌘S`, **Keep This Prompt**, puts your prompt into the document, or into the file that has it. Nothing else in that file changes. It is one step to undo in the Write screen, and it isn't saved until you save it. The prompt of a library document can't be kept.
+- `⌘S`, **Keep This Prompt**, puts your prompt into the document, or into the file that has it. Nothing else in that file changes. It is one step to undo in the Write screen, and it isn't saved until you save it or run the document. The prompt of a library document can't be kept.
 - `g`, **Go On with This Reply**, starts a new run that has this reply in place of the old one.
 - `s` stops a try, and `x` closes it, which deletes it. The others stay with the run until you close them.
 

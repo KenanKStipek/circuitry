@@ -263,8 +263,9 @@ def test_another_terminal_answers_with_cof_answer(
         finally:
             other.close()
         assert other.screen.startswith("\ndoc.yml asks at prime.go:\ngo\n\nWithout an answer, this step fails in ")
-        assert "Ctrl-D leaves the question open.\n" in other.screen
-        assert other.screen.endswith("\nprime.go has its answer: a: from elsewhere; b: sub/x.txt\n")
+        assert "Ctrl-D leaves the question open, and so does Ctrl-C.\n" in other.screen
+        shown = re.sub(r"\([0-9a-f]{8}\)", "(RUN)", other.screen)
+        assert shown.endswith("\ndoc.yml (RUN): prime.go has its answer: a: from elsewhere; b: sub/x.txt\n")
         assert node_at(run.ends(), "go")["value"] == {"a": "from elsewhere", "b": "sub/x.txt"}
         screens.append(run.screen)
     assert screens[0] == screens[1]
@@ -283,6 +284,8 @@ def test_cof_answer_can_be_left(start: Start, tmp_path: Path, monkeypatch: pytes
             other.see("This needs an answer.")
             other.type(key)
             assert other.ends() == (0 if key == "\x04" else 130)
+            last = other.screen.splitlines()[-1]
+            assert re.fullmatch(r"doc\.yml \([0-9a-f]{8}\) still waits: this step fails in (2h|1h59m\d+s)\.", last), last
         finally:
             other.close()
         [waiting] = waiting_runs()

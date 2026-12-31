@@ -6,7 +6,7 @@ import { visible } from "../kit/quoted";
 import { wordsOf } from "../kit/words-of";
 import { Leaves, ModelLine } from "../models/ModelLine";
 import { ModelList } from "../models/ModelList";
-import { WhatItNeeds } from "../runs/RunDialog";
+import { NotSaved, WhatItNeeds } from "../runs/RunDialog";
 import { canRun, RunsWithCof } from "../runs/RunsWithCof";
 import { useStudio } from "../studio";
 import type { StartAsked } from "./trying";
@@ -87,13 +87,18 @@ function StartForm(props: { asked: StartAsked }) {
   };
   let form!: HTMLFormElement;
   const field = () => form.querySelector<HTMLTextAreaElement>(".start-value");
+  let isStarting = false;
   const start = async () => {
-    if (!canStart()) return;
+    // The native menu and the page can both hear the same key press.
+    if (!canStart() || isStarting) return;
     const value: GoOnWith | undefined = choice() ? (own() ? { value: typed } : "nothing") : undefined;
+    isStarting = true;
     try {
       await studio.startAskedOver(value);
     } catch (problem) {
       setError(wordsOf(problem));
+    } finally {
+      isStarting = false;
     }
   };
   onSettled(() => {
@@ -160,6 +165,7 @@ function StartForm(props: { asked: StartAsked }) {
         <Show when={props.asked.what !== "try"} fallback={<Leaves model={before().run.model} />}>
           <ModelLine model={before().run.model} />
         </Show>
+        <NotSaved all={props.asked.unsaved} />
         <Notes notes={before().notes} />
         <Show when={before().run.not_fetched.length > 0}>
           <h3 class="sub">Not fetched yet</h3>

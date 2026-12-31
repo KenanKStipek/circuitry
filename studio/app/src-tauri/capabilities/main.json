@@ -53,6 +53,7 @@
     "allow-dismiss-run",
     "allow-run-document",
     "allow-last-run",
+    "allow-unsaved-used",
     "allow-before-go-on",
     "allow-go-on",
     "allow-earlier-line",
