@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Golden `--out`/stdout for every one of `electricity::run_orchestration`'s
+"""Golden stdout for every one of `electricity::run_orchestration`'s
 own pre-execution failure paths (issue #431's run-wiring steps 5-14; PR
 #441), built on `_run_corpus.py` the same way
 `generate_vm_run_corpus.py` is.
@@ -11,9 +11,10 @@ which is exercised by `generate_vm_run_corpus.py`'s own cases instead.
 `electricity-config`'s own `generate_config_corpus.py` already covers
 `resolve_config`/`effective_settings`/`validate_complexity`/
 `validate_persistence` at the unit level (defaults/user-file/env-overlay
-included); this generator is about the *run-level* `--out` shape each
+included); this generator is about the *run-level* summary that each
 of those failures (and the structural/compile/group ones that crate
-doesn't reach at all) actually leaves behind, not the error text alone.
+doesn't reach at all) prints, not the error text alone. None of them writes
+`--out`: the run never began (#1275).
 
 Must be run with Python 3.11 (`actions/setup-python`
 3.11 in CI). Usage:
