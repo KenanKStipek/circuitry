@@ -334,12 +334,9 @@ async fn tree_registers_every_branch_before_dispatch_and_clears_at_merge() {
 
 #[tokio::test]
 async fn a_tree_cancelled_before_any_branch_starts_still_clears_its_overlay() {
-    // PR #549: a cancelled tree never merges
-    // (cof's own no-state-write cancellation contract), but
-    // `clear_tree_branches` must still fire -- left registered, a
-    // still-coalescing `--live-state` mirror would keep overlaying
-    // branch content that is never going to reach `--out` at all,
-    // until the run's own final `close()` write overwrites it.
+    // PR #549: left registered, a still-coalescing `--live-state` mirror
+    // would keep laying the branches over the group's node, which has what
+    // they did once they are merged.
     let store = Store::new();
     let token = CancellationToken::new();
     token.request(2); // SIGINT, already set before the tree even dispatches

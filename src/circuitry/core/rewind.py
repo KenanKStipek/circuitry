@@ -275,6 +275,7 @@ def _reopen(node: dict[str, Any], left: Mapping[str, Any]) -> None:
     meta["completed_at"] = None
     meta["error"] = None
     meta.pop("finally_error", None)
+    meta.pop("child_finished", None)
 
 
 def _reached_names(

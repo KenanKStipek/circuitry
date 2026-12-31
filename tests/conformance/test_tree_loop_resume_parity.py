@@ -53,9 +53,13 @@ effects:
 def _open_questions(runs: _Runs) -> dict[str, Path]:  # noqa: F811
     """The folders of the questions that wait, by the path of their step."""
     found = {}
-    for question in runs.questions.glob("*/[0-9]*/question.json"):
-        if not (question.parent / "answer.json").exists():
-            found[json.loads(question.read_text())["path"]] = question.parent
+    for question in runs.shown("question.json"):
+        try:
+            path = json.loads(question.read_text())["path"]
+        except FileNotFoundError:
+            continue  # It has its answer, and went just now.
+        if not (question.parent / "answer.json").exists() and question.exists():
+            found[path] = question.parent
     return found
 
 
@@ -113,7 +117,10 @@ def test_each_file_is_asked_about_once_and_uploaded_once(
         assert meta["finished_passes"] == meta["completed_passes"] == [0, 1, 3, 4]
         run = runs.start(second, "doc.yml", "--state", str(out), "--resume", "x", *shown)
     else:
-        run = runs.start(second, "--resume", runs.folder().name, *shown)
+        before = runs.folder()
+        run = runs.start(second, "--resume", before.name, *shown)
+        # Its questions are there all the time, but the folder gets the name of the new run.
+        _until(lambda: not before.exists(), "the run that goes on")
     _until(lambda: len(_open_questions(runs)) == 2, "the two questions, once more")
     assert sorted(_open_questions(runs)) == ["prime.files.iter_2.ok", "prime.files.iter_5.ok"]
     for index in (5, 2):

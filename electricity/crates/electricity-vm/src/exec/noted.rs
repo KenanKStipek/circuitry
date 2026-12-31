@@ -205,8 +205,7 @@ pub(crate) fn begin_step(
     let is_last = with_writes(store, &place.node, |writes| {
         writes::last_write(writes, &place.key, name).and_then(writes::by) == Some(&place.key)
     });
-    // A branch of a tree that hasn't finished begins without its node if another one
-    // has a step with that name.
+    // The state can be saved after the step was noted, and before it has a node.
     let is_there = matches!(store.child(parent, &key(name)), Ok(Some(_)));
     if is_last != Some(true) || place.shared_since.is_some() || !is_there {
         note(store, parent, name, place);
@@ -266,10 +265,9 @@ pub(crate) fn written_from(
     holder: &NodeRef,
     place: &str,
     name: &str,
-    in_branch: bool,
 ) -> WrittenFrom {
     with_writes(store, holder, |writes| {
-        writes::written_from(writes, place, name, in_branch)
+        writes::written_from(writes, place, name)
     })
     .unwrap_or(WrittenFrom::Unknown)
 }
@@ -288,11 +286,10 @@ pub(crate) fn take_back_from(
     nodes: &NodeRef,
     place: &str,
     name: &str,
-    in_branch: bool,
 ) -> bool {
     let taken = with_writes(store, holder, |writes| {
         writes::last_write(writes, place, name)?;
-        let is_later = |by: &str, _: i64| writes::is_from(by, place, in_branch);
+        let is_later = |by: &str, _: i64| writes::is_from(by, place);
         Some(writes::take_back(writes, place, name, &is_later, None))
     });
     match taken.flatten() {

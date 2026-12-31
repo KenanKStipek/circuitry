@@ -252,18 +252,16 @@ def test_cancel_tree_dynamic_stops_promptly(
 
     state = json.loads(out_path.read_text(encoding="utf-8"))
     d1 = state["prime"]["d1"]
-    # A cancelled tree-flow step is not merged (#356's own acceptance
-    # criteria): tree branches write into their own isolated Store, folded
-    # into the parent only *after* every branch finishes — skipped
-    # entirely once cancellation raises past that merge. A branch already
-    # running when the signal landed (b0, b1) is exactly as absent from
-    # the committed state as one that was never even dequeued (b2, b3).
-    assert "b0" not in d1
-    assert "b1" not in d1
+    # The dynamic has what its branches have done, as a chain has it after a
+    # stop (#1238): b0 and b1 were cut off, b2 and b3 never began.
+    for name in ("b0", "b1"):
+        meta = d1[name]["meta"]
+        assert meta["created_at"]
+        assert not meta["completed_at"]
     assert "b2" not in d1
     assert "b3" not in d1
-    # The dynamic's own node still finalizes (unlike its isolated
-    # children): meta.completed_at/error are set and `finally:` still ran.
+    # The dynamic's own node still finalizes: meta.completed_at/error are
+    # set and `finally:` still ran.
     assert d1["meta"]["completed_at"]
     # Never empty (#356 follow-up) — an empty meta.error would make this
     # dynamic look finished-ok to `cof run --resume`'s own

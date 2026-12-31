@@ -3,9 +3,9 @@
 
     python studio/scripts/record-runs.py path/to/electricity [name]...
 
-Runs the document of each folder in studio/crates/studio-core/tests/runs that has a replies.yaml,
-with the scripted adapter and a home folder of its own, and puts its events and its result there.
-What the run asks a person is answered from answers.yaml.
+Runs the document of each folder in studio/crates/studio-core/tests/runs and more-runs that has a
+replies.yaml, with the scripted adapter and a home folder of its own, and puts its events and its
+result there. What the run asks a person is answered from answers.yaml.
 
 A folder in studio/crates/studio-core/tests/from-a-step has a start.json instead: the recorded run
 and the step that this one starts from, with a value, or as a try with another prompt and model, and
@@ -30,6 +30,7 @@ import yaml
 
 TESTS = Path(__file__).parents[1] / "crates/studio-core/tests"
 RUNS = TESTS / "runs"
+MORE_RUNS = TESTS / "more-runs"
 FROM_A_STEP = TESTS / "from-a-step"
 # More than any system gives to a process: the recording must never seem to go on.
 NO_PROCESS = 2_000_000_000
@@ -82,7 +83,7 @@ def record(electricity: Path, folder: Path) -> None:
         }
         (here / "config.json").write_text(json.dumps(config))
         run = start(electricity, here, document.name)
-        if folder.name == "stopped":
+        if folder.name in ("stopped", "stopped-branches"):
             time.sleep(1)
             run.send_signal(signal.SIGINT)
         answers = folder / "answers.yaml"
@@ -240,7 +241,7 @@ def main() -> None:
         return
     electricity, *names = sys.argv[1:]
     program = Path(electricity).resolve()
-    for folder in sorted([*RUNS.iterdir(), *FROM_A_STEP.iterdir()]):
+    for folder in sorted([*RUNS.iterdir(), *MORE_RUNS.iterdir(), *FROM_A_STEP.iterdir()]):
         if names and folder.name not in names:
             continue
         if (folder / "start.json").exists():
