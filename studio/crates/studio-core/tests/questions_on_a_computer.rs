@@ -1293,35 +1293,44 @@ exit 1
             assert_eq!(cannot.start_at.as_deref(), Some("prime.last"));
             assert!(cannot.text.contains("Start at last"), "{cannot:?}");
 
-            // It is the run of these texts, whatever becomes of the files.
-            for name in ["parts/person.yml", "parts/sure.yml", "library/end.yml"] {
-                let file = document.with_file_name(name);
-                let text = "effects: [{type: yield, name: new, template: x}]";
-                std::fs::write(file, text).unwrap();
-            }
-            drop(page);
-            let mut page = desk.open();
-            page.runs.open(&run).unwrap();
-            page.wait("its view", |page| page.view.is_some());
-            assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
-            let drawn = page.runs.document(&run).unwrap().unwrap();
-            assert_eq!(drawn.left_out, [""; 0]);
-
-            // Of a run that somebody else started nobody has the texts.
+            // It is the run of these texts, whatever becomes of the files. Of a run that somebody
+            // else started nobody has the texts.
             let its = desk.places.studio_state.join("runs").join(&run);
             let elsewhere = desk.folder.path().join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
             for name in ["state.json", "events.jsonl"] {
                 std::fs::copy(its.join(name), elsewhere.join(name)).unwrap();
             }
-            let other = page.runs.choose_files(&elsewhere).unwrap();
-            page.view = None;
-            page.runs.open(&other).unwrap();
-            page.wait("the other view", |page| page.view.is_some());
-            let drawn = page.runs.document(&other).unwrap().unwrap();
-            assert_eq!(drawn.left_out, ["mine:end", "parts/person.yml"]);
-            let last = &drawn.outline.steps[1];
-            assert!(last.uses.is_some() && last.steps.is_empty(), "{last:?}");
+            drop(page);
+            for becomes in ["another", "gone"] {
+                for name in ["parts/person.yml", "parts/sure.yml", "library/end.yml"] {
+                    let file = document.with_file_name(name);
+                    let text = "effects: [{type: yield, name: new, template: x}]";
+                    match becomes {
+                        "gone" => std::fs::remove_file(file).unwrap(),
+                        _ => std::fs::write(file, text).unwrap(),
+                    }
+                }
+                let mut page = desk.open();
+                page.runs.open(&run).unwrap();
+                page.wait("its view", |page| page.view.is_some());
+                assert_eq!(at_the_end(&page), with(&ended), "{engine:?}, {becomes}");
+                let drawn = page.runs.document(&run).unwrap().unwrap();
+                assert_eq!(drawn.left_out, [""; 0], "{engine:?}, {becomes}");
+
+                let other = page.runs.choose_files(&elsewhere).unwrap();
+                page.view = None;
+                page.runs.open(&other).unwrap();
+                page.wait("the other view", |page| page.view.is_some());
+                let drawn = page.runs.document(&other).unwrap().unwrap();
+                assert_eq!(
+                    drawn.left_out,
+                    ["mine:end", "parts/person.yml"],
+                    "{becomes}"
+                );
+                let last = &drawn.outline.steps[1];
+                assert!(last.uses.is_some() && last.steps.is_empty(), "{last:?}");
+            }
         }
     }
 

@@ -125,11 +125,11 @@ Before a document runs, the Studio asks what there is to ask:
 - **It has inputs.** There is a field for each, with what you gave the last time.
 - **It runs with `cof`.** Nothing is wrong with it: [it has something that `electricity` doesn't have yet](#a-document-that-runs-with-cof).
 
-If the document has an error, this window says which, and **Show It in Write** goes there. You can run the document all the same. A run that is refused before its first step says why on the Flow, and under its line on the **Runs** screen.
+If the document has an error, this window says which, and **Show It in Write** goes there. You can run the document all the same. When there is nothing to ask, no window opens, also if there is an error. A run that is refused before its first step says why on the Flow, and under its line on the **Runs** screen.
 
 It runs with the config and the keys that you use in a terminal. If you have no config yet, [Configuration](guidebook/11-configuration.md) says what goes in there.
 
-The Flow also shows the steps of the documents that this one uses, each with its state, as they were when the run began. If you change such a document later, the run keeps the steps that it had. Of a run that you started in `osi` or in a terminal nobody has kept them: then the Flow names the documents that have changed since, and leaves their steps out.
+The Flow also shows the steps of the documents that this one uses, each with its state, as they were when the run began. If you change, move or delete such a document later, the run keeps the steps that it had. Of a run that you started in `osi` or in a terminal nobody has kept them: then the Flow names the documents that have changed since or are gone, and leaves their steps out.
 
 ### A document that runs with `cof`
 

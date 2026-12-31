@@ -622,6 +622,22 @@ pub struct UsedText {
     pub text: String,
 }
 
+/// A `use` step whose document isn't where a run would find it.
+struct MissingUse {
+    /// As in [`UsedDocument`].
+    steps: Vec<UseStep>,
+    /// What the states of the run had for it when the plan was made. Nothing when
+    /// no run is known to have found it either.
+    ran: RecordedHashes,
+}
+
+impl MissingUse {
+    /// Whether the run found it after the plan was made.
+    fn was_found_since(&self, state: &Value) -> bool {
+        self.ran.is_empty() && !text_of_run::recorded_hashes(state, &self.steps).is_empty()
+    }
+}
+
 /// The document of a `use` step.
 struct UsedDocument {
     /// The `use` steps that lead to it, the step itself last.
@@ -637,7 +653,7 @@ struct UsedDocument {
 impl UsedDocument {
     /// As the step writes it.
     fn name(&self) -> &str {
-        self.steps.last().map_or("", |step| &step.document)
+        document_of(&self.steps)
     }
 
     fn note_what_ran(&mut self, state: &Value) {
@@ -653,6 +669,11 @@ impl UsedDocument {
     fn is_another_than(&self, ran: &RecordedHashes) -> bool {
         ran.values().any(|ran| Some(ran) != self.digest.as_ref())
     }
+}
+
+/// The document that the last of *steps* names, as it writes it.
+fn document_of(steps: &[UseStep]) -> &str {
+    steps.last().map_or("", |step| &step.document)
 }
 
 /// What [`PlanTree::look_again`] found.
@@ -746,6 +767,7 @@ pub struct PlanTree {
     used_documents: Vec<UsedDocument>,
     /// Those left out of the plan because the run used another text of theirs.
     changed_uses: Vec<UsedDocument>,
+    missing_uses: Vec<MissingUse>,
     /// Those that are in the plan, and were written since.
     changed_since: Vec<String>,
     /// The hash of the text that this is the plan of; without that text, of the
@@ -774,6 +796,7 @@ impl PlanTree {
             uncompiled_uses: Vec::new(),
             used_documents: Vec::new(),
             changed_uses: Vec::new(),
+            missing_uses: Vec::new(),
             changed_since: Vec::new(),
             document_hash: None,
             not_the_text: None,
@@ -1019,6 +1042,7 @@ impl PlanTree {
         let mut uncompiled_uses = Vec::new();
         let mut used_documents = Vec::new();
         let mut changed_uses = Vec::new();
+        let mut missing_uses = Vec::new();
         let mut use_steps = Vec::new();
         let libraries = Libraries {
             registry: Registry::from_runtime(runtime).ok(),
@@ -1048,6 +1072,7 @@ impl PlanTree {
             uncompiled_uses: &mut uncompiled_uses,
             used_documents: &mut used_documents,
             changed_uses: &mut changed_uses,
+            missing_uses: &mut missing_uses,
             use_steps: &mut use_steps,
             before,
             loader,
@@ -1077,6 +1102,7 @@ impl PlanTree {
             uncompiled_uses,
             used_documents,
             changed_uses,
+            missing_uses,
             changed_since: Vec::new(),
             document_hash: None,
             not_the_text: None,
@@ -1108,6 +1134,10 @@ impl PlanTree {
                 .used_documents
                 .iter()
                 .any(|used| used.is_another_than(&text_of_run::recorded_hashes(state, &used.steps)))
+            && !self
+                .missing_uses
+                .iter()
+                .any(|used| used.was_found_since(state))
     }
 
     /// Keeps what *state* says of the used documents, for when a later one
@@ -1121,9 +1151,14 @@ impl PlanTree {
 
     /// What is known of the document that *steps* lead to.
     fn what_ran(&self, steps: &[UseStep]) -> RecordedHashes {
-        let mut used = self.used_documents.iter().chain(&self.changed_uses);
-        let used = used.find(|used| used.steps == steps);
-        used.map(|used| used.ran.clone()).unwrap_or_default()
+        let used = self.used_documents.iter().chain(&self.changed_uses);
+        let used = used.map(|used| (&used.steps, &used.ran));
+        let missing = self
+            .missing_uses
+            .iter()
+            .map(|used| (&used.steps, &used.ran));
+        let known = used.chain(missing).find(|(its, _)| *its == steps);
+        known.map(|(_, ran)| ran.clone()).unwrap_or_default()
     }
 
     /// Reads the documents of the run of *state* again. The plan stays as it is:
@@ -1183,18 +1218,24 @@ impl PlanTree {
     }
 
     /// The hash of each document that a step uses, as a run has it in its state,
-    /// and the document's file. Those that come with electricity aren't there.
-    pub fn used_hashes(&self) -> Vec<(&Path, &str)> {
+    /// the document's file, and the `use` steps that lead to it. Those that come with
+    /// electricity aren't there.
+    pub fn used_hashes(&self) -> Vec<(&Path, &str, &[UseStep])> {
         let used = self.used_documents.iter();
         let used = used.filter(|used| BundledPath::of(&used.child.file).is_none());
-        let used = used.filter_map(|used| Some((&*used.child.file, used.digest.as_deref()?)));
+        let used = used
+            .filter_map(|used| Some((&*used.child.file, used.digest.as_deref()?, &*used.steps)));
         used.collect()
     }
 
-    /// The documents, as their steps write them, whose steps aren't in the plan,
-    /// for the run used another text than the one that is there.
+    /// The documents, as their steps write them, that the run used and whose steps
+    /// aren't in the plan: the text that is there is another one, or there is none.
     pub fn left_out(&self) -> impl Iterator<Item = &str> {
-        self.changed_uses.iter().map(UsedDocument::name)
+        let missing = self.missing_uses.iter();
+        let missing = missing.filter(|used| !used.ran.is_empty());
+        let missing = missing.map(|used| &used.steps);
+        let left_out = self.changed_uses.iter().map(|used| &used.steps);
+        left_out.chain(missing).map(|steps| document_of(steps))
     }
 
     /// Every `use` step whose child document doesn't compile
@@ -1348,6 +1389,7 @@ struct WalkCtx<'a> {
     uncompiled_uses: &'a mut Vec<UncompiledUse>,
     used_documents: &'a mut Vec<UsedDocument>,
     changed_uses: &'a mut Vec<UsedDocument>,
+    missing_uses: &'a mut Vec<MissingUse>,
     /// The `use` steps that the walk is in, from the outside.
     use_steps: &'a mut Vec<UseStep>,
     before: RanBefore<'a>,
@@ -2165,6 +2207,32 @@ struct UseChild {
 }
 
 impl UseChild {
+    /// The document at *file*, which a step names by its path.
+    fn at_path(file: PathBuf, ctx: &WalkCtx) -> Self {
+        let runtime = ctx.libraries.runtime;
+        let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
+        let came_in = match is_entry {
+            true => Some(library::library_root(&file, runtime)),
+            false => ctx.came_in.map(Path::to_path_buf),
+        };
+        UseChild {
+            file,
+            came_in,
+            is_entry,
+            kept: None,
+        }
+    }
+
+    /// The document of a library, which has it at *file*.
+    fn of_library(file: PathBuf, ctx: &WalkCtx) -> Self {
+        UseChild {
+            came_in: Some(library::library_root(&file, ctx.libraries.runtime)),
+            file,
+            is_entry: true,
+            kept: None,
+        }
+    }
+
     /// The folder that it came in along with the library's document that names
     /// it by its path.
     fn brought_in(&self) -> Option<&Path> {
@@ -2193,19 +2261,15 @@ impl UseChild {
         };
         let came_in = self.brought_in();
         loaded.confinement_root = child_confinement_root(&loaded.document_dir, runtime, came_in);
-        loaded.origin = DocumentOrigin::File {
-            document_dir: loaded.document_dir.clone(),
-            confinement_root: loaded.confinement_root.clone(),
+        loaded.origin = match &self.kept {
+            // The files with its prompts can be gone as well.
+            Some(_) => DocumentOrigin::Text,
+            None => DocumentOrigin::File {
+                document_dir: loaded.document_dir.clone(),
+                confinement_root: loaded.confinement_root.clone(),
+            },
         };
         Ok(loaded)
-    }
-
-    /// The text of it that ran in every pass, by the hashes in *ran*, or, as long as
-    /// those say nothing, the one that the run began with.
-    fn kept_text(&self, ran: &RecordedHashes, kept: &[KeptText]) -> Option<KeptText> {
-        let mut kept = kept.iter().filter(|kept| kept.file == self.file);
-        let kept = kept.find(|kept| ran.values().all(|ran| *ran == kept.hash))?;
-        kept.copy.is_file().then(|| kept.clone())
     }
 
     /// The hash that a run of it as it is now would write in its state. `None`
@@ -2241,6 +2305,47 @@ fn with_own_library(
     electricity_config::merge_runtime(config_runtime.as_ref(), Some(&own))
 }
 
+/// The first of the *kept* texts that ran in every pass, by the hashes in *ran*, or, as
+/// long as those say nothing, the first, with which the run began.
+fn kept_text<'k>(
+    mut kept: impl Iterator<Item = &'k KeptText>,
+    ran: &RecordedHashes,
+) -> Option<KeptText> {
+    let kept = kept.find(|kept| ran.values().all(|ran| *ran == kept.hash))?;
+    kept.copy.is_file().then(|| kept.clone())
+}
+
+/// The document of the `use` step that *steps* lead to, with the text that the run's
+/// folder has of it. That is known by the steps, for its file can be gone; or else by
+/// the file, when a document around it is another one than at the start.
+fn find_use_child_of_run(
+    source: &UseSource,
+    steps: &[UseStep],
+    ran: &RecordedHashes,
+    ctx: &WalkCtx,
+) -> Option<UseChild> {
+    let kept = ctx.before.kept.iter();
+    let of_steps = kept
+        .clone()
+        .filter(|kept| kept.used_by.iter().any(|its| its == steps));
+    if let Some(kept) = kept_text(of_steps, ran) {
+        let file = kept.file.clone();
+        let child = match source {
+            UseSource::Path(_) => UseChild::at_path(file, ctx),
+            _ => UseChild::of_library(file, ctx),
+        };
+        return Some(UseChild {
+            kept: Some(kept),
+            ..child
+        });
+    }
+    let child = find_use_child(source, ctx)?;
+    Some(UseChild {
+        kept: kept_text(kept.filter(|kept| kept.file == child.file), ran),
+        ..child
+    })
+}
+
 /// The document that a `use` step names, found in the engine's own
 /// order (cof's `core/use.py::UseRuntime._find_orchestration`,
 /// electricity's `exec/use_.rs::find_orchestration`): a `path:` on the disk, a
@@ -2257,19 +2362,8 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
         ),
         UseSource::Inline(_) | UseSource::InlineDocument(_) => return None,
     };
-    let runtime = ctx.libraries.runtime;
     if let Some(file) = file {
-        let is_entry = ctx.came_in.is_none() && library::is_cached(&file, runtime);
-        let came_in = match is_entry {
-            true => Some(library::library_root(&file, runtime)),
-            false => ctx.came_in.map(Path::to_path_buf),
-        };
-        return Some(UseChild {
-            file,
-            came_in,
-            is_entry,
-            kept: None,
-        });
+        return Some(UseChild::at_path(file, ctx));
     }
     let entry = ctx
         .libraries
@@ -2277,12 +2371,7 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
         .as_ref()?
         .resolve(reference?)
         .ok()??;
-    Some(UseChild {
-        came_in: Some(library::library_root(&entry.path, runtime)),
-        file: entry.path,
-        is_entry: true,
-        kept: None,
-    })
+    Some(UseChild::of_library(entry.path, ctx))
 }
 
 /// Compiles the document that a `use` step names and grafts its root's
@@ -2293,28 +2382,21 @@ fn find_use_child(source: &UseSource, ctx: &WalkCtx) -> Option<UseChild> {
 /// `use: inline` child. A compile error is kept in
 /// [`PlanTree::uncompiled_uses`] for osi to say, and one whose text isn't the
 /// one that the run used in `changed_uses` (issue #1225); a document osi doesn't
-/// find is not, since the run may find it from a working directory
-/// osi doesn't know.
+/// find is in `missing_uses`, of which osi says nothing, since the run may find it
+/// from a working directory osi doesn't know.
 fn try_graft_use(
     source: &UseSource,
     use_path: &EffectPath,
     trie: &mut TrieNode,
     ctx: &mut WalkCtx,
 ) {
-    let Some(mut child) = find_use_child(source, ctx) else {
-        return;
-    };
-    let real = document_path(&child.file);
-    if ctx.cycle_guard.contains(&real) {
-        return;
-    }
-    let path = display_path(use_path);
     let name = match source {
         UseSource::Path(name) | UseSource::Ref(name) | UseSource::Orchestration(name) => {
             name.clone()
         }
-        _ => path.clone(),
+        UseSource::Inline(_) | UseSource::InlineDocument(_) => return,
     };
+    let path = display_path(use_path);
     let mut steps = ctx.use_steps.clone();
     steps.push(UseStep {
         path: path.clone(),
@@ -2325,7 +2407,14 @@ fn try_graft_use(
     if let Some(state) = ctx.before.state {
         ran.extend(text_of_run::recorded_hashes(state, &steps));
     }
-    child.kept = child.kept_text(&ran, ctx.before.kept);
+    let Some(child) = find_use_child_of_run(source, &steps, &ran, ctx) else {
+        ctx.missing_uses.push(MissingUse { steps, ran });
+        return;
+    };
+    let real = document_path(&child.file);
+    if ctx.cycle_guard.contains(&real) {
+        return;
+    }
     let mut used = UsedDocument {
         ran,
         steps,
@@ -2388,6 +2477,7 @@ fn try_graft_use(
             uncompiled_uses: ctx.uncompiled_uses,
             used_documents: ctx.used_documents,
             changed_uses: ctx.changed_uses,
+            missing_uses: ctx.missing_uses,
             use_steps: ctx.use_steps,
             before: ctx.before,
             loader: ctx.loader,

@@ -145,7 +145,7 @@ pub struct RanDocument {
     pub path: Option<PathBuf>,
     pub outline: Outline,
     /// The documents that it uses, as its steps write them, whose steps aren't in the outline: the
-    /// files have changed since the run, and nobody has kept what ran.
+    /// files have changed since the run, or are gone, and nobody has kept what ran.
     pub left_out: Vec<String>,
 }
 

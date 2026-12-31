@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use electricity_compiler::file_cache;
 use oscilloscope_core::observe::now_rfc3339;
 use oscilloscope_core::plan::RunInputs;
-use oscilloscope_core::text_of_run::KeptText;
+use oscilloscope_core::text_of_run::{KeptText, UseStep};
 use oscilloscope_core::{registry, system};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -67,6 +67,8 @@ pub struct TextOfRun {
     pub hash: String,
     /// Its name in the folder.
     pub name: String,
+    /// The steps that run it, each with the `use` steps that it is in. None for the document's own.
+    pub used_by: Vec<Vec<UseStep>>,
 }
 
 /// What a try is of.
@@ -130,8 +132,17 @@ pub struct Launch<'a> {
 pub struct TextsAtStart {
     /// The hash of the document's own.
     hash: Option<String>,
-    /// Those that it uses: the document, its hash and its text.
-    used: Vec<(PathBuf, String, Vec<u8>)>,
+    /// Those that it uses.
+    used: Vec<UsedAtStart>,
+}
+
+#[derive(Debug, Clone)]
+struct UsedAtStart {
+    document: PathBuf,
+    hash: String,
+    text: Vec<u8>,
+    /// As in [`TextOfRun`].
+    used_by: Vec<Vec<UseStep>>,
 }
 
 impl TextsAtStart {
@@ -145,13 +156,17 @@ impl TextsAtStart {
             // The engine will say why.
             return Self::default();
         };
-        let mut used: Vec<(PathBuf, String, Vec<u8>)> = Vec::new();
-        for (document, hash) in plan.used_hashes() {
-            if used.iter().any(|(known, ..)| known == document) {
-                continue;
-            }
-            if let Ok(text) = file_cache::read_cached(document) {
-                used.push((document.to_path_buf(), hash.to_string(), text));
+        let mut used: Vec<UsedAtStart> = Vec::new();
+        for (document, hash, steps) in plan.used_hashes() {
+            if let Some(known) = used.iter_mut().find(|known| known.document == document) {
+                known.used_by.push(steps.to_vec());
+            } else if let Ok(text) = file_cache::read_cached(document) {
+                used.push(UsedAtStart {
+                    document: document.to_path_buf(),
+                    hash: hash.to_string(),
+                    text,
+                    used_by: vec![steps.to_vec()],
+                });
             }
         }
         TextsAtStart {
@@ -245,18 +260,20 @@ impl RunFolder {
             document: launch.document.to_path_buf(),
             hash: hash.clone(),
             name: name_of(&copy),
+            used_by: Vec::new(),
         });
         let mut texts = Vec::from_iter(own);
-        for (document, hash, text) in &launch.texts.used {
-            let extension = document.extension().unwrap_or("yml".as_ref());
+        for used in &launch.texts.used {
+            let extension = used.document.extension().unwrap_or("yml".as_ref());
             let name = Path::new(&format!("used-{}", texts.len())).with_extension(extension);
             let kept = private(&folder.path().join(&name));
-            let kept = kept.and_then(|mut file| file.write_all(text));
+            let kept = kept.and_then(|mut file| file.write_all(&used.text));
             kept.map_err(failed)?;
             texts.push(TextOfRun {
-                document: document.clone(),
-                hash: hash.clone(),
+                document: used.document.clone(),
+                hash: used.hash.clone(),
                 name: name.to_string_lossy().into_owned(),
+                used_by: used.used_by.clone(),
             });
         }
         if let Some(from) = &launch.from {
@@ -366,6 +383,7 @@ impl RunFolder {
                 file: text.document.clone(),
                 hash: text.hash.clone(),
                 copy: self.path.join(&text.name),
+                used_by: text.used_by.clone(),
             })),
             started_in: Some(self.note.started_in.clone()),
             engine: Some(self.note.engine.as_str().to_string()),

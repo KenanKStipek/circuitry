@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use electricity_compiler::{
-    CheckOptions, DocumentText, Loaded, RunCheckError, file_cache, library, prepare_document,
-    prepare_text,
+    CheckOptions, DocumentOrigin, DocumentText, Loaded, RunCheckError, file_cache, library,
+    prepare_document, prepare_text,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Where the document of a run is looked for.
@@ -23,8 +24,8 @@ pub struct DocumentOfRun {
     /// The run's folder, which can have a copy of the text ([`copy_in`]).
     pub run_dir: Option<PathBuf>,
     /// What else is known of the texts that the run began with. They count also when a
-    /// file with a prompt of theirs is another one by now, so it is only for a plan
-    /// whose prompts nobody is shown.
+    /// file with a prompt of theirs is another one by now, or gone, and none is read:
+    /// so it is only for a plan whose prompts nobody is shown.
     pub kept: Vec<KeptText>,
 }
 
@@ -37,6 +38,9 @@ pub struct KeptText {
     pub hash: String,
     /// Where the text is.
     pub copy: PathBuf,
+    /// Which steps ran it when the run began, each with the `use` steps that it is in,
+    /// from the outside. None for the document's own.
+    pub used_by: Vec<Vec<UseStep>>,
 }
 
 /// The copy of a run's text in its own folder. Circuitry Studio and
@@ -52,6 +56,8 @@ pub(crate) struct RunText {
     pub(crate) path: PathBuf,
     /// The file with the text, if it isn't the one at `path`.
     read_from: Option<PathBuf>,
+    /// It is a [`KeptText`]: it counts without the files with its prompts.
+    is_kept: bool,
 }
 
 impl RunText {
@@ -67,7 +73,11 @@ impl RunText {
             read_from: file.clone(),
         });
         if let Some(text) = text {
-            return prepare_text(path, text);
+            let mut loaded = prepare_text(path, text)?;
+            if self.is_kept {
+                loaded.origin = DocumentOrigin::Text;
+            }
+            return Ok(loaded);
         }
         let loaded = prepare_document(path, &CheckOptions::default())?;
         // The files with its prompts can be anywhere in the folder that it came in.
@@ -139,6 +149,7 @@ pub(crate) fn text_of_run(
     let file = |path: &Path| RunText {
         path: path.to_path_buf(),
         read_from: None,
+        is_kept: false,
     };
     let Some((state, ran)) = state.and_then(|state| Some((state, hash_in(state)?))) else {
         return TextOfRun {
@@ -154,6 +165,7 @@ pub(crate) fn text_of_run(
     let text_in = |file: &Path| RunText {
         path: own.to_path_buf(),
         read_from: Some(file.to_path_buf()),
+        is_kept: false,
     };
     // `--as` runs the text of another file than the document's.
     let run_as = state.pointer("/runtime/last_run/text_path");
@@ -163,7 +175,10 @@ pub(crate) fn text_of_run(
     let is_it = |kept: &&KeptText| kept.hash == ran && kept.copy.is_file();
     if let Some(kept) = kept.find(is_it) {
         return TextOfRun {
-            text: Some(text_in(&kept.copy)),
+            text: Some(RunText {
+                is_kept: true,
+                ..text_in(&kept.copy)
+            }),
             not_the_text: None,
         };
     }
@@ -253,12 +268,12 @@ pub(crate) fn sentence(document: Option<&NotTheText>, used: &[String]) -> Option
 }
 
 /// A `use` step of a plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UseStep {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseStep {
     /// The plan's own path (`iter_*` for every pass).
-    pub(crate) path: String,
+    pub path: String,
     /// The document, as the step writes it.
-    pub(crate) document: String,
+    pub document: String,
 }
 
 /// The hashes of the documents that a `use` step ran, by the numbers of the passes
@@ -941,16 +956,17 @@ mod tests {
     fn with_kept_texts(folder: &Folder) -> DocumentOfRun {
         let began = plan(&folder.release(), &json!({}));
         let own = folder.at("release.yml");
-        let own = (own.as_path(), began.document_hash().unwrap());
+        let own = (own.as_path(), began.document_hash().unwrap(), &[][..]);
         let used = began.used_hashes().into_iter();
         let texts = used.chain([own]).enumerate();
-        let kept = texts.map(|(nth, (file, hash))| {
+        let kept = texts.map(|(nth, (file, hash, steps))| {
             let copy = folder.at("run").join(format!("{nth}.yml"));
             std::fs::copy(file, &copy).unwrap();
             KeptText {
                 file: file.to_path_buf(),
                 hash: hash.to_string(),
                 copy,
+                used_by: vec![steps.to_vec()],
             }
         });
         DocumentOfRun {
@@ -995,6 +1011,109 @@ mod tests {
         assert!(plan.used_texts().is_empty() && !has(&plan, "part.old"));
     }
 
+    /// `release.yml` uses `parts/part.yml`, which uses `inner.yml` beside it, and then
+    /// `end.yml` of a library, which uses `last.yml` that came with it.
+    fn uses_of_every_kind(folder: &Folder) -> Value {
+        for folder in ["parts", "library"].map(|name| folder.at(name)) {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let library = json!([{"type": "folder", "name": "mine", "path": folder.at("library")}]);
+        let release = format!(
+            "runtime: {{library: {{sources: {library}}}}}\n{}  \
+             - {{name: end, type: use, ref: 'mine:end'}}\n",
+            steps(&["use:parts/part.yml"])
+        );
+        folder.write("release.yml", &release);
+        folder.write("parts/part.yml", &steps(&["hello", "use:inner.yml"]));
+        folder.write("parts/inner.yml", &steps(&["deep"]));
+        folder.write("library/end.yml", &steps(&["use:last.yml"]));
+        folder.write("library/last.yml", &steps(&["bye"]));
+        let ran = |file: &str, named: &str| {
+            let mut step = folder.ran(Some(file))["prime"]["part"].take();
+            step["meta"]["orchestration"] = json!(named);
+            step
+        };
+        let mut state = folder.ran(None);
+        state["prime"]["part"] = ran("parts/part.yml", "parts/part.yml");
+        state["prime"]["part"]["part"] = ran("parts/inner.yml", "inner.yml");
+        state["prime"]["end"] = ran("library/end.yml", "mine:end");
+        state["prime"]["end"]["part"] = ran("library/last.yml", "last.yml");
+        state
+    }
+
+    #[test]
+    fn a_kept_text_stands_for_a_file_that_is_gone() {
+        let folder = Folder::new();
+        let state = uses_of_every_kind(&folder);
+        let document = with_kept_texts(&folder);
+        let began = folder.ran(None);
+        let files = |plan: &PlanTree| {
+            let used = plan.used_texts().into_iter();
+            used.map(|used| (used.path, used.file, used.text))
+                .collect::<Vec<_>>()
+        };
+        let whole = files(&plan(&document, &state));
+        assert_eq!(whole.len(), 4);
+        std::fs::remove_dir_all(folder.at("parts")).unwrap();
+        std::fs::rename(folder.at("library"), folder.at("elsewhere")).unwrap();
+        for state in [&state, &began] {
+            let plan = plan(&document, state);
+            for step in ["part.hello", "part.part.deep", "end.part.bye"] {
+                assert!(has(&plan, step), "{step}");
+            }
+            assert_eq!(files(&plan), whole);
+            assert_eq!(plan.left_out().count(), 0);
+            assert!(plan.is_of(state));
+        }
+        // Another one that is found now under the same name isn't the run's.
+        std::fs::create_dir(folder.at("library")).unwrap();
+        folder.write("library/end.yml", &steps(&["new"]));
+        assert_eq!(files(&plan(&document, &state)), whole);
+    }
+
+    #[test]
+    fn a_used_document_that_is_gone_is_left_out_by_name_and_osi_doesnt_say_that_it_changed() {
+        let folder = Folder::new();
+        let state = uses_of_every_kind(&folder);
+        for gone in ["parts/inner.yml", "library/end.yml"] {
+            std::fs::remove_file(folder.at(gone)).unwrap();
+        }
+        let document = folder.release();
+        let left_out = |plan: &PlanTree| {
+            let names = plan.left_out().map(str::to_string);
+            names.collect::<Vec<_>>()
+        };
+        let gone = plan(&document, &state);
+        assert!(has(&gone, "part.hello") && has(&gone, "part.part"));
+        assert_eq!(left_out(&gone), ["inner.yml", "mine:end"]);
+        assert!(gone.is_of(&state) && gone.change_notice().is_none());
+        // Also when the state doesn't have the inner one any more.
+        let ended = when_the_outer_use_has_ended(&state);
+        let again = plan_after(&document, &ended, Some(&gone));
+        assert_eq!(left_out(&again), ["inner.yml", "mine:end"]);
+        // The run hasn't found these, as far as anybody knows.
+        assert_eq!(left_out(&plan(&document, &folder.ran(None))), [""; 0]);
+    }
+
+    /// A step of the run writes the document that the next one uses.
+    #[test]
+    fn a_used_document_that_the_run_has_written_is_in_its_next_plan() {
+        let folder = Folder::new();
+        folder.write("release.yml", &steps(&["use:part.yml"]));
+        let document = folder.release();
+        let before = plan(&document, &folder.ran(None));
+        folder.write("part.yml", &steps(&["new"]));
+        let state = folder.ran(Some("part.yml"));
+        assert!(before.is_of(&folder.ran(None)) && !before.is_of(&state));
+        let after = plan_after(&document, &state, Some(&before));
+        assert!(has(&after, "part.new") && after.is_of(&state));
+        // And taken away again: there is nothing more to find out.
+        std::fs::remove_file(folder.at("part.yml")).unwrap();
+        let after = plan_after(&document, &state, Some(&before));
+        assert_eq!(after.left_out().collect::<Vec<_>>(), ["part.yml"]);
+        assert!(after.is_of(&state));
+    }
+
     #[test]
     fn a_kept_text_counts_also_with_another_file_of_a_prompt() {
         let folder = Folder::new();
@@ -1012,5 +1131,8 @@ mod tests {
         assert!(has(&kept, "ask") && has(&kept, "part.ask"));
         assert!(kept.is_of(&state));
         assert!(plan(&folder.release(), &state).lacks_a_text());
+        std::fs::remove_file(folder.at("ask.md")).unwrap();
+        let kept = plan(&document, &state);
+        assert!(has(&kept, "ask") && has(&kept, "part.ask"));
     }
 }

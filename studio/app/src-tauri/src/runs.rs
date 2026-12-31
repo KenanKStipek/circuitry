@@ -286,7 +286,7 @@ pub struct RunDocument {
     /// Its path in the open folder, if it is there: what runs it again.
     file: Option<String>,
     /// The documents that it uses, as its steps write them, whose steps aren't in the outline: their
-    /// files have changed since the run, and what ran isn't known.
+    /// files have changed since the run or are gone, and what ran isn't known.
     left_out: Vec<String>,
 }
 

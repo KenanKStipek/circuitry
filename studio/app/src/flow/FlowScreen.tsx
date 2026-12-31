@@ -31,13 +31,15 @@ export function FlowScreen() {
   );
 }
 
-/** The steps of a used document that changed since the run wouldn't be those that ran. */
+/** The steps of a used document that changed since the run wouldn't be those that ran, and one that is gone has none. */
 function LeftOut(props: { all: string[] }) {
   return (
     <Show when={props.all.length > 0}>
       <p class="muted left-out">
-        {props.all.length === 1 ? "This document has" : "These documents have"} changed since the run, so{" "}
-        {props.all.length === 1 ? "its" : "their"} steps aren’t shown:{" "}
+        {props.all.length === 1
+          ? "This document has changed since the run or is"
+          : "These documents have changed since the run or are"}{" "}
+        gone, so {props.all.length === 1 ? "its" : "their"} steps aren’t shown:{" "}
         <For each={props.all}>
           {(name, index) => (
             <>
