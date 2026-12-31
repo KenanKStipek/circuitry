@@ -1584,13 +1584,19 @@ fn a_run_goes_from_its_start_into_osis_registry_and_history() {
             assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
         }
     }
+    // Both are written once the engine is gone, a moment after it has told of the end.
+    let read_records = || oscilloscope_core::history::read_all_records(&desk.places.history);
+    let started = Instant::now();
+    while read_records().is_empty() {
+        assert!(started.elapsed() < PATIENCE, "it never came to the history");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let records = read_records();
+    assert_eq!(records.len(), 1);
     let entries = registry::read_finished_entries(&desk.places.registry);
     assert_eq!(entries.len(), 1);
     assert_eq!(Path::new(&entries[0].run_dir), folder);
     assert!(entries[0].launcher.starts_with("studio "));
-    let history = &desk.places.history;
-    let records = oscilloscope_core::history::read_all_records(history);
-    assert_eq!(records.len(), 1);
     assert_eq!(records[0].run_id, entries[0].run_id);
 }
 
