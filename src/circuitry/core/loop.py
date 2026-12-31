@@ -533,6 +533,8 @@ class LoopRuntime:
                     resume_from += 1
                 failed_passes.extend(sorted(i for i in prior_failed if i < resume_from))
                 completed_indices.extend(sorted(i for i in prior_completed if i < resume_from))
+                # A failed pass that runs again hasn't failed any more.
+                _write_passes(meta, completed_indices, failed_passes)
                 if completed_indices:
                     iteration_count = len(completed_indices)
                     last_completed = completed_indices[-1]

@@ -479,6 +479,10 @@ pub(crate) async fn execute_loop(
     state.completed_indices = kept_passes;
     state.passes_before = passes_before;
     state.failed_passes = kept_failed.clone();
+    if let (true, Some(meta)) = (resume_eligible, &meta) {
+        // A failed pass that runs again hasn't failed any more.
+        state.write_passes(store, meta);
+    }
     state.noted = noted;
     state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());

@@ -1170,12 +1170,13 @@ impl BranchError {
     }
 }
 
-/// `core/dynamic.py::_shown_type`.
+/// `core/dynamic.py::_shown_type`: the class of what a branch failed with, whatever caused
+/// that.
 fn shown_type(error: &VmError) -> String {
-    let class = error.displayed_class();
-    class
-        .unwrap_or(electricity_tools::PyExc::RuntimeError)
-        .to_string()
+    match error {
+        VmError::Raised { py_class, .. } => py_class.to_string(),
+        _ => electricity_tools::PyExc::RuntimeError.to_string(),
+    }
 }
 
 /// Whether the step with this *outcome* has begun, and wasn't only reused.

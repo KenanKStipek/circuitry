@@ -39,7 +39,7 @@ def test_what_had_ended(node: Any, is_over: bool) -> None:
 
 def _effect(**fields: Any) -> Any:
     document = {"effects": [{"name": "it", **fields}]}
-    return compile_orchestration(document).effects[0]
+    return compile_orchestration(orch=document).effects[0]
 
 
 _TOOL = {"type": "tool", "provider": "json", "params": {"input": "1"}}
