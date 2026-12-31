@@ -11,6 +11,7 @@ import sys
 import sysconfig
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -378,9 +379,19 @@ def test_a_form_ends_if_nobody_waits_for_its_answer_any_more(
                 remove_question(gone.folder)
             if happens in ("asks something else", "asks two"):
                 _ask_again(other, paused, goes_on=False, form={"title": "Really?"})
-            if happens in ("asks it anew", "asks two"):
+            if happens == "asks it anew":
                 _ask_again(other, paused, goes_on=False)
 
+    now = 0.0
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        # The other branch is a little slower.
+        if happens == "asks two" and now == 0:
+            _ask_again(other, paused, goes_on=False)
+        now += seconds
+
+    monkeypatch.setattr("circuitry.cli.answer.time", SimpleNamespace(sleep=sleep, monotonic=lambda: now))
     monkeypatch.setattr("circuitry.ask.terminal.own_terminal", lambda: _TypesPublish(does))
     with pytest.raises(typer.Exit) as ended:
         _ask([(paused, paused.questions[0])])
