@@ -16,14 +16,17 @@ Another run of a made-up document is stopped, by Ctrl-C or SIGTERM, up to three 
 some of its steps wait (#1238). The same two things have to be so when a run goes on from what
 it has written with ``--out``. Everything in it is in a group with ``flow: tree``.
 
-In some of those, branches of a group have a step of one name (``_Case._shared``). A stop leaves
-nothing of the branches of such a group, and all of it begins again. A `finally:` always does,
-unless its group is over. If only it has a step of the name of one in a branch, what that branch
-did can be done again after some more stops.
+A third kind of document has steps that fail once or twice, each time with the run. The next
+run goes on from what that one has written, until one gets to the end.
+
+In all three, branches of a group can have a step of one name (``_Case._shared``). As long as the
+group isn't over, those branches begin again, and only those. A `finally:` always does, unless its
+group is over. If only it has a step of the name of one in a branch, what that branch did can be
+done again after some more stops.
 
 ``python -m tests.conformance.test_kept_state_random <electricity> <first seed> <how many>
-<engine that is killed> <engine that goes on>`` runs more of them, and with ``stopped`` after
-that, more of those that are stopped.
+<engine that is killed> <engine that goes on>`` runs more of them, and with ``stopped`` or
+``failed`` after that, more of those that are stopped or fail.
 """
 
 from __future__ import annotations
@@ -62,19 +65,27 @@ Node = dict[str, Any]
 
 
 class _Case:
-    """What one seed makes up, unless it is given its *nodes*. One that is *stopped* has no steps
-    that fail: after a stop, a `use` counts its tries from the start."""
+    """What one seed makes up, unless it is given its *nodes*. *how* its run ends: it is "killed",
+    "stopped" or has "failed". Only one that is killed has a `use` that tries again: after a stop
+    or a failure, it counts its tries from the start. *shares*: some branches share a name."""
 
-    def __init__(self, seed: int, *, stopped: bool = False, nodes: list[Node] | None = None) -> None:
+    def __init__(
+        self, seed: int, how: str = "killed", *, shares: bool = True, nodes: list[Node] | None = None
+    ) -> None:
         self.random = random.Random(seed)
-        self.stopped = stopped
+        self.how = how
+        self.shares = shares
         self._names = 0
         self._retried = 0
         if nodes is not None:
             self.nodes = nodes
             return
         self.nodes = self._nodes(self.random.randint(2, 3), depth=0, in_while=False)
-        if stopped:
+        if how == "failed":
+            steps = list(_steps(self.nodes))
+            for step in self.random.sample(steps, min(len(steps), self.random.randint(1, 3))):
+                step["breaks"] = self.random.randint(1, 2)
+        if how != "killed":
             self.nodes = [{"is": "group", "name": "all", "has_name": True, "flow": "tree", "in": self.nodes}]
 
     def _nodes(self, count: int, depth: int, in_while: bool) -> list[Node]:
@@ -82,7 +93,7 @@ class _Case:
 
     def _shared(self, depth: int, in_while: bool) -> Node:
         """A group in which up to three branches have a step of one name, and maybe its
-        `finally:`, too. If only one branch has it, the group keeps what its branches did."""
+        `finally:`, too."""
         pick = self.random
         self._names += 1
         name, same = f"n{self._names}", f"s{self._names}"
@@ -94,7 +105,8 @@ class _Case:
             form = pick.choice(forms)
             if form == "step":  # Two in one list can't have the same name.
                 forms.remove("step")
-            found["in"].append({**self._with(same, f"{same}_{i}", form), "written_over": has_it == 1})
+            of_name = {"written_over": has_it == 1, "sharing": has_it > 1}
+            found["in"].append({**self._with(same, f"{same}_{i}", form), **of_name})
         found["in"] += self._nodes(pick.randint(0, 1), depth + 1, in_while and found["is"] != "use")
         pick.shuffle(found["in"])
         found["shared"] = has_it > 1
@@ -125,7 +137,7 @@ class _Case:
 
     def _node(self, depth: int, in_while: bool) -> Node:
         pick = self.random
-        if self.stopped and depth < 3 and pick.random() < 0.15:
+        if self.shares and depth < 3 and pick.random() < 0.15:
             return self._shared(depth, in_while)
         kinds = ["step"] * (2 + 3 * depth) + (["group", "loop", "if", "use"] if depth < 3 else [])
         kind = pick.choice(kinds)
@@ -134,7 +146,7 @@ class _Case:
         self._names += 1
         node: Node = {"is": kind, "name": f"n{self._names}"}
         if kind == "step":
-            node["waits"] = pick.random() < (0.5 if self.stopped else 0.2)
+            node["waits"] = pick.random() < (0.2 if self.how == "killed" else 0.5)
             return node
         node["has_name"] = kind in ("group", "use") or pick.random() < 0.5
         node["flow"] = pick.choice(["chain", "tree"])
@@ -142,20 +154,21 @@ class _Case:
         in_while = kind != "use" and (in_while or node["over"] == "while")
         node["in"] = self._nodes(pick.randint(1, 3 if depth == 0 else 2), depth + 1, in_while)
         node["then"] = pick.random() < 0.7
+        node["stop_on_error"] = self.how == "failed" and pick.random() < 0.3
         node["fails_first"] = False
         steps = list(_that_can_fail(node["in"]))
-        if not self.stopped and kind == "use" and steps and self._retried < 2 and pick.random() < 0.6:
+        if self.how == "killed" and kind == "use" and steps and self._retried < 2 and pick.random() < 0.6:
             self._retried += 1
             node["fails_first"] = True
-            pick.choice(steps)["fails"] = True
+            pick.choice(steps)["fails"] = 1
         return node
 
     def files(self) -> dict[str, str]:
         files = {"step.sh": _STEP}
         ask = {"type": "tool", "name": "go", "provider": "ask", "params": {"question": "Go?", "options": ["yes", "no"]}}
         effects = [ask, *(_written(node, "", files) for node in self.nodes)]
-        # After a stop, a `use` goes on inside only with this.
-        runtime = {"runtime": {"state": {"record_children": True}}} if self.stopped else {}
+        # After a stop or a failure, a `use` goes on inside only with this.
+        runtime = {"runtime": {"state": {"record_children": True}}} if self.how != "killed" else {}
         files["doc.yml"] = json.dumps({"effects": effects, **runtime})
         return files
 
@@ -166,31 +179,21 @@ def _that_can_fail(nodes: list[Node]) -> Iterator[Node]:
     for node in nodes:
         if node["is"] == "step" and "fails" not in node:
             yield node
-        elif node["is"] in ("group", "if", "use"):
+        elif node["is"] in ("group", "if", "use") and "shared" not in node:
             yield from _that_can_fail(node["in"])
 
 
-def _groups(nodes: list[Node]) -> Iterator[Node]:
-    """The groups in which two branches have a step of one name."""
+def _steps(nodes: list[Node]) -> Iterator[Node]:
+    """All steps but those of a `finally:`."""
     for node in nodes:
-        if node.get("shared"):
+        if node["is"] == "step":
             yield node
-        yield from _groups([*node.get("in", []), *node.get("finally", [])])
+        yield from _steps(node.get("in", []))
 
 
-def _names(nodes: list[Node]) -> set[str]:
-    """Those that the nodes of *nodes* have in the group around them."""
-    names: set[str] = set()
-    for node in nodes:
-        if node.get("has_name", True):
-            names.add(node["name"])
-        else:
-            names |= _names(node["in"]) | ({node.get("other", f"{node['name']}_not")} if node["is"] == "if" else set())
-    return names
-
-
-#: `sh step.sh <step> [waits] [fails]`. Only the run that is killed has the folder `copies`, and
-#: only those that are stopped have `stops`. Nothing kills a step of a `finally:`, which *cleans*
+#: `sh step.sh <step> [waits] [how often it fails]`. Only the run that is killed has the folder `copies`, and
+#: only those that are stopped have `stops`; in those that fail, `takes-a-while`, the steps that would
+#: wait take longer, so that branches end in any order. Nothing kills a step of a `finally:`, which *cleans*
 #: up, so when the run is `ending` it waits no more.
 _STEP = """\
 i=$1
@@ -204,7 +207,8 @@ sleep 0.0$(( $$ % 5 + 1 ))
 if test "$2" != - && { test -d copies || test -d stops; }; then
   n=0; while ! test -e go-$i && ! { test "$2" = cleans && test -e ending; }; do sleep 0.02; n=$((n + 1)); test $n -lt 9000 || exit 9; done
 fi
-if test "$3" = fails && ! grep -qx "F $i" log; then
+if test "$2" != - && test -d takes-a-while; then sleep 0.$(( $$ % 5 )); fi
+if test "$(grep -cx "F $i" log)" -lt "$3"; then
   echo "F $i" >> log; exit 1
 fi
 echo "E $i" >> log
@@ -215,7 +219,7 @@ echo "$i"
 def _written(node: Node, of: str, files: dict[str, str], *, waits: str = "waits") -> dict[str, Any]:
     name, kind = node["name"], node["is"]
     if kind == "step":
-        does = [waits if node["waits"] else "-", "fails" if node.get("fails") else "-"]
+        does = [waits if node["waits"] else "-", str(node.get("breaks", node.get("fails", 0)))]
         step = f"{node.get('log', name)}{of}"
         params = {"command": "sh", "allowed_commands": ["sh"], "args": ["step.sh", step, *does]}
         return {"type": "tool", "name": name, "provider": "shell", "params": params}
@@ -225,7 +229,8 @@ def _written(node: Node, of: str, files: dict[str, str], *, waits: str = "waits"
     last = {"finally": cleanup} if cleanup else {}
     if kind == "group":
         effects = [_written(n, of, files) for n in node["in"]]
-        return {"type": "dynamic", **named, "flow": node["flow"], "effects": effects, **last}
+        stops = {"stop_on_error": True} if node.get("stop_on_error") and node["flow"] == "tree" else {}
+        return {"type": "dynamic", **named, "flow": node["flow"], **stops, "effects": effects, **last}
     if kind == "if":
         other = {"type": "yield", "name": node.get("other", f"{name}_not"), "template": "no"}
         branches = [[_written(n, of, files, waits=waits) for n in node["in"]], [other]]
@@ -256,6 +261,8 @@ class _Run:
 
     step: str | None = None
     fails: bool = False
+    #: How often the run fails with it.
+    breaks: int = 0
     #: How often the step ran before.
     n: int = 0
     in_order: bool = True
@@ -266,6 +273,8 @@ class _Run:
     is_try: bool = False
     #: Two branches of the group have a step of one name.
     is_shared: bool = False
+    #: One of those branches.
+    is_sharing: bool = False
     is_finally: bool = False
     #: A branch with a step whose node the `finally:` of the group writes, too.
     is_written_over: bool = False
@@ -318,6 +327,7 @@ class _InOneGo:
             last.is_finally = True
             run = _Run(parts=[run, last])
         run.is_shared = node.get("shared", False)
+        run.is_sharing = node.get("sharing", False)
         run.is_written_over = node.get("written_over", False)
         return run, failed
 
@@ -329,7 +339,7 @@ class _InOneGo:
             if fails:
                 self._has_failed.add(step)
             self._ran[step] += 1
-            return _Run(step=step, fails=fails, n=self._ran[step] - 1), fails
+            return _Run(step=step, fails=fails, breaks=node.get("breaks", 0), n=self._ran[step] - 1), fails
         if kind == "if":
             return self._in_order(node["in"], of)
         if kind == "group":
@@ -395,6 +405,8 @@ class _Expected:
             for step in whole.steps
             if id(step) in self.done and (copy.by is None or any(_comes_before(step, later) for later in begins))
         }
+        #: The run was killed when a step began. What has just ended can be in the state, or not.
+        self._can_be_late = copy.by is not None
         self.must: list[_Run] = []
         self.may: list[_Run] = []
         #: What has failed before the copy and fails once more, because all of it begins again.
@@ -410,17 +422,22 @@ class _Expected:
     def _is_over(self, run: _Run) -> bool:
         return all(id(step) in self.known for step in run.steps())
 
-    def _go_on(self, run: _Run, *, in_try: bool = False) -> None:
+    def _go_on(self, run: _Run, *, in_try: bool = False, sharing: list[_Run] | None = None) -> None:
         """*in_try*: in a try that isn't over. A step that has failed there runs again, and
-        so does all of a `use` that has failed with it: its steps leave the state then."""
+        so does all of a `use` that has failed with it: its steps leave the state then. *sharing*:
+        where the steps go of the branches around which the group isn't over."""
         steps = list(run.steps())
         if run.is_shared and any(id(step) not in self.done_before for step in steps):
             if self._is_over(run):
                 raise _Unsure
-            self.must += steps
+            is_over = all(id(step) in self.done for step in steps)
+            sharing = self.may if is_over and self._can_be_late else self.must
+        if run.is_sharing and sharing is not None:
+            sharing += steps
             return
         if run.is_finally:
-            self.must += steps
+            is_over = all(id(step) in self.done for step in steps)
+            (self.may if is_over and self._can_be_late else self.must).extend(steps)
             return
         if run.is_written_over:
             for step in steps:
@@ -457,7 +474,7 @@ class _Expected:
                 self.must.append(run)
         else:
             for part in run.parts:
-                self._go_on(part, in_try=in_try or run.is_try)
+                self._go_on(part, in_try=in_try or run.is_try, sharing=None if run.is_sharing else sharing)
 
 
 def _counted(log: list[str], what: str) -> Counter[str]:
@@ -590,17 +607,19 @@ class _Player:
             since = time.monotonic()
         return None
 
-    def is_stopped_and_goes_on(self, engines: list[str], final: Any) -> None:
-        """Each of the *engines* goes on with what the one before it has left."""
+    def ends_and_goes_on(self, engines: list[str], final: Any) -> None:
+        """Each of the *engines* goes on with what the one before it has left. If steps fail, they
+        take turns until one gets to the end."""
         work, pick = self.runs.work, self.case.random
         self._write_files(work)
         (work / "answers.json").write_text('{"prime.go": "yes"}')
         (work / "log").touch()
-        (work / "stops").mkdir()
+        can_fail = self.case.how == "failed"
+        (work / ("takes-a-while" if can_fail else "stops")).mkdir()
         given = ["--state", "input.json", "--answers", "answers.json"]
         expected: _Expected | None = None
-        for i, engine in enumerate(engines):
-            if i == len(engines) - 1:
+        for i, engine in enumerate(engines * 20 if can_fail else engines):
+            if i == len(engines) - 1 and not can_fail:
                 (work / "stops").rmdir()  # It gets to the end.
             kept = self._log()
             run = self.runs.start(engine, "doc.yml", *given, "--out", "out.json")
@@ -609,19 +628,23 @@ class _Player:
             has_stopped = log_then is not None
             code, said = self.runs.end(run)
             lines = self._log()[len(kept) :]
-            assert code == ({signal.SIGINT: 130, signal.SIGTERM: 143}[ends] if has_stopped else 0), f"{said}\n{lines}"
+            has_failed = can_fail and any(line[0] == "F" for line in lines)
+            exits = {signal.SIGINT: 130, signal.SIGTERM: 143}[ends] if has_stopped else int(has_failed)
+            assert code == exits, f"{said}\n{lines}"
             if expected is not None:
-                self.check(expected, lines, whole=not has_stopped)
+                self.check(expected, lines, whole=not has_stopped and not has_failed)
                 self.seen["gone on with"] += 1
+            if has_failed:
+                log_then = self._log()
+                self.seen["failed"] += 1
             if log_then is None:
                 self.seen["ended before"] += expected is None
                 break
-            self.seen[f"stopped by {ends.name}"] += 1
-            # What was done, and was cut off when it was done again, isn't done.
-            cut_off = _counted(lines, "B") - _counted(lines, "EF")
+            self.seen[f"stopped by {ends.name}"] += has_stopped
+            # What was done, and was cut off or failed when it was done again, isn't done.
+            cut_off = _counted(lines, "B") - _counted(lines, "E")
             log, log_then = ([line for line in each if line[2:] not in cut_off] for each in (self._log(), log_then))
             state = (work / "out.json").read_text()
-            self._keeps_nothing_of_shared_names(json.loads(state)["prime"])
             try:
                 expected = _Expected(self.whole, _Copy("stopped", state, log_then, log, None))
             except _Unsure:
@@ -632,40 +655,25 @@ class _Player:
             # What has to be done again counts as not done.
             again = {step.step for step in expected.must}
             self.seen["began again as a whole"] += len({id(step) for step in expected.must} & expected.done)
-            (work / "log").write_text("".join(f"{line}\n" for line in log if line[2:] not in again))
+            log = [line for line in self._log() if line[0] == "F"] + [line for line in log if line[2:] not in again]
+            (work / "log").write_text("".join(f"{line}\n" for line in log))
             (work / "stopped.json").write_text(state)
             given = ["--state", "stopped.json", "--resume", "it", "--answers", "answers.json"]
         state = _comparable(json.loads((work / "out.json").read_text())["prime"])
         self._is_same(final, state)
-
-    def _keeps_nothing_of_shared_names(self, state: Any) -> None:
-        """No group in *state* that was stopped and has such names has anything of its branches."""
-        groups = {node["name"]: node for node in _groups(self.case.nodes)}
-        below = [state]
-        while below:
-            for name, node in below.pop().items():
-                if name in ("value", "meta") or not isinstance(node, dict):
-                    continue
-                below.append(node)
-                meta = node.get("meta", {})
-                if name not in groups or (meta.get("completed_at") and not meta.get("error")):
-                    continue
-                branches, cleanup = (_names(groups[name].get(part, [])) for part in ("in", "finally"))
-                left = [name for name in branches - cleanup if name in node]
-                assert not left, f"stopped, and {name} has kept {left}"
-                self.seen["groups with a shared name that were stopped"] += 1
 
     def final_state(self) -> Any:
         """That of a run in one go."""
         folder = self.folder / "whole"
         folder.mkdir()
         self._write_files(folder)
-        (folder / "log").touch()
+        fails = "".join(f"F {step.step}\n" * step.breaks for step in self.whole.steps)
+        (folder / "log").write_text(fails)  # It has done so already.
         (folder / "answers.json").write_text('{"prime.go": "yes"}')
         given = ("doc.yml", "--state", "input.json", "--answers", "answers.json", "--out", "out.json")
         code, said = self.runs.end(self.runs.start("electricity", *given, cwd=folder))
         assert code == 0, said
-        ended = Counter((folder / "log").read_text().splitlines())
+        ended = Counter((folder / "log").read_text().removeprefix(fails).splitlines())
         assert ended == Counter(f"{what} {step.step}" for step in self.whole.steps for what in ("B", "F" if step.fails else "E"))
         return _comparable(json.loads((folder / "out.json").read_text())["prime"])
 
@@ -730,14 +738,14 @@ class _Player:
                     assert end < begin, f"{step.step} began before {other.step} had ended"
 
 
-def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str, *, stopped: bool = False) -> Counter[str]:
-    player = _Player(folder, electricity, _Case(seed, stopped=stopped))
+def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str, how: str = "killed", *, shares: bool = True) -> Counter[str]:
+    player = _Player(folder, electricity, _Case(seed, how, shares=shares))
     copy: _Copy | None = None
     try:
         final = player.final_state()
-        if stopped:
+        if how != "killed":
             engines = [killed, goes_on] * 2
-            player.is_stopped_and_goes_on(engines[: player.case.random.randint(2, 4)], final)
+            player.ends_and_goes_on(engines[: 2 if how == "failed" else player.case.random.randint(2, 4)], final)
             player.seen["documents"] += 1
             return player.seen
         player.play(killed)
@@ -747,7 +755,7 @@ def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str,
         return player.seen
     except Exception as exc:
         where = f"copy {copy.name}, made after {copy.after}" if copy else f"no copy, log {player.runs.log()}"
-        told = [f"seed {seed}, {killed} killed, {goes_on} goes on, {where}: {exc!r}", str(exc)]
+        told = [f"seed {seed}, {killed} {how}, {goes_on} goes on, {where}: {exc!r}", str(exc)]
         raise AssertionError("\n".join([*told, *(f"{name}: {text}" for name, text in player.files.items() if name != "step.sh")])) from exc
     finally:
         player.runs.close()
@@ -769,6 +777,14 @@ def _play(folder: Path, electricity: Path, seed: int, killed: str, goes_on: str,
 def test_a_run_goes_on_from_what_is_saved_when_a_step_begins(
     seed: int, killed: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
 ) -> None:
+    _play(tmp_path, electricity_binary, seed, killed, goes_on, shares=False)
+
+
+@pytest.mark.parametrize("seed", range(2))
+@pytest.mark.parametrize(("killed", "goes_on"), _PAIRS)
+def test_a_run_goes_on_from_there_when_branches_share_a_name(
+    seed: int, killed: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
+) -> None:
     _play(tmp_path, electricity_binary, seed, killed, goes_on)
 
 
@@ -777,7 +793,15 @@ def test_a_run_goes_on_from_what_is_saved_when_a_step_begins(
 def test_a_run_goes_on_from_what_it_has_when_it_is_stopped(
     seed: int, stopped: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
 ) -> None:
-    _play(tmp_path, electricity_binary, seed, stopped, goes_on, stopped=True)
+    _play(tmp_path, electricity_binary, seed, stopped, goes_on, "stopped")
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(("failed", "goes_on"), _PAIRS)
+def test_a_run_goes_on_from_what_it_has_when_a_step_fails(
+    seed: int, failed: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
+) -> None:
+    _play(tmp_path, electricity_binary, seed, failed, goes_on, "failed")
 
 
 def _plain(name: str, log: str, *, waits: bool = False) -> Node:
@@ -802,20 +826,21 @@ _SHARED = {
 
 @pytest.mark.parametrize("what", _SHARED)
 @pytest.mark.parametrize(("stopped", "goes_on"), _PAIRS)
-def test_a_group_with_a_name_in_two_branches_begins_again(
+def test_branches_with_a_name_in_common_begin_again(
     what: str, stopped: str, goes_on: str, electricity_binary: Path, tmp_path: Path  # noqa: F811
 ) -> None:
     branches, stop_at = _SHARED[what]
+    branches = [_plain("own", "own"), *({**branch, "sharing": True} for branch in branches)]
     group: Node = {"is": "group", "name": "all", "has_name": True, "flow": "tree", "in": branches, "shared": True}
-    player = _Player(tmp_path, electricity_binary, _Case(0, stopped=True, nodes=[group]), stop_at=stop_at)
+    player = _Player(tmp_path, electricity_binary, _Case(0, "stopped", nodes=[group]), stop_at=stop_at)
     try:
-        player.is_stopped_and_goes_on([stopped, goes_on], player.final_state())
+        player.ends_and_goes_on([stopped, goes_on], player.final_state())
         assert player.seen["gone on with"] == 1
     finally:
         player.runs.close()
 
 
-def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str, *more: str) -> int:
+def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str, how: str = "killed") -> int:
     from concurrent.futures import ThreadPoolExecutor
 
     seen: Counter[str] = Counter()
@@ -823,16 +848,16 @@ def _many(electricity: Path, first: int, count: int, killed: str, goes_on: str, 
     def one(seed: int) -> None:
         folder = Path(tempfile.mkdtemp())
         try:
-            seen.update(_play(folder, electricity, seed, killed, goes_on, stopped="stopped" in more))
+            seen.update(_play(folder, electricity, seed, killed, goes_on, how))
         except Exception as exc:
             seen["WRONG"] += 1
             print(str(exc)[:3500], "\n---", flush=True)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    with ThreadPoolExecutor(int(os.environ.get("AT_ONCE", "6"))) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("AT_ONCE", "3"))) as pool:
         list(pool.map(one, range(first, first + count)))
-    print(f"{killed} killed, {goes_on} goes on: {dict(seen)}")
+    print(f"{killed} {how}, {goes_on} goes on: {dict(seen)}")
     return seen["WRONG"]
 
 
