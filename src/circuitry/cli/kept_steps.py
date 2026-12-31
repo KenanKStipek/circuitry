@@ -5,7 +5,7 @@ finished ``use`` has changed since. electricity has a port in ``electricity/src/
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,11 +19,12 @@ from .orchestration_loader import load_orchestration_file
 __all__ = ["changed_documents", "nothing_to_do"]
 
 
-def nothing_to_do(root: Any, *, began: str) -> list[str]:
+def nothing_to_do(root: Any, *, began: str, runs_always: Collection[str]) -> list[str]:
     """What a resumed run says that *began* then, if all the steps in *root* had ended
     before: that none was left, and when the last one ended. (The ``completed_at`` of the
-    run itself can be that of another one that found nothing to do.)"""
-    ended = max(_ends_of_steps(root), default=None)
+    run itself can be that of another one that found nothing to do.) The steps of the
+    root's ``finally:``, *runs_always*, don't count."""
+    ended = max(_ends_of_steps(root, runs_always), default=None)
     if ended is None or ended >= began:
         return []
     try:
@@ -34,9 +35,9 @@ def nothing_to_do(root: Any, *, began: str) -> list[str]:
     return [f"Nothing to do: this run had finished {day}at {then:%H:%M}."]
 
 
-def _ends_of_steps(root: Any) -> Iterator[str]:
-    """When each effect in *root* itself ended. If one inside of them ran, so did the one
-    around it. A disabled one ends in every run anew."""
+def _ends_of_steps(root: Any, runs_always: Collection[str]) -> Iterator[str]:
+    """When each effect in *root* itself ended, without those of *runs_always*. If one
+    inside of them ran, so did the one around it. A disabled one ends in every run anew."""
     if not isinstance(root, Mapping):
         return
     meta = root.get("meta")
@@ -45,7 +46,9 @@ def _ends_of_steps(root: Any) -> Iterator[str]:
     ended += [
         node.get("meta")
         for name, node in root.items()
-        if name not in ("value", "meta") and isinstance(node, Mapping) and not is_disabled_node(node)
+        if name not in ("value", "meta", *runs_always)
+        and isinstance(node, Mapping)
+        and not is_disabled_node(node)
     ]
     for record in ended:
         time = record.get("completed_at") if isinstance(record, Mapping) else None

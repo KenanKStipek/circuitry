@@ -63,10 +63,15 @@ class LastRun:
         return not self.error
 
     @property
+    def never_began(self) -> bool:
+        """Whether this command was refused before its first step."""
+        return LAST_BEGUN in self.args
+
+    @property
     def begun(self) -> LastRun | None:
         """The last run that got to its first step, the one that ``--resume last``
         means: this one, or the one that is kept in it."""
-        if LAST_BEGUN not in self.args:
+        if not self.never_began:
             return self
         args = self.args[LAST_BEGUN]
         return LastRun(path=self.path, args=args) if isinstance(args, dict) else None

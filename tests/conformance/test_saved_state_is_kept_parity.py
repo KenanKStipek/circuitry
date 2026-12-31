@@ -372,6 +372,36 @@ def test_the_last_run_that_began_and_the_last_command_are_both_remembered(
     assert "last_begun" not in folder.last_run()
 
 
+@pytest.mark.parametrize("beside", [(), ("--allow-capabilities", "all")], ids=["alone", "allows"])
+@pytest.mark.parametrize("before", [True, False], ids=["after another run", "the first run"])
+@pytest.mark.parametrize("goes_on", ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_refused_command_that_begins_with_last_is_the_last_run(
+    folder: Folder, engine: str, goes_on: str, before: bool, beside: tuple[str, ...]
+) -> None:
+    if before:
+        assert folder.run(engine, "doc.yml", "--out", "a.json").code == 1
+        assert folder.ran() == ["fetch", "check"]
+    folder.write("doc.yml", OTHERS["doc-invalid.yml"])
+    assert folder.run(engine, "doc.yml", "--out", "b.json").said["state_out"] is None
+    refused = folder.last_run()
+    # As long as it is refused, nothing changes.
+    assert folder.run(engine, "--last", *beside).said["state_out"] is None
+    assert folder.last_run() == refused
+    assert folder.ran() == []
+
+    folder.write("doc.yml", LINE)
+    began = folder.run(engine, "--last", *beside)
+    assert (began.code, began.said["state_out"], folder.ran()) == (1, "b.json", ["fetch", "check"])
+    del refused["last_begun"]
+    assert folder.last_run() == refused
+
+    folder.write("fixed", "")
+    ended = folder.run(goes_on, "doc.yml", "--resume", "last")
+    assert (ended.said["ok"], ended.said["state_out"]) == (True, "b.json")
+    assert folder.ran() == ["check", "mail"]
+
+
 @pytest.mark.parametrize("engine", ENGINES)
 def test_without_a_run_that_began_there_is_nothing_to_resume(folder: Folder, engine: str) -> None:
     assert folder.run(engine, "doc.yml", "--max-time", "5", "--out", "out.json").code == 1
@@ -481,6 +511,26 @@ def test_a_resumed_run_with_nothing_left_to_do_says_when_the_run_was(folder: Fol
     assert ended.said["warnings"] == [
         f"Nothing to do: this run had finished on 2026-01-02 at {ended_at:%H:%M}."
     ]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_what_always_runs_at_the_end_is_not_something_left_to_do(folder: Folder, engine: str) -> None:
+    folder.write("fixed", "")
+    inner = f"{{type: if, if: {{mode: cel, expr: 'true'}}, then: [{_steps('inner')}]}}"
+    folder.write("doc.yml", f"{LINE}finally:\n  - {_step('clean')}\n  - {inner}\n")
+    assert folder.run(engine, "doc.yml", "--out", "out.json").said["warnings"] == []
+    folder.ran()
+    ended_at = datetime.fromisoformat(folder.state("out.json")["prime"]["mail"]["meta"]["completed_at"])
+    ended = folder.run(engine, "doc.yml", "--resume", "last")
+    assert folder.ran() == ["clean", "inner"]
+    [said] = ended.said["warnings"]
+    assert said.startswith("Nothing to do: this run had finished ")
+    assert said.endswith(f"at {ended_at:%H:%M}.")
+
+    # With a step left, there is something to do.
+    folder.write("doc.yml", f"{LINE}  - {_step('more')}\nfinally:\n  - {_step('clean')}\n  - {inner}\n")
+    ended = folder.run(engine, "doc.yml", "--resume", "last", "--force")
+    assert (folder.ran(), "Nothing to do" in ended.stderr) == (["more", "clean", "inner"], False)
 
 
 # A finished `use` whose document has changed (#1277)

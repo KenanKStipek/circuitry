@@ -4174,7 +4174,8 @@ branch that runs from its start reruns from its start.
 
 **When everything is done.** A resumed run that finds nothing left to do says so in a
 warning, and when the last step had ended: `Nothing to do: this run had finished at
-14:03.` It is a success, with exit code 0. If you had expected it to go on, `last` may not
+14:03.` It is a success, with exit code 0. The steps of the document's own `finally:` don't
+count here: they run every time. If you had expected it to go on, `last` may not
 be the run that you mean: one that was killed has saved nothing.
 
 <a id="after-a-dry-run"></a>

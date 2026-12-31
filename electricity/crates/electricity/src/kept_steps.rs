@@ -5,7 +5,7 @@
 use electricity_compiler::library;
 use electricity_compiler::project_root::child_confinement_root;
 use electricity_value::{Dict, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 fn get<'a>(dict: &'a Dict, name: &str) -> Option<&'a Value> {
@@ -29,13 +29,19 @@ fn below(node: &Dict) -> impl Iterator<Item = (&str, &Dict)> {
 
 /// What a resumed run says that *began* then, if all the steps in *root* had ended before:
 /// that none was left, and when the last one ended. (The `completed_at` of the run itself
-/// can be that of another one that found nothing to do.)
-pub(crate) fn nothing_to_do(root: &Dict, began: &str) -> Option<String> {
+/// can be that of another one that found nothing to do.) The steps of the root's
+/// `finally:`, *runs_always*, don't count.
+pub(crate) fn nothing_to_do(
+    root: &Dict,
+    began: &str,
+    runs_always: &BTreeSet<String>,
+) -> Option<String> {
     // If an effect inside of another one ran, so did that one.
     let records = meta_of(root).and_then(|meta| get(meta, "unnamed")?.as_dict());
     let records = records.into_iter().flat_map(|records| records.values());
     // A disabled one ends in every run anew.
     let named = below(root)
+        .filter(|(name, _)| !runs_always.contains(*name))
         .filter_map(|(_, node)| meta_of(node))
         .filter(|meta| get(meta, "disabled") != Some(&Value::Bool(true)));
     let ended = records

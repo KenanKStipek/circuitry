@@ -2577,10 +2577,11 @@ pub async fn run_orchestration_with_config(
     let soft_results: Vec<_> = [absorbed_refs, not_ready, missing_tools].concat();
     let preflight_errors = electricity_config::preflight::format_preflight_errors(&hard_results);
     if !preflight_errors.is_empty() {
+        let errors = preflight_errors.join("; ");
+        // Some of them are whole sentences.
+        let errors = errors.strip_suffix('.').unwrap_or(&errors);
         fail!(format!(
-            "Preflight failed: {}. Re-run with --skip-preflight to bypass.",
-            // Some of them are whole sentences.
-            preflight_errors.join("; ").trim_end_matches('.')
+            "Preflight failed: {errors}. Re-run with --skip-preflight to bypass."
         ));
     }
     warnings.extend(electricity_config::preflight::format_preflight_warnings(
@@ -3004,7 +3005,8 @@ pub async fn run_orchestration_with_config(
             .and_then(|state| state.get(&Value::from(name))?.as_dict());
         if let Some(root) = root {
             if ok && req.resume {
-                warnings.extend(kept_steps::nothing_to_do(root, &started_at));
+                let runs_always = electricity_vm::rewind::names_in_finally(&program.root);
+                warnings.extend(kept_steps::nothing_to_do(root, &started_at, &runs_always));
             }
             let runtime = effective.runtime.as_ref();
             warnings.extend(kept_steps::changed_documents(

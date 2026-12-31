@@ -138,7 +138,7 @@ stash either engine wrote replays on the other, and in the TUI's own Runs view. 
 the stashed run's own arguments, all but `--allow-capabilities`, which approves one run and is
 never stashed; `--resume last` resumes from the `--out` file of the last run that got to its first
 step (§6.8; a command that is refused before that keeps that run beside itself, as `last_begun`,
-#1275), with the same refusals and messages as the reference. §13's own rows for issue
+until `--last` repeats it and it begins, #1275), with the same refusals and messages as the reference. §13's own rows for issue
 #760 record the few places this still diverges (a stashed setting electricity's own CLI has no
 flag for refuses the replay outright, rather than dropping it; the surrounding stdout frame for a
 `--resume last` refusal).

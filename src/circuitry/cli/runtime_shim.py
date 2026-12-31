@@ -64,7 +64,7 @@ from ..core.document_text import (
     place_of,
 )
 from ..core.dry_steps import forget_dry_run
-from ..core.dynamic import DynamicRuntime
+from ..core.dynamic import DynamicRuntime, region_effect_names
 from ..core.finding import Finding, Rewrite
 from ..core.interface_inputs import check_interface_inputs
 from ..core.label import clean_label as _clean_label
@@ -411,8 +411,9 @@ class RunResult:
     # final state to, instead of re-deriving precedence themselves. None for a
     # run that never began: what is saved there is of an earlier one.
     out_path: Path | None = None
-    # Whether the run got to its first step. If not, it was refused: a wrong
-    # option, a missing input, a failed preflight, a document that isn't valid.
+    # Whether the run got to its first step. If not, it was refused (a wrong option,
+    # a missing input, a failed preflight, a document that isn't valid), or it was only
+    # a check (`validate_only`).
     began: bool = True
     # Set when `error` is a Ctrl-C/SIGINT rather than an ordinary failure —
     # same `ok=False` shape (state/out_path are still written the usual way,
@@ -1595,7 +1596,7 @@ def run(req: RunRequest) -> RunResult:
                 )
             )
             state["runtime"]["last_run"]["completed_at"] = _now_iso()
-            return RunResult(ok=True, state=state, warnings=warnings, out_path=resolved_out)
+            return RunResult(ok=True, state=state, warnings=warnings, began=False)
 
         lines = None if req.no_ask or req.dry_run else stdin_lines()
         if not req.no_ask and not req.dry_run:
@@ -1888,7 +1889,10 @@ def run(req: RunRequest) -> RunResult:
                 )
 
         if req.resume:
-            warnings.extend(nothing_to_do(state.get(root_def.name), began=started_at))
+            runs_always = region_effect_names(root_def.finally_effects)
+            warnings.extend(
+                nothing_to_do(state.get(root_def.name), began=started_at, runs_always=runs_always)
+            )
         if goes_on:
             warnings.extend(_changed_since(state, root_def.name, effective.runtime, came_in))
         _record_library_pins(state, runtime_config, warnings)

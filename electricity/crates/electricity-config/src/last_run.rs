@@ -67,6 +67,11 @@ impl LastRun {
         }
     }
 
+    /// `LastRun.never_began`: whether this command was refused before its first step.
+    pub fn never_began(&self) -> bool {
+        self.args.contains_key(&Value::from(LAST_BEGUN))
+    }
+
     /// `LastRun.begun`: the last run that got to its first step, the one that
     /// `--resume last` means: this one, or the one that is kept in it.
     pub fn begun(mut self) -> Option<LastRun> {

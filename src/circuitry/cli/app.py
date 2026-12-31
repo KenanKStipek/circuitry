@@ -67,7 +67,13 @@ from .doctor import register_doctor
 from .effective_settings import resolve_effective_settings
 from .explain_routing import make_explain_routing_observer
 from .interrupts import sigterm_as_interrupt
-from .last_run import LAST_BEGUN, LAST_RUN_PATH, arguments_last_begun, read_last_run
+from .last_run import (
+    LAST_BEGUN,
+    LAST_RUN_PATH,
+    LastRun,
+    arguments_last_begun,
+    read_last_run,
+)
 from .library_sources import (
     Entry,
     LibraryFetchError,
@@ -800,8 +806,8 @@ def _print_json_result(
     console.print_json(json.dumps(payload))
 
 
-def _load_last_run(*, begun: bool = False) -> dict[str, Any]:
-    """Load the stashed last-run args; with *begun*, those of the last run that began.
+def _load_last_run(*, begun: bool = False) -> LastRun:
+    """Load the stashed last run; with *begun*, the last one that began.
 
     A missing stash and an unparseable one both raise a one-line
     :class:`typer.BadParameter` — never a bare traceback from a half-read
@@ -817,7 +823,7 @@ def _load_last_run(*, begun: bool = False) -> dict[str, Any]:
         raise typer.BadParameter(stash.error)
     if not stash.orchestration:
         raise typer.BadParameter(f"{stash.path} does not name an orchestration.")
-    return stash.command
+    return stash
 
 
 def _join_resolved_names(names: list[str]) -> str:
@@ -1672,13 +1678,15 @@ def run_cmd(
     stashed_service_profile: str | None = None
     stashed: dict[str, Any] = {}
     changed_beside_last: set[str] = set()
+    repeats_a_refused_one = False
     looks_at_last = False
     if last or goes_on_with is not None:
         given = _given_on_the_command_line(ctx)
         changed_beside_last = {*given} - {"last", "allow_capabilities"}
         if goes_on_with is None:
             _refuse_beside_last(given)
-            stashed = _load_last_run(begun=bool({"from_path", "set_pairs"} & given.keys()))
+            last_run = _load_last_run(begun=bool({"from_path", "set_pairs"} & given.keys()))
+            stashed, repeats_a_refused_one = last_run.command, last_run.never_began
         else:
             _refuse_beside_a_paused_run(given)
             out, live_state, events, decompose_out = (
@@ -2220,9 +2228,11 @@ def run_cmd(
     # Env-var values for credential-shaped keys are redacted before disk write
     # — see RUN_EPILOG and circuitry.cli.redaction.
     # A `--last` with an option of its own is another run to repeat, and its
-    # `--out` is where `--resume last` finds the state. A dry run has done nothing
-    # that could be repeated or gone on with, so it is never the last run.
-    if not dry_run and (not last or changed_beside_last):
+    # `--out` is where `--resume last` finds the state. So is one that begins now, after
+    # it was refused before. A dry run has done nothing that could be repeated or gone
+    # on with, so it is never the last run.
+    begins_at_last = repeats_a_refused_one and result.began
+    if not dry_run and (not last or changed_beside_last or begins_at_last):
         _save_last_run(arguments, began=result.began)
 
     if not result.ok:

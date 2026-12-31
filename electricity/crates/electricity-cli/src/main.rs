@@ -2270,6 +2270,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // Not the last run's: a run into a pipe is always stashed as a quiet one.
     let silent_success = run_args.quiet;
     let mut last_stash_update: Option<electricity_value::Dict> = None;
+    let mut is_a_changed_replay = false;
+    let mut repeats_a_refused_one = false;
     if run_args.last {
         let refused = options_refused_beside_last(&run_args);
         if !refused.is_empty() {
@@ -2321,7 +2323,10 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
                 .and_then(|stash| match run_args.steps.starts_at_a_step() {
                     // They start from what a run has saved, so it is one that began.
                     true => stash.begun(),
-                    false => Some(stash.command()),
+                    false => {
+                        repeats_a_refused_one = stash.never_began();
+                        Some(stash.command())
+                    }
                 })
         });
         let stash = match stash {
@@ -2472,7 +2477,8 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
         if !run_args.limits.is_empty() {
             changed.push(("limits", electricity_value::Value::Dict(limits.clone())));
         }
-        if has_steps || !changed.is_empty() {
+        is_a_changed_replay = has_steps || !changed.is_empty();
+        if is_a_changed_replay || repeats_a_refused_one {
             use electricity_value::Value;
             let mut args = stash.args.clone();
             for (key, path) in [
@@ -2790,9 +2796,6 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     }
-    // A `--last` with an option that counts beside it is another run to
-    // repeat, so it updates the stash.
-    let is_a_changed_replay = last_stash_update.is_some();
     let mut arguments = last_stash_update.unwrap_or_else(|| {
         last_run_stash_args(
             &run_args,
@@ -2895,14 +2898,17 @@ fn run_action(mut run_args: RunArgs) -> ExitCode {
     // last` would have no record to find its --out through"), skipped
     // only when this run itself replayed one via `--last` (`cli/app.py`'s
     // own guard) -- a plain replay must never overwrite the stash it
-    // just read -- or when `result.resume_refused`: `cli/app.py::
+    // just read, unless it repeats a command that was refused and begins
+    // now, or has an option that counts beside `--last`, which makes it
+    // another run to repeat -- or when `result.resume_refused`: `cli/app.py::
     // _resolve_resume_state`'s own document-hash refusal raises entirely
     // in the CLI layer, before `cof run`'s own `run()` (and so
     // `_save_last_run`) is ever reached, so a refused resume must leave
     // the stash exactly as it found it too. Best-effort:
     // `electricity_config::write_last_run` already swallows a write
     // failure silently, exactly as the reference does.
-    if is_a_changed_replay || (!run_args.last && !result.resume_refused) {
+    let begins_at_last = repeats_a_refused_one && result.began;
+    if is_a_changed_replay || begins_at_last || (!run_args.last && !result.resume_refused) {
         if let Some(home) = std::env::home_dir() {
             electricity_config::write_last_run(
                 &electricity_config::last_run_path(&home),
