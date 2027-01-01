@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, NamedTuple
 
 from .graph import Graph, Node
 from .moves import Move
 from .outline import If, Loop, Use
-from .rule import BEGINS, FAILED, WELL, Rule
+from .rule import BEGINS, FAILED, WELL, Rule, ordinal
 
 __all__ = ["Line", "lines_of"]
 
@@ -22,6 +23,8 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
     lines: list[Line] = []
     #: Where the line of a step is that runs now.
     running: dict[str, int] = {}
+    #: The loops that have begun a pass and aren't over.
+    passing: dict[int, str] = {}
     for move in way:
         said = move.said
         if said.node < 0:
@@ -32,7 +35,7 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
         if said.what == BEGINS and node.kind == "begin":
             running[shown] = len(lines)
             again = int(said.detail or 1)
-            what = f"runs for the {_TIMES.get(again, f'{again}th')} time" if again > 1 else "runs"
+            what = f"runs for the {ordinal(again)} time" if again > 1 else "runs"
             lines.append(Line(shown, f"{what}, after a failure" if again > 1 else what))
             continue
         if said.what in (WELL, FAILED) and node.kind == "run":
@@ -47,7 +50,16 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
             elif what != "ends" or isinstance(node.step, Use) is False:
                 lines.append(Line(shown, what))
             continue
-        line = _line(node, said.what, said.detail, shown)
+        detail = said.detail
+        if node.kind == "loop" and said.what in ("another pass", "is over", "fails"):
+            if said.what == "another pass":
+                # A loop that isn't counted doesn't know which pass it is.
+                detail = 2 if said.node in passing else 1
+                passing = {at: it for at, it in passing.items() if not it.startswith(f"{shown}.")}
+                passing[said.node] = shown
+            else:
+                passing.pop(said.node, None)
+        line = _line(node, said.what, detail, shown)
         if line is not None:
             lines.append(line)
     why = rule.why(known)
@@ -57,13 +69,42 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
         shown = getattr(event.step, "shown", rule.step)
         if lines and lines[-1].step == shown:
             lines.pop()
-        lines.append(Line(shown, why))
+        last = Line(shown, why)
     else:
-        lines.append(Line("the end", why))
-    return tuple(lines)
+        last = Line("the end", why)
+    return (*_without_repeats(lines), last)
 
 
-_TIMES = {2: "second", 3: "third", 4: "fourth", 5: "fifth"}
+_NUMBER = re.compile(r"for the \S+ time")
+
+
+def _without_repeats(lines: list[Line]) -> list[Line]:
+    """*lines*, where what comes three times or more in a row is there once, and
+    one line says how often it comes again."""
+
+    def same(line: Line) -> tuple[str, str]:
+        what = line.what.replace("another pass", "a pass begins")
+        return line.step, _NUMBER.sub("again", what)
+
+    size = 1
+    # The short ones first: a loop in a loop is one block of the outer one.
+    while 3 * size <= len(lines):
+        kept: list[Line] = []
+        keys = [same(line) for line in lines]
+        at = 0
+        while at < len(lines):
+            block, times = keys[at : at + size], 1
+            while len(block) == size and keys[at + times * size : at + (times + 1) * size] == block:
+                times += 1
+            if times < 3:
+                kept.append(lines[at])
+                at += 1
+                continue
+            kept += lines[at : at + size]
+            kept.append(Line(lines[at].step, f"the same {times - 1} more times"))
+            at += times * size
+        lines, size = kept, size + 1
+    return lines
 
 
 def _line(node: Node, what: str, detail: Any, shown: str) -> Line | None:

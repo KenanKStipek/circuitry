@@ -18,6 +18,14 @@ _NOT_YET, _ALLOWED, _FAILED, _NOT_SO = range(4)
 _ORDINALS = ("", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
 
+def ordinal(n: int) -> str:
+    """"second", "9th", "21st"."""
+    if n < len(_ORDINALS):
+        return _ORDINALS[n]
+    ending = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th") if n // 10 % 10 != 1 else "th"
+    return f"{n}{ending}"
+
+
 def _always_so(_cell: int | None, _value: int) -> frozenset[bool]:
     return frozenset({True})
 
@@ -104,8 +112,7 @@ class Rule:
         if self.at_most == 0:
             return "runs"
         if self.at_most is not None:
-            n = self.at_most + 1
-            return f"runs for the {_ORDINALS[n] if n < len(_ORDINALS) else f'{n}th'} time"
+            return f"runs for the {ordinal(self.at_most + 1)} time"
         if self.always_after is not None:
             return f"{self.step} never ran after {self.always_after}"
         return f"{self.step} never ran"

@@ -325,3 +325,39 @@ def test_a_way_through_many_steps_has_a_few_lines() -> None:
         "sure the model says no",
         "pay runs, and approve hasn't ended before",
     ]
+
+
+def test_what_comes_again_and_again_is_there_once() -> None:
+    often = {"step": "pay", "at_most": 9}
+    each = {"each": {"in": "input.x", "as": "x"}}
+    assert way([loop(step("pay"), name="all", **each)], often) == [
+        "all a pass begins",
+        "all.pay runs",
+        "all the same 8 more times",
+        "all another pass",
+        "all.pay runs for the 10th time",
+    ]
+    again = step("pay", retries={"max_attempts": 30})
+    assert way([again], {"step": "pay", "at_most": 21}) == [
+        "pay fails",
+        "pay runs for the second time, after a failure, and fails",
+        "pay the same 19 more times",
+        "pay runs for the 22nd time",
+    ]
+    inner = loop(step("pay"), name="four", max_iterations=4, **each)
+    found = way([loop(inner, name="all", **each)], {"step": "pay", "at_most": 20})
+    assert found[:6] == [
+        "all a pass begins",
+        "all.four a pass begins",
+        "all.four.pay runs",
+        "all.four the same 3 more times",
+        "all.four is over",
+        "all the same 4 more times",
+    ]
+    assert found[6:] == [
+        "all another pass",
+        "all.four a pass begins",
+        "all.four.pay runs for the 21st time",
+    ]
+    # Twice is short enough to be read.
+    assert len(way([loop(step("pay"), **each)], {"step": "pay", "at_most": 2})) == 6
