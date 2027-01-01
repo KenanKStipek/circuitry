@@ -106,7 +106,7 @@ TRANSACTION_WORDS = (
     "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE", "SET default_transaction_read_only = off",
     "SET autocommit = 1", "SET @@session.autocommit = 1", "SET sql_notes = 0, autocommit = 1",
     "SET @@SESSION.transaction_read_only = 0", "SAVE TRANSACTION a", "SET IMPLICIT_TRANSACTIONS ON",
-    "XA START 'a'", "LOCK TABLES o WRITE", "UNLOCK TABLES",
+    "XA START 'a'", "LOCK TABLES o WRITE", "UNLOCK TABLES", "; COMMIT", ";/**/ROLLBACK", ";; commit",
 )  # fmt: skip
 
 
@@ -402,14 +402,24 @@ ELSEWHERE = {
 }
 
 
+def a_driver() -> MagicMock:
+    """One whose server takes every statement, and has no rows for it."""
+    driver = MagicMock()
+    cursor = driver.connect.return_value.cursor.return_value
+    cursor.description = None
+    cursor.fetchall.return_value = [["8.4", ""]]  # What MySQL is asked at first.
+    cursor.fetchmany.return_value = []
+    cursor.nextset.return_value = False
+    return driver
+
+
 @pytest.mark.parametrize("kind", ELSEWHERE)
 def test_a_password_goes_to_another_computer_only_encrypted(
     kind: str, here: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    driver = MagicMock()
+    driver = a_driver()
     connection = driver.connect.return_value
     connection.is_secure = False  # MySQL's driver only says it afterwards.
-    connection.cursor.return_value.fetchall.return_value = [["8.4", ""]]
     monkeypatch.setattr(type(KINDS[kind]), "driver", lambda _: driver)
     monkeypatch.setenv("SHOP_DB", ELSEWHERE[kind])
     step = {"kind": kind, "sql": "SELECT 1", "url": {"env": "SHOP_DB"}}
@@ -429,7 +439,7 @@ def test_a_password_goes_to_another_computer_only_encrypted(
 
 
 def test_mssql_gets_its_address_in_microsofts_form(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    driver = MagicMock()
+    driver = a_driver()
     monkeypatch.setattr(type(KINDS["mssql"]), "driver", lambda _: driver)
     step = {"kind": "mssql", "sql": "SELECT 1"}
     for address in (
@@ -776,6 +786,28 @@ def test_a_file_that_something_else_keeps_locked_is_waited_for_and_then_said(sho
     assert execute({**SHOP, "sql": "SELECT 1 AS a"}, timeout=60).value == [{"a": 1}]
     later.join()
     other.close()
+
+
+def test_a_write_waits_for_a_step_that_still_reads(shop: Path) -> None:
+    """A COMMIT only gets the file when nobody reads it any more."""
+    reader = sqlite3.connect("shop.db", isolation_level=None, check_same_thread=False)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM o").fetchone()
+    later = threading.Timer(1, reader.execute, ["COMMIT"])
+    later.start()
+    before = time.monotonic()
+    add = {**SHOP, "mode": "execute", "sql": "INSERT INTO o (who) VALUES ('c')"}
+    result = execute(add, timeout=60)
+    took = time.monotonic() - before
+    later.join()
+    assert result.stderr is None
+    assert took > 0.5, "the reader was in nobody's way"
+    reader.execute("BEGIN")
+    assert reader.execute("SELECT count(*) FROM o").fetchone() == (3,)
+    result = execute(add, timeout=1)
+    reader.close()
+    assert "something else has the file" in (result.stderr or "")
+    assert execute({**SHOP, "sql": "SELECT count(*) AS n FROM o"}).value == [{"n": 3}]
 
 
 # DuckDB

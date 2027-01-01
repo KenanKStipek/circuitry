@@ -8,6 +8,7 @@ import re
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from ...core.cancellation import get_token
@@ -67,16 +68,26 @@ class _Session(Session):
         return time.monotonic() > self._deadline or (token.is_set() and not token.in_cleanup())
 
     def take_the_lock(self) -> None:
-        """Begins the transaction. Nothing that follows has to wait any more."""
+        """Begins the transaction. After that, only the end of a write has to wait."""
         # A step that writes takes the lock for writing at once: two that first
         # read could each wait for the other.
+        self._when_it_is_free(self._begin)
+
+    def _begin(self) -> None:
+        try:
+            self._connection.execute("BEGIN IMMEDIATE" if self._writes else "BEGIN")
+            self._connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except sqlite3.OperationalError:
+            self.rollback()
+            raise
+
+    def _when_it_is_free(self, do: Callable[[], Any]) -> None:
+        """Tries it until the time of the step is over, while something else has the file."""
         while True:
             try:
-                self._connection.execute("BEGIN IMMEDIATE" if self._writes else "BEGIN")
-                self._connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                do()
                 return
             except sqlite3.OperationalError as exc:
-                self.rollback()
                 if "locked" not in str(exc) or time.monotonic() > self._deadline:
                     raise
             get_token().sleep_or_raise(0.01)
@@ -94,7 +105,8 @@ class _Session(Session):
         return Ran(rows, cursor.rowcount if cursor.rowcount >= 0 else len(rows), columns)
 
     def commit(self) -> None:
-        self._connection.execute("COMMIT")
+        # Not before every step that reads the file is done. (The transaction stays open.)
+        self._when_it_is_free(lambda: self._connection.execute("COMMIT"))
 
     def rollback(self) -> None:
         if self._connection.in_transaction:

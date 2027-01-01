@@ -21,6 +21,10 @@ from .values import jsonable
 DEFAULT_SSLMODE = "require"
 INSECURE_SSLMODES = frozenset({"disable", "allow", "prefer"})
 
+#: What psycopg takes for the place of a value, a name among them, as it goes through a
+#: text: a `%%` is taken as a whole.
+_PLACE = re.compile(r"%(?:\(([^)]+)\)[sbt]|.)")
+
 DIALECT = Dialect(has_e_texts=True, has_dollar_texts=True, has_nested_comments=True)
 
 
@@ -186,7 +190,8 @@ class PostgresSession(Session):
         values = {
             str(k): (jsonb(v) if isinstance(v, dict | list) else v) for k, v in step.values.items()
         }
-        if not values:
+        # (The tool `postgres` passes values on that aren't in the text, too.)
+        if not any(place[1] for place in _PLACE.finditer(text)):
             self._refuse_several(text)
         with self._connection.cursor(row_factory=self._psycopg.rows.dict_row) as cursor:
             cursor.execute(text, values)
@@ -196,8 +201,8 @@ class PostgresSession(Session):
             return Ran(rows, cursor.rowcount, [column.name for column in cursor.description])
 
     def _refuse_several(self, text: str) -> None:
-        """Has the server itself look that *text* is one statement. Without values
-        psycopg sends it as it is, and the server would run all that is in it, a
+        """Has the server itself look that *text* is one statement. Without the place of
+        a value in it, psycopg sends it as it is, and the server would run all that is in it, a
         ``COMMIT`` that ends a read-only transaction as well."""
         encoding = self._connection.info.encoding
         looked_at = self._connection.pgconn.prepare(b"", text.replace("%%", "%").encode(encoding))

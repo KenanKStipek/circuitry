@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Any, ClassVar
 
 from .job import (
+    ROWS_AT_ONCE,
     TOOK_TOO_LONG,
     Failure,
     Job,
@@ -17,6 +18,8 @@ from .job import (
     Session,
     Step,
     failure_of,
+    go_on,
+    in_parts,
     interrupted_in_time,
 )
 from .kind import Address, Place, ServerKind, milliseconds_for, refuse_unencrypted
@@ -43,6 +46,8 @@ _ANYWHERE = re.compile(
     r"|SET IMPLICIT_TRANSACTIONS)\b"
 )
 _NOT_ENCRYPTED = frozenset({"no", "false", "optional", "0"})
+#: How many values are fetched at once, as the driver has room for 256 MB.
+_VALUES_AT_ONCE = 4000
 
 
 class _Session(Session):
@@ -69,13 +74,21 @@ class _Session(Session):
         try:
             with interrupted_in_time(cursor.cancel, self._deadline):
                 cursor.execute(text, values) if values else cursor.execute(text)
-            if not cursor.description:
-                return Ran([], cursor.rowcount, None)
-            columns = [str(column[0]) for column in cursor.description]
-            rows = cursor.fetchall()
-            return Ran(rows_of(columns, rows), len(rows), columns)
+                ran = self._first_result(cursor)
+                # An error after the first result only comes when the next one is asked for.
+                while cursor.nextset():
+                    go_on(self._deadline)
+            return ran
         finally:
             cursor.close()
+
+    def _first_result(self, cursor: Any) -> Ran:
+        if not cursor.description:
+            return Ran([], cursor.rowcount, None)
+        columns = [str(column[0]) for column in cursor.description]
+        at_once = max(1, min(ROWS_AT_ONCE, _VALUES_AT_ONCE // len(columns)))
+        rows = rows_of(columns, in_parts(cursor.fetchmany, self._deadline, at_once))
+        return Ran(rows, len(rows), columns)
 
     def close(self) -> None:
         self._connection.close()

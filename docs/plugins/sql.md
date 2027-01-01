@@ -197,7 +197,7 @@ In place of `DATABASE_URL` you can set `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD
 Nothing to install, and nothing to set: `path` is the file. A path that isn't absolute begins where the run starts, as with [`fs`](../tools.md#fs).
 
 - `execute` and `transaction` make a file that isn't there. `query` doesn't, and neither does a step with `read_only`: for them it is an error.
-- Steps that write to the same file at the same time wait for each other.
+- Steps with `execute` or `transaction` that write to the same file at the same time wait for each other, and for the steps that still read it. An `INSERT ... RETURNING` in `mode: query` doesn't: it fails if another step has the file. Write it as a `transaction`, which gives its rows, too.
 - `read_only` also takes a `PRAGMA` that only asks, such as `PRAGMA table_info(orders)`.
 - SQLite has no type for times and decimals. They go in as texts, as its own functions write them.
 - It only looks at a `REFERENCES` where `PRAGMA foreign_keys` is on. It can't be switched on in a transaction, and so not in a step.
@@ -236,6 +236,7 @@ export MYSQL_URL="mysql://ada:...@db.example.com/shop"
 For MariaDB, too. In place of `MYSQL_URL` you can set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE`. The URL can also have `ssl_ca`, `ssl_cert`, `ssl_key`, `ssl_verify_cert`, `ssl_verify_identity` and `unix_socket` after a `?`.
 
 - **MySQL ends a transaction by itself** before and after a `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` or `TRUNCATE`. In a `transaction`, what was done up to there counts, even if a later statement fails.
+- A `CALL` can give several results. The rows are those of the first one. An error in any of them fails the step.
 - A `JSON` column of MySQL comes back as what it is. MariaDB has no such type, and gives the text.
 - `TRUE` is `1`, and `FALSE` is `0`.
 - A comment that begins with `/*!` is an error, as one version runs what is in it and another doesn't.
@@ -252,7 +253,7 @@ export MSSQL_URL="mssql://ada:...@db.example.com/shop"
 The driver brings Microsoft's ODBC driver along. On a small Linux, such as a container, that one needs three libraries: `apt-get install libltdl7 libkrb5-3 libgssapi-krb5-2` on Debian and Ubuntu. `MSSQL_URL` can also be in Microsoft's own form, `Server=db.example.com,1433;Database=shop;UID=ada;PWD=...;`.
 
 - **There is no `read_only`**, as SQL Server has nothing that makes sure of it. Use a login that may only read (its role is `db_datareader`).
-- **One `sql` can hold several statements there.** SQL Server needs nothing between them, so the tool can't count them: `SELECT 1 DROP TABLE orders` is two. It refuses a `;` between two, and `COMMIT`, `ROLLBACK`, `BEGIN TRANSACTION` and `SAVE TRANSACTION` anywhere in the text. A column with such a name goes into brackets: `[commit]`.
+- **One `sql` can hold several statements there.** SQL Server needs nothing between them, so the tool can't count them: `SELECT 1 DROP TABLE orders` is two. It refuses a `;` between two, and `COMMIT`, `ROLLBACK`, `BEGIN TRANSACTION` and `SAVE TRANSACTION` anywhere in the text. A column with such a name goes into brackets: `[commit]`. An error in any of them fails the step, and nothing of it counts. The rows are those of the first one.
 - A certificate that the server has made itself is refused. `TrustServerCertificate=yes` in the address, or after the `?` of a URL, accepts it.
 - To get JSON out of a table, `FOR JSON` gives it as a text.
 

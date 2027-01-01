@@ -55,6 +55,10 @@ class Here:
     sees_itself: str = ""
     #: One that takes longer than a second.
     slow: str = ""
+    #: One that gives its first rows at once, and never comes to the last one. The rows
+    #: are wide, so that they are sent, and few, so that they never fill the memory, not
+    #: even where nothing ends the statement.
+    endless: str = ""
     #: What can be in a row beside texts and numbers, and how it has to come.
     row: str = ""
     comes_as: dict[str, Any] = field(default_factory=dict)
@@ -77,6 +81,7 @@ MYSQL = Here(
     "mysql",
     "MYSQL_URL",
     slow="SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c",
+    endless="SELECT REPEAT('x', 2000) AS t, SLEEP(0.01) AS s FROM information_schema.columns a, information_schema.columns b",
     row=(
         "SELECT CAST('10.10' AS DECIMAL(9,2)) AS n, DATE '2026-01-02' AS d, "
         "TIMESTAMP '2026-01-02 03:04:05' AS t, TIME '03:04:05' AS c, x'6162' AS b"
@@ -92,6 +97,7 @@ PLACES: dict[str, Here] = {
         {"sslmode": "prefer", "allow_insecure": True},
         sees_itself="SELECT query AS seen, %(v)s::text AS v FROM pg_stat_activity WHERE pid = pg_backend_pid()",
         slow="SELECT pg_sleep(5)",
+        endless="SELECT repeat('x', 2000) AS t, pg_sleep(0.01)::text AS s FROM generate_series(1, 1000000)",
         row=POSTGRES_ROW + "CAST('ab' AS BYTEA) AS b, '{\"k\": [1.50]}'::jsonb AS j",
         comes_as=ROW | {"j": {"k": [1.5]}},
         json_entry="%(j)s->'k'->1",
@@ -99,6 +105,10 @@ PLACES: dict[str, Here] = {
     "sqlite": Here(
         "sqlite",
         slow="WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) SELECT count(*) FROM a",
+        endless=(
+            "WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) "
+            "SELECT hex(zeroblob(1000)) AS t FROM a WHERE n % 50000 = 1"
+        ),
         row="SELECT 1.5 AS n, '2026-01-02' AS d, x'6162' AS b",
         comes_as={"n": 1.5, "d": "2026-01-02", "b": "6162"},
         json_entry="json_extract(%(j)s, '$.k[1]')",
@@ -106,6 +116,7 @@ PLACES: dict[str, Here] = {
     "duckdb": Here(
         "duckdb",
         slow="SELECT count(*) FROM range(1000000000000) a, range(1000) b",
+        endless="SELECT repeat('x', 2000) AS t FROM range(1000000000000000) a WHERE a.range % 10000000 = 0",
         row=POSTGRES_ROW + "CAST('ab' AS BLOB) AS b, {'k': [1.50]} AS j",
         comes_as=ROW | {"j": {"k": ["1.50"]}},
         json_entry="(%(j)s::JSON)->'$.k[1]'",
@@ -120,6 +131,10 @@ PLACES: dict[str, Here] = {
             "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id = @@SPID"
         ),
         slow="SELECT COUNT_BIG(*) FROM sys.all_columns a, sys.all_columns b, sys.all_columns c",
+        endless=(
+            "WITH a (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) "
+            "SELECT REPLICATE(N'x', 2000) AS t FROM a WHERE n % 1000 = 1 OPTION (MAXRECURSION 0)"
+        ),
         row=(
             "SELECT CAST('10.10' AS DECIMAL(9,2)) AS n, CAST('2026-01-02' AS DATE) AS d, "
             "CAST('2026-01-02 03:04:05' AS DATETIME2) AS t, CAST('03:04:05' AS TIME) AS c, "
@@ -134,6 +149,7 @@ PLACES: dict[str, Here] = {
         "clickhouse",
         "CLICKHOUSE_URL",
         slow="SELECT count() FROM numbers(1000000000000)",
+        endless="SELECT repeat('x', 2000) AS t, sleepEachRow(0.01) AS s FROM numbers(1000000) SETTINGS max_block_size = 1",
         row=(
             "SELECT CAST('10.10' AS Decimal(9,2)) AS n, toDate('2026-01-02') AS d, "
             "toDateTime('2026-01-02 03:04:05', 'UTC') AS t, "
@@ -496,7 +512,76 @@ def test_a_statement_ends_when_the_time_of_the_step_is_over(database: Database) 
     assert "timeout" in (result.stderr or "")
 
 
-def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database) -> None:
+def test_the_rows_of_a_statement_have_the_limit_of_the_step_too(database: Database) -> None:
+    before = time.monotonic()
+    result = database.run(database.here.endless, timeout=1)
+    assert time.monotonic() - before < 15
+    assert not result.ok
+    assert "timeout" in (result.stderr or "")
+
+
+def test_an_error_after_the_first_rows_is_one(database: Database) -> None:
+    """The driver of MySQL takes it for one more row in ``fetchall``, and then waits for
+    the end of the rows until the time is over."""
+    if database.here.kind != "mysql":
+        pytest.skip("it is its driver that needs this")
+    wide = "SELECT REPEAT('x', 2000) AS t, a.n, IF(a.n < 90, 1, (SELECT 1 UNION SELECT 2)) AS b"
+    numbers = "WITH RECURSIVE a (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a WHERE n < 99)"
+    before = time.monotonic()
+    result = database.run(f"{numbers} {wide} FROM a", timeout=20)
+    assert time.monotonic() - before < 10
+    assert "more than 1 row" in (result.stderr or "")
+
+
+def test_an_error_after_the_first_result_of_mysql_is_one(database: Database, table: str) -> None:
+    """What isn't read of a CALL is taken for the answer to what is sent next: the COMMIT
+    then seemed to fail, and was done."""
+    if database.here.kind != "mysql":
+        pytest.skip("the next test has SQL Server, and the others have one result")
+    add = f"INSERT INTO {table} (id) VALUES (1);"
+    for name, body in {"bad": f"{add} SELECT 7 AS a; {add}", "good": f"SELECT 7 AS a; SELECT 8 AS b; {add}"}.items():
+        made = database.run(f"CREATE PROCEDURE {table}_{name}() BEGIN {body} END", mode="execute")
+        assert made.ok, made.stderr
+    try:
+        for mode in ("query", "execute"):
+            assert "Duplicate entry" in (database.run(f"CALL {table}_bad()", mode=mode).stderr or "")
+            assert database.run(f"SELECT id FROM {table}").value == [], "a part of it counts"
+        done = database.run(
+            mode="transaction",
+            statements=[{"sql": f"CALL {table}_good()"}, {"sql": f"SELECT id FROM {table}"}],
+        )
+        assert done.value == [[{"a": 7}], [{"id": 1}]], done.stderr
+    finally:
+        for name in ("bad", "good"):
+            database.run(f"DROP PROCEDURE {table}_{name}", mode="execute")
+
+
+def test_an_error_after_the_first_result_of_sql_server_is_one(database: Database, table: str) -> None:
+    """Its driver only says so when it is asked for the next result."""
+    if database.here.kind != "mssql":
+        pytest.skip("one statement has one result there")
+    add = f"INSERT INTO {table} (id) VALUES"
+    one, two = f"{add} (1) {add} (1)", f"SELECT 7 AS a {add} (2) {add} (2)"
+    made = database.run(f"CREATE PROCEDURE {table}_p AS {one}", mode="execute")
+    assert made.ok, made.stderr
+    try:
+        for sql in (f"EXEC {table}_p", one, two):
+            for mode in ("execute", "query"):
+                result = database.run(sql, mode=mode)
+                assert not result.ok, sql
+                assert "PRIMARY KEY" in (result.stderr or "")
+                assert database.run(f"SELECT id FROM {table}").value == [], "a part of it counts"
+    finally:
+        database.run(f"DROP PROCEDURE {table}_p", mode="execute")
+    good = f"{add} (3), (4) SELECT 7 AS a {add} (5)"
+    assert database.run(good, mode="execute").value == 2
+    assert database.run(f"SELECT id FROM {table} ORDER BY id").value == [{"id": 3}, {"id": 4}, {"id": 5}]
+    assert database.run(f"SELECT 7 AS a {add} (6)").value == [{"a": 7}]
+    assert database.ask(f"SELECT count(*) AS n FROM {table}") == 4
+
+
+@pytest.mark.parametrize("what", ["slow", "endless"])
+def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database, what: str) -> None:
     """The token of the run says so, as after a signal."""
     if database.here.kind in ("postgres", "clickhouse"):
         pytest.skip("its driver looks for a signal itself, and waits in Python")
@@ -507,7 +592,7 @@ def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database)
     before = time.monotonic()
     try:
         with pytest.raises(RunCancelledBySignal):
-            database.run(f"{database.here.slow} /* {mark} */", timeout=40)
+            database.run(f"{getattr(database.here, what)} /* {mark} */", timeout=40)
         assert time.monotonic() - before < 10
     finally:
         stop.join()

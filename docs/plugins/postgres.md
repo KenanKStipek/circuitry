@@ -1,6 +1,6 @@
 # postgres
 
-This is the old name of [`sql`](sql.md) with `kind: postgres`. It goes on working, with the same parameters and the same settings. `cof check` and a run say once what to write instead:
+This is the old name of [`sql`](sql.md) with `kind: postgres`. It goes on working, with the same parameters and the same settings. `cof check` says at each step what to write instead, and a run says it once:
 
 ```yaml
 - type: tool

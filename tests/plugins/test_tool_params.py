@@ -335,6 +335,7 @@ class Outside:
         for library in self.libraries.values():
             library.reset_mock()
         self.libraries["psycopg"].connect.return_value.read_only = None
+        self.libraries["psycopg"].connect.return_value.info.encoding = "utf-8"
         self.libraries["dns.resolver"].Resolver.return_value.nameservers = None
 
     def put_back(self, files: dict[str, bytes | None]) -> None:

@@ -51,7 +51,7 @@ jobs:
         ports:
           - 3307:3306
       clickhouse:
-        image: clickhouse/clickhouse-server:latest
+        image: clickhouse/clickhouse-server:26.12
         env:
           CLICKHOUSE_PASSWORD: pw
         ports:

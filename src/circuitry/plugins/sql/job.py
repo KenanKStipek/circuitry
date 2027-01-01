@@ -120,6 +120,27 @@ def interrupted_in_time(interrupt: Callable[[], Any], deadline: float) -> Iterat
         watcher.join()
 
 
+#: How many rows :func:`in_parts` asks a driver for at once.
+ROWS_AT_ONCE = 100
+
+
+def in_parts(
+    fetchmany: Callable[[int], Sequence[Any]], deadline: float, at_once: int = ROWS_AT_ONCE
+) -> Iterator[Any]:
+    """The rows of a statement, for use inside of :func:`interrupted_in_time`: a driver may
+    not notice in the middle of its rows that it was interrupted."""
+    while part := fetchmany(at_once):
+        yield from part
+        go_on(deadline)
+
+
+def go_on(deadline: float) -> None:
+    """Raises when the run is ended, or the time is over."""
+    get_token().check()
+    if time.monotonic() > deadline:
+        raise TimeoutError(TOOK_TOO_LONG)
+
+
 class Failure(NamedTuple):
     """What a driver's error says."""
 

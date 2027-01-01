@@ -26,6 +26,7 @@ import decimal
 import importlib.util
 import os
 import uuid
+from typing import Any
 
 import pytest
 
@@ -207,8 +208,13 @@ def test_read_only_rejects_a_write(plugin: PostgresPlugin, table: str) -> None:
     assert "read-only" in (result.stderr or "")
 
 
+@pytest.mark.parametrize(
+    ("values", "beside"),
+    [({}, ""), ({"params": {"x": 1}}, ""), ({"params": {"x": 1}}, "%%(x)s")],
+    ids=["no values", "a value that isn't in the text", "a value that only seems to be"],
+)
 def test_a_commit_in_the_middle_doesnt_end_read_only(
-    plugin: PostgresPlugin, table: str
+    plugin: PostgresPlugin, table: str, values: dict[str, Any], beside: str
 ) -> None:
     """Until 0.5.0 a text without values went to the server as it was: the COMMIT
     ended the transaction that only reads, and the table was made."""
@@ -224,7 +230,7 @@ def test_a_commit_in_the_middle_doesnt_end_read_only(
             "mode": "transaction",
             "statements": [
                 {"sql": "SELECT set_config('standard_conforming_strings', 'off', true)"},
-                {"sql": f"SELECT 'a\\'' ; COMMIT; CREATE TABLE {hole} (a int); --'"},
+                {"sql": f"SELECT 'a\\'' ; COMMIT; CREATE TABLE {hole} (a int); --{beside}'", **values},
             ],
             "read_only": True,
         }

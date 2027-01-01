@@ -14,6 +14,7 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from functools import partial
 from typing import Any, ClassVar
 
@@ -25,6 +26,8 @@ from .job import (
     Session,
     Step,
     failure_of,
+    go_on,
+    in_parts,
     interrupted_in_time,
 )
 from .kind import Place, ServerKind, milliseconds_for, refuse_unencrypted
@@ -68,6 +71,9 @@ class _Session(Session):
         self._was_ended = False
         self._read_only = job.read_only
         self._milliseconds = milliseconds
+        # For the results after the first one. (The `nextset` of a prepared cursor fails for
+        # one with rows, and a new cursor would first ask the server whether it is there.)
+        self._rest = connection.cursor()
         [[version, mode]] = self._ask("SELECT VERSION(), @@sql_mode")
         modes = [name for name in str(mode).split(",") if name and name not in _OTHER_QUOTES]
         self._tell(f"SET SESSION sql_mode = '{','.join(modes)}'")
@@ -138,7 +144,7 @@ class _Session(Session):
         deadline = time.monotonic() + self._milliseconds / 1000
         try:
             with interrupted_in_time(self._end_the_statement, deadline):
-                ran = self._run(text, values)
+                ran = self._run(text, values, deadline)
         except Exception as exc:
             if self._was_ended:
                 raise TimeoutError(TOOK_TOO_LONG) from exc
@@ -152,8 +158,8 @@ class _Session(Session):
             raise TimeoutError(TOOK_TOO_LONG)
         return ran
 
-    def _run(self, text: str, values: tuple[Any, ...]) -> Ran:
-        cursor = self._connection.cursor(prepared=True)
+    def _run(self, text: str, values: tuple[Any, ...], deadline: float) -> Ran:
+        cursor, is_prepared = self._connection.cursor(prepared=True), True
         try:
             cursor.execute(text, values)
         except Exception as exc:
@@ -161,22 +167,52 @@ class _Session(Session):
             if getattr(exc, "errno", None) != _CANT_BE_PREPARED or values or self._read_only:
                 raise
             # No values, so there is nothing that could get into the text.
-            cursor = self._connection.cursor()
+            cursor, is_prepared = self._connection.cursor(), False
             cursor.execute(text)
         try:
-            if not cursor.description:
-                return Ran([], cursor.rowcount, None)
-            columns = [str(column[0]) for column in cursor.description]
-            read = [
-                _from_json if column[1] == _JSON else _value for column in cursor.description
-            ]
-            rows = [
+            ran = self._result(cursor, deadline)
+            self._read_the_rest(is_prepared, deadline)
+        except BaseException as exc:
+            # (An error of the server is the last that it says, and has a code.)
+            has_ended = getattr(exc, "sqlstate", None) is not None
+            if not has_ended and (
+                self._connection.unread_result or self._connection.have_next_result
+            ):
+                # Nothing else can be sent before the rest is read, so the connection
+                # goes, and the server takes back what the transaction did.
+                self._end_the_statement()
+                self._connection.shutdown()
+            with suppress(Exception):
+                cursor.close()
+            raise
+        cursor.close()
+        return ran
+
+    def _result(self, cursor: Any, deadline: float) -> Ran:
+        if not cursor.description:
+            return Ran([], cursor.rowcount, None)
+        columns = [str(column[0]) for column in cursor.description]
+        read = [_from_json if column[1] == _JSON else _value for column in cursor.description]
+        # Not `fetchall`: an error after the first row is one more row to it, and then it
+        # waits for an end that never comes.
+        rows = rows_of(
+            columns,
+            (
                 [take(value) for take, value in zip(read, row, strict=True)]
-                for row in cursor.fetchall()
-            ]
-            return Ran(rows_of(columns, rows), len(rows), columns)
-        finally:
-            cursor.close()
+                for row in in_parts(cursor.fetchmany, deadline)
+            ),
+        )
+        return Ran(rows, len(rows), columns)
+
+    def _read_the_rest(self, is_prepared: bool, deadline: float) -> None:
+        """A CALL can have more than one result. What isn't read of it, the driver takes for
+        the answer to what is sent next, and an error in it for one of the COMMIT."""
+        while self._rest.nextset():
+            while self._connection.unread_result:
+                self._connection.get_rows(
+                    1, binary=is_prepared, columns=self._rest.description
+                )
+                go_on(deadline)
 
     def close(self) -> None:
         self._connection.close()

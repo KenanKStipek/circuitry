@@ -67,8 +67,9 @@ class Statement:
 
     @cached_property
     def words(self) -> str:
-        """The code in capitals, from its first word on, with one space between words."""
-        return " ".join(self.code.upper().split()).lstrip("( ")
+        """The code in capitals, from its first word on, with one space between words.
+        (A database skips a `;` before it.)"""
+        return " ".join(self.code.upper().split()).lstrip("(; ")
 
     @property
     def is_several(self) -> bool:
