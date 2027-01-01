@@ -1307,6 +1307,27 @@ fn was_the_last(folder: &Path, sent: &Sent) -> bool {
     is_alone && refused.is_some_and(|refused| sent.is_in(&refused))
 }
 
+/// Whether another answer had been taken when *sent* got there, which was never seen in
+/// *folder*: the system had found that before it was put away, and so *sent* is in there,
+/// without the question.
+fn came_too_late(folder: &Path, sent: &Sent, wait: impl FnOnce()) -> bool {
+    let away = folder.with_file_name(format!(".{}", name_of(folder)));
+    let (answer, asked) = (away.join("answer.json"), away.join("question.json"));
+    let is_there = |file: &Path| file.symlink_metadata().is_ok();
+    let is_left_over = || is_there(&answer) && !is_there(&asked);
+    if !is_left_over() {
+        return false;
+    }
+    // One that counts can look so for a moment, when it is removed after its question. It
+    // isn't opened until that is over, as in `cof`.
+    wait();
+    let is_late = is_left_over() && read(&answer).file().is_some_and(|it| sent.is_in(&it));
+    if is_late {
+        remove_question(&away);
+    }
+    is_late
+}
+
 /// Answers *question*, and waits, at most as long as *wait*, until its run has
 /// looked at the answer. It blocks the thread.
 ///
@@ -1346,12 +1367,14 @@ pub fn send(
     }
     let is_in =
         |name: &str| Some(read(&question.folder.join(name)).file()?).filter(|it| sent.is_in(it));
+    let mut is_in_time = false;
     loop {
         let was_there = run.is_there();
         // In this order: a refused answer is in `refused.json` before it isn't in
         // `answer.json` any more, and a question that has gone has taken it. One that
         // closes goes before it refuses the answer that is there.
         let is_waiting = is_in("answer.json").is_some();
+        is_in_time |= is_waiting;
         let refused = is_in("refused.json");
         let is_open = question.folder.join("question.json").exists();
         if let Some(refused) = refused {
@@ -1368,9 +1391,13 @@ pub fn send(
             return Ok(Outcome::Refused(errors.collect()));
         }
         if !is_waiting {
-            // Still open: another one was refused since, and its reasons are there.
+            let wait = || std::thread::sleep(POLL);
             return Ok(match is_open {
+                // Another one was refused since, and its reasons are there.
                 true => Outcome::Refused(Vec::new()),
+                false if !is_in_time && came_too_late(&question.folder, &sent, wait) => {
+                    Outcome::Another
+                }
                 false => Outcome::Taken,
             });
         }
@@ -1481,6 +1508,31 @@ mod tests {
         unlink(&folder.join("answer.json"));
         assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_comes_just_after_another_one_was_taken_is_too_late() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let run = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let (folder, away) = (run.join("1"), run.join(".1"));
+        let [late, other] = ["osi", "studio"].map(|from| Sent::new(Value::from("yes"), from));
+        let puts = |sent: &Sent| {
+            std::fs::create_dir_all(&away).unwrap();
+            put(&away, "answer.json", sent.as_file()).unwrap();
+        };
+        let not_looked_at_twice = || unreachable!("it is clear at once");
+        assert!(!came_too_late(&folder, &late, not_looked_at_twice));
+        // The answer that counts has its question beside it.
+        puts(&late);
+        put(&away, "question.json", Dict::default()).unwrap();
+        assert!(!came_too_late(&folder, &late, not_looked_at_twice));
+        unlink(&away.join("question.json"));
+        assert!(!came_too_late(&folder, &other, || {}));
+        // It goes right after that question, or it is one that came too late.
+        assert!(!came_too_late(&folder, &late, || remove_question(&away)));
+        puts(&late);
+        assert!(came_too_late(&folder, &late, || {}) && !away.exists());
+        std::fs::remove_dir_all(&run).unwrap();
     }
 
     /// One of its questions closes while an answer to it is on its way, and then it is killed.
