@@ -13,8 +13,8 @@ from dataclasses import dataclass
 
 from .graph import Graph
 from .moves import Move, Moves, State
-from .outline import Group
-from .rule import WELL, Rule
+from .outline import Group, Loop, Source
+from .rule import FAILED, WELL, Rule
 from .ways import Line, lines_of
 
 __all__ = ["BROKEN", "HOLDS", "UNDECIDED", "Verdict", "prove"]
@@ -30,7 +30,7 @@ STATE_LIMIT = 400_000
 class Verdict:
     rule: Rule
     result: str
-    #: For a rule that can be broken: how.
+    #: For a rule that can be broken: how. For one that can't be decided: how it could be.
     way: tuple[Line, ...] = ()
     #: For one that can't be decided: why.
     reason: str = ""
@@ -59,22 +59,27 @@ def _prove(root: Group, rule: Rule, until: float, limit: int) -> Verdict:
     passes = (rule.at_most or 0) + 2
     search = _Search(root, rule, passes, until, limit)
     try:
-        if found := search.run():
+        doubtful = search.run()
+        found = doubtful
+        # A way on which one value has to answer two questions, and nobody knows whether it
+        # can, breaks no rule for sure. Another one can do without that.
+        while found and search.guesses and not search.guesses <= search.settled:
+            search.settled |= search.guesses
+            found = search.run()
+        if found and not search.guesses:
             return Verdict(rule, BROKEN, found, states=search.states)
-        if found := search.run(with_open=True):
-            opens = [name for name in search.unsure if name]
-            return Verdict(rule, UNDECIDED, reason=_why(rule, opens), states=search.states)
+        search.settled = frozenset()
+        if found := doubtful or search.run(with_open=True):
+            if opens := [name for name in search.unsure if name]:
+                reason, found = " and ".join(dict.fromkeys(opens)), ()
+            else:
+                reason = "nobody can say before a run whether this can happen"
+            return Verdict(rule, UNDECIDED, found, reason, states=search.states)
         stopped = search.run(with_open=True, with_stops=True)
     except _TooMuch:
         reason = "there are too many ways through the document to look at all of them"
         return Verdict(rule, UNDECIDED, reason=reason, states=search.states)
     return Verdict(rule, HOLDS, unless_stopped=stopped is not None, states=search.states)
-
-
-def _why(rule: Rule, opens: list[str]) -> str:
-    if opens:
-        return " and ".join(dict.fromkeys(opens))
-    return f"what {rule.when!r} says isn't known before a run"
 
 
 class _Search:
@@ -84,6 +89,10 @@ class _Search:
         self.until, self.limit = until, limit
         self.states = 0
         self.unsure: list[str] = []
+        #: What the way that was found last goes by, and nobody knows whether it can be so.
+        self.guesses: frozenset[Source] = frozenset()
+        #: What no guess is made about.
+        self.settled: frozenset[Source] = frozenset()
 
     def run(self, *, with_open: bool = False, with_stops: bool = False) -> tuple[Line, ...] | None:
         """The shortest way that breaks the rule, or None if there is none.
@@ -93,7 +102,9 @@ class _Search:
         by a way that there is for sure."""
         passes = self.passes
         while True:
-            graph = Graph(self.root, self.rule, passes, with_stops, with_open, self.follow_all)
+            graph = Graph(
+                self.root, self.rule, passes, with_stops, with_open, self.follow_all, settled=self.settled
+            )
             moves = Moves(graph)
             found = self._look(moves, with_open)
             if found is None:
@@ -107,6 +118,7 @@ class _Search:
                     and (step := graph.nodes[move.said.node].step) is not None
                     and hasattr(step, "why")
                 ]
+                self.guesses = frozenset() if with_open else _doubtful(graph, way)
                 return lines_of(graph, self.rule, way, before)
             # A loop has more passes in it than it may have been counted for.
             passes *= 2
@@ -162,3 +174,46 @@ def _way(came_from: dict, state: object) -> list[Move]:
     return moves[::-1]
 
 
+def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
+    """What would have to answer more than one question on *way* as it is there, and nobody
+    has looked whether it can. One question, each value can answer as it likes."""
+    times: dict[Source, int] = {}
+    guessed: set[Source] = set()
+    found: set[Source] = set()
+    #: The loops over a list that go on. Each of them says how long it is.
+    begun: set[int] = set()
+    for move in way:
+        said = move.said
+        node = graph.nodes[said.node] if said.node >= 0 else None
+        uses = [(use.source, use.times, use.is_guess) for use in said.uses]
+        if node is not None and node.kind in ("loop", "passes") and isinstance(node.step, Loop):
+            loop = node.step
+            if loop.condition is None and loop.items is None:
+                if said.node not in begun:
+                    uses.append((loop.source, 1, True))
+                begun.discard(said.node)
+                if said.what == "another pass":
+                    begun.add(said.node)
+        elif node is not None and node.kind == "given":
+            # Two things in a list can be as different as they like, but not one.
+            uses = [use for use in uses if not use[2] or _item_of(use[0]) in (None, *graph.settled)]
+        if said.what in (FAILED, "fails"):
+            begun.clear()  # It can be the end of any of them.
+        for source, often, is_guess in uses:
+            if not often and not is_guess:
+                # Its step runs again. In branches, that can be another one.
+                if isinstance(move.to[0], int):
+                    times.pop(source, None)
+                    guessed.discard(source)
+                continue
+            times[source] = times.get(source, 0) + often
+            if is_guess:
+                guessed.add(source)
+            if source in guessed and (source is None or times[source] > 1):
+                found.add(source)
+    return frozenset(found)
+
+
+def _item_of(source: Source) -> Source:
+    """The list, if *source* is what a loop over it goes through."""
+    return source[1] if isinstance(source, tuple) else None

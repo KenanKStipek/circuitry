@@ -31,6 +31,9 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
             lines.append(Line("somebody", "stops the run"))
             continue
         node = graph.nodes[said.node]
+        if node.kind == "given":
+            lines.append(Line(node.path, str(said.detail or "is something else")))
+            continue
         shown = getattr(node.step, "shown", node.path)
         if said.what == BEGINS and node.kind == "begin":
             running[shown] = len(lines)

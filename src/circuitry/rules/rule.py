@@ -39,6 +39,8 @@ class Rule:
     always_after: str | None = None
     #: What ``when`` can say of a value (the cell, and which of its values).
     met: Callable[[int | None, int], frozenset[bool]] = _always_so
+    #: How many questions it asks.
+    weight: int = 1
 
     def __str__(self) -> str:
         if self.only_after is not None:

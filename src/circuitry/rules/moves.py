@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from typing import Any, NamedTuple
 
 from .graph import ENDED_FAILED, ENDED_STOPPED, ENDED_WELL, LEFT_OUT, Graph, Node
-from .outline import STALE, UNKNOWN, UNSET, Answer, Loop, Open, Step, Use
+from .outline import STALE, UNKNOWN, UNSET, Answer, Loop, Open, Source, Step, Use
 from .rule import BEGINS, FAILED, WELL
 
 __all__ = ["Event", "Move", "Moves", "Said", "State"]
@@ -35,6 +35,15 @@ class Event(NamedTuple):
     again: bool = False
 
 
+class Uses(NamedTuple):
+    """A value is read, and how often; or its step begins again (0 times)."""
+
+    source: Source
+    times: int
+    #: Nobody has looked whether it can be as this way has it.
+    is_guess: bool = False
+
+
 class Said(NamedTuple):
     """What a move is about, for the way that is shown."""
 
@@ -43,6 +52,7 @@ class Said(NamedTuple):
     detail: str | int | None = None
     #: The loop has more passes than were counted here.
     is_rough: bool = False
+    uses: tuple[Uses, ...] = ()
 
 
 class Move(NamedTuple):
@@ -107,8 +117,10 @@ class Moves:
     def _at_begin(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         attempt = self._attempt(node, known)
         began = Event(node.step, BEGINS, node.roles, 0, attempt)
-        yield Said(at, BEGINS, attempt), (began,), node.ok, _put(known, node.slot, UNKNOWN)
-        if node.what == "use":
+        uses = (Uses(getattr(node.step, "cell", None), 0),)
+        said = Said(at, BEGINS, attempt, False, uses)
+        yield said, (began,), node.ok, _put(known, node.slot, UNKNOWN)
+        if node.what == "use" and self.graph.with_open:
             absorbs = node.step.absorbs  # type: ignore[union-attr]
             then = _put(known, node.slot, 0 if absorbs else UNKNOWN)
             events = (began, Event(node.step, FAILED, node.roles, 0, attempt))
@@ -119,34 +131,82 @@ class Moves:
         assert isinstance(step, (Step, Use))
         attempt = self._attempt(node, known)
         fails: Answer | None = None
+        sure = not self.graph.with_open
         for answer in step.answers if node.what != "failed" else ():
+            uses = self._uses_of(answer, step, node)
+            if not self._is_allowed(uses):
+                continue
             if True in answer.passes:
                 event = Event(step, WELL, node.roles, answer.value, attempt)
                 then = _put(known, node.slot, answer.value)
-                yield Said(at, WELL, answer.said), (event,), node.ok, then
+                yield Said(at, WELL, answer.said, False, uses), (event,), node.ok, then
             if False in answer.passes:
                 fails = fails or answer
-        if node.what == "failed" or getattr(step, "can_fail", True):
+        if node.what == "failed" or (
+            (step.surely_fails or not sure) and step.can_fail if isinstance(step, Step) else not sure
+        ):
             fails = Answer(0)
         if fails is None:
             return
+        uses = self._uses_of(fails, step, node)
+        if fails.weight == 0:
+            uses = (Uses(step.cell, 1),)
         event = Event(step, FAILED, node.roles, 0, attempt)
         then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
-        yield Said(at, FAILED, fails.said), (event,), node.failed, then
+        yield Said(at, FAILED, fails.said, False, uses), (event,), node.failed, then
         if attempt < step.attempts:
             tries = node.writes[0][0]
             event = event._replace(again=True)
-            yield Said(at, FAILED, fails.said), (event,), node.other, _put(known, tries, attempt + 1)
+            said = Said(at, FAILED, fails.said, False, uses)
+            yield said, (event,), node.other, _put(known, tries, attempt + 1)
 
-    def _outcomes(self, node: Node, known: Known) -> frozenset[str]:
-        assert node.condition is not None
-        return node.condition.outcomes(tuple(known[slot] for slot in node.reads))
+    def _uses_of(self, answer: Answer, step: Step | Use, node: Node) -> tuple[Uses, ...]:
+        """What a way goes by that has this *answer* of *step*."""
+        rule = self.graph.rule
+        asked = rule is not None and rule.when is not None and 1 in node.roles
+        uses = [Uses(step.cell, answer.weight + (rule.weight if rule and asked else 0))]
+        if node.slot is not None or asked or answer.weight:
+            uses += [Uses(source, 1, True) for source in answer.guess]
+            if answer.is_assumed:
+                uses.append(Uses(step.cell, 0, True))
+        return tuple(use for use in uses if use.times or use.is_guess)
+
+    def _is_allowed(self, uses: tuple[Uses, ...]) -> bool:
+        settled = self.graph.settled
+        return not settled or not any(use.is_guess and use.source in settled for use in uses)
+
+    def _at_given(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        assert node.given is not None
+        for answer in node.given.answers or (Answer(UNKNOWN),):
+            uses = tuple(Uses(source, 1, True) for source in answer.guess)
+            if answer.is_assumed:
+                uses = (*uses, Uses(node.given.cell, 0, True))
+            if self.graph.with_open or self._is_allowed(uses):
+                then = _put(known, node.slot, answer.value)
+                yield Said(at, "given", answer.said, False, uses), (), node.ok, then
+
+    def _outcomes(self, node: Node, known: Known) -> tuple[frozenset[str], tuple[Uses, ...]]:
+        """What can come of a condition, and what a way goes by that has one of it."""
+        condition = node.condition
+        assert condition is not None
+        values = tuple(known[slot] for slot in node.reads)
+        if self.graph.with_open or condition.by_model:
+            return condition.outcomes(values), ()
+        outcomes = condition.outcomes(values, True)
+        is_open = len(outcomes) > 1
+        uses = tuple(
+            Uses(cell, times, is_open and value == UNKNOWN)
+            for cell, times, value in zip(condition.reads, condition.weights, values, strict=True)
+        )
+        if is_open:
+            uses = (*uses, *(Uses(source, 1, True) for source in condition.guesses))
+        return outcomes if self._is_allowed(uses) else frozenset(), uses
 
     def _at_if(self, at: int, node: Node, known: Known) -> Iterator[Any]:
-        outcomes = self._outcomes(node, known)
+        outcomes, uses = self._outcomes(node, known)
         for what, to in (("yes", node.ok), ("no", node.other), ("fails", node.failed)):
             if what in outcomes:
-                yield Said(at, what, len(outcomes)), (), to, known
+                yield Said(at, what, len(outcomes), False, uses), (), to, known
 
     def _at_loop(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         loop = node.step
@@ -162,28 +222,29 @@ class Moves:
                 return
         another = over = False
         outcomes: frozenset[str] = frozenset()
+        uses: tuple[Uses, ...] = ()
         if is_rough:
             another = over = True
             if loop.condition is not None:
-                outcomes = self._outcomes(node, known)
+                outcomes, uses = self._outcomes(node, known)
         elif limit is not None and begun >= limit:
             over = True
         elif loop.condition is not None:
             if begun < loop.least:
                 another = True
             else:
-                outcomes = self._outcomes(node, known)
+                outcomes, uses = self._outcomes(node, known)
         else:
             another, over = True, loop.items is None
         then = known
         if node.slot is not None:
             then = _put(known, node.slot, min(begun + 1, node.most))
         if another or "yes" in outcomes:
-            yield Said(at, "another pass", begun + 1, is_rough), (), node.other, then
+            yield Said(at, "another pass", begun + 1, is_rough, uses), (), node.other, then
         if over or "no" in outcomes:
-            yield Said(at, "is over", begun, is_rough), (), node.ok, known
+            yield Said(at, "is over", begun, is_rough, uses), (), node.ok, known
         if "fails" in outcomes:
-            yield Said(at, "fails", None, is_rough), (), node.failed, known
+            yield Said(at, "fails", None, is_rough, uses), (), node.failed, known
 
     def _at_passes(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         loop = node.step
@@ -299,7 +360,9 @@ class Moves:
                     elif known[slot] not in (UNSET, None):
                         known = _put(known, slot, UNKNOWN)
                 at = node.ok
-            elif node.kind == "gate" and not self.graph.with_stops:
+            elif (node.kind == "gate" and not self.graph.with_stops) or (
+                node.kind == "given" and known[node.slot] != UNSET  # type: ignore[index]
+            ):
                 at = node.ok
             elif node.kind == "tree":
                 at = self._enter(at, node.branches, known)

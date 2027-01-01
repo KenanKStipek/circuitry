@@ -193,15 +193,21 @@ def prove_rules(
             says["unless_stopped"] = verdict.unless_stopped
         proven.rules.append(says)
         if verdict.result == BROKEN:
-            width = max(len(step) for step, _ in verdict.way)
-            lines = [f"    {step:{width}}  {what}" for step, what in verdict.way]
-            sentence = "\n".join([f"this rule can be broken: {verdict.rule}", *lines])
             way = tuple((step, what) for step, what in verdict.way)
+            sentence = "\n".join([f"this rule can be broken: {verdict.rule}", *_as_lines(way)])
             proven.broken.append(RuleProblem(sentence, "broken-rule", place, line, way))
         elif verdict.result != HOLDS:
             sentence = f"this rule can't be proven: {verdict.rule} ({verdict.reason})"
-            proven.undecided.append(RuleProblem(sentence, "undecided-rule", place, line))
+            way = tuple((step, what) for step, what in verdict.way)
+            if way:
+                sentence = "\n".join([f"{sentence}:", *_as_lines(way)])
+            proven.undecided.append(RuleProblem(sentence, "undecided-rule", place, line, way))
     return proven
+
+
+def _as_lines(way: tuple[tuple[str, str], ...]) -> list[str]:
+    width = max(len(step) for step, _ in way)
+    return [f"    {step:{width}}  {what}" for step, what in way]
 
 
 #: What :func:`broken_rules` has found, by document, with the files that it has read.

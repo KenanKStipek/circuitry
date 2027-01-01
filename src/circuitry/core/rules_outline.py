@@ -2,20 +2,24 @@
 ``circuitry.rules`` knows steps, values and conditions, and this module knows what the
 engine makes of them.
 
-A condition is taken apart at its ``&&``, ``||`` and ``!``. A part that compares the
-value of a step with a fixed value is followed: a step's value then counts as one of
-those that it is compared with, or as something else. All other parts can turn out
-either way. What a comparison gives for a value, and what ``&&``, ``||`` and ``!`` make
-of two results, is asked of the engine's own evaluator.
+A condition is taken apart at its ``&&``, ``||`` and ``!``. A part that reads one value
+(what a step gave, an input, what a loop goes through) is followed: for each way in which
+all those parts can be answered, one such value is tried. A part that reads several of them
+can turn out either way. What a part gives for a value, and what ``&&``, ``||`` and ``!``
+make of two results, is asked of the engine's own evaluator.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+import math
+import re
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from itertools import product
+from math import prod
+from os.path import commonprefix
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,11 +29,13 @@ from ..rules.outline import (
     Answer,
     Condition,
     Effect,
+    Given,
     Group,
     If,
     Loop,
     Off,
     Open,
+    Source,
 )
 from ..rules.outline import Step as StepOutline
 from ..rules.outline import Use as UseOutline
@@ -39,6 +45,7 @@ from .conditional import ConditionalDefinition
 from .document_text import Document
 from .dynamic import DynamicDefinition, region_effect_names
 from .expect import ExpectDef
+from .interface_inputs import _matches_type, check_interface_inputs
 from .loop import LoopDefinition
 from .prompt import PromptDefinition
 from .reflector import ReflectorDefinition
@@ -52,58 +59,121 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = ["document_outline"]
 
-#: A pass of a named loop, and the document that a ``use`` runs, in the path of a cell.
-_PASS, _CHILD = "last", "()"
+#: A pass of a named loop, the document that a ``use`` runs, its inputs, and what a loop
+#: goes through, in the path of a cell.
+_PASS, _CHILD, _INPUT, _ITEM = "last", "()", "(input)", "(item)"
 _MANY = 1_000_000
-_OTHER_TEXT = "\x00 another text"
 _ABSENT = object()
 #: A number that no condition can read: the one that does so fails.
 _TOO_LARGE = 2**70
 _EITHER = frozenset({True, False})
 _MOST_VALUES = 1000
+#: A number that no condition compares with.
+_SOME_NUMBER = 0.123456789
+#: Lists and texts of more aren't tried.
+_LONGEST = 5000
 
 
-# -- a CEL expression, taken apart ---------------------------------------------------
+# -- a CEL expression, taken apart ------------------------------------------------------
 
-
-@dataclass(frozen=True)
-class _Part:
-    """One part of an expression: ``<path> == <literal>``, or anything else."""
-
-    path: tuple[str, ...] = ()
-    #: With the literal: `{} == 'refund'`.
-    compares: str = ""
-    literal: Any = None
-    #: What it always gives: for ``true`` or ``false`` by itself.
-    always: bool | None = None
-
-
-#: What a part or a whole can give: true, false, or one of the words that
-#: ``cel_eval.outcome_before_a_run`` has.
+#: What a part or a whole can give: true, false, "other" for what is neither (a text
+#: beside a ``&&``), or one of the words that ``cel_eval.outcome_before_a_run`` has.
 _Results = frozenset[bool | str]
 #: The number of a part, or a sign with its one or two sides.
 _Tree = int | tuple[Any, ...]
 
-#: A comparison whose value nobody knows, and a part that isn't one.
-_UNSURE: _Results = frozenset({True, False, "unset"})
-_ANYTHING: _Results = frozenset({True, False, "unset", "fails", "raises"})
+#: A part whose value nobody knows, that can be read, and any other one.
+_UNSURE: _Results = frozenset({True, False, "unset", "fails", "other"})
+_ANYTHING: _Results = _UNSURE | {"raises"}
+#: Where the value of a cell goes in the text of a question.
+_HERE = "\x01"
+_ROOTS = ("state", "value", "meta")
+
+
+_WORDS = re.compile(
+    r"""[rR]?\"{3}.*?\"{3}|[rR]?'{3}.*?'{3}|[rR]"[^"]*"|[rR]'[^']*'|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:true|false)\b""",
+    re.DOTALL,
+)
+
+
+@dataclass(frozen=True)
+class _Read:
+    """A path in an expression, and where it is there."""
+
+    path: tuple[str, ...]
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class _Asks:
+    """What has to be tried to get every answer that a part can give, whatever the
+    value is that it reads."""
+
+    literals: tuple[Any, ...] = ()
+    numbers: tuple[float, ...] = ()
+    sizes: tuple[int, ...] = ()
+    #: These are all. Otherwise another value can give another answer.
+    is_all: bool = True
+
+
+@dataclass(frozen=True)
+class _Part:
+    """One part of an expression between its ``&&``, ``||`` and ``!``."""
+
+    text: str
+    start: int
+    reads: tuple[_Read, ...]
+    asks: _Asks
+    #: What it always gives, if it reads nothing.
+    always: bool | str | None = None
 
 
 @cache
 def _of_sides(sign: str, *sides: bool | str) -> bool | str:
     """What ``&&``, ``||`` or ``!`` makes of these results."""
     texts = ["(1/0 == 1)" if side == "fails" else f"state.a{n}" for n, side in enumerate(sides)]
-    there = {f"a{n}": side for n, side in enumerate(sides) if isinstance(side, bool)}
+    there = {
+        f"a{n}": side for n, side in enumerate(sides) if isinstance(side, bool) or side == "other"
+    }
     expr = f"!{texts[0]}" if sign == "!" else f"{texts[0]} {sign} {texts[1]}"
     return cel_eval.outcome_before_a_run(expr, there)
+
+
+def _reads(node: Any, bound: frozenset[str] = frozenset()) -> Iterator[_Read]:
+    """Every path in *node* that begins at one of the names that a condition has."""
+    chain = cel_eval._dotted_chain(node)
+    if chain is not None:
+        if chain[0] in _ROOTS and chain[0] not in bound:
+            yield _Read(tuple(chain), node.meta.start_pos, node.meta.end_pos)
+        return
+    parts = list(getattr(node, "children", ()))
+    if getattr(node, "data", "") == "member_dot_arg" and len(parts) > 2:
+        args = parts[2].children
+        if str(parts[1]) in cel_eval.LIST_MACROS and len(args) == 2:
+            yield from _reads(parts[0], bound)
+            name = cel_eval._dotted_chain(cel_eval.inner_node(args[0])) or [""]
+            yield from _reads(args[1], bound | {name[0]})
+            return
+    for part in parts:
+        yield from _reads(part, bound)
 
 
 class _Expression:
     """An expression as its parts, and how their results are put together."""
 
     def __init__(self, expr: str) -> None:
+        self.expr = expr
         self.parts: list[_Part] = []
-        self.tree = self._tree(cel_eval._compile(expr).runner.ast)
+        # The parser doesn't say where `true` and `false` are, so numbers as long as they
+        # are take their places.
+        masked = _WORDS.sub(lambda found: {"true": "1111", "false": "11111"}.get(found[0], found[0]), expr)
+        self.ast = cel_eval.inner_node(cel_eval._compile(masked).runner.ast)
+        if any("BOOL" in each.children[0].type for each in self.ast.find_data("literal")):
+            self.parts.append(_Part(expr, 0, (_Read(("state",), 0, 0),), _Asks(is_all=False)))
+            self.tree: _Tree = 0
+        else:
+            self.tree = self._tree(self.ast)
 
     def _tree(self, node: Any) -> _Tree:
         node = cel_eval.inner_node(node)
@@ -114,26 +184,65 @@ class _Expression:
             return sign, self._tree(inner[0]), self._tree(inner[1])
         if kind == "unary" and len(inner) == 2 and str(inner[0].data) == "unary_not":
             return "!", self._tree(inner[1])
-        part = self._comparison(node, kind, inner) or _Part()
-        if kind == "literal" and str(inner[0]) in ("true", "false"):
-            part = _Part(always=str(inner[0]) == "true")
-        self.parts.append(part)
+        reads = tuple(_reads(node))
+        text, always = self._text(node), None
+        if not reads:
+            always = cel_eval.outcome_before_a_run(text, {}, is_side=node is not self.ast)
+        asks = self._asks(node, kind, inner) if len(reads) == 1 else None
+        if asks is None:
+            words = [self._text(each) for each in node.find_data("literal")] if reads else []
+            tried = tuple(cel_eval.evaluate_cel_names(each, {}) for each in words if each[:1] not in "bB")
+            asks = _Asks(tried, is_all=False)
+        self.parts.append(_Part(text, node.meta.start_pos, reads, asks, always))
         return len(self.parts) - 1
 
-    @staticmethod
-    def _comparison(node: Any, kind: str, inner: Any) -> _Part | None:
+    def _text(self, node: Any) -> str:
+        return self.expr[node.meta.start_pos : node.meta.end_pos]
+
+    def _asks(self, node: Any, kind: str, inner: Any) -> _Asks | None:
+        """What a part asks that reads one path. None for what nobody can list."""
+        if self._read_by(node) is not None:
+            return _Asks(numbers=(0,))
+        if kind == "ident_arg" and str(inner[0]) == "has":
+            return _Asks()
+        if self._read_by(node, "size") is not None:
+            return _Asks(sizes=(0,))
         if kind != "relation" or len(inner) != 2:
             return None
-        sign = {"relation_eq": "==", "relation_ne": "!="}.get(str(inner[0].data))
-        if sign is None:
+        sign = str(inner[0].data).removeprefix("relation_")
+        sides = [inner[0].children[0], inner[1]]
+        if next(_reads(sides[1]), None) is not None:
+            sides.reverse()
+            if sign == "in":
+                return None
+        by_size = self._read_by(sides[0], "size") is not None
+        if not by_size and self._read_by(sides[0]) is None:
             return None
-        sides = [cel_eval.inner_node(inner[0].children[0]), cel_eval.inner_node(inner[1])]
-        paths = [cel_eval._dotted_chain(side) for side in sides]
-        for path, literal in (paths, sides[::-1]), (paths[::-1], sides):
-            if path[0] is not None and str(getattr(literal[0], "data", "")) == "literal":
-                text = str(literal[0].children[0])
-                value = cel_eval.evaluate_cel_names(text, {})
-                return _Part(tuple(path[0]), f"{sign} {text}", value)
+        try:
+            other = cel_eval.evaluate_cel_names(self._text(sides[1]), {})
+        except cel_eval.CelError:
+            return None
+        is_number = isinstance(other, (int, float)) and not isinstance(other, bool)
+        if by_size:
+            fits = is_number and abs(other) < _LONGEST and sign != "in"
+            return _Asks(sizes=(int(other),)) if fits else None
+        if sign in ("eq", "ne"):
+            return _Asks((other,))
+        if sign == "in":
+            return _Asks(tuple(other)) if isinstance(other, list) else None
+        return _Asks(numbers=(other,)) if is_number else None
+
+    @staticmethod
+    def _read_by(node: Any, function: str = "") -> list[str] | None:
+        """The path that *node* is, or whose size it is."""
+        node = cel_eval.inner_node(node)
+        kind, inner = str(getattr(node, "data", "")), getattr(node, "children", [])
+        if not function:
+            return cel_eval._dotted_chain(node)
+        if kind == "ident_arg" and str(inner[0]) == function and len(inner) == 2:
+            return cel_eval._dotted_chain(cel_eval.inner_node(inner[1]))
+        if kind == "member_dot_arg" and str(inner[1]) == function and len(inner) == 2:
+            return cel_eval._dotted_chain(cel_eval.inner_node(inner[0]))
         return None
 
     def results(self, parts: Sequence[_Results]) -> _Results:
@@ -152,49 +261,88 @@ class _Expression:
         return frozenset(_of_sides(sign, *chosen) for chosen in product(*each))
 
 
-# -- values [REDACTED]
+# -- values -----------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class _Question:
-    """A comparison of a value, or of a field in it, with a literal."""
+    """A part of a condition that reads one value, or fields in it."""
 
-    #: What it is bound as: "state" in an ``if`` or a ``while``, where null counts as
-    #: not there, or "value" in an ``expect`` or a ``when``, where it is a value.
+    #: What the value is bound as: "state" in an ``if`` or a ``while``, where null counts
+    #: as not there, "value" in an ``expect``, where it is a value, or "when". That one is
+    #: as an ``expect``, but the engine never asks it, and a number too large for it is a
+    #: number all the same.
     root: str
-    fields: tuple[str, ...]
-    compares: str
+    #: The part, with ``_HERE`` for the value.
+    text: str
+    reads: tuple[tuple[str, ...], ...] = ((),)
+    #: Whether it stands beside a sign, where only true and false count.
+    is_side: bool = False
 
     def answer(self, value: Any) -> bool | str:
-        if self.root == "value":
-            text = ".".join(("value", *self.fields))
-            return cel_eval.outcome_before_a_run(f"{text} {self.compares}", None, {"value": value})
+        if self.root != "state":
+            value = _as_decimal(value) if self.root == "when" else value
+            text = self.text.replace(_HERE, "value")
+            return cel_eval.outcome_before_a_run(text, None, {"value": value}, self.is_side)
         there = {} if value is _ABSENT else {"step": {"value": value}}
-        text = ".".join(("state", "step", "value", *self.fields))
-        return cel_eval.outcome_before_a_run(f"{text} {self.compares}", there)
+        text = self.text.replace(_HERE, "state.step.value")
+        return cel_eval.outcome_before_a_run(text, there, is_side=self.is_side)
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        """Where all that it reads is."""
+        return tuple(commonprefix([list(read) for read in self.reads]))
+
+
+@dataclass(frozen=True, eq=False)
+class _Assumed:
+    """Some value that gives these answers, if there is one: nobody can list all the
+    values that a text can have, such as for ``startsWith``."""
+
+    #: It answers as this one what isn't in *says*.
+    like: Any
+    says: Mapping[tuple[str, str], bool | str]
+
+    def answer(self, question: _Question) -> bool | str | None:
+        said = self.says.get((question.text, question.root))
+        if said in ("truthy", "falsy"):
+            return "other" if question.is_side else said == "truthy"
+        return said
+
+
+_SAYS = (True, False, "fails", "raises", "truthy", "falsy")
 
 
 @dataclass
 class _Cell:
-    """The value of a step, as far as the document compares it with something."""
+    """A value that a condition of the document reads: what a step gives, an input, or
+    what a loop goes through."""
 
     number: int
-    #: What it is compared with, and the literal of each.
-    questions: dict[_Question, Any] = field(default_factory=dict)
+    questions: dict[_Question, _Asks] = field(default_factory=dict)
     values: list[Any] = field(default_factory=list)
     is_followed: bool = True
-    #: Whether it can only be a text, or null.
-    is_text: bool = False
+    #: Whether it can have this value at all.
+    allows: Callable[[Any], bool] | None = None
     #: Whether every condition can read it, whatever it is: no number is too large.
     is_readable: bool = False
+    _candidates: list[Any] | None = None
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
 
+    def only_text(self) -> None:
+        """It is a text, or null."""
+        self.allows, self.is_readable = (lambda it: it is None or isinstance(it, str)), True
+
     def answer(self, question: _Question, value: Any) -> bool | str:
-        read = _read_in(value, question.fields)
-        key = (question, repr(read))
+        if isinstance(value, _Assumed):
+            said = value.answer(question)
+            if said is not None:
+                return said
+            value = value.like
+        key = (question, repr(value))
         if key not in self._said:
-            self._said[key] = question.answer(read)
+            self._said[key] = question.answer(value)
         return self._said[key]
 
     def answers(self, value: Any, below: tuple[str, ...] = ()) -> tuple[Any, ...]:
@@ -204,8 +352,18 @@ class _Cell:
             if question.fields[: len(below)] == below
         )
 
+    def every_answer(self, question: _Question, sure: bool) -> _Results:
+        """What it can say, whatever the value is. *sure*: of a value that there is."""
+        if not self.is_followed:
+            return _EITHER if sure else _UNSURE if self.is_readable else _ANYTHING
+        return frozenset(
+            self.answer(question, value)
+            for value in self.candidates()
+            if not (sure and isinstance(value, _Assumed))
+        )
+
     def kind_of(self, value: Any) -> int:
-        """The number of the values that every comparison answers like *value*."""
+        """The number of the values that every question answers like *value*."""
         answers = self.answers(value)
         if answers not in self._known:
             self._known[answers] = len(self.values)
@@ -215,45 +373,113 @@ class _Cell:
     def start_again(self) -> None:
         self.values.clear()
         self._known.clear()
+        self._candidates = None
 
     def candidates(self) -> list[Any]:
-        """A value of each kind that can matter."""
-        if self.is_text:
-            texts = [text for text in self.questions.values() if isinstance(text, str)]
-            return [*texts, _OTHER_TEXT, None]
-        found = self._kinds(())
-        if found is None:
-            self.is_followed = False
-            return [None]
-        return found
+        """A value of each kind that can matter, those first that there are."""
+        if self._candidates is None:
+            found = self._kinds(())
+            found = None if found is None else self._with_assumed(found)
+            self.is_followed = found is not None
+            self._candidates = [None] if found is None else found
+        return self._candidates
+
+    def _with_assumed(self, found: list[Any]) -> list[Any] | None:
+        """*found*, and for the questions whose answers can't be listed every way in which
+        they can be answered."""
+        open_ones: dict[str, _Question] = {}
+        for question, asks in self.questions.items():
+            if not asks.is_all:
+                open_ones.setdefault(question.text, question)
+        if not open_ones:
+            return found
+        #: Of the values that all other questions answer alike, one.
+        alike: dict[tuple[Any, ...], Any] = {}
+        for value in found:
+            listed = tuple(self.answer(q, value) for q, asks in self.questions.items() if asks.is_all)
+            if not any(self._is_literal(value, question) for question in open_ones.values()):
+                alike.setdefault(listed, value)
+        ways: list[list[dict[tuple[str, str], bool | str]]] = []
+        for text, question in open_ones.items():
+            says = [said for said in _SAYS if said != "raises" or not self.is_readable]
+            # Of several that it reads, one can be null, or not there.
+            in_state = (*says, "unset") if len(question.reads) > 1 else (None,)
+            ways.append([
+                {(text, "state"): one or said, (text, "value"): said, (text, "when"): by_rule}
+                for said in says
+                for one in in_state
+                for by_rule in (_SAYS if said == "raises" else (said,)) if by_rule != "raises"
+            ])  # fmt: skip
+        if len(alike) * prod(len(way) for way in ways) > _MOST_VALUES:
+            return None
+        known = {self.answers(value) for value in found}
+        more = []
+        for like in alike.values():
+            for chosen in product(*ways):
+                one = _Assumed(like, {key: said for way in chosen for key, said in way.items()})
+                if (answers := self.answers(one)) not in known:
+                    known.add(answers)
+                    more.append(one)
+        return [*found, *more]
+
+    def _is_literal(self, value: Any, question: _Question) -> bool:
+        """Whether what *question* reads in *value* is a text that another question
+        knows: then there is only this one."""
+        read = value
+        for name in question.fields:
+            read = read.get(name) if isinstance(read, dict) else None
+        return len(question.reads) == 1 and isinstance(read, str) and any(
+            asks.is_all and read in asks.literals and other.reads == question.reads
+            for other, asks in self.questions.items()
+        )  # fmt: skip
 
     def _kinds(self, at: tuple[str, ...]) -> list[Any] | None:
         """What there can be in the field *at*: one value for each way in which the
         questions about it, and about what is in it, can be answered. None if there
         are too many."""
-        literals = [it for question, it in self.questions.items() if question.fields == at]
+        asked = [asks for question, asks in self.questions.items() if at in question.reads]
         inside = dict.fromkeys(
-            question.fields[len(at)]
+            read[len(at)]
             for question in self.questions
-            if len(question.fields) > len(at) and question.fields[: len(at)] == at
+            for read in question.reads
+            if len(read) > len(at) and read[: len(at)] == at
         )
-        found = [*literals, _OTHER_TEXT, 0.123456789, True, False, None, [], {}, _TOO_LARGE]
-        if inside:
-            maps: list[dict[str, Any]] = [{}]
-            for name in inside:
-                values = self._kinds((*at, name))
-                if values is None or len(maps) * (len(values) + 1) > _MOST_VALUES:
-                    return None
-                maps = [
-                    one if value is _ABSENT else {**one, name: value}
-                    for one in maps
-                    for value in (_ABSENT, *values)
-                ]
-            found += maps
-            if literals:
-                # In a field that nobody reads, it is read with the whole.
-                found += [{**one, _OTHER_TEXT: _TOO_LARGE} for one in maps]
+        literals = [it for asks in asked for it in asks.literals]
+        text = "another text"
+        while text in literals:
+            text += "!"
+        number = next(it for it in (0.5, 7.5, _SOME_NUMBER) if it not in literals)
+        found = [*literals, text, number, True, False, None, [], {}, _TOO_LARGE]
+        numbers = {it for asks in asked for it in asks.numbers}
+        sizes = {max(0, it + near) for asks in asked for it in asks.sizes for near in (-1, 0, 1)}
+        if numbers:
+            found += _around({*numbers, *(it for it in literals if _is_number(it))})
+        if numbers or sizes or any(not asks.is_all for asks in asked):
+            sizes |= {0, 1}
+        for size in sizes:
+            found.append(next(each * size for each in "xyz" if each * size not in literals or not size))
+            found.append([number] * size)
+        maps: list[dict[str, Any]] = [{}]
+        for name in inside:
+            values = self._kinds((*at, name))
+            if values is None or len(maps) * (len(values) + 1) > _MOST_VALUES:
+                return None
+            maps = [
+                one if value is _ABSENT else {**one, name: value}
+                for one in maps
+                for value in (_ABSENT, *values)
+            ]
+        found += maps
+        for size in sizes:
+            found += [
+                {**one, **{f"{text} {n}": 0 for n in range(size - len(one))}}
+                for one in maps if len(one) < size
+            ]  # fmt: skip
+        if asked:  # In a field that nobody asks for, it is read with the whole.
+            found += [[_TOO_LARGE], *({**one, text: _TOO_LARGE} for one in maps)]
         kinds: dict[Any, Any] = {}
+        if not at and self.allows is not None:
+            found = [value for value in found if self.allows(value)]
         for value in found:
             whole = value
             for name in reversed(at):
@@ -262,20 +488,36 @@ class _Cell:
         return list(kinds.values())
 
 
-def _read_in(value: Any, fields: tuple[str, ...]) -> Any:
-    """*value* without what a comparison of these *fields* doesn't look at."""
-    if not isinstance(value, (dict, list)):
-        return value
-    if not fields:
-        return _TOO_LARGE if _has_too_large(value) else type(value)()
+def _as_decimal(value: Any) -> Any:
+    """*value*, where a whole number that is too large for CEL is a decimal one."""
+    if isinstance(value, dict):
+        return {name: _as_decimal(one) for name, one in value.items()}
     if isinstance(value, list):
-        return []
-    return {fields[0]: _read_in(value[fields[0]], fields[1:])} if fields[0] in value else {}
+        return [_as_decimal(one) for one in value]
+    is_large = isinstance(value, int) and not -(2**63) <= value < 2**63
+    return float(value) if is_large and abs(value) < 2**1000 else value
 
 
-def _has_too_large(value: Any) -> bool:
-    inner = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
-    return value == _TOO_LARGE or any(_has_too_large(each) for each in inner)
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 2**62
+
+
+def _around(numbers: set[Any]) -> list[Any]:
+    """Each of *numbers*, and one before, between and after them, as a whole number and
+    as a decimal one."""
+    found: list[Any] = [math.nan]
+    line = sorted({*numbers, 0})
+    for before, after in zip([None, *line], [*line, None], strict=True):
+        if before is None:
+            found += [math.floor(after) - 1, math.floor(after) - 1.5]
+        elif after is None:
+            found += [math.floor(before) + 1, math.floor(before) + 1.5]
+        else:
+            whole = math.floor(before) + 1
+            found += [(before + after) / 2, *([whole] if whole < after else [])]
+        if after is not None:
+            found += [after, float(after), *([int(after)] if after == int(after) else [])]
+    return found
 
 
 # -- the document ---------------------------------------------------------------------
@@ -298,8 +540,16 @@ class _Place:
     came_in: Path | None = None
     around: tuple[Path, ...] = ()
     lists: Mapping[str, int] = field(default_factory=dict)
-    #: The inputs that can only be a text, or true or false.
-    plain_inputs: frozenset[str] = frozenset()
+    #: The names that loops give to what they go through, innermost first, with its cell
+    #: and the list that it is from.
+    items: tuple[tuple[str, tuple[str, ...], Source], ...] = ()
+    #: The ``interface.inputs`` of the document, and for one that a ``use`` runs what its
+    #: inputs are, as far as that is written there, and of what the others are made.
+    declared: Mapping[str, Any] = field(default_factory=dict)
+    fixed: Mapping[str, Any] | None = None
+    made_of: Mapping[str, tuple[Source, ...]] = field(default_factory=dict)
+    #: The path of the cells of the document.
+    document: tuple[str, ...] = ()
 
     def but(self, **changes: Any) -> _Place:
         return _Place(**{**self.__dict__, **changes})
@@ -334,10 +584,12 @@ class _Builder:
     def cell(self, path: tuple[str, ...]) -> _Cell:
         return self.cells.setdefault(path, _Cell(len(self.cells)))
 
-    def _find(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
+    def _locate(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
         """The cell that *path*, as it is in an expression, reads at *place*, and
         the field in it. None if that can't be told for sure."""
-        if path[:2] != ("state", "prime") or "value" not in path[3:]:
+        if path[:2] != ("state", "prime"):
+            return self._outside(path[1:], place) if path[:1] == ("state",) else None
+        if "value" not in path[3:]:
             return None
         at = path.index("value", 3)
         names, fields = path[2:at], path[at + 1 :]
@@ -350,16 +602,52 @@ class _Builder:
             if whole[: len(loop)] == loop and all(len(before) < len(loop) for before in direct):
                 return None
         cell = self.cells.get(whole) if whole not in self.containers else None
-        return None if cell is None or not cell.is_followed else (cell, fields)
+        return None if cell is None else (cell, fields)
+
+    def _outside(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
+        """The same for an input, and for what a loop goes through."""
+        names = [name for name, _, _ in place.items]
+        if not path or any(at[-1] == path[0] for at in (*self.cells, *self.containers)):
+            return None  # A step of that name can stand before it.
+        if path[0] in names:
+            _, where, _ = place.items[names.index(path[0])]
+            return self.cell(where), path[1:]
+        if path[0] != "input" or len(path) < 2:
+            return None
+        cell = self.cell((*place.document, _INPUT, path[1]))
+        kind = (place.declared.get(path[1]) or {}).get("type")
+        if isinstance(kind, str):
+            cell.allows = lambda value: _matches_type(value, kind)
+            cell.is_readable = kind in ("string", "boolean")
+        return cell, path[2:]
+
+    def _find(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
+        found = self._locate(path, place)
+        return found if found is not None and found[0].is_followed else None
+
+    def _source(self, path: tuple[str, ...], place: _Place) -> Source:
+        """What *path* reads, for two conditions that read the same."""
+        found = self._locate(path, place)
+        if found is None and "meta" in path[3:]:
+            found = self._locate((*path[: path.index("meta", 3)], "value"), place)
+        return ".".join(path) if found is None else found[0].number
+
+    def _sources(self, value: Any, place: _Place) -> tuple[Source, ...]:
+        """Of what a template, or an input of a ``use``, is made. None stands for what
+        nobody can say."""
+        from .use import reference_path
+
+        path = reference_path(value)
+        if path is None and isinstance(value, str) and (tag := _ONE_TAG.fullmatch(value)):
+            path = tag[1]
+        return (None,) if path is None else (self._source(("state", *path.split(".")), place),)
 
     def _not_followed(self, path: tuple[str, ...], place: _Place) -> _Results:
-        """What a comparison of *path* can give, of whose value nothing is known."""
+        """What a part can give that reads *path*, of whose value nothing is known."""
         if path[:1] != ("state",):
             return _ANYTHING
         readable = False
-        if path[1:2] == ("input",):
-            readable = len(path) == 3 and path[2] in place.plain_inputs
-        elif path[1:2] in (("iter",), ("runtime",)):
+        if path[1:2] in (("iter",), ("runtime",)):
             readable = True
         elif "meta" in path[3:]:
             readable = path[path.index("meta", 3) + 1 :][:1] != ("raw",)
@@ -369,99 +657,165 @@ class _Builder:
             readable = bool(same) and all(
                 at in self.cells and self.cells[at].is_readable for at in same
             )
-        return _UNSURE if readable else _UNSURE | {"raises"}
+        return _UNSURE if readable else _ANYTHING
+
+    def _given(self, cell: _Cell, place: _Place) -> Given | None:
+        """What an input can be, or what a loop goes through. None for the cell of a step."""
+        path = next(path for path, one in self.cells.items() if one is cell)
+        guess: tuple[Source, ...] = ()
+        values = cell.candidates()
+        if path[-1] == _ITEM:
+            shown, source = next((name, source) for name, at, source in place.items if at == path)
+            guess = (("item", source),)
+        elif path[-2:-1] == (_INPUT,):
+            name = path[-1]
+            shown = f"input.{name}"
+            declared = place.declared.get(name) or {}
+            if "default" not in declared and not declared.get("required"):
+                values = [*values, _ABSENT]
+            if place.fixed is not None:
+                shown = f"{place.names[-1] if place.names else 'use'}: {shown}"
+                if name in place.fixed:
+                    values = [place.fixed[name]]
+                else:
+                    guess = place.made_of.get(name, (None,))
+        else:
+            return None
+        found: dict[int, Answer] = {}
+        for value in values if cell.is_followed else ():
+            said = "isn't there" if value is _ABSENT else f"is {_in_words(value, cell)}"
+            number = cell.kind_of(value)
+            is_assumed = isinstance(value, _Assumed)
+            found.setdefault(number, Answer(number, said, guess=guess, is_assumed=is_assumed))
+        return Given(cell.number, shown, tuple(found.values()))
+
+    def _question_of(
+        self, part: _Part, place: _Place, is_side: bool
+    ) -> tuple[_Cell, _Question] | None:
+        """What a part of an ``if`` or a ``while`` asks, if it reads one cell."""
+        found = [self._find(read.path, place) for read in part.reads]
+        cells = {one[0].number if one else None for one in found}
+        if len(cells) != 1 or found[0] is None:
+            return None
+        text, reads = part.text, []
+        for read, one in reversed(list(zip(part.reads, found, strict=True))):
+            assert one is not None
+            reads.append(one[1])
+            text = _replaced(text, part, read, one[1])
+        return found[0][0], _Question("state", text, tuple(reads[::-1]), is_side)
 
     def condition(self, expr: str, strict: bool, place: _Place) -> Condition:
         expression = self.expression(expr)
+        is_side = not isinstance(expression.tree, int)
         #: For each part what it can give, or where it reads it.
         read: list[_Results | tuple[_Cell, _Question]] = []
-        cells: list[int] = []
+        cells: dict[int, _Cell] = {}
+        weights: dict[int, int] = {}
+        guesses: list[Source] = []
         for part in expression.parts:
             if part.always is not None:
                 read.append(frozenset({part.always}))
                 continue
-            found = self._find(part.path, place) if part.path else None
+            found = self._question_of(part, place, is_side)
             if found is None:
-                read.append(self._not_followed(part.path, place))
+                each = [self._not_followed(one.path, place) for one in part.reads]
+                read.append(frozenset().union(*each))
+                guesses += dict.fromkeys(self._source(one.path, place) for one in part.reads)
                 continue
-            cell, fields = found
-            question = _Question("state", fields, part.compares)
-            cell.questions.setdefault(question, part.literal)
+            cell, question = found
+            cell.questions.setdefault(question, part.asks)
             read.append((cell, question))
-            if cell.number not in cells:
-                cells.append(cell.number)
+            cells[cell.number] = cell
+            weights[cell.number] = weights.get(cell.number, 0) + 1
 
-        def outcomes(values: tuple[int, ...]) -> frozenset[str]:
+        def outcomes(values: tuple[int, ...], sure: bool) -> frozenset[str]:
             now = dict(zip(cells, values, strict=True))
             parts: list[_Results] = []
             for known in read:
                 if isinstance(known, frozenset):
-                    parts.append(known)
+                    parts.append(_EITHER if sure and len(known) > 1 else known)
                     continue
                 cell, question = known
                 value = now[cell.number]
                 if value == UNKNOWN or not cell.is_followed:
-                    parts.append(_UNSURE if cell.is_readable else _UNSURE | {"raises"})
+                    parts.append(cell.every_answer(question, sure))
                 else:
                     there = _ABSENT if value == UNSET else cell.values[value]
                     parts.append(frozenset({cell.answer(question, there)}))
             as_word = {True: "yes", False: "no", "unset": "fails" if strict else "no"}
             return frozenset(as_word.get(each, "fails") for each in expression.results(parts))
 
-        seen: dict[tuple[int, ...], frozenset[str]] = {}
+        seen: dict[tuple[tuple[int, ...], bool], frozenset[str]] = {}
 
-        def remembered(values: tuple[int, ...]) -> frozenset[str]:
-            if values not in seen:
-                seen[values] = outcomes(values)
-            return seen[values]
+        def remembered(values: tuple[int, ...], sure: bool = False) -> frozenset[str]:
+            if (values, sure) not in seen:
+                seen[values, sure] = outcomes(values, sure)
+            return seen[values, sure]
 
-        return Condition(False, tuple(cells), remembered)
+        given = (self._given(cell, place) for cell in cells.values())
+        return Condition(
+            False, tuple(cells), remembered, tuple(weights.values()), tuple(guesses),
+            tuple(one for one in given if one is not None),
+        )  # fmt: skip
 
-    def says(self, expr: str, cell: _Cell | None, value: int) -> frozenset[bool]:
-        """What an expression about ``value`` says of one of the values of *cell*."""
+    def _about_value(self, expr: str, root: str) -> Iterator[tuple[_Part, _Question | None]]:
+        """The parts of an ``expect`` or a ``when``, with the question if it is only
+        about ``value``."""
         expression = self.expression(expr)
-        parts: list[_Results] = []
+        is_side = not isinstance(expression.tree, int)
         for part in expression.parts:
+            question = None
+            if part.reads and all(read.path[0] == "value" for read in part.reads):
+                text = part.text
+                for read in reversed(part.reads):
+                    text = _replaced(text, part, read, read.path[1:])
+                reads = tuple(read.path[1:] for read in part.reads)
+                question = _Question(root, text, reads, is_side)
+            yield part, question
+
+    def says(self, expr: str, root: str, cell: _Cell | None, value: int) -> frozenset[bool]:
+        """What an expression about ``value`` says of one of the values of *cell*."""
+        parts: list[_Results] = []
+        for part, question in self._about_value(expr, root):
             if part.always is not None:
                 parts.append(frozenset({part.always}))
-            elif part.path[:1] != ("value",) or cell is None or not cell.is_followed or value < 0:
+            elif question is None or cell is None or not cell.is_followed or value < 0:
                 parts.append(_ANYTHING)
             else:
-                question = _Question("value", part.path[1:], part.compares)
                 parts.append(frozenset({cell.answer(question, cell.values[value])}))
-        return frozenset(each is True for each in expression.results(parts))
+        return frozenset(each is True for each in self.expression(expr).results(parts))
 
-    def _ask_of(self, expr: str, cell: _Cell) -> None:
-        for part in self.expression(expr).parts:
-            if part.path[:1] == ("value",):
-                question = _Question("value", part.path[1:], part.compares)
-                cell.questions.setdefault(question, part.literal)
+    def _ask_of(self, expr: str, root: str, cell: _Cell) -> None:
+        for part, question in self._about_value(expr, root):
+            if question is not None:
+                cell.questions.setdefault(question, part.asks)
 
     def answers(
-        self, cell: _Cell, values: Sequence[Any] | None, expect: ExpectDef | None, said: str
-    ) -> tuple[Answer, ...]:
+        self, cell: _Cell, values: Sequence[Any] | None, expect: ExpectDef | None, said: str,
+        guess: tuple[Source, ...] = (),
+    ) -> tuple[Answer, ...]:  # fmt: skip
         """The kinds of results that a step can have, whose values are *values*, or
         any if that is None."""
         candidates = cell.candidates() if values is None else list(values)
         found: dict[int, Answer] = {}
+        asked = expect.expr or "" if expect is not None and expect.mode == "cel" else ""
+        weight = sum(question is not None for _, question in self._about_value(asked, "value")) if asked else 0
         for value in candidates:
             number = cell.kind_of(value)
             if number in found:
                 continue
-            passes = frozenset({True})
-            if expect is not None:
-                passes = _EITHER
-                if expect.mode == "cel":
-                    passes = self.says(expect.expr or "", cell, number)
+            passes = frozenset({True}) if expect is None else _EITHER
+            own = guess
+            if asked:
+                passes = self.says(asked, "value", cell, number)
+                own = (*guess, f"expect {asked}") if len(passes) > 1 else guess
             words = None
             if values is not None and said:
-                words = f"{said}: {_as_written(value)}"
-            elif cell.questions and not isinstance(value, (dict, list)):
-                known = any(repr(value) == repr(one) for one in cell.questions.values())
-                words = f"gives {_as_written(value)}" if known else "gives something else"
-                if value == _TOO_LARGE:
-                    words = "gives a number that is too large for a condition"
-            found[number] = Answer(number, words, passes)
+                words = f"{said}: {value if isinstance(value, str) else json.dumps(value, default=str)}"
+            elif cell.questions:
+                words = f"gives {_in_words(value, cell)}"
+            is_assumed = isinstance(value, _Assumed)
+            found[number] = Answer(number, words, passes, own, is_assumed, weight)
         return tuple(found.values())
 
     # -- steps
@@ -485,7 +839,7 @@ class _Builder:
             cell.kind_of(None)  # What a step leaves that is switched off, or passed over.
             for rule in self.rules:
                 if rule.when is not None and rule.roles_of(StepOutline(path, shown))[1]:
-                    self._ask_of(rule.when, cell)
+                    self._ask_of(rule.when, "when", cell)
         elif name:
             self.containers.add(cells)
         number = cell.number if cell is not None else None
@@ -511,26 +865,29 @@ class _Builder:
         if isinstance(effect, YieldDefinition):
             fixed = "{{" not in effect.template
             values: list[Any] | None = [effect.template] if fixed else None
-            cell.is_text = cell.is_readable = True
-            answers = self.answers(cell, values, None, "")
-            return StepOutline(path, shown, answers, number, 1, not fixed, absorbs)
+            cell.only_text()
+            guess = () if fixed else self._sources(effect.template, place)
+            answers = self.answers(cell, values, None, "", guess)
+            return StepOutline(path, shown, answers, number, 1, not fixed, absorbs, False)
         if isinstance(effect, PromptDefinition):
             if self.prompts_can_plan:
                 why = "a model can take it apart into steps of its own during the run"
                 return Open(path, shown, why, number, absorbs)
             is_bool = effect.prompt_type == "boolean"
-            cell.is_text = effect.prompt_type == "text"
-            cell.is_readable = cell.is_text or is_bool
+            cell.is_readable = is_bool
+            if effect.prompt_type == "text":
+                cell.only_text()
             answers = self.answers(
                 cell, [True, False] if is_bool else None, None, "the model says" if is_bool else ""
             )
             return StepOutline(path, shown, answers, number, attempts, True, absorbs)
         assert isinstance(effect, ToolDefinition)
         if effect.expect is not None and effect.expect.mode == "cel":
-            self._ask_of(effect.expect.expr or "", cell)
+            self._ask_of(effect.expect.expr or "", "value", cell)
         options = _options(effect)
-        cell.is_text = _gives_text(effect)
-        cell.is_readable = cell.is_text or options is not None
+        cell.is_readable = options is not None
+        if _gives_text(effect):
+            cell.only_text()
         said = "somebody answers" if options is not None else ""
         answers = self.answers(cell, options, effect.expect, said)
         if effect.provider == "ask":
@@ -570,11 +927,17 @@ class _Builder:
     def loop(self, effect: LoopDefinition, path: str, shown: str, place: _Place) -> Loop:
         is_named = bool(path)
         cells = (*place.cells, _PASS) if is_named else place.cells
+        each, items_of, source = effect.each_def, place.items, None
+        item = (*place.cells, shown, str(len(place.items)), _ITEM)
+        if each is not None:
+            source = self._source(("state", *each.in_path.split(".")), place)
+            items_of = ((each.as_name, item, source), *items_of)
         inner = place.but(
             cells=cells,
             frames=((region_effect_names(effect.body), cells), *place.frames),
             open_loops=(*place.open_loops, cells) if is_named else place.open_loops,
             in_unnamed=not is_named,
+            items=items_of,
         )
         body = self.group(effect.body, inner)
         condition, items, too_long = None, None, False
@@ -582,9 +945,9 @@ class _Builder:
         if effect.while_def is not None:
             by = effect.while_def
             condition = self._decides(by.mode, by.expr, by.strict, inner)
-        elif effect.each_def is not None:
-            items = place.lists.get(effect.each_def.in_path)
-            if most is not None and not effect.each_def.truncate:
+        elif each is not None:
+            items = place.lists.get(each.in_path)
+            if most is not None and not each.truncate:
                 too_long = items is None or items > most
             if items is not None and most is not None:
                 items = min(items, most)
@@ -599,7 +962,7 @@ class _Builder:
             path, shown, body, condition, items, too_long, effect.min_iterations, most,
             effect.on_error, at_once, tuple(own.values()), is_named,
             tuple(number for path, number in own.items() if path not in direct),
-            place.in_unnamed,
+            place.in_unnamed, source, self.cells[item].number if item in self.cells else None,
         )  # fmt: skip
 
     def use(
@@ -609,9 +972,9 @@ class _Builder:
         found = self._child(effect, place)
         if isinstance(found, str):
             return Open(path, shown, found, cell.number, absorbs)
-        (child, plain_inputs), folder, came_in, around = found
+        (child, declared), folder, came_in, around = found
         if effect.expect is not None and effect.expect.mode == "cel":
-            self._ask_of(effect.expect.expr or "", cell)
+            self._ask_of(effect.expect.expr or "", "value", cell)
         cells = (*place.cells, _CHILD)
         names = region_effect_names(child.effects) | region_effect_names(child.finally_effects)
         inner = _Place(
@@ -621,12 +984,18 @@ class _Builder:
                 for name, value in (effect.inputs or {}).items()
                 if isinstance(value, list)
             },
-            plain_inputs,
+            (), declared, _fixed_inputs(declared, effect.inputs or {}),
+            {name: self._sources(value, place) for name, value in (effect.inputs or {}).items()},
+            cells,
         )  # fmt: skip
         group = self.dynamic(child, "", shown, inner)
-        own = tuple(c.number for p, c in self.cells.items() if p[: len(cells)] == cells)
+        own = [(p, c.number) for p, c in self.cells.items() if p[: len(cells)] == cells]
         answers = self.answers(cell, None, effect.expect, "")
-        return UseOutline(path, shown, group, answers, cell.number, attempts, absorbs, own)
+        return UseOutline(
+            path, shown, group, answers, cell.number, attempts, absorbs,
+            tuple(number for p, number in own if p[len(cells)] != _INPUT),
+            tuple(number for p, number in own if p[len(cells)] == _INPUT),
+        )  # fmt: skip
 
     def _child(self, effect: UseDefinition, place: _Place) -> Any:
         """The document that *effect* runs, compiled, with the place of what is in it;
@@ -675,7 +1044,7 @@ class _Builder:
                     orch=doc or {}, document_dir=folder, confinement_root=root,
                     trusted=True, file_cache=self.file_cache,
                 )  # fmt: skip
-                self._children[key] = made, _plain_inputs(doc or {})
+                self._children[key] = made, _declared_inputs(doc or {})
             except Exception:
                 # It can't run either. That is for another check to say.
                 self._children[key] = "its document can't be read before the run"
@@ -683,8 +1052,51 @@ class _Builder:
         return child if isinstance(child, str) else (child, *where)
 
 
-def _as_written(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, default=str)
+def _replaced(text: str, part: _Part, read: _Read, fields: tuple[str, ...]) -> str:
+    """The *text* of *part*, where *read* reads *fields* of the value that it is about."""
+    before, after = text[: read.start - part.start], text[read.end - part.start :]
+    return before + ".".join((_HERE, *fields)) + after
+
+
+#: A template that only puts in one thing.
+_ONE_TAG = re.compile(r"\{\{\{?&?\s*([\w.]+)\s*\}?\}\}")
+
+
+def _in_words(value: Any, cell: _Cell) -> str:
+    """A value as it is shown in a way that breaks a rule."""
+    if isinstance(value, _Assumed):
+        names = {question.text: question for question in cell.questions}
+        so = [
+            names[text].text.replace(_HERE, "value")
+            for (text, root), said in value.says.items() if root == "when" and said is True
+        ]  # fmt: skip
+        return f"something with {' and '.join(so)}" if so else "something else"
+    if _TOO_LARGE in (value, *(value if isinstance(value, list) else ())) or (
+        isinstance(value, dict) and _TOO_LARGE in value.values()
+    ):
+        return "a number that is too large for a condition"
+    text = json.dumps(value, default=str, ensure_ascii=False)
+    return text if len(text) <= 60 else f"{text[:57]}..."
+
+
+def _fixed_inputs(declared: Mapping[str, Any], inputs: Mapping[str, Any]) -> dict[str, Any]:
+    """The *inputs* of a ``use`` whose values are written there, and the defaults of those
+    that aren't, as its document gets them."""
+    from .use import reference_path
+
+    fixed = {
+        name: value
+        for name, value in inputs.items()
+        if reference_path(value) is None and not (isinstance(value, str) and "{{" in value)
+    }
+    others = {
+        name: one for name, one in declared.items()
+        if name in fixed or (name not in inputs and isinstance(one, Mapping) and "default" in one)
+    }  # fmt: skip
+    try:
+        return check_interface_inputs({"inputs": others}, fixed, label="")
+    except ValueError:
+        return {}
 
 
 def _gives_text(effect: ToolDefinition) -> bool:
@@ -705,15 +1117,13 @@ def _gives_text(effect: ToolDefinition) -> bool:
     )  # fmt: skip
 
 
-def _plain_inputs(document: Mapping[str, Any]) -> frozenset[str]:
-    """The inputs of *document* that a run refuses if they aren't a text, or a boolean."""
+def _declared_inputs(document: Mapping[str, Any]) -> Mapping[str, Any]:
     interface = document.get("interface")
     inputs = interface.get("inputs") if isinstance(interface, Mapping) else None
-    return frozenset(
-        name
-        for name, one in (inputs.items() if isinstance(inputs, Mapping) else ())
-        if isinstance(one, Mapping) and one.get("type") in ("string", "boolean")
-    )
+    return {
+        name: one for name, one in (inputs.items() if isinstance(inputs, Mapping) else ())
+        if isinstance(one, Mapping)
+    }  # fmt: skip
 
 
 def _options(effect: ToolDefinition) -> list[Any] | None:
@@ -762,7 +1172,7 @@ def _outline(
         def says(cell: int | None, value: int) -> frozenset[bool]:
             if (cell, value) not in seen:
                 one = by_number.get(cell) if cell is not None else None
-                seen[cell, value] = builder.says(when, one, value)
+                seen[cell, value] = builder.says(when, "when", one, value)
             return seen[cell, value]
 
         return says
@@ -773,7 +1183,7 @@ def _outline(
     names = region_effect_names(root.effects) | region_effect_names(root.finally_effects)
     place = _Place(
         frames=((names, ()),), folder=folder, came_in=came_in,
-        plain_inputs=_plain_inputs({"interface": interface}),
+        declared=_declared_inputs({"interface": interface}),
     )  # fmt: skip
     # First to know which steps there are, then with what each value is compared: a
     # condition can read a step that stands further down.
@@ -782,7 +1192,10 @@ def _outline(
             cell.start_again()
         group = builder.dynamic(root, "", "the document", place)
     return group, [
-        Rule(r.step, r.only_after, r.when, r.at_most, r.always_after, met(r.when))
+        Rule(
+            r.step, r.only_after, r.when, r.at_most, r.always_after, met(r.when),
+            len(builder.expression(r.when).parts),
+        )
         if r.when is not None
         else r
         for r in made

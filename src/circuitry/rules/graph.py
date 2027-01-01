@@ -12,7 +12,7 @@ a failure, and after somebody stopped the run.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .outline import (
     STALE,
@@ -20,11 +20,13 @@ from .outline import (
     UNSET,
     Condition,
     Effect,
+    Given,
     Group,
     If,
     Loop,
     Off,
     Open,
+    Source,
     Step,
     Use,
 )
@@ -38,7 +40,7 @@ ENDED_WELL, ENDED_FAILED, ENDED_STOPPED, LEFT_OUT = "well", "failed", "stopped",
 
 @dataclass
 class Node:
-    #: end, choice, begin, run, mark, if, set, loop, passes, tree, gate, open
+    #: end, choice, begin, run, mark, if, set, given, loop, passes, tree, gate, open
     kind: str
     path: str = ""
     step: Effect | None = None
@@ -69,6 +71,7 @@ class Node:
     dead: tuple[int, ...] = ()
     #: The step at a choice that fails there, and what happens to it.
     fails: tuple[str, str] = ("", "")
+    given: Given | None = None
 
 
 @dataclass
@@ -90,6 +93,8 @@ class Graph:
     #: Whether what nobody knows yet can run the steps of the rule.
     with_open: bool = False
     follow_all: bool = False
+    #: What a way may make no guess about.
+    settled: frozenset[Source] = frozenset()
     nodes: list[Node] = field(default_factory=list)
     slots: int = 0
     start: int = 0
@@ -172,7 +177,12 @@ class Graph:
         if isinstance(effect, Off):
             return None
         if isinstance(effect, Step):
-            return (effect.shown, "fails") if effect.can_fail and not effect.absorbs else None
+            can_fail = effect.can_fail and (self.with_open or effect.surely_fails)
+            return (effect.shown, "fails") if can_fail and not effect.absorbs else None
+        if isinstance(effect, Use) and not self.with_open and not effect.absorbs:
+            if any(False in answer.passes for answer in effect.answers):
+                return effect.shown, "fails"
+            return self.first_failure(effect.child)
         if isinstance(effect, (Use, Open)):
             return None if effect.absorbs else (effect.shown, "fails")
         if isinstance(effect, Group):
@@ -184,7 +194,9 @@ class Graph:
                 return None
         elif isinstance(effect, Loop) and effect.too_long:
             return effect.shown, "its list is longer than max_iterations"
-        elif effect.condition is not None and _can_fail(effect.condition):
+        elif effect.condition is not None and (
+            effect.condition.by_model or (self.with_open and _can_fail(effect.condition))
+        ):
             what = "question" if effect.condition.by_model else "condition"
             return effect.shown, f"the {what} fails"
         return next((name for c in _children(effect) if (name := self.first_failure(c))), None)
@@ -344,7 +356,31 @@ class Graph:
             )
         )  # fmt: skip
         self._read(entry)
+        entry = self._give(effect.condition.given, entry, inner.stop)
         return self._begun(effect, entry, roles, to.stop)
+
+    def _give(self, values: Iterable[Given], to: int, stop: int | None) -> int:
+        """Before *to*, each of *values* that has none yet gets one."""
+        for given in values:
+            slot = self._slot_of(given.cell)
+            if slot is not None:
+                to = self._add(Node("given", given.shown, ok=to, stop=stop, slot=slot, given=given))
+        return to
+
+    def _given_in(self, effects: Iterable[Effect]) -> dict[int, Given]:
+        """The values that conditions in *effects* read and that are there before: in
+        branches that run at the same time, all have to find the same."""
+        found: dict[int, Given] = {}
+        for effect in effects:
+            if not self.keeps(effect):
+                continue
+            if isinstance(effect, (If, Loop)) and effect.condition is not None:
+                found.update((given.cell, given) for given in effect.condition.given)
+            inner = self._given_in(_children(effect))
+            for cell in _own_values(effect):
+                inner.pop(cell, None)
+            found.update(inner)
+        return found
 
     def _read(self, node: int) -> None:
         condition = self.nodes[node].condition
@@ -354,6 +390,9 @@ class Graph:
             )
 
     def _loop(self, loop: Loop, to: _Exits) -> int:
+        if loop.condition is None and loop.items is None and loop.source in self.settled:
+            # Nothing is said about a list with one thing in it.
+            loop = replace(loop, items=1, too_long=False)
         inner, roles = self._marked(loop, to)
         cells = self.slots_of(loop.cells)
         empty = tuple((slot, UNSET) for slot in cells)
@@ -376,13 +415,17 @@ class Graph:
                 )
             )  # fmt: skip
             self._read(top)
+            given = loop.condition.given if loop.condition is not None else ()
+            top, question = self._give(given, top, inner.stop), top
             after_failure = {"fail": inner.failed, "break": inner.ok}.get(loop.on_error, top)
             # A condition reads the pass before one that fails, and `last` is that.
             after_failure = self._set(unknown, after_failure)
             stop = None if inner.stop is None else self._set(unknown, inner.stop)
             body = self._chain(loop.body, _Exits(top, after_failure, stop))
             stale = tuple((slot, STALE) for slot in self.slots_of(loop.stale))
-            self.nodes[top].other = self._set(empty if loop.is_named else stale, body)
+            if (item := self._slot_of(loop.item)) is not None:
+                body = self._set(((item, UNSET),), body)
+            self.nodes[question].other = self._set(empty if loop.is_named else stale, body)
             before = ((count, 0),) if count is not None else ()
             # Its first question finds nothing of its body by the short name, even if a
             # step of that path ran before the loop.
@@ -397,6 +440,8 @@ class Graph:
         fails. To count a step takes as many passes as it may run, and one more."""
         ends = self._ends()
         body = self._chain(loop.body, _Exits(ends[0], ends[1], ends[2]))
+        if (item := self._slot_of(loop.item)) is not None:
+            body = self._set(((item, UNSET),), body)
         enough = 3
         if self.follow_all:
             enough = self.passes
@@ -420,12 +465,13 @@ class Graph:
             )
         )  # fmt: skip
         self.nodes[tree].ok = self._set(tuple((slot, UNKNOWN) for slot in cells), to.ok)
-        return self._add(
+        passes = self._add(
             Node(
                 "passes", loop.path, loop, ok=tree, failed=too_long, stop=to.stop,
                 numbers=tuple(numbers),
             )
         )  # fmt: skip
+        return self._give(self._given_in((loop,)).values(), passes, to.stop)
 
     def _has_order(self, own: bool, other: bool) -> bool:
         """Whether it matters for the rule in which order steps of two branches run."""
@@ -467,13 +513,14 @@ class Graph:
             and sum(other for _, other in roles) > 1
         ):  # fmt: skip
             mixed = concerned  # The last of them decides what comes later.
-        return self._add(
+        tree = self._add(
             Node(
                 "tree", group.path, group, ok=to.ok, failed=to.failed, stop=to.stop,
                 branches=tuple(entries), outs=tuple(outs), written=tuple(written),
                 mixed=frozenset(mixed), at_once=group.at_once, skips=group.stop_on_error,
             )
         )  # fmt: skip
+        return self._give(self._given_in(group.steps).values(), tree, to.stop)
 
     def _use(self, use: Use, to: _Exits) -> int:
         """It can fail before its document begins, and is tried once then; and after
@@ -497,11 +544,12 @@ class Graph:
         child = self._group(use.child, _Exits(entry, over, stop))
         empty = tuple((slot, UNSET) for slot in self.slots_of(use.cells))
         self.nodes[begin].ok = self._set(empty, child)
+        inputs = tuple((slot, UNSET) for slot in self.slots_of(use.inputs))
         if tries is None:
-            return begin
+            return self._set(inputs, begin)
         for node in (entry, begin, over):
             self.nodes[node].writes = ((tries, use.attempts),)
-        return self._set(((tries, 1),), begin)
+        return self._set((*inputs, (tries, 1)), begin)
 
     def _open(self, effect: Open, to: _Exits) -> int:
         roles = self._roles_as_numbers(effect)
@@ -533,7 +581,7 @@ class Graph:
                 kills = _bits(slot for slot, value in node.writes if value != STALE)
             elif node.writes:  # How often it was tried.
                 used |= _bits(slot for slot, _ in node.writes)
-            if node.kind == "loop" and node.slot is not None:
+            if node.kind in ("loop", "given") and node.slot is not None:
                 used |= 1 << node.slot
             reads[n], writes[n] = used, kills
             after.append(tuple(_next(node)))
@@ -595,6 +643,13 @@ def _children(effect: Effect) -> tuple[Effect, ...]:
     if isinstance(effect, Use):
         return (effect.child,)
     return ()
+
+
+def _own_values(effect: Effect) -> tuple[int, ...]:
+    """What is given anew each time that *effect*, or a pass of it, begins."""
+    if isinstance(effect, Use):
+        return effect.inputs
+    return (effect.item,) if isinstance(effect, Loop) and effect.item is not None else ()
 
 
 def _cells_in(effect: Effect) -> list[int]:

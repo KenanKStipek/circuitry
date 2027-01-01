@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Union
+from typing import Any, Union
 
 __all__ = [
     "STALE",
@@ -19,11 +19,13 @@ __all__ = [
     "Answer",
     "Condition",
     "Effect",
+    "Given",
     "Group",
     "If",
     "Loop",
     "Off",
     "Open",
+    "Source",
     "Step",
     "Use",
 ]
@@ -36,6 +38,11 @@ UNKNOWN = -2
 STALE = -3
 
 
+#: What a value comes from, for two things on a way that go back to the same one: the
+#: number of a cell, or a name. None: nobody can say, and so nothing is sure about it.
+Source = Any
+
+
 @dataclass(frozen=True)
 class Answer:
     """One kind of result that a step can have."""
@@ -46,6 +53,22 @@ class Answer:
     said: str | None = None
     #: What ``expect`` can say of it.
     passes: frozenset[bool] = frozenset({True})
+    #: What has to have a certain value for this one, and nobody has looked whether it can.
+    guess: tuple[Source, ...] = ()
+    #: There may be no such value: it is only known what the conditions say of it.
+    is_assumed: bool = False
+    #: How many questions ``expect`` asks about it.
+    weight: int = 0
+
+
+@dataclass(frozen=True)
+class Given:
+    """A value that is there before a condition reads it: an input, or what a loop goes
+    through. It gets one when it is first read, and keeps it."""
+
+    cell: int
+    shown: str
+    answers: tuple[Answer, ...]
 
 
 @dataclass(frozen=True, eq=False)
@@ -55,9 +78,15 @@ class Condition:
     #: Whether a model says it.
     by_model: bool
     #: The cells it reads, and what can come of it ("yes", "no", "fails") with
-    #: these values in them.
+    #: these values in them; and if the second argument is true, only that for which
+    #: each of the *guesses* has to go one way.
     reads: tuple[int, ...]
-    outcomes: Callable[[tuple[int, ...]], frozenset[str]]
+    outcomes: Callable[..., frozenset[str]]
+    #: How many questions it asks about each of them.
+    weights: tuple[int, ...] = ()
+    #: What its other parts read, that aren't followed.
+    guesses: tuple[Source, ...] = ()
+    given: tuple[Given, ...] = ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -71,6 +100,9 @@ class Step:
     attempts: int = 1
     can_fail: bool = True
     absorbs: bool = False
+    #: Whether everybody knows how: a program, a model or a question can. A template
+    #: that can't be filled in is another matter.
+    surely_fails: bool = True
 
 
 @dataclass(frozen=True, eq=False)
@@ -114,6 +146,9 @@ class Loop:
     stale: tuple[int, ...] = ()
     #: Whether it can begin again with what it left itself.
     again: bool = False
+    #: The list, and the cell of what the loop goes through.
+    source: Source = None
+    item: int | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -138,6 +173,7 @@ class Use:
     attempts: int = 1
     absorbs: bool = False
     cells: tuple[int, ...] = ()
+    inputs: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, eq=False)

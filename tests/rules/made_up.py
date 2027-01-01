@@ -535,9 +535,10 @@ def breaks(rule: Rule, seen: list[Seen], log: list[str], when: Any) -> bool:
 
 def _when(expr: str, value: Any) -> bool:
     from circuitry.core.cel_eval import CelEvaluationError, evaluate_cel_names
+    from circuitry.core.rules_outline import _as_decimal
 
     try:
-        return evaluate_cel_names(expr, {"value": value}) is True
+        return bool(evaluate_cel_names(expr, {"value": _as_decimal(value)}))
     except CelEvaluationError:
         return False
 
