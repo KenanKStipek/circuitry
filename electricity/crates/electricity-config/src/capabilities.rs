@@ -752,16 +752,38 @@ pub fn consented_capabilities(digest: &str, store_path: &Path) -> Option<BTreeSe
     )
 }
 
-/// `cli/document_consent.py::refusal_message`.
-pub fn refusal_message(label: &str, missing: &BTreeSet<String>) -> String {
-    let names = |between: &str| missing.iter().cloned().collect::<Vec<_>>().join(between);
+/// `cli/document_consent.py::refusal_message`. *option* is what gives it to this run alone
+/// ([`allow_option`]).
+pub fn refusal_message(label: &str, missing: &BTreeSet<String>, option: &str) -> String {
     format!(
         "'{label}' needs capabilities nobody has consented to: {}. Run `cof trust {}` to \
-         review and approve it, or pass `--allow-capabilities {}` for a scripted/CI run.",
-        names(", "),
+         review and approve it, or {option}.",
+        names_of(missing.iter(), ", "),
         config_trust::shell_quote(label),
-        names(","),
     )
+}
+
+/// The end of [`refusal_message`]. *goes_on* is what goes on with a run that was put aside,
+/// which was *given* something just now that it still needs.
+pub fn allow_option(
+    missing: &BTreeSet<String>,
+    given: &BTreeSet<String>,
+    goes_on: Option<&str>,
+) -> String {
+    match goes_on {
+        None => format!(
+            "pass `--allow-capabilities {}` for a scripted/CI run",
+            names_of(missing.iter(), ",")
+        ),
+        Some(command) => format!(
+            "go on with `{command} --allow-capabilities {}`",
+            names_of(missing.union(given), ",")
+        ),
+    }
+}
+
+fn names_of<'a>(names: impl Iterator<Item = &'a String>, between: &str) -> String {
+    names.cloned().collect::<Vec<_>>().join(between)
 }
 
 #[cfg(test)]
@@ -917,7 +939,11 @@ mod tests {
     #[test]
     fn refusal_message_matches_the_references_own_wording() {
         let missing = BTreeSet::from([SHELL.to_string()]);
-        let message = refusal_message("/x/doc.yml", &missing);
+        let message = refusal_message(
+            "/x/doc.yml",
+            &missing,
+            &allow_option(&missing, &BTreeSet::new(), None),
+        );
         assert_eq!(
             message,
             "'/x/doc.yml' needs capabilities nobody has consented to: shell. Run \

@@ -6,6 +6,7 @@ use crate::run::RunRequest;
 use electricity_ask::{Answers, Lines};
 use electricity_bytecode::Program;
 use electricity_compiler::Loaded;
+use electricity_compiler::library::Granted;
 use electricity_compiler::questions::{
     questions_of, unknown_answer, variables_for_secrets, without_answer,
 };
@@ -76,6 +77,7 @@ pub(crate) fn about_the_run(
     started_at: &str,
     document_hash: Value,
     needed_variables: &BTreeSet<String>,
+    granted: &Granted,
 ) -> Dict {
     let document = crate::out::python_path_str(&req.orchestration_path);
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -111,6 +113,7 @@ pub(crate) fn about_the_run(
     about.push(("try_since", Value::from(try_since)));
     about.extend(within().map(|run| ("within", Value::from(run))));
     about.extend(crate::paused_run::variables_in_run_json(needed_variables));
+    about.extend(crate::paused_run::allowed_in_run_json(granted));
     about.extend([(
         "arguments",
         Value::Dict(req.arguments.clone().unwrap_or_default()),

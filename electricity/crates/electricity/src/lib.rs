@@ -1674,13 +1674,16 @@ pub async fn run_orchestration_with_config(
             electricity_compiler::library::consent_runtime(&loaded.document, cfg.runtime.as_ref())
         }
     };
-    let limits = match electricity_compiler::library::enforce_consent(
+    let earlier = req.goes_on_with.as_ref();
+    let earlier = earlier.map(|run| paused_run::consent_of(run, consent_runtime.as_ref()));
+    let granted = match electricity_compiler::library::enforce_consent(
         loaded.entry(),
         &loaded.document,
         consent_runtime.as_ref(),
         &allowed,
+        earlier.as_ref(),
     ) {
-        Ok(limits) => limits,
+        Ok(granted) => granted,
         Err(refusal) => fail!(refusal),
     };
 
@@ -2029,8 +2032,8 @@ pub async fn run_orchestration_with_config(
         effective.runtime.as_ref(),
         &cfg,
         &orchestration_dir,
-        &req.allow_capabilities,
-        limits.as_ref(),
+        &Vec::from_iter(granted.allowed.iter().cloned()),
+        granted.limits.as_ref(),
         effective.unchosen_model.as_deref(),
     );
 
@@ -2793,8 +2796,15 @@ pub async fn run_orchestration_with_config(
     let questions_folder = (!req.no_ask).then(|| {
         let label = run_label.as_deref();
         let hash = peeked_value(&store, &last_run_node, &Value::from("document_hash"));
-        let about =
-            questions::about_the_run(req, &program, label, &started_at, hash, &needed_variables);
+        let about = questions::about_the_run(
+            req,
+            &program,
+            label,
+            &started_at,
+            hash,
+            &needed_variables,
+            &granted,
+        );
         QuestionsOfRun::new(run_id.as_str(), about).with_state(kept_state.clone())
     });
     let questions_folder = match (questions_folder, &req.goes_on_with) {

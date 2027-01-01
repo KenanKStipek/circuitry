@@ -6,6 +6,7 @@
 
 pub use electricity_ask::folder::WaitingRun;
 use electricity_ask::folder::all_runs;
+use electricity_compiler::library::{EarlierRun, Granted};
 use electricity_compiler::{CheckOptions, library, prepare_document};
 use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
@@ -238,9 +239,7 @@ pub fn why_not(run: &WaitingRun) -> Option<WhyNot> {
         return Some(WhyNot::DocumentHasGone(document));
     }
     // What stands for another document is only compared when the run goes on.
-    let stands_for = arguments.args.get(&Value::from("as"));
-    let stands_for = stands_for.is_some_and(|path| path.as_str().is_some_and(|it| !it.is_empty()));
-    if stands_for || !has_changed(&document, text_of(run, "document_hash")) {
+    if stands_for_another(&arguments) || !has_changed(&document, text_of(run, "document_hash")) {
         return lacks_variables(run);
     }
     let id: String = text_of(run, "run_id").chars().take(8).collect();
@@ -248,6 +247,97 @@ pub fn why_not(run: &WaitingRun) -> Option<WhyNot> {
         document,
         command: format!("cof run --resume {id} --force"),
     })
+}
+
+/// What a person has to know about a *run* that goes on: which documents that it uses, and
+/// had begun, have changed since.
+pub fn begins_again(run: &WaitingRun) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for (file, _) in begun_and_changed(run, None) {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    files
+}
+
+fn begun_and_changed(run: &WaitingRun, runtime: Option<&Value>) -> Vec<(PathBuf, Option<PathBuf>)> {
+    let mut found = Vec::new();
+    let state = std::fs::read_to_string(state_file_of(run)).ok();
+    let Some(mut state) = state.and_then(|text| electricity_json::loads(&text).ok()) else {
+        return found;
+    };
+    forget_what_ended_before(run, &mut state);
+    let name = Some(text_of(run, "name")).filter(|name| !name.is_empty());
+    let name = Value::from(name.unwrap_or("prime"));
+    if let Some(root) = state
+        .as_dict()
+        .and_then(|state| state.get(&name)?.as_dict())
+    {
+        crate::kept_steps::begun_and_changed(root, runtime, None, None, &mut found);
+    }
+    found
+}
+
+/// What `run.json` has of `--allow-capabilities`, and of the *documents* that were asked
+/// about then, each with its digest.
+pub(crate) fn allowed_in_run_json(granted: &Granted) -> Option<(&'static str, Value)> {
+    let text = |text: &String| Value::from(text.as_str());
+    let documents = granted.documents.iter();
+    let documents = documents.map(|(name, digest)| (text(name), text(digest)));
+    let allowed = Dict::from_iter([
+        (
+            Value::from("capabilities"),
+            Value::List(granted.allowed.iter().map(text).collect()),
+        ),
+        (Value::from("documents"), Value::Dict(documents.collect())),
+    ]);
+    (!granted.allowed.is_empty()).then_some(("allowed", Value::Dict(allowed)))
+}
+
+/// What *run* was given ([`allowed_in_run_json`]), for the one that goes on with it.
+pub(crate) fn consent_of(run: &WaitingRun, runtime: Option<&Value>) -> EarlierRun {
+    let allowed = run
+        .data
+        .get(&Value::from("allowed"))
+        .and_then(Value::as_dict);
+    let get = |key: &str| allowed.and_then(|allowed| allowed.get(&Value::from(key)));
+    let capabilities = get("capabilities").and_then(Value::as_list);
+    let capabilities = capabilities.unwrap_or_default().iter();
+    let capabilities: BTreeSet<String> = capabilities
+        .filter_map(|name| Some(name.as_str()?.to_string()))
+        .collect();
+    let documents = get("documents").and_then(Value::as_dict);
+    let documents = documents.into_iter().flat_map(|documents| documents.iter());
+    let documents = documents
+        .filter_map(|(name, digest)| Some((name.as_str()?.to_string(), digest.as_str()?.into())));
+    let mut changed: Vec<PathBuf> = Vec::new();
+    if !capabilities.is_empty() {
+        let begun = begun_and_changed(run, runtime).into_iter();
+        for entry in begun.filter_map(|(_, entry)| entry) {
+            if !changed.contains(&entry) {
+                changed.push(entry);
+            }
+        }
+    }
+    let id: String = text_of(run, "run_id").chars().take(8).collect();
+    let is_another = arguments_of(run).is_ok_and(|arguments| {
+        let document = Path::new(text_of(run, "cwd")).join(arguments.orchestration());
+        !stands_for_another(&arguments) && has_changed(&document, text_of(run, "document_hash"))
+    });
+    let force = if is_another { " --force" } else { "" };
+    EarlierRun {
+        capabilities,
+        documents: documents.collect(),
+        changed,
+        command: format!("electricity run --resume {id}{force}"),
+    }
+}
+
+/// If another text stood for the document (`--as`).
+fn stands_for_another(arguments: &LastRun) -> bool {
+    let other = arguments.args.get(&Value::from("as"));
+    other.is_some_and(|path| path.as_str().is_some_and(|it| !it.is_empty()))
 }
 
 /// False if that can't be told: the run says why itself.

@@ -62,10 +62,10 @@ pub use allowlist::{
     tool_denial, walk_orchestration_refs,
 };
 pub use capabilities::{
-    ASK, ENV, FS_READ, FS_WRITE, FetchedTree, NETWORK, PYTHON_EVAL, Params, SHELL, cache_root,
-    cached_tree_root, capabilities_of, consented_capabilities, expand_user, fetched_tree,
-    image_capabilities, is_cache_path, prompt_capabilities, refusal_message, required_capabilities,
-    safe_dir_name, tool_capabilities,
+    ASK, ENV, FS_READ, FS_WRITE, FetchedTree, NETWORK, PYTHON_EVAL, Params, SHELL, allow_option,
+    cache_root, cached_tree_root, capabilities_of, consented_capabilities, expand_user,
+    fetched_tree, image_capabilities, is_cache_path, prompt_capabilities, refusal_message,
+    required_capabilities, safe_dir_name, tool_capabilities,
 };
 pub use capability_gate::{
     APPROVED_FILES_KEY, CAPABILITY_ALLOW_KEY, CAPABILITY_CEILING_KEY, CapabilityConsentError,

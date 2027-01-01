@@ -1,6 +1,7 @@
 //! `cli/kept_steps.py`, ported: what a run that goes on with a saved state (`--resume`,
 //! `--from`) says about the steps that it keeps: that there was nothing left to do, and
-//! that the document of a finished `use` has changed since.
+//! that the document of a finished `use` has changed since; and, before a run goes on after
+//! a restart, which documents that it had begun have changed.
 
 use electricity_compiler::library;
 use electricity_compiler::project_root::child_confinement_root;
@@ -107,6 +108,53 @@ pub(crate) fn changed_documents(
         )
     };
     changed.into_iter().map(warn).collect()
+}
+
+/// The document of each `use` in *node* that had begun, hasn't ended, and would run another
+/// text now, and the library entry that it is or belongs to. What is inside of one begins
+/// again with it.
+pub(crate) fn begun_and_changed(
+    node: &Dict,
+    runtime: Option<&Value>,
+    came_in: Option<&Path>,
+    entry: Option<&Path>,
+    found: &mut Vec<(PathBuf, Option<PathBuf>)>,
+) {
+    let meta = meta_of(node);
+    let (mut inside, mut entry) = (came_in.map(Path::to_path_buf), entry);
+    let ran = meta.and_then(|meta| {
+        let document = text(meta, "resolved_path")?;
+        Some((meta, document, text(meta, "orchestration_sha256")?))
+    });
+    if let Some((meta, document, sha256)) = ran {
+        if text(meta, "completed_at").is_some_and(|ended| !ended.is_empty()) {
+            return;
+        }
+        let file = Path::new(document);
+        let is_fetched = fetched_as(meta).is_some();
+        let is_cached = library::is_cached(file, runtime);
+        if is_fetched || is_cached {
+            entry = entry.or(Some(file));
+        }
+        let begun = KeptUse {
+            path: String::new(),
+            meta,
+            document,
+            sha256,
+            came_in: inside.clone(),
+        };
+        if is_another(&begun, runtime) {
+            found.push((file.to_path_buf(), entry.map(Path::to_path_buf)));
+            return;
+        }
+        if is_fetched || inside.is_none() && is_cached {
+            inside = Some(library::library_root(file, runtime));
+        }
+    }
+    let is_loop = meta.is_some_and(|meta| get(meta, "completed_passes").is_some());
+    for (_, node) in below(node).filter(|(name, _)| !(is_loop && *name == "last")) {
+        begun_and_changed(node, runtime, inside.as_deref(), entry, found);
+    }
 }
 
 fn find_kept_uses<'a>(
