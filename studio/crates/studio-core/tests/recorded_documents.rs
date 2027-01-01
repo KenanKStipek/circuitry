@@ -46,7 +46,7 @@ fn all_documents() -> Vec<Recorded> {
         "",
         &mut found,
     );
-    assert_eq!(found.len(), 28);
+    assert_eq!(found.len(), 29);
     documents(&here.join("tests/drawings"), "", &mut found);
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found
