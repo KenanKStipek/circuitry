@@ -78,7 +78,7 @@ class TooManyStates(Exception):
 #: Questions about a value that any JSON value answers somehow.
 FORMS = [
     "{} > 0", "{} <= 1", "{} < 1.5", "size({}) > 1", "size({}) == 0", "has({}.k)", "{} in ['a', 'b', 1]",
-    "{}", "{}.startsWith('a')", "{}.k.startsWith('a')", "{}.exists(x, x == 'a')",
+    "{}", "{}.startsWith('a')", "{}.k.startsWith('a')", "{}.matches('^[ab]$')",
 ]  # fmt: skip
 #: Questions about the inputs of the run, and about what a loop goes through.
 OUTSIDE = [

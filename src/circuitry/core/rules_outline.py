@@ -326,7 +326,7 @@ class _Cell:
     #: What each step that leaves a value there can give, and whether every condition can
     #: read that, whatever it is: no number is too large.
     limits: dict[int, tuple[Callable[[Any], bool], bool]] = field(default_factory=dict)
-    _candidates: list[Any] | None = None
+    _candidates: dict[Any, list[Any]] = field(default_factory=dict)
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
 
@@ -379,16 +379,17 @@ class _Cell:
     def start_again(self) -> None:
         self.values.clear()
         self._known.clear()
-        self._candidates = None
+        self._candidates.clear()
 
-    def candidates(self) -> list[Any]:
-        """A value of each kind that can matter, those first that there are."""
-        if self._candidates is None:
-            found = self.kinds(())
+    def candidates(self, can_be: Callable[[Any], bool] | None = None) -> list[Any]:
+        """A value of each kind that can matter, those first that there are; for a step that
+        gives only some values, of each kind that there is among these."""
+        if can_be not in self._candidates:
+            found = self.kinds((), can_be=can_be or self.allows)
             found = None if found is None else self.with_assumed(found)
-            self.is_followed = found is not None
-            self._candidates = [None] if found is None else found
-        return self._candidates
+            self.is_followed = self.is_followed and found is not None
+            self._candidates[can_be] = [None] if found is None else found
+        return self._candidates[can_be]
 
     def with_assumed(self, found: list[Any]) -> list[Any] | None:
         """*found*, and for the questions whose answers can't be listed every way in which
@@ -439,7 +440,9 @@ class _Cell:
             for other, asks in self.questions.items()
         )  # fmt: skip
 
-    def kinds(self, at: tuple[str, ...], schema: Any = None) -> list[Any] | None:
+    def kinds(
+        self, at: tuple[str, ...], schema: Any = None, can_be: Callable[[Any], bool] | None = None
+    ) -> list[Any] | None:
         """What there can be in the field *at*, whose *schema* may say of which type it is:
         one value for each way in which the questions about it, and about what is in it, can
         be answered. None if there are too many."""
@@ -492,7 +495,7 @@ class _Cell:
         if asked:  # In a field that nobody asks for, it is read with the whole.
             found += [[_TOO_LARGE], *({**one, text: _TOO_LARGE} for one in maps)]
         kinds: dict[Any, Any] = {}
-        found = [value for value in found if _is_of(schema, value) and (at or self.allows(value))]
+        found = [value for value in found if _is_of(schema, value) and (can_be is None or can_be(value))]
         for value in found:
             whole = value
             for name in reversed(at):
@@ -812,11 +815,7 @@ class _Builder:
     ) -> tuple[Answer, ...]:  # fmt: skip
         """The kinds of results that a step can have, whose values are *values*, or
         any if that is None."""
-        candidates = cell.candidates() if values is None else list(values)
-        if can_be is not None and cell.is_followed:
-            candidates = [
-                one for one in candidates if can_be(one.like if isinstance(one, _Assumed) else one)
-            ]
+        candidates = cell.candidates(can_be) if values is None else list(values)
         found: dict[int, Answer] = {}
         asked = expect.expr or "" if expect is not None and expect.mode == "cel" else ""
         weight = sum(question is not None for _, question in self._about_value(asked, "value")) if asked else 0
@@ -1058,10 +1057,8 @@ class _Builder:
             return [None]
         found: list[Any] = []
         asked = {read[0] for one in cell.questions for read in one.reads if read}
-        for value in cell.candidates():
+        for value in cell.candidates(_is_map):
             like = value.like if isinstance(value, _Assumed) else value
-            if not isinstance(like, dict):
-                continue
             # What nobody asks for can be anything, also a number that no condition can read.
             rest = _TOO_LARGE if _TOO_LARGE in like.values() else 0
             made = {name: like.get(name, None if name in asked else rest) for name in outputs}
@@ -1135,6 +1132,10 @@ _ONE_TAG = re.compile(r"\{\{\{?&?\s*([\w.]+)\s*\}?\}\}")
 
 def _is_text(value: Any) -> bool:
     return value is None or isinstance(value, str)
+
+
+def _is_map(value: Any) -> bool:
+    return isinstance(value, dict)
 
 
 def _anything(_value: Any) -> bool:
