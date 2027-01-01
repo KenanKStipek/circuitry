@@ -22,7 +22,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -150,6 +150,17 @@ def runtime_env_secret_paths(runtime: Any) -> Iterator[tuple[str, Any]]:
         for var, value in env.items():
             if has_secret_key(value):
                 yield f"runtime.plugins.{plugin_name}.env.{var}", value
+
+
+def variables_of_secrets(names: Collection[str] | None, runtime: Any) -> set[str]:
+    """The environment variables that the secrets with these *names* are read from, or
+    all of ``runtime.secrets`` for None."""
+    secrets = runtime.get("secrets") if isinstance(runtime, Mapping) else None
+    return {
+        entry["env"]
+        for name, entry in (secrets.items() if isinstance(secrets, Mapping) else ())
+        if (names is None or name in names) and isinstance(entry, Mapping) and isinstance(entry.get("env"), str)
+    }
 
 
 def resolve_secret(name: str, runtime_config: Mapping[str, Any]) -> str:

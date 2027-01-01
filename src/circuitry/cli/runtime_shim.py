@@ -30,7 +30,12 @@ from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
 from ..ask.folder import QuestionsOfRun, WaitingRun
 from ..ask.kept_state import KeptState
 from ..ask.lines import stdin_lines
-from ..ask.questions import questions_of, unknown_answer, without_answer
+from ..ask.questions import (
+    questions_of,
+    unknown_answer,
+    variables_for_secrets,
+    without_answer,
+)
 from ..ask.sources import Answers
 from ..ask.terminal import own_terminal
 from ..ask.waiting import PausedTime, People
@@ -175,7 +180,7 @@ from .kept_steps import changed_documents, nothing_to_do
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
-from .paused_run import as_finished
+from .paused_run import as_finished, variables_in_run_json
 from .profiles import (
     HOST_KEYS,
     ProfileSettings,
@@ -1527,6 +1532,8 @@ def run(req: RunRequest) -> RunResult:
             }
             state["runtime"]["last_run"]["reused"] = rewound.reused
 
+        #: Of the environment: a run that goes on with this one needs those that are set now.
+        needed_variables: set[str] = set()
         # Preflight (Story 1). Resolved but before the run-default adapter is
         # actually built, before any LLM / tool effect runs. ``--skip-preflight``
         # opts out for advanced use; ``--dry-run`` also skips it since the
@@ -1570,6 +1577,14 @@ def run(req: RunRequest) -> RunResult:
                     + ". Re-run with --skip-preflight to bypass."
                 )
             warnings.extend(format_preflight_warnings(soft_results))
+            needed_variables |= variables_of_adapters(
+                document,
+                preflight_results,
+                runtime_for_preflight,
+                file_cache=file_cache,
+                run_adapter=resolved_adapter,
+                still_runs=rest,
+            )
             warnings.extend(
                 image_asset_warnings(
                     orch,
@@ -1637,6 +1652,7 @@ def run(req: RunRequest) -> RunResult:
                     # What had failed before this is from an earlier try (`--resume`).
                     "try_since": started_at if try_since is None else try_since,
                     **({"within": within} if within else {}),
+                    **variables_in_run_json(needed_variables),
                     "arguments": dict(req.arguments or {}),
                 },
                 kept=kept_state,
@@ -1667,6 +1683,7 @@ def run(req: RunRequest) -> RunResult:
                 },
             )
             questions = questions_in(orch)
+            needed_variables |= variables_for_secrets(questions, effective.runtime or {})
             if not questions.is_empty:
                 empty_program_stdin()
             keeps_state = kept_state is not None and (
@@ -3289,6 +3306,38 @@ def classify_preflight_results(
             (label, CheckResult(ok=False, missing=result.missing, message=message))
         )
     return hard, soft
+
+
+def variables_of_adapters(
+    orchestration_path: Document,
+    results: list[tuple[str, CheckResult]],
+    runtime: dict[str, Any] | None,
+    *,
+    file_cache: dict[Path, bytes] | None,
+    run_adapter: str | None,
+    still_runs: dict[str, Any] | None,
+) -> set[str]:
+    """The environment variables with the keys of the adapters that are ready in *results*,
+    the ones of :func:`preflight`, as far as the run wouldn't start without them."""
+    needed: set[str] = set()
+    for at, (label, result) in enumerate(results):
+        if not result.ok or not label.startswith("adapter:"):
+            continue
+        try:
+            adapter = build_adapter(adapter_name=label.removeprefix("adapter:"), runtime=runtime or {})
+        except (RuntimeError, ValueError):
+            continue
+        variable = getattr(adapter, "api_key_env", None)
+        if not isinstance(variable, str) or not variable:
+            continue
+        without = [*results[:at], (label, CheckResult(ok=False, missing=[f"env:{variable}"])), *results[at + 1 :]]
+        hard, _soft = classify_preflight_results(
+            orchestration_path, without, runtime,
+            file_cache=file_cache, run_adapter=run_adapter, still_runs=still_runs,
+        )  # fmt: skip
+        if any(found == label and not its.ok for found, its in hard):
+            needed.add(variable)
+    return needed
 
 
 def format_preflight_warnings(

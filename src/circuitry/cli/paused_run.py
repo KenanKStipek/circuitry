@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -125,6 +126,32 @@ def work_in_its_folder(run: WaitingRun) -> None:
         raise CannotGoOn(f"The folder that this run worked in can't be used: {folder}: {exc.strerror}") from exc
 
 
+def variables_in_run_json(needed: Collection[str]) -> dict[str, Any]:
+    """What ``run.json`` has of the environment variables that a run has *needed*: the names
+    of those that are set, and no value. One that never was set stops nobody later."""
+    names = sorted(name for name in needed if os.environ.get(name))
+    return {"variables": names} if names else {}
+
+
+def _lacks_variables(run: WaitingRun) -> str | None:
+    """What is missing here of :func:`variables_in_run_json`."""
+    names = run.data.get("variables")
+    names = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+    missing = [name for name in names if not os.environ.get(name)]
+    if not missing:
+        return None
+    if len(missing) == 1:
+        return f"It needs the environment variable {missing[0]}, which isn't set here."
+    return f"It needs these environment variables, which aren't set here: {', '.join(missing)}"
+
+
+def check_variables_of(run: WaitingRun) -> None:
+    """Before anything of the run begins. Raises :class:`CannotGoOn`."""
+    lacks = _lacks_variables(run)
+    if lacks is not None:
+        raise CannotGoOn(f"This run can't go on: {lacks}")
+
+
 def why_not(run: WaitingRun) -> str | None:
     """Why *run* can't go on, as far as that shows without starting it."""
     folder = str(run.data.get("cwd", ""))
@@ -143,7 +170,7 @@ def why_not(run: WaitingRun) -> str | None:
             f"{text} has changed since. To go on all the same: "
             f"cof run --resume {str(run.data['run_id'])[:8]} --force"
         )
-    return None
+    return _lacks_variables(run)
 
 
 def _has_changed(document: Path, digest: Any) -> bool:

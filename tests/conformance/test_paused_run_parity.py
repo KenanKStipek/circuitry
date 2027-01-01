@@ -1011,6 +1011,45 @@ def test_a_step_whose_answer_was_refused_has_no_answer_in_the_events(runs: _Runs
     ]  # fmt: skip
 
 
+_PAYS = f"""
+runtime: {{secrets: {{token: {{env: PAY_TOKEN}}, other: {{env: OTHER_TOKEN}}, unused: {{env: UNUSED_TOKEN}}}}}}
+effects:
+  - {_ASKS}
+  - type: tool
+    name: pay
+    provider: http
+    on_error: skip
+    params: {{url: "http://127.0.0.1:9/", headers: {{A: {{secret: token}}, B: {{secret: other}}}}}}
+  - {_writes("paid", "paid")}
+"""
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_secret_that_is_not_set_any_more_is_named_before_the_first_step(
+    runs: _Runs, first: str, second: str
+) -> None:
+    (runs.work / "doc.yml").write_text(_PAYS)
+    # The other one was never set, so it stops nobody.
+    run = runs.start(first, "doc.yml", PAY_TOKEN="abc-123", UNUSED_TOKEN="def-456")
+    runs.asked()
+    runs.dies(run)
+    about = (runs.folder() / "run.json").read_text()
+    assert json.loads(about)["variables"] == ["PAY_TOKEN"]
+    assert "abc-123" not in about
+    runs.answer()
+    lacks = "It needs the environment variable PAY_TOKEN, which isn't set here."
+    _code, said = runs.answering("--json", cwd=runs.work)
+    assert lacks in said
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name))
+    assert code == 1
+    assert lacks in said
+    assert (runs.folder() / "1" / "answer.json").exists()
+    assert runs.log() == []
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name, PAY_TOKEN="abc-123"))
+    assert code == 0, said
+    assert runs.log() == ["paid"]
+
+
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)

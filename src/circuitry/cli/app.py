@@ -88,6 +88,7 @@ from .orchestration_loader import load_orchestration_file, serialize_orchestrati
 from .paused_run import (
     CannotGoOn,
     arguments_of,
+    check_variables_of,
     find_paused,
     state_of,
     work_in_its_folder,
@@ -1695,6 +1696,7 @@ def run_cmd(
             with _error_ends_the_command():
                 stashed = arguments_of(goes_on_with)
                 _check_document_of(goes_on_with, orchestration)
+                check_variables_of(goes_on_with)
                 work_in_its_folder(goes_on_with)
         # A dry run of a real run writes to none of that one's files.
         looks_at_last = "dry_run" in given and stashed.get("dry_run") is not True
