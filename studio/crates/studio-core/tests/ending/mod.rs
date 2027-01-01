@@ -47,7 +47,9 @@ fn waits_for_the_end_of_the_tests() {
         return;
     }
     let folders = std::io::read_to_string(std::io::stdin()).unwrap();
-    for folder in folders.lines().map(Path::new).filter(|it| it.is_dir()) {
+    // Nothing is deleted that isn't a test's own, whatever a line says.
+    let is_of_a_test = |it: &&Path| it.is_absolute() && it.join("home").is_dir();
+    for folder in folders.lines().map(Path::new).filter(is_of_a_test) {
         let home = folder.canonicalize().unwrap().join("home");
         end_runs(&Places::new(&home, |_| None));
         // A run that a test started as from a terminal ends when its question has gone.
@@ -64,13 +66,17 @@ pub fn end_runs(places: &Places) {
         .flat_map(|folder| folders_in(&folder.join("tries")))
         .collect();
     folders.extend(tries);
-    let pids: Vec<u32> = folders.iter().filter_map(|it| process_of(it)).collect();
     // Asked twice, it ends at once, and its tools with it. Two signals that come close together can
     // be one for it.
     let started = Instant::now();
-    while pids.iter().any(|pid| system::is_running(*pid)) {
+    loop {
+        // Looked up each time: another program can get the number of one that is gone.
+        let pids: Vec<u32> = folders.iter().filter_map(|it| process_of(it)).collect();
+        if pids.is_empty() {
+            return;
+        }
         let is_late = started.elapsed() > STOPS_WITHIN;
-        for pid in pids.iter().filter(|pid| system::is_running(**pid)) {
+        for pid in &pids {
             let _ = match is_late {
                 false => system::ask_to_stop(*pid),
                 true => system::end_now(*pid),
@@ -95,6 +101,9 @@ fn process_of(folder: &Path) -> Option<u32> {
     let note = std::fs::read(folder.join("run.json")).ok()?;
     let note: Value = serde_json::from_slice(&note).ok()?;
     let pid = note["pid"].as_u64()?.try_into().ok()?;
+    if !system::is_running(pid) {
+        return None;
+    }
     let shown = registry::liveness_ps_command(pid).output().ok()?;
     let name = folder.file_name()?.to_str()?;
     let is_it = String::from_utf8_lossy(&shown.stdout).contains(name);
