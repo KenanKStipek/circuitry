@@ -213,9 +213,9 @@ def test_a_condition_that_cant_be_answered_is_a_failure(here: Here) -> None:
 
 def test_no_step_with_a_stand_in_begins_and_nothing_stays(here: Here) -> None:
     here.server()
-    here.document(
-        {**DOCUMENT, "effects": [*DOCUMENT["effects"], ask("approve"), shell("pay", "touch", "paid")]}
-    )
+    effects = [*DOCUMENT["effects"], ask("approve"), shell("pay", "touch", "paid")]
+    saves = {"persistence": {"enabled": True, "backend": "jsonl", "path": "saved/runs.jsonl"}}
+    here.document({**DOCUMENT, "effects": effects, "runtime": saves})
     here.cases("a", repeat=2, stand_ins={"approve": "yes", "pay": {"sum": 3}})
     before = _files(here.folder)
     ended = here.eval()
