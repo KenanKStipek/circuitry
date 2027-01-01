@@ -229,6 +229,15 @@ def test_a_text_in_dollars_is_one_only_where_it_is_one() -> None:
     assert read(sql, MSSQL, None).is_several
 
 
+@pytest.mark.parametrize("sign", ["\u180e", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"])
+def test_a_sign_that_nobody_sees_is_a_space_between_words(sign: str) -> None:
+    """SQLite and DuckDB skip some of them. What is sent stays as it is."""
+    sql = f"{sign}EXPLAIN{sign}ANALYZE SELECT 'a{sign}b'"
+    statement = read(sql, SQLITE, None)
+    assert statement.words == "EXPLAIN ANALYZE SELECT ''"
+    assert statement.text(str) == sql
+
+
 @pytest.mark.parametrize(
     "sql",
     ["commit", "  \n commit", "/* a /* b */ c */ Commit", "-- select\ncommit", "((COMMIT"],

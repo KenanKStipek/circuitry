@@ -68,8 +68,8 @@ class Statement:
     @cached_property
     def words(self) -> str:
         """The code in capitals, from its first word on, with one space between words.
-        (A database skips a `;` before it.)"""
-        return " ".join(self.code.upper().split()).lstrip("(; ")
+        (A database skips a `;` before it, and some skip signs that nobody sees.)"""
+        return " ".join(self.code.translate(_INVISIBLE).upper().split()).lstrip("(; ")
 
     @property
     def is_several(self) -> bool:
@@ -77,6 +77,9 @@ class Statement:
             return False
         return sum(1 for part in self.code.split(";") if part.strip()) > 1
 
+
+#: What SQLite (U+FEFF) and DuckDB take for a space, and Python doesn't.
+_INVISIBLE = dict.fromkeys((0x180E, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF), " ")
 
 #: ``EXPLAIN`` that runs what it explains.
 RUNS_WHAT_IT_EXPLAINS = re.compile(r"EXPLAIN ?(?:ANALY[SZ]E\b|\([^)]*\bANALY[SZ]E\b)")

@@ -108,6 +108,7 @@ TRANSACTION_WORDS = (
     "SET autocommit = 1", "SET @@session.autocommit = 1", "SET sql_notes = 0, autocommit = 1",
     "SET @@SESSION.transaction_read_only = 0", "SAVE TRANSACTION a", "SET IMPLICIT_TRANSACTIONS ON",
     "XA START 'a'", "LOCK TABLES o WRITE", "UNLOCK TABLES", "; COMMIT", ";/**/ROLLBACK", ";; commit",
+    "\ufeffCOMMIT", ";\ufeffCOMMIT",
 )  # fmt: skip
 
 
@@ -184,6 +185,7 @@ def test_the_words_that_ask(name: str) -> None:
         ("sqlite", "PRAGMA query_only = 0", "a PRAGMA can only ask"),
         ("sqlite", "PRAGMA writable_schema", "a PRAGMA can only ask"),
         ("duckdb", "EXPLAIN ANALYZE SELECT 1", "it runs what it explains"),
+        ("duckdb", "EXPLAIN\u200bANALYZE SELECT 1", "it runs what it explains"),
         ("duckdb", "EXPLAIN (FORMAT json, ANALYZE) SELECT 1", "it runs what it explains"),
         ("mysql", "EXPLAIN ANALYZE SELECT 1", "it runs what it explains"),
         ("mysql", "SELECT 1 INTO OUTFILE '/tmp/a'", "can't write a file"),
