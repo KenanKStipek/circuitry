@@ -299,8 +299,12 @@ pub(super) fn begins_again(
     let Some(place) = place.filter(|_| op.name.is_none()) else {
         return false;
     };
-    let record = unnamed::saved_record(store, place, op);
-    if let Some(record) = record.filter(|_| noted::has_writes(store, &place.node)) {
+    // It had begun, also if its steps have changed since (`--force`).
+    let Some(record) = unnamed::saved_record_of_kind(store, place, op) else {
+        return true;
+    };
+    let steps = region_ops(body);
+    if noted::has_writes(store, &place.node) {
         let field = if is_parallel(op) { "n" } else { noted::FIRST_N };
         let first = noted::number_in(store, &record, field).filter(|first| *first > 0);
         let is_later = |by: &str, n: i64| match first {
@@ -308,7 +312,7 @@ pub(super) fn begins_again(
             None => is_in(by, &place.key),
         };
         let nodes = Nodes::of_place(store, frame, parent, place);
-        for name in names_of_ops(region_ops(body)) {
+        for name in names_of_ops(steps) {
             let is_known = noted::take_back_known(
                 store,
                 nodes.holder,
@@ -319,12 +323,19 @@ pub(super) fn begins_again(
                 first,
             );
             if !is_known {
-                say_unknown(frame, region_ops(body), &name);
+                say_unknown(frame, steps, &name);
             }
             nodes.show_around(&name);
         }
-        unnamed::forget_record(store, nodes.holder, &place.key);
+    } else {
+        for name in names_of_ops(steps) {
+            let node = store.child(parent, &key(&name)).ok().flatten();
+            if node.is_some_and(|node| node.borrow().contains_key(&key("meta"))) {
+                say_unknown(frame, steps, &name);
+            }
+        }
     }
+    unnamed::forget_record(store, &place.node, &place.key);
     true
 }
 

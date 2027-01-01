@@ -238,7 +238,8 @@ def test_the_loop_was_killed_beside_a_branch_that_had_failed(
     args = _after_a_kill(case, ends, "book-20")
     assert runs.log().count("bad") == 1
     kept = json.loads((runs.folder() / "state.json").read_text())
-    is_known = "failed_branches" in kept["prime"]["all"]["meta"]  # It had some steps' time to get there.
+    # It had some steps' time to get there, but not for sure.
+    is_known = "failed_branches" in kept["prime"].get("all", {}).get("meta", {})
     case.is_mended()
     log, state, _ = case.goes_on(goes_on, *args, code=1)
     again = [step for amount in (10, 20, 30) for step in ("nap", f"total-{amount}", f"book-{amount}")]
@@ -275,6 +276,28 @@ def test_a_state_that_does_not_say_when_the_loop_began(ends: str, goes_on: str, 
     assert log == _BOOKED
     assert state["prime"]["total"]["value"] == "120"
     assert "prime.total: the state doesn't say what this was before the steps that begin again now" in said
+
+
+@pytest.mark.parametrize("change", ["a step more", "another name"])
+@pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
+def test_a_loop_whose_steps_have_changed_since(change: str, ends: str, goes_on: str, runs: _Runs) -> None:  # noqa: F811
+    """What is noted still counts if it is about the same steps. If not, the run says what it doesn't know."""
+    steps = [_step("draft"), _step("review", "good"), _step("publish")]
+    case = _Case(runs, [_loop(_UNTIL_GOOD, *steps), _step("mail")])
+    state = case.fails(ends, _INPUT, "publish")
+    case.is_mended()
+    steps = [*steps, _step("tell")] if change == "a step more" else [*steps[:2], _step("release")]
+    case._effects[0] = _loop(_UNTIL_GOOD, *steps)
+    case._write(case.work, _INPUT)
+    log, state, said = case.resumes(goes_on, state, "--force")
+    unknown = "the state doesn't say what this was before the steps that begin again now"
+    if change == "a step more":
+        assert log == ["draft", "review", "publish", "tell", "mail"]
+        assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, _INPUT))
+        assert unknown not in said
+    else:
+        assert log == ["mail"]
+        assert f"prime.review: {unknown}" in said and f"prime.release: {unknown}" not in said
 
 
 @pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
@@ -381,6 +404,27 @@ def test_an_if_that_takes_its_other_branch_now(name: str, ends: str, goes_on: st
     assert log == ["note"]
     assert state["prime"]["report"]["value"].strip() == "no alarm"
     assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, {"input": {"urgent": False}}))
+
+
+@pytest.mark.parametrize("name", ["", "gate"])
+@pytest.mark.parametrize("asks", ["for the inputs", "for its own step"])
+@pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
+def test_an_if_that_is_a_branch_of_a_tree_does_not_see_what_it_had_left(
+    asks: str, name: str, ends: str, goes_on: str, runs: _Runs  # noqa: F811
+) -> None:
+    """It finds its steps at the full path through the group, too."""
+    inputs = asks == "for the inputs"
+    alarm = f"prime.all.{name}.alarm" if name else "prime.all.alarm"
+    note = _step("note", f"[{{{{{alarm}.value}}}}]")
+    gate = _if("state.input.urgent" if inputs else f"!has(state.{alarm})", _step("alarm"), _step("call"), other=note, name=name)
+    case = _Case(runs, [f"{{type: dynamic, name: all, flow: tree, effects: [{gate}, {_step('beside')}]}}"])
+    state = case.fails(ends, {"input": {"urgent": True}}, "call")
+    case.is_mended()
+    given = ("-e", "urgent=false") if inputs else ()
+    log, state, _ = case.resumes(goes_on, state, *given)
+    assert log == (["note"] if inputs else ["call"])
+    whole = case.in_one_go(ends, {"input": {"urgent": not inputs}})
+    assert _comparable(state["prime"]) == _comparable(whole)
 
 
 @pytest.mark.parametrize("flow", ["chain", "tree"])

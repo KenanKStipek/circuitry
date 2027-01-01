@@ -289,7 +289,7 @@ def test_what_a_signal_has_cut_off_begins_again(folders: Any, what: str, first: 
     runs.wait_for("long")
     if what.startswith("a group beside"):
         until = time.monotonic() + _DEADLINE_S
-        while not _has_an_end(json.loads((runs.folder() / "state.json").read_text())["prime"]["all"].get("b")):
+        while not _has_an_end(json.loads((runs.folder() / "state.json").read_text())["prime"].get("all", {}).get("b")):
             assert time.monotonic() < until, "the other group didn't end"
             time.sleep(0.05)
     os.kill(process.pid, signal.SIGTERM)
