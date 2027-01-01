@@ -151,7 +151,25 @@ def _document_errors(
     # Whose document the step is in is said by the run alone: *orch* could write
     # the key into its own `runtime:`.
     came_in = runtime.get(LIBRARY_ROOT_KEY)
-    return errors or _missing_ref_errors(orch, merged, warnings, came_in=came_in)
+    errors = errors or _missing_ref_errors(orch, merged, warnings, came_in=came_in)
+    return errors or _rule_errors(orch, compiled, merged, warnings, came_in=came_in)
+
+
+def _rule_errors(
+    orch: dict[str, Any], compiled: Any, runtime: dict[str, Any], warnings: list[str], *, came_in: Any
+) -> list[str]:
+    """What is wrong with ``rules:``, and with *compiled* each rule that a run can break."""
+    from ..core.document_rules import prove_rules, rule_errors
+
+    where: dict[str, Any] = {
+        "root_path": None, "runtime": runtime, "came_in": Path(came_in) if came_in else None,
+    }  # fmt: skip
+    errors = rule_errors(orch, **where)
+    if errors or compiled is None:
+        return errors
+    proven = prove_rules(orch, compiled, **where)
+    warnings += [each.finding("") for each in proven.undecided]
+    return [each.finding("") for each in proven.broken]
 
 
 def _runtime_of_a_run(orch: dict[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:

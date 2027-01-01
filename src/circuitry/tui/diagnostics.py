@@ -341,7 +341,7 @@ def config_file_rows(config: CircuitryConfig) -> tuple[SettingRow, ...]:
 
 #: Validation gates, in the order they run. ``load`` is a hard stop: nothing
 #: else can be evaluated when the file will not parse.
-ISSUE_KINDS: tuple[str, ...] = ("load", "schema", "allowlist", "compile", "cycle", "preflight")
+ISSUE_KINDS: tuple[str, ...] = ("load", "schema", "allowlist", "compile", "cycle", "rules", "preflight")
 
 KIND_LABELS: dict[str, str] = {
     "load": "Load",
@@ -349,6 +349,7 @@ KIND_LABELS: dict[str, str] = {
     "allowlist": "Allowlist",
     "compile": "Compile",
     "cycle": "Cycle",
+    "rules": "Rules",
     "preflight": "Preflight",
 }
 
@@ -503,6 +504,7 @@ def validate_report(
         except Exception as exc:
             issues.append(ValidationIssue("allowlist", str(exc)))
 
+    _root_def = None
     try:
         from ..cli.library_sources import confinement_root_for_document
 
@@ -553,6 +555,25 @@ def validate_report(
     else:
         if cycle is not None:
             issues.append(ValidationIssue("cycle", " → ".join(cycle)))
+
+    if orch.get("rules") and _root_def is not None and not issues:
+        from ..core.document_rules import prove_rules, rule_errors
+
+        where: dict[str, Any] = {
+            "root_path": path,
+            "runtime": config.runtime if config is not None else None,
+        }
+        try:
+            errors = rule_errors(orch, **where)
+            issues += [ValidationIssue("rules", error) for error in errors]
+            if not errors:
+                proven = prove_rules(orch, _root_def, **where)
+                issues += [
+                    ValidationIssue("rules", each.sentence, each.place) for each in proven.broken
+                ]
+                warnings += tuple(each.finding(path.name) for each in proven.undecided)
+        except Exception as exc:
+            issues.append(ValidationIssue("rules", str(exc)))
 
     if config is None or skip_preflight:
         skipped.append("preflight")
