@@ -1,5 +1,5 @@
-"""Microsoft SQL Server, through Microsoft's own driver, which brings all that it
-needs."""
+"""Microsoft SQL Server, through Microsoft's own driver, which brings its ODBC
+driver along."""
 
 from __future__ import annotations
 
