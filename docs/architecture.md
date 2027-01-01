@@ -170,7 +170,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, commands, and local verific
   `postgres-integration.yml`, `sql-tool-integration.yml` and
   `surrealdb-integration.yml` run the integration suite against those
   backends on push to `main` and on a pull request that touches their own
-  paths; `release.yml` publishes a tagged
+  paths; `adding-a-library.yml` installs `cof` with pipx, uv and pip on Linux
+  and Windows, and runs the command that it gives for a missing library; `release.yml` publishes a tagged
   release to GitHub Releases, electricity's image to ghcr.io and, when
   `PUBLISH_PYPI` is set, the wheel to PyPI; `accept.yml` and `rollup.yml` handle
   issue/PR bookkeeping.

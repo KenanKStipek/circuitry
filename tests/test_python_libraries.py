@@ -4,6 +4,7 @@ when somebody runs it: ``tests/integration/test_adding_a_library.py``."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -15,8 +16,12 @@ import venv
 from pathlib import Path
 
 import pytest
+from rich.markup import escape
 
 from circuitry import python_libraries
+from circuitry.cli import doctor
+from circuitry.cli.config import CircuitryConfig
+from circuitry.output import ResilientConsole
 from circuitry.plugins.factory import PLUGIN_REGISTRY
 from circuitry.plugins.playwright import launched
 from circuitry.plugins.tool_page import adding
@@ -255,6 +260,30 @@ def test_cof_info_has_the_command_for_the_libraries_of_a_tool(tool: str, prefix:
     assert lines[1] == how_to_add(*libraries)
     beside = [f"{one}: {command_to_add(library)}" for one, library in table.library_for]
     assert lines[2:] == (["", "Or only what one of them needs:", "", *beside] if beside else [])
+
+
+def test_a_command_is_printed_in_one_line(prefix: Path) -> None:
+    long = f"Nothing is ready here. {how_to_add('psycopg', 'slack-sdk', 'feedparser')}"
+    console = ResilientConsole(width=40, file=io.StringIO())
+    console.print(f"[red]Error:[/red] {escape(long)}")
+    console.print(long.replace("pip install", "pip"))
+    first, *others = console.file.getvalue().splitlines()
+    assert first == f"Error: {long}"
+    assert len(others) > 2
+
+
+def test_cof_doctor_has_the_commands_below_its_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "feedparser", None)
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
+    config = CircuitryConfig(enabled_adapters=[], enabled_tools=["rss", "slack"])
+    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+    doctor._load_extension_registries()
+    console = ResilientConsole(width=80, file=io.StringIO())
+    monkeypatch.setattr(doctor, "console", console)
+    assert doctor._check_extensions(config)
+    said = console.file.getvalue()
+    assert "['library:feedparser'] — see below" in said
+    assert said.splitlines()[-2:] == [f"rss: {how_to_add('feedparser')}", f"slack: {how_to_add('slack-sdk')}"]
 
 
 #: A command that adds a library, and an extra by its name.
