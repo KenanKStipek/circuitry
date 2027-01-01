@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import signal
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +62,13 @@ def pytest_configure(config: Any) -> None:
         "(see _hermetic_global_config below) so a test can exercise genuine "
         "config discovery tiers, constructing its own layering explicitly",
     )
+
+    # The workers of `pytest -n` have a `workerinput`, and inherit the variable.
+    if not hasattr(config, "workerinput"):
+        shared = tempfile.mkdtemp(prefix="circuitry-tests-")
+        # `SESSION_DIR_ENV_VAR` in `tests/conformance/harness.py`.
+        os.environ["PYTEST_SESSION_SHARED_DIR"] = shared
+        config.add_cleanup(lambda: shutil.rmtree(shared, ignore_errors=True))
 
     if not config.getoption("--trace-state"):
         return
