@@ -75,11 +75,12 @@ def test_a_value_in_quotes_is_an_error_that_says_what_to_write(dialect: object) 
         (POSTGRES, "SELECT %(a)s, $$it's$$, $t$ $$ ' $t$, %(b)s"),
         (POSTGRES, "SELECT %(a)s, a$$ , b$$, $€$ ' $€$, %(b)s"),
         (POSTGRES, 'SELECT %(a)s, "it\'s", "a""\'b", %(b)s, a[1]'),
-        (DUCKDB, "SELECT %(a)s, $$it's$$, E'\\'', %(b)s"),
+        (DUCKDB, "SELECT %(a)s, $$it's$$, E'\\'', `it's`, %(b)s"),
         (SQLITE, "SELECT %(a)s, [it's], `it's`, \"it's\", %(b)s /* /* */"),
         (MYSQL, r"""SELECT %(a)s, 'it\'s', "it's", `it's`, "\"", %(b)s"""),
         (MYSQL, "SELECT %(a)s # it's\n, 5--%(b)s"),
-        (MYSQL, "SELECT %(a)s /*!50000 , %(b)s */ -- it's"),
+        (MYSQL, "SELECT %(a)s --\x01it's\n, %(b)s --"),
+        (MYSQL, "SELECT %(a)s /*+ it's */, %(b)s -- it's\r\n"),
         (MYSQL, "SELECT %(a)s /* /* it's */, %(b)s"),
         (MSSQL, "SELECT %(a)s, [it's ]]'], #t.a, %(b)s"),
         (CLICKHOUSE, r"SELECT %(a)s, 'it\'s', `it\`'s`, [1, 2], $x$it's$x$, %(b)s"),
@@ -97,7 +98,17 @@ def test_what_is_quoted_or_a_comment_in_each_dialect(dialect: object, sql: str) 
 PIECES = (
     "'", '"', "`", "[", "]", "$$", "$a$", "$", "\\", "--", "-- ", "#", "/*", "*/", "/*!", "%", "%%",
     "%s", "%(", ")", "%(a)", ";", "\n", " ", "E", "e", "x", "7", "ü", "COMMIT", "SELECT", "(",
+    "\r", "\r\n", "\xa0", "\x01",
 )  # fmt: skip
+
+
+def _is_refused(sql: str, dialect: object) -> bool:
+    """Whether it has what databases read in more than one way."""
+    try:
+        code_alone(sql, dialect)  # type: ignore[arg-type]
+    except ValueError:
+        return True
+    return False
 
 
 @pytest.mark.parametrize("dialect", DIALECTS.values(), ids=DIALECTS)
@@ -105,7 +116,7 @@ def test_a_text_without_names_comes_back_as_it_was(dialect: object) -> None:
     dice = random.Random(1327)
     for _ in range(5000):
         sql = "".join(dice.choice(PIECES) for _ in range(dice.randint(1, 25)))
-        if "%(a)s" in sql:
+        if "%(a)s" in sql or _is_refused(sql, dialect):
             continue
         for statement in (read(sql, dialect, None), code_alone(sql, dialect)):  # type: ignore[arg-type]
             assert statement.text(str) == sql
@@ -152,6 +163,64 @@ def test_a_name_in_a_random_text_is_found_or_refused_or_in_a_comment(dialect: ob
 def test_whether_it_is_one_statement(dialect: object, sql: str, is_several: bool) -> None:
     assert read(sql, dialect, None).is_several is is_several  # type: ignore[arg-type]
     assert code_alone(sql, dialect).is_several is is_several  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("dialect", DIALECTS.values(), ids=DIALECTS)
+def test_what_databases_read_in_more_than_one_way_is_refused(dialect: object) -> None:
+    for read_it in (lambda sql: read(sql, dialect, {}), lambda sql: code_alone(sql, dialect)):  # type: ignore[arg-type]
+        for sql in ("-- x\r SELECT 1", "SELECT 1 -- x\r", "SELECT 1 -- x\r\r\n"):
+            with pytest.raises(ValueError, match="a carriage return in a comment"):
+                read_it(sql)
+        with pytest.raises(ValueError, match="NUL"):
+            read_it("SELECT 1 \0$$;DROP TABLE hole")
+        assert read_it("SELECT 1 -- x\r\n\r, 2").words == "SELECT 1 , 2"
+
+
+def test_a_comment_that_only_some_servers_run_is_refused() -> None:
+    """Here a 8.4 would skip up to the first ``*/``, and then write the file."""
+    for sql in (
+        "SELECT 1 /*!99999 ' */ INTO OUTFILE '/tmp/a' -- '", "/*!50000 COMMIT */", "/*M!100100 COMMIT */",
+    ):  # fmt: skip
+        with pytest.raises(ValueError, match="run by one version of the server"):
+            read(sql, MYSQL, None)
+        assert read(sql, POSTGRES, None)
+
+
+#: What a text is made of for DuckDB's own parser: whole statements, and all that
+#: could hide one from this tool.
+STATEMENTS = (
+    "SELECT 1", "SELECT 'a'", "FROM t", "COMMIT", "DROP TABLE t", "COPY t TO 'x'", "WITH x AS (SELECT 1)", "EXPLAIN",
+    "ANALYZE", "'", "''", "\\'", "E'", "$$", "$a$", "$1", "$", "/*", "*/", "--", "-- ", "#", '"', '""', "`", "`", "(", ")", ";",
+    ";", " ", "\n", "\r", "\t", "\x0b", "\x0c", "\x85", "\xa0", "a", "b$", "1", ",", "||", "é", "\0",
+)  # fmt: skip
+
+
+def test_duckdbs_own_parser_takes_no_question_for_anything_else() -> None:
+    duckdb = pytest.importorskip("duckdb")
+    kind = KINDS["duckdb"]
+    dice, looked_at = random.Random(41), 0
+    # A name in backticks is new in version 2. Before, it was an error when it ran, and
+    # what the library finds in the text is looked at then, too.
+    has_backticks = not duckdb.__version__.startswith(("0.", "1."))
+    for _ in range(20_000):
+        sql = "".join(dice.choice(STATEMENTS) for _ in range(dice.randint(2, 12)))
+        sql = dice.choice(("SELECT 1 ", "-- x", "/* x ", "", "")) + sql
+        sql += dice.choice(("; COMMIT", "\nSELECT 1", "*/", "'", "$$", "\nSELECT 1 */", "", ""))
+        if "`" in sql and not has_backticks:
+            continue
+        try:
+            statement = code_alone(sql, kind.dialect)
+        except ValueError:
+            continue
+        if kind.refusal(statement, "query", read_only=True) is not None:
+            continue
+        try:
+            found = [one.type.name for one in duckdb.extract_statements(sql)]
+        except duckdb.Error:
+            continue
+        looked_at += 1
+        assert found in (["SELECT"], ["EXPLAIN"]), sql
+    assert looked_at > 300
 
 
 def test_a_text_in_dollars_is_one_only_where_it_is_one() -> None:

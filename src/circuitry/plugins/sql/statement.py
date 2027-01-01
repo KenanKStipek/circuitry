@@ -31,10 +31,10 @@ class Dialect:
     has_nested_comments: bool = False
     #: ``#`` begins a comment.
     has_hash_comments: bool = False
-    #: ``--`` only begins a comment before a space or the end of the line.
+    #: ``--`` only begins a comment before a space or another control character.
     dashes_need_a_space: bool = False
-    #: ``/*! ... */`` is run, not skipped.
-    runs_marked_comments: bool = False
+    #: ``/*! ... */`` is run or skipped, as the version of the server has it.
+    has_marked_comments: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,6 +111,8 @@ class _Reader:
 
     def read(self) -> Statement:
         sql, at = self.sql, 0
+        if "\0" in sql:
+            raise ValueError("the character NUL can't be in a statement.")
         while at < len(sql):
             at = self._next(at)
         self._end_of_text()
@@ -138,19 +140,18 @@ class _Reader:
         if sign == "%":
             return self._percent(at)
         if sql.startswith("--", at) and (
-            not dialect.dashes_need_a_space or not sql[at + 2 : at + 3].strip()
+            not dialect.dashes_need_a_space or sql[at + 2 : at + 3] <= " " or sql[at + 2] == "\x7f"
         ):
             return self._line_comment(at)
         if sign == "#" and dialect.has_hash_comments:
             return self._line_comment(at)
         if sql.startswith("/*", at):
-            if dialect.runs_marked_comments and re.match(r"/\*M?!", sql[at : at + 4]):
-                mark = re.compile(r"/\*M?!\d*").match(sql, at)
-                assert mark is not None
-                return self._take(at, mark.end(), " ")
+            if dialect.has_marked_comments and sql.startswith(("/*!", "/*M!"), at):
+                raise ValueError(
+                    "a comment that begins with `/*!` is run by one version of the server and "
+                    "skipped by another. Write the statement without it."
+                )
             return self._take(at, self._end_of_comment(at), " ")
-        if sign == "*" and dialect.runs_marked_comments and sql.startswith("*/", at):
-            return self._take(at, at + 2, " ")
         if sign == "$" and dialect.has_dollar_texts and (tag := _TAG.match(sql, at)):
             end = sql.find(tag[0], tag.end())
             end = len(sql) if end < 0 else end + len(tag[0])
@@ -186,7 +187,13 @@ class _Reader:
 
     def _line_comment(self, at: int) -> int:
         end = self.sql.find("\n", at)
-        return self._take(at, len(self.sql) if end < 0 else end, " ")
+        end = len(self.sql) if end < 0 else end
+        if "\r" in self.sql[at:end].removesuffix("\r" if end < len(self.sql) else ""):
+            raise ValueError(
+                "there is a carriage return in a comment, and some databases end the comment "
+                "there. Write a line feed."
+            )
+        return self._take(at, end, " ")
 
     def _end_of_comment(self, at: int) -> int:
         if not self.dialect.has_nested_comments:
@@ -245,8 +252,8 @@ class _Reader:
 
 def read(sql: str, dialect: Dialect, params: Mapping[str, Any] | None) -> Statement:
     """What *sql* is for a database with *dialect*. With *params*, ``%%`` is ``%``;
-    any other ``%`` is one. Raises ``ValueError`` for a name that has no value, and
-    for one in quotes."""
+    any other ``%`` is one. Raises ``ValueError`` for a name that has no value, for
+    one in quotes, and for what databases read in more than one way."""
     return _Reader(sql, dialect, params).read()
 
 

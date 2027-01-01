@@ -68,6 +68,10 @@ class _Session(Session):
         values = {names[name]: without_mappings(value) for name, value in step.values.items()}
         types = self._duckdb.StatementType
         found = self._duckdb.extract_statements(text)
+        # DuckDB has the last word on what the text is. (A PIVOT was two to version 1.)
+        is_several = len(found) > 1 and "PIVOT" not in step.statement.words
+        if is_several or any(one.type == types.TRANSACTION for one in found):
+            raise ValueError("there are several statements in one `sql`, or one that ends the transaction")
         if self._read_only and any(one.type not in (types.SELECT, types.EXPLAIN) for one in found):
             # A connection that only reads still writes files: `COPY ... TO`.
             raise ValueError("with `read_only`, a statement can only ask, and this one does something else")
@@ -96,7 +100,10 @@ class _Session(Session):
 class DuckdbKind(Kind):
     name = "duckdb"
     title = "DuckDB, a database in one file, or questions about files of other kinds"
-    dialect = Dialect(has_e_texts=True, has_dollar_texts=True, has_nested_comments=True)
+    # (Backticks since version 2.)
+    dialect = Dialect(
+        name_quotes='"`', has_e_texts=True, has_dollar_texts=True, has_nested_comments=True
+    )
     module = "duckdb"
     package = "duckdb"
     is_file = True

@@ -154,7 +154,7 @@ class MysqlKind(ServerKind):
         backslash_in="'\"",
         has_hash_comments=True,
         dashes_need_a_space=True,
-        runs_marked_comments=True,
+        has_marked_comments=True,
     )
     module = "mysql.connector"
     package = "mysql-connector-python"

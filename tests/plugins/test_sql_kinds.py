@@ -441,6 +441,41 @@ def test_a_commit_in_the_middle_opens_nothing(database: Database, table: str) ->
     assert not database.run(f"SELECT id FROM {table}_hole").ok
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-- x\r CREATE TABLE {hole} (id INT PRIMARY KEY) /*\nSELECT 1 */",
+        "-- x\r COMMIT /*\nSELECT 1 */",
+        "SELECT 1 \0$$;DROP TABLE {table}",
+    ],
+)
+def test_what_databases_read_in_another_way_isnt_sent(
+    database: Database, table: str, text: str
+) -> None:
+    """A carriage return ends a comment in Postgres and DuckDB, which hid a whole
+    statement from this tool. What a NUL ends is different everywhere."""
+    hole = f"{table}_hole"
+    text = text.replace("{hole}", hole).replace("{table}", table)
+    for read_only in {False, _can_promise_to_read(database)}:
+        with pytest.raises(ValueError, match=r"a carriage return in a comment|NUL"):
+            database.run(text, read_only=read_only)
+    assert database.run(f"SELECT id FROM {table}").ok
+    assert not database.run(f"SELECT id FROM {hole}").ok
+
+
+def test_a_commit_without_a_semicolon_leaves_the_transaction_alone(
+    database: Database, table: str
+) -> None:
+    """SQL Server needs none, and takes ``SELECT 1 COMMIT`` for two statements."""
+    if database.here.kind != "mssql":
+        pytest.skip("it is one statement there, or an error")
+    add = {"sql": f"INSERT INTO {table} (id) VALUES (1)"}
+    with pytest.raises(ValueError, match="`COMMIT` can't be in a statement here"):
+        database.run(mode="transaction", statements=[add, {"sql": "SELECT 1 COMMIT"}, {"sql": "SELEC"}])
+    assert database.send(add["sql"], "SELECT 1 COMMIT", "SELEC", mode="transaction", read_only=False).ok is False
+    assert database.ask(f"SELECT count(*) AS n FROM {table}") == 1, "it isn't so any more"
+
+
 def test_an_error_of_the_sql_says_so(database: Database) -> None:
     for sql in ("SELEC 1", "SELECT * FROM there_is_no_such_table"):
         result = database.run(sql)

@@ -101,7 +101,9 @@ With `read_only: true` a step changes nothing. Two things make sure of it:
 - The database itself refuses to write: the step gets a connection, or a transaction, that can only read.
 - The statement has to begin with a word that asks: `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`, `DESCRIBE`, `DESC` or `EXPLAIN`, and a few more that only one kind has. Anything else is refused before it is sent. Some databases let even a transaction that only reads write a file or start a program (`COPY ... TO PROGRAM` in Postgres).
 
-`mssql` can't promise this, and a step with both is refused. What a function does that a `SELECT` calls is up to the database: for a document that isn't yours, or SQL that a model writes, also use a login that may only read.
+`mssql` can't promise this, and a step with both is refused.
+
+**What it can't promise:** a `SELECT` can call a function, and a function can do what the login may. In Postgres, `dblink_exec` opens a second connection that can write, and others read files or run programs. If somebody else writes the SQL, a model for instance, give the tool a login that may only read. `read_only` comes on top of that, not in its place.
 
 ## Where a server is
 
@@ -234,6 +236,7 @@ For MariaDB, too. In place of `MYSQL_URL` you can set `MYSQL_HOST`, `MYSQL_PORT`
 - **MySQL ends a transaction by itself** before and after a `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` or `TRUNCATE`. In a `transaction`, what was done up to there counts, even if a later statement fails.
 - A `JSON` column of MySQL comes back as what it is. MariaDB has no such type, and gives the text.
 - `TRUE` is `1`, and `FALSE` is `0`.
+- A comment that begins with `/*!` is an error, as one version runs what is in it and another doesn't.
 - A `TIME` below zero comes without its sign, as the driver loses it. Ask for `CAST(t AS CHAR)` if you have such times.
 - With `read_only`, `INTO OUTFILE`, `INTO DUMPFILE` and `EXPLAIN ANALYZE` are refused, too.
 
@@ -247,6 +250,7 @@ export MSSQL_URL="mssql://ada:...@db.example.com/shop"
 The driver brings all that it needs. `MSSQL_URL` can also be in Microsoft's own form, `Server=db.example.com,1433;Database=shop;UID=ada;PWD=...;`.
 
 - **There is no `read_only`**, as SQL Server has nothing that makes sure of it. Use a login that may only read (its role is `db_datareader`).
+- **One `sql` can hold several statements there.** SQL Server needs nothing between them, so the tool can't count them: `SELECT 1 DROP TABLE orders` is two. It refuses a `;` between two, and `COMMIT`, `ROLLBACK`, `BEGIN TRANSACTION` and `SAVE TRANSACTION` anywhere in the text. A column with such a name goes into brackets: `[commit]`.
 - A certificate that the server has made itself is refused. `TrustServerCertificate=yes` in the address, or after the `?` of a URL, accepts it.
 - To get JSON out of a table, `FOR JSON` gives it as a text.
 

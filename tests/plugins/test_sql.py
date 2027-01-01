@@ -118,9 +118,34 @@ def test_no_statement_begins_or_ends_a_transaction(who: str, sql: str, nobody_is
         execute({**params, "mode": "execute", "sql": sql}, provider=provider)
 
 
+@pytest.mark.parametrize("who", ALL)
+def test_a_commit_behind_a_carriage_return_isnt_sent(who: str, nobody_is_called: None) -> None:
+    provider, params = ALL[who]
+    if params.get("kind") == "clickhouse":
+        return  # It has no such mode.
+    statements = [{"sql": "-- x\r COMMIT /*\nSELECT 1 */"}]
+    with pytest.raises(ValueError, match="a carriage return in a comment"):
+        execute({**params, "mode": "transaction", "statements": statements}, provider=provider)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT 1 COMMIT", "SELECT 1 commit tran", "UPDATE o SET a = 1 ROLLBACK", "SELECT 1 BEGIN/**/TRAN",
+     "SELECT 1 BEGIN DISTRIBUTED TRANSACTION", "SELECT 1 SAVE TRAN a", "SELECT 1 SET IMPLICIT_TRANSACTIONS ON"],
+)  # fmt: skip
+def test_sql_server_needs_nothing_between_two_statements(sql: str, nobody_is_called: None) -> None:
+    with pytest.raises(ValueError, match="the tool begins and ends the transaction itself"):
+        execute({"kind": "mssql", "sql": sql})
+
+
 def test_what_only_looks_like_a_transaction_is_fine() -> None:
+    mssql = KINDS["mssql"]
+    for sql in ("SELECT [commit] FROM o", "SELECT 'COMMIT' AS a -- COMMIT", "SELECT rollback_at FROM o"):
+        assert mssql.refusal(read(sql, mssql.dialect, None), "query", read_only=False) is None, sql
     for sql in ("SELECT 1 AS commit", "BEGIN TRY SELECT 1 END TRY", "LOCK TABLE o", "SET search_path = a", "ENDPOINT"):
         for kind in KINDS.values():
+            if kind is mssql and sql.endswith("commit"):
+                continue
             assert kind.refusal(read(sql, kind.dialect, None), "execute", read_only=False) is None, sql
 
 
@@ -162,7 +187,10 @@ def test_the_words_that_ask(name: str) -> None:
         ("mysql", "EXPLAIN ANALYZE SELECT 1", "it runs what it explains"),
         ("mysql", "SELECT 1 INTO OUTFILE '/tmp/a'", "can't write a file"),
         ("mysql", "SELECT 1 INTO/**/DUMPFILE '/tmp/a'", "can't write a file"),
-        ("mysql", "SELECT 1 /*!50000 INTO OUTFILE '/tmp/a' */", "can't write a file"),
+        ("mysql", "SELECT 1 /*!50000 INTO OUTFILE '/tmp/a' */", "run by one version of the server"),
+        ("postgres", "-- x\r COPY (SELECT 1) TO PROGRAM 'touch /tmp/pwned' /*\nSELECT 1 */", "a carriage return"),
+        ("postgres", "SELECT 1 \0$$;DROP TABLE hole", "NUL"),
+        ("duckdb", "SELECT 1 \0$$;DROP TABLE hole", "NUL"),
     ],
 )
 def test_what_writes_though_it_begins_with_a_word_that_asks(
@@ -771,10 +799,14 @@ def test_duckdb_itself_says_what_a_statement_is(here: Path, duckdb: Any) -> None
     from circuitry.plugins.sql.statement import code_alone
 
     kind = KINDS["duckdb"]
-    sql = "COPY (SELECT 1) TO 'hole.csv'"
-    job = Job("query", (Step(sql, code_alone(sql, kind.dialect), {}),), read_only=True)
-    result = run_job("sql", job, lambda: kind.connect(Place(), job))
-    assert "can only ask" in (result.stderr or "")
+    for sql, read_only, says in (
+        ("COPY (SELECT 1) TO 'hole.csv'", True, "can only ask"),
+        ("SELECT 1; COPY (SELECT 1) TO 'hole.csv'", False, "several statements"),
+        ("COMMIT", False, "ends the transaction"),
+    ):
+        job = Job("query", (Step(sql, code_alone(sql, kind.dialect), {}),), read_only=read_only)
+        result = run_job("sql", job, lambda job=job: kind.connect(Place(), job))  # type: ignore[misc]
+        assert says in (result.stderr or "")
     assert not Path("hole.csv").exists()
 
 

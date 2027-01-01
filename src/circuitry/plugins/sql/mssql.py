@@ -20,7 +20,7 @@ from .job import (
     interrupted_in_time,
 )
 from .kind import Address, Place, ServerKind, milliseconds_for, refuse_unencrypted
-from .statement import Dialect
+from .statement import Dialect, Statement
 from .values import rows_of, without_mappings
 
 #: One ``key=value`` of an address in Microsoft's own form.
@@ -38,6 +38,10 @@ _SAME = {
 }
 #: What it says of a statement that was ended from outside.
 _ENDED = ("HY008", "HYT00")
+_ANYWHERE = re.compile(
+    r"\b(?:COMMIT|ROLLBACK|BEGIN (?:DISTRIBUTED )?TRAN(?:SACTION)?|SAVE TRAN(?:SACTION)?"
+    r"|SET IMPLICIT_TRANSACTIONS)\b"
+)
 _NOT_ENCRYPTED = frozenset({"no", "false", "optional", "0"})
 
 
@@ -96,6 +100,19 @@ class MssqlKind(ServerKind):
             "Leave it out, and use a login that may only read (its role is db_datareader)."
         )
     }
+
+    def refusal(self, statement: Statement, mode: str, *, read_only: bool) -> str | None:
+        why_not = super().refusal(statement, mode, read_only=read_only)
+        if why_not is not None:
+            return why_not
+        # It needs no `;` between two statements, so nobody can count them: what would
+        # end the transaction is looked for everywhere. These are all reserved words.
+        if found := _ANYWHERE.search(statement.words):
+            return (
+                f"`{found[0]}` can't be in a statement here: the tool begins and ends the "
+                "transaction itself. (A column of that name goes into brackets, `[commit]`.)"
+            )
+        return None
 
     def _pairs(self, place: Place) -> dict[str, str]:
         """The address as Microsoft writes it, by its keys in small letters."""
