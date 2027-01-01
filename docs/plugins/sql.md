@@ -222,7 +222,7 @@ pip install duckdb
 
 - What is made in memory is gone when the step has ended.
 - Its SQL can read and write any file, and read from the web. For a document that isn't yours you are asked about all of that, with `read_only` as well.
-- `read_only` also takes `FROM ...` and `SUMMARIZE ...`. It refuses `EXPLAIN ANALYZE`, which runs what it explains, and `COPY` anywhere in the statement, which writes a file.
+- `read_only` also takes `FROM ...` and `SUMMARIZE ...`. It refuses `EXPLAIN ANALYZE`, which runs what it explains, and anywhere in the statement `COPY`, which writes a file, and the functions that run a text as SQL (`query(...)`) or write a log.
 - DuckDB gets its own extensions by itself, such as `httpfs`, `excel` or `spatial`. Those of others are switched off, as an extension is a program.
 - Steps of a run that use the same file take turns. A file that another program has open can't be opened.
 

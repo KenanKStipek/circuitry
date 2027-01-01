@@ -44,6 +44,15 @@ _SETTINGS = {
 }
 
 
+#: What writes in a statement that is a question to DuckDB itself: a COPY in a ``WITH``,
+#: a function that begins to write a log or a profile, one that runs a text, where
+#: nothing of this can be seen, and one whose name is in quotes, and could be any.
+_CAN_WRITE = re.compile(
+    r"\b(?:COPY|ENABLE_LOGGING|ENABLE_PROFIL(?:E|ING)|JSON_EXECUTE_SERIALIZED_SQL)\b"
+    r'|\bQUERY ?\(|"" ?\('
+)
+
+
 class _TimeIsOver(Exception):
     pass
 
@@ -128,11 +137,11 @@ class DuckdbKind(Kind):
     def refusal_to_read(self, statement: Statement) -> str | None:
         if RUNS_WHAT_IT_EXPLAINS.match(statement.words):
             return "with `read_only`, EXPLAIN ANALYZE can't be used: it runs what it explains."
-        # `WITH a AS (COPY ... TO 'file') SELECT 1` is a question to DuckDB itself.
-        if re.search(r"\bCOPY\b", statement.words):
+        if found := _CAN_WRITE.search(statement.words):
             return (
-                "with `read_only`, COPY can't be anywhere in a statement: it writes a file. "
-                '(A column of that name goes into quotes, `"copy"`.)'
+                f"with `read_only`, `{found[0]}` can't be anywhere in a statement: it can write a "
+                'file, or run a text that does. (A column of that name goes into quotes, `"copy"`, '
+                "and a function without quotes.)"
             )
         return None
 
@@ -162,7 +171,7 @@ class DuckdbKind(Kind):
                 if name in known:  # Not every version has each of them.
                     connection.execute(f"SET {name} = {value}")
             if job.read_only:
-                # Or a function could still begin to write a log, or a profile.
+                # Or a function could begin to write a log, or a profile.
                 connection.execute("SET lock_configuration = true")
         except BaseException:
             session.close()

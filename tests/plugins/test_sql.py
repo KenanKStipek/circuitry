@@ -840,29 +840,42 @@ def test_a_file_that_another_program_has_open_is_said(here: Path, duckdb: Any) -
 
 @pytest.mark.parametrize(
     "sql",
-    ["WITH x AS (COPY (SELECT 1) TO 'hole') SELECT 1", "WITH x AS (/**/copy (SELECT 1) TO 'hole') SELECT 1"],
-)  # fmt: skip
-def test_a_copy_inside_of_a_question_isnt_sent(sql: str, nobody_is_called: None) -> None:
-    """DuckDB itself says that this is a SELECT, and a connection that only reads
-    writes the file."""
-    with pytest.raises(ValueError, match="COPY can't be anywhere in a statement"):
-        execute({"kind": "duckdb", "sql": sql, "read_only": True})
-    duck = KINDS["duckdb"]
-    for fine in ('SELECT "copy" FROM o', "SELECT 'COPY' AS a", "SELECT copy_of FROM o"):
-        assert duck.refusal(read(fine, duck.dialect, None), "query", read_only=True) is None
-
-
-@pytest.mark.parametrize(
-    "sql",
     [
+        "WITH x AS (COPY (SELECT 1) TO 'hole') SELECT 1",
+        "WITH x AS (/**/copy (SELECT 1) TO 'hole') SELECT 1",
         "SELECT * FROM enable_logging(storage='file', storage_path='hole')",
         "SELECT * FROM enable_profiling(format='json', save_location='hole.json')",
+        "SELECT * FROM json_execute_serialized_sql('{}')",
+        "SELECT * FROM query('SELECT * FROM enable_' || 'logging(storage=''file'', storage_path=''hole'')')",
+        "SELECT * FROM main.query /**/ ('SELECT 1')",
+        "SELECT * FROM \"query\"('SELECT 1')",
+        'SELECT * FROM "enable_logging" ()',
     ],
 )
-def test_a_question_to_duckdb_switches_nothing_on_that_writes(sql: str, here: Path, duckdb: Any) -> None:
-    result = execute({"kind": "duckdb", "sql": sql, "read_only": True})
-    assert not result.ok
-    assert list(here.iterdir()) == []
+def test_what_writes_inside_of_a_question_to_duckdb_isnt_sent(sql: str, nobody_is_called: None) -> None:
+    """DuckDB itself says that each of these is a SELECT, and a connection that only
+    reads writes the file."""
+    with pytest.raises(ValueError, match="can't be anywhere in a statement: it can write a file"):
+        execute({"kind": "duckdb", "sql": sql, "read_only": True})
+
+
+def test_what_only_has_such_a_name_is_a_question_to_duckdb() -> None:
+    duck = KINDS["duckdb"]
+    for sql in ('SELECT "copy", query FROM o', "SELECT 'COPY' AS a", "SELECT copy_of FROM o", "SELECT current_query()",
+                'SELECT count(*) FROM o WHERE "id" IN (1, 2)'):  # fmt: skip
+        assert duck.refusal(read(sql, duck.dialect, None), "query", read_only=True) is None, sql
+
+
+def test_the_settings_of_duckdb_are_locked_for_a_step_that_only_reads(here: Path, duckdb: Any) -> None:
+    from circuitry.plugins.sql.job import Job
+    from circuitry.plugins.sql.kind import Place
+
+    session: Any = KINDS["duckdb"].connect(Place(), Job("query", (), read_only=True))
+    try:
+        with pytest.raises(duckdb.Error, match="locked"):
+            session._connection.execute("SET threads = 1")
+    finally:
+        session.close()
 
 
 def test_duckdb_takes_no_extension_of_somebody_else(here: Path, duckdb: Any) -> None:
