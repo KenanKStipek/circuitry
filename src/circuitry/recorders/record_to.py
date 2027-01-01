@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ..core.document_check import close_names, near_miss
-from ..core.finding import Finding, Rename
+from ..core.finding import Finding, Rename, Replace
 from ..preflight import CheckResult, call_check
 from ..secrets import SecretValues, has_secret_key, secret_ref, secret_ref_error
 from . import address
@@ -93,6 +93,7 @@ def _read_entry(written: Any, place: str) -> tuple[Entry | None, list[Finding]]:
     def wrong(said: str, key: str | None = None, fix: Rename | None = None) -> Finding:
         return Finding(f"{place}: {said}", "invalid-config", place, key=key, fix=fix)
 
+    place_of_kind = place if isinstance(written, str) else f"{place}.kind"
     if isinstance(written, str):
         written = {"kind": written}
     if not isinstance(written, Mapping):
@@ -116,24 +117,27 @@ def _read_entry(written: Any, place: str) -> tuple[Entry | None, list[Finding]]:
             return None, [wrong("it has no `kind`, such as sqlite.", "kind" if "kind" in written else None)]
         kind = kind_called(name)
         if kind is None:
-            return None, [wrong(_no_such_kind(name), "kind" if "kind" in written else None)]
+            said, meant = _no_such_kind(name)
+            fix = Replace(meant) if meant is not None else None
+            return None, [Finding(f"{place}: {said}", "invalid-config", place_of_kind, fix=fix)]
     found, mistakes = _read_settings(kind, settings)
     return Entry(place, kind.name, kind.module, kind, found), [
         wrong(said, name, fix) for name, said, fix in mistakes
     ]
 
 
-def _no_such_kind(name: str) -> str:
+def _no_such_kind(name: str) -> tuple[str, str | None]:
     said = f"there is no recorder {name.strip()!r}."
     by_module = next(
         (it.name for it in KINDS.values() if it.old_name == name.strip() or name.strip() == it.file), None
     )
     close = [by_module] if by_module else close_names(name, KINDS)
     if close:
-        return f"{said} Did you mean {' or '.join(repr(it) for it in close)}?"
+        meant = close[0] if len(close) == 1 else None
+        return f"{said} Did you mean {' or '.join(repr(it) for it in close)}?", meant
     if "." in name or ":" in name:
-        return f"{said} For one of your own, write {{module: {name.strip()}}}."
-    return f"{said} There are: {', '.join(KINDS)}."
+        return f"{said} For one of your own, write {{module: {name.strip()}}}.", None
+    return f"{said} There are: {', '.join(KINDS)}.", None
 
 
 def _read_settings(
@@ -219,20 +223,22 @@ def check_recorder(entry: Entry, runtime: Mapping[str, Any] | None) -> CheckResu
     if result.plugin is None:
         return CheckResult(ok=False, message=f"{entry.place}: {result.error}")
     ready = call_check(result.plugin)
-    missing, said = [*ready.missing], [ready.message] if ready.message else []
     secrets = (runtime or {}).get("secrets") or {}
-    said += [
+    said = [
         f"{entry.place}: the secret {name!r} isn't in runtime.secrets."
         for name in _secrets_named(entry.settings)
         if name not in secrets
     ]
+    missing = [*ready.missing]
     if entry.kind is not None:
         lacks, why = _lacks(entry.kind, entry)
         missing += [it for it in lacks if it not in missing]
         said += why
-    if missing == ready.missing and len(said) == len([ready.message] if ready.message else []):
+    if not said and missing == ready.missing:
         return ready
-    return CheckResult(ok=False, missing=missing, message=" ".join(said) or None)
+    # (A command stands last, where nobody takes what follows for a part of it.)
+    said += [ready.message] if ready.message else []
+    return CheckResult(ok=False, missing=missing, message=" ".join(said).removesuffix("."))
 
 
 def not_enabled(entry: Entry) -> str:

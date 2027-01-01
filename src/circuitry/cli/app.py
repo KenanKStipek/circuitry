@@ -2809,7 +2809,7 @@ def list_cmd(
         False,
         "--extensions",
         "-x",
-        help="List compiled-in adapters / tool plugins / runtime plugins with allowlist status.",
+        help="List the adapters, the tools and the recorders, and whether the config allows each.",
     ),
     models: str | None = typer.Option(
         None,
@@ -2957,26 +2957,29 @@ def _list_models(
 
 
 def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
-    """Render compiled-in adapters / tool plugins / runtime plugins with
+    """Render the adapters, the tools and the recorders that come with Circuitry, with
     allowlist status."""
     from ..adapters.factory import ADAPTER_REGISTRY
     from ..plugins.factory import PLUGIN_REGISTRY
     from ..plugins.tool_page import tool_json
     from ..plugins.tool_params import params_of
+    from ..recorders.kinds import KINDS, is_enabled, kind_of_module
+    from ..recorders.page import recorder_json
 
     cfg = resolve_config(explicit_path=config_path)
 
     adapters_compiled = sorted(ADAPTER_REGISTRY.keys())
     tools_compiled = sorted(PLUGIN_REGISTRY.keys())
-    # Runtime plugins are loaded by dotted path; cfg.plugins lists what
-    # this project asks for. Phase 6 will introduce a compiled-in catalog;
-    # for now there's no in-tree set, so derive from cfg.plugins.
+    # What the old list names, for programs that read it there.
     runtime_compiled = sorted(set(cfg.plugins or []))
 
     def status(name: str, allowed: list[str] | None) -> str:
         if allowed is None:
             return "compiled-in (default-open)"
         return "enabled" if name in allowed else "disabled (not in allowlist)"
+
+    def status_of_recorder(name: str) -> str:
+        return status(name, None if cfg.enabled_plugins is None else [name] * is_enabled(name, cfg.enabled_plugins))
 
     if json_out:
         payload = {
@@ -2988,8 +2991,12 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
                 {"name": n, "status": status(n, cfg.enabled_tools), **tool_json(params_of(n))}
                 for n in tools_compiled
             ],
+            "recorders": [
+                {"name": n, "status": status_of_recorder(n), **recorder_json(kind)}
+                for n, kind in KINDS.items()
+            ],
             "runtime_plugins": [
-                {"name": n, "status": status(n, cfg.enabled_plugins)}
+                {"name": n, "status": status_of_recorder(n)}
                 for n in runtime_compiled
             ],
             "environment": cfg.environment,
@@ -2999,15 +3006,14 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
 
     _print_header("Circuitry · Extensions")
 
-    def render_section(title: str, names: list[str], allowed: list[str] | None) -> None:
+    def render_section(title: str, names: dict[str, str]) -> None:
         table = Table(title=title, show_header=True, header_style="bold cyan")
         table.add_column("Name", style="bold")
         table.add_column("Status")
         if not names:
             table.add_row("[dim](none registered)[/dim]", "[dim]—[/dim]")
         else:
-            for n in names:
-                s = status(n, allowed)
+            for n, s in names.items():
                 style = (
                     "green" if s == "enabled" or s == "compiled-in (default-open)"
                     else "red"
@@ -3016,14 +3022,17 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
         console.print(table)
         console.print()
 
-    render_section("Adapters", adapters_compiled, cfg.enabled_adapters)
-    render_section("Tool plugins", tools_compiled, cfg.enabled_tools)
-    render_section("Runtime plugins", runtime_compiled, cfg.enabled_plugins)
+    render_section("Adapters", {n: status(n, cfg.enabled_adapters) for n in adapters_compiled})
+    render_section("Tools", {n: status(n, cfg.enabled_tools) for n in tools_compiled})
+    # Also those of one's own that the config names.
+    own = [n for n in runtime_compiled if kind_of_module(n) is None]
+    render_section("Recorders", {n: status_of_recorder(n) for n in (*KINDS, *own)})
     console.print(f"[dim]Environment: {escape(str(cfg.environment))}[/dim]")
 
 
-#: What comes before a tool's name in `cof info`.
+#: What comes before the name of a tool, or of a recorder, in `cof info`.
 _TOOL_PREFIX = "tool:"
+_RECORDER_PREFIX = "recorder:"
 
 
 def _is_tool(name: str) -> bool:
@@ -3056,6 +3065,31 @@ def _print_tool(name: str, *, json_out: bool) -> None:
     for line in adding(table):
         # (In the page, a long command would be broken into lines.)
         console.print(line, markup=False, highlight=False)
+
+
+def _print_recorder(name: str, *, json_out: bool) -> None:
+    """The page of one kind of recorder: what it needs, its settings, and an example."""
+    from rich.markdown import Markdown
+
+    from ..core.document_check import only_close_name
+    from ..recorders.kinds import KINDS, kind_called
+    from ..recorders.page import adding, recorder_json, recorder_markdown
+
+    kind = kind_called(name)
+    if kind is None:
+        meant = only_close_name(name, KINDS)
+        hint = f" Did you mean {meant!r}?" if meant is not None else ""
+        console.print(f"[red]Error:[/red] {escape(f'No recorder is called {name.strip()!r}.{hint}')}")
+        console.print("[dim]Run [bold]cof list --extensions[/bold] to see the recorders.[/dim]")
+        raise typer.Exit(code=1)
+    if json_out:
+        console.print_json(json.dumps({"name": kind.name, **recorder_json(kind)}, ensure_ascii=False))
+        return
+    console.print(Markdown(recorder_markdown(kind)))
+    how = adding(kind)
+    if how is not None:
+        # (In the page, a long command would be broken into lines.)
+        console.print(how, markup=False, highlight=False, soft_wrap=True)
 
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
@@ -3266,13 +3300,13 @@ def _render_complexity_info(
     console.print(split_table)
 
 
-@app.command("info", help="Show details for a bundled orchestration, or for a tool.")
+@app.command("info", help="Show details for a bundled orchestration, for a tool, or for a recorder.")
 def info_cmd(
     name: str = typer.Argument(
         ...,
         help=(
-            "Name of the orchestration, or tool:<name> for a tool: what it needs, "
-            "its parameters, and an example."
+            "Name of the orchestration. tool:<name> is for a tool, and recorder:<kind> for "
+            "what writes a run down: what it needs, its settings, and an example."
         ),
     ),
     json_out: bool = typer.Option(False, "--json", help="Output machine-readable JSON only."),
@@ -3308,6 +3342,9 @@ def info_cmd(
     if found is None and name.startswith(_TOOL_PREFIX):
         # After the library: a source of the user's can be called `tool`.
         _print_tool(name.removeprefix(_TOOL_PREFIX), json_out=json_out)
+        return
+    if found is None and name.startswith(_RECORDER_PREFIX):
+        _print_recorder(name.removeprefix(_RECORDER_PREFIX), json_out=json_out)
         return
     if found is None:
         console.print(f"[red]Error:[/red] Orchestration not found: {escape(str(name))}")
