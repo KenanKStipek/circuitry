@@ -449,3 +449,64 @@ def test_what_comes_again_and_again_is_there_once() -> None:
     ]
     # Twice is short enough to be read.
     assert len(way([loop(step("pay"), **each)], {"step": "pay", "at_most": 2})) == 6
+
+
+def _checks(name: str, *fields: str) -> dict[str, Any]:
+    """A prompt that answers with JSON, as its schema says."""
+    kinds = {"passed": {"type": "boolean"}, "notes": {"type": "string"}}
+    schema = {"type": "object", "required": list(fields), "properties": {f: kinds[f] for f in fields}}
+    return {"type": "prompt", "name": name, "template": "?", "prompt_type": "json", "schema": schema}
+
+
+def test_a_schema_says_what_a_model_can_answer() -> None:
+    rule = {**AFTER, "when": "value.passed == true"}
+    asks = when("state.prime.approve.value.passed", step("pay"))
+    assert holds([_checks("approve", "passed", "notes"), asks], rule)
+    asks["else"] = [step("pay")]
+    assert way([_checks("approve", "passed", "notes"), asks], rule)[0] == (
+        'approve gives {"passed": false, "notes": "a text"}'
+    )
+    # Without it, a model can also say 1, and an `if` takes that for true.
+    found = [parsed("approve"), when("state.prime.approve.value.passed", step("pay"))]
+    assert way(found, rule)[0] == 'approve gives {"passed": 1}'
+
+
+def test_an_input_is_the_same_all_the_time() -> None:
+    for asks in ("state.input.amount > 100", "state.input.amount", "state.input.amount.startsWith('a')"):
+        steps = [when(asks, step("approve")), when(asks, step("pay"))]
+        assert holds(steps, AFTER), asks
+    steps = [when("state.input.amount > 100", step("approve")), when("state.input.amount > 50", step("pay"))]
+    assert way(steps, AFTER)[:3] == [
+        "input.amount is 75.0", "if the condition is false", "if the condition is true",
+    ]  # fmt: skip
+    # Also for branches that run at the same time, and in what a loop goes through.
+    big = "state.order.total > 100"
+    each = {"each": {"in": "input.orders", "as": "order"}}
+    assert holds([loop(when(big, step("approve")), when(big, step("pay")), **each)], AFTER)
+    one = {**each, "flow": "tree", "max_iterations": 1}
+    assert holds([loop(when(big, step("approve")), when(big, step("pay")), **one)], AFTER)
+    yes, no = when("state.input.ok == true", step("pay")), when("state.input.ok == false", step("pay"))
+    assert holds([tree("t", yes, no)], {"step": "pay", "at_most": 1})
+    # The next loop goes through the same orders, but nobody knows which of them is which.
+    twice = [loop(when(big, step("approve")), **each), loop(when(big, step("pay")), **each)]
+    assert say(twice, AFTER).result == UNDECIDED
+
+
+def test_a_list_is_as_long_in_one_loop_as_in_the_next() -> None:
+    each = {"each": {"in": "input.files", "as": "file"}}
+    steps = [loop(step("approve"), name="a", **each), loop(step("pay"), name="b", **each)]
+    assert say(steps, AFTER).result == UNDECIDED
+    steps[0]["each"] = {"in": "input.others", "as": "file"}
+    assert way(steps, AFTER) == [
+        "a has no pass", "b a pass begins", "b.pay runs, and approve hasn't ended before",
+    ]  # fmt: skip
+
+
+def test_what_a_step_passes_on_isn_t_something_new() -> None:
+    passed_on = {"type": "yield", "name": "said", "template": "{{prime.approve.value}}"}
+    again = when("state.prime.said.value == 'no'", step("pay"))
+    steps = [ask("approve", "yes", "no"), when(IS_YES, passed_on, again)]
+    assert say(steps, {"step": "pay", "at_most": 0}).result == UNDECIDED
+    # Alone, it says what it likes.
+    steps = [ask("approve", "yes", "no"), passed_on, again]
+    assert say(steps, {"step": "pay", "at_most": 0}).result == BROKEN

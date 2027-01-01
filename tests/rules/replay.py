@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 
 from circuitry.core import rules_outline
 from circuitry.core.prompt import PromptDefinition
+from circuitry.core.rules_outline import _Assumed
 from circuitry.core.tool import ToolDefinition
 from circuitry.core.yield_effect import YieldDefinition
 from circuitry.rules.graph import Graph
@@ -83,6 +84,10 @@ class _Plan:
         self.unsure: set[str] = set()
         made = {id(outline): definition for outline, definition in _Recorder.made}
         lines = 0
+        #: Where the passes are that run now, by the cell of what they go through.
+        self.passing: dict[int | None, tuple[str, int]] = {}
+        self.things: dict[tuple[str, int], Any] = {}
+        self.given: dict[str, Any] = {}
         state = search.start
         for move in search.way:
             node = search.graph.nodes[move.said.node]
@@ -90,7 +95,9 @@ class _Plan:
             definition = made.get(id(step))
             if not isinstance(state[0], int):
                 self.unsure.add("order")
-            if node.kind in ("if", "loop", "passes"):
+            if node.kind == "given":
+                self._give(move, node)
+            elif node.kind in ("if", "loop", "passes"):
                 self._decide(move, node, _known_at(state, move.said.node), definition)
             elif node.kind == "begin" and node.what == "use" and what == "can't begin":
                 raise CantBeMade("a use that fails before it begins")
@@ -151,6 +158,21 @@ class _Plan:
                 return value
         raise CantBeMade("a value that no program gives")
 
+    def _give(self, move: Move, node: Any) -> None:
+        """What an input is on the way, or what a pass is about."""
+        number = next(each.value for each in node.given.answers if each.said == move.said.detail)
+        value = self.cells[node.given.cell].values[number] if number >= 0 else _Assumed(None, {})
+        if node.path.startswith("input."):
+            if isinstance(value, _Assumed):
+                raise CantBeMade("a value that nobody knows")
+            self.given[node.path.partition(".")[2]] = value
+        elif node.given.cell not in self.passing and ":" not in node.path:
+            raise CantBeMade("a pass among others")
+        elif node.given.cell in self.passing:
+            where = self.passing[node.given.cell]
+            if isinstance(value, _Assumed) or self.things.setdefault(where, value) is not value:
+                raise CantBeMade("a value that nobody knows")
+
     def _model(self, template: str, said: str) -> None:
         self.models.setdefault(template.split()[-1], []).append(said)
 
@@ -160,6 +182,9 @@ class _Plan:
             name = definition.each_def.in_path.partition(".")[2]
             number = int(move.said.detail or 0) if what != "too long" else (loop.most or 0) + 1
             if what == "another pass":
+                if loop.items is None:
+                    begun = self.passing.get(loop.item, (name, -1))[1]
+                    self.passing[loop.item] = name, number - 1 if loop.most else begun + 1
                 self.least[name] = max(number, self.least.get(name, 0))
             elif self.exact.setdefault(name, number) != number:
                 raise CantBeMade("a list with two lengths")
@@ -184,7 +209,11 @@ class _Plan:
                 continue  # The document writes it out.
             if number < self.least.get(name, 0):
                 raise CantBeMade("a list with two lengths")
-            self.case.inputs[name] = list(range(number))
+            self.case.inputs[name] = [self.things.get((name, n), n) for n in range(number)]
+        for name, value in self.given.items():
+            self.case.inputs.pop(name, None)
+            if value is not rules_outline._ABSENT:
+                self.case.inputs[name] = value
         self.case.plan = self.models
         for path, answers in self.answers.items():
             self.case.answers[path] = [*answers, *self.case.answers[path]]

@@ -75,6 +75,20 @@ class TooManyStates(Exception):
     """There are more places in the model where the run can be than a test looks at."""
 
 
+#: Questions about a value that any JSON value answers somehow.
+FORMS = [
+    "{} > 0", "{} <= 1", "{} < 1.5", "size({}) > 1", "size({}) == 0", "has({}.k)", "{} in ['a', 'b', 1]",
+    "{}", "{}.startsWith('a')", "{}.k.startsWith('a')", "{}.exists(x, x == 'a')",
+]  # fmt: skip
+#: Questions about the inputs of the run, and about what a loop goes through.
+OUTSIDE = [
+    "state.input.mode == 'a'", "state.input.mode == 'a'", "state.input.mode != 'b'", "size(state.input.mode) > 0",
+    "state.input.mode.startsWith('a')", "state.input.count > 1", "state.input.count > 1", "state.input.count <= 1",
+    "state.input.count == 1", "state.input.flag", "state.input.flag == true", "state.input.box.k == 'a'",
+    *["state.item > 1", "state.item > 1", "state.item == 0", "state.item < 2"] * 2,
+]  # fmt: skip
+
+
 class Case:
     def __init__(self, seed: int, *, with_models: bool = True) -> None:
         self.seed = seed
@@ -98,15 +112,25 @@ class Case:
         self.paths: list[str] = []
         #: The lists that the document asks for that is being made, if it isn't the first one.
         self.lists: list[str] | None = None
+        #: How many loops over a list are around what is made now.
+        self.in_each = 0
+        for name, values in {
+            "mode": ["a", "b", "", "ab"], "count": [0, 1, 2, 1.5], "flag": [True, False],
+            "box": [{}, {"k": "a"}, {"k": 1}],
+        }.items():  # fmt: skip
+            if self._one(0.8):
+                self.inputs[name] = self.random.choice(values)
         effects = self._list(self.random.randint(2, 4), 0, (), [])
-        self.document: dict[str, Any] = {"interface": {"inputs": {}}, "effects": effects}
+        kinds = {"mode": "string", "count": "number", "flag": "boolean", "box": "object"}
+        declared = {name: {"type": kind} for name, kind in kinds.items()}
+        self.document: dict[str, Any] = {"interface": {"inputs": declared}, "effects": effects}
         if self.random.random() < 0.4:
             own = [each["name"] for each in effects if "name" in each]
             self.document["finally"] = self._list(
                 self.random.randint(1, 2), 1, (), [own], _all_of(effects)
             )
         for name, value in self.inputs.items():
-            kind = "array" if isinstance(value, list) else "string"
+            kind = kinds.get(name, "array" if isinstance(value, list) else "string")
             self.document["interface"]["inputs"][name] = {"type": kind}
 
     def _one(self, chance: float) -> bool:
@@ -138,6 +162,10 @@ class Case:
         paths = [*(name for names in seen for name in names), *own, "nothing"]
         parts = []
         for _ in range(pick.choice([1, 1, 2])):
+            if self._one(0.3):
+                part = pick.choice(OUTSIDE if self.in_each else OUTSIDE[:-8])
+                parts.append(f"!({part})" if self._one(0.2) else part)
+                continue
             path = pick.choice(paths[-5:])
             part = self._comparison(f"state.prime.{path}.value", path.rpartition(".")[2])
             if self._one(0.1):
@@ -148,12 +176,17 @@ class Case:
             **({"strict": True} if self._one(0.2) else {}),
         }  # fmt: skip
 
+    def _items(self) -> list[int]:
+        return [self.random.randint(0, 3) for _ in range(self.random.randint(0, 3))]
+
     def _comparison(self, value: str, name: str = "") -> str:
         """Of the value of step *name*, or of one that gives any JSON value."""
         pick = self.random
         sign = pick.choice(["==", "!="])
         if name and name not in self.any_value and self._one(0.9):
             return f"{value} {sign} '{pick.choice('ab')}'"
+        if self._one(0.3):
+            return pick.choice(FORMS).format(value)
         sides = [f"{value}{pick.choice(FIELDS)}", sign, pick.choice(LITERALS)]
         return " ".join(sides if self._one(0.9) else sides[::-1])
 
@@ -198,6 +231,7 @@ class Case:
         if kind == "use":
             file = f"child{self.names}.yml"
             around, self.lists = self.lists, []
+            loops, self.in_each = self.in_each, 0
             inside = self._list(count, depth + 1, (*path, name), [])
             child: dict[str, Any] = {"effects": inside}
             if self._one(0.4):
@@ -205,14 +239,20 @@ class Case:
             node = {"type": "use", "name": name, **on_error}
             if self.lists:
                 child["interface"] = {"inputs": {each: {"type": "array"} for each in self.lists}}
-                node["inputs"] = {each: list(range(pick.randint(0, 3))) for each in self.lists}
-            self.lists = around
+                node["inputs"] = {each: self._items() for each in self.lists}
+            if self._one(0.5):
+                mode = pick.choice(["a", "b", "{{input.mode}}", {"from": "input.mode"}])
+                node["inputs"] = {**node.get("inputs", {}), "mode": mode}
+            if self._one(0.3):
+                count = pick.choice([1, 2, {"from": "input.count"}])
+                node["inputs"] = {**node.get("inputs", {}), "count": count}
+            self.lists, self.in_each = around, loops
             if depth == 0 and name.startswith("n") and self._one(0.25):
                 # Nobody knows its steps before the run.
                 self.inputs[f"text_{name}"] = json.dumps(child)
                 node["inline"] = f"{{{{{{input.text_{name}}}}}}}"
                 self.unknown.add(name)
-            elif self._one(0.4):
+            elif self._one(0.4) and "{{" not in json.dumps(child):
                 node["inline"] = json.dumps(child)
             else:
                 self.files[file] = json.dumps(child)
@@ -229,11 +269,14 @@ class Case:
                 "then": self._list(count, depth + 1, inner, seen),
                 **({"else": self._list(1, depth + 1, inner, seen)} if self._one(0.6) else {}),
             }  # fmt: skip
+        is_while = self._one(0.5)
+        self.in_each += not is_while
         body = self._list(count, depth + 1, inner, seen)
+        self.in_each -= not is_while
         node = {"type": "loop", **named, "body": body}
         if self._one(0.5):
             node["on_error"] = pick.choice(["break", "continue"])
-        if self._one(0.5):
+        if is_while:
             own = [each["name"] for each in body if "name" in each]
             node["while"] = self._condition(seen, [*own, *own, *own])
             node["max_iterations"] = pick.randint(1, 3)
@@ -242,7 +285,7 @@ class Case:
         else:
             items = f"items{self.names}_{self.steps}"
             if self.lists is None:
-                self.inputs[items] = list(range(pick.randint(0, 3)))
+                self.inputs[items] = self._items()
             else:
                 self.lists.append(items)
             node["each"] = {"in": f"input.{items}", "as": "item"}
@@ -411,7 +454,7 @@ def run_in_program(
     folder = document.parent
     events = folder / "events.jsonl"
     (folder / "answers.json").write_text(json.dumps(case.answers))
-    given = [f"{name}={json.dumps(value) if isinstance(value, list) else value}"
+    given = [f"{name}={value if isinstance(value, str) else json.dumps(value)}"
              for name, value in case.inputs.items()]
     running = subprocess.Popen(
         [program, "run", str(document), "--events", str(events), "--answers", "answers.json",
@@ -445,7 +488,7 @@ def outline_of(document: Path, rules: list[dict[str, Any]]) -> Any:
     root = compile_orchestration(
         orch=orch, document_dir=document.parent, confinement_root=document.parent, trusted=True
     )
-    return _outline(root, rules, root_path=document)
+    return _outline(root, rules, root_path=document, interface=orch["interface"])
 
 
 def _is_hidden(event: Event) -> bool:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
+import jsonschema
 import pytest
 
 from circuitry.core import cel_eval
@@ -180,3 +181,28 @@ def test_there_is_a_candidate_for_every_value(seed: int) -> None:
                 # large. A step can fail in any case.
                 continue
             assert answers in known, (value, list(cell.questions))
+
+
+def test_so_it_is_for_every_value_that_a_schema_allows() -> None:
+    of_field: list[dict[str, Any]] = [
+        {"type": "boolean"}, {"type": "string"}, {"type": "integer"}, {"type": "number"}, {},
+        {"type": ["string", "null"]}, {"type": "object"}, {"type": "array"}, {"enum": ["a", "b"]},
+    ]  # fmt: skip
+    fields = [None, True, False, 0, 1, 1.0, 2, 0.5, -3, "", "a", "b", "true", [], ["a"], {}, {"m": "a"}]
+    values = [{}, *({"k": one} for one in fields), *({"k": one, "j": 1} for one in fields)]
+    rnd = random.Random(3)
+    left_out = 0
+    for _ in range(300):
+        schema = {"type": "object", "properties": {"k": rnd.choice(of_field)}}
+        if rnd.random() < 0.5:
+            schema["required"] = ["k"]
+        cell = _Cell(0)
+        for _ in range(rnd.randint(1, 3)):
+            root = rnd.choice(list(ROOTS))
+            _ask(cell, root, rnd.choice(FORMS).format(ROOTS[root] + rnd.choice(["", ".k", ".k", ".k.m"])))
+        known = {cell.answers(value) for value in cell.kinds((), schema) or ()}
+        for value in values:
+            if jsonschema.Draft202012Validator(schema).is_valid(value):
+                assert cell.answers(value) in known, (schema, value, list(cell.questions))
+        left_out += known < {cell.answers(value) for value in cell.candidates()}
+    assert left_out > 100
