@@ -57,4 +57,4 @@ The login comes from the environment only: `DATABASE_URL`, or `PGHOST`, `PGUSER`
 
 ## Other things with this name
 
-Two more things in Circuitry are called `postgres`, and neither lets a step ask a table anything: `runtime.persistence` with `backend: postgres` [saves the state of a run](../postgres-persistence.md), and the runtime plugin `postgres` [writes every run down](../runtime-plugins.md).
+Two more things in Circuitry are called `postgres`, and neither lets a step ask a table anything: `runtime.persistence` with `backend: postgres` [saves the state of a run](../postgres-persistence.md), and the recorder `postgres` [writes every run down](../recorders.md#postgres).

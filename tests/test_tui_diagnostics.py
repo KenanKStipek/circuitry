@@ -88,7 +88,7 @@ def test_targets_follow_the_allowlists() -> None:
     assert check_targets(config) == (
         CheckTarget("adapter", "ollama"),
         CheckTarget("tool", "clock"),
-        CheckTarget("runtime_plugin", "circuitry.runtime_plugins.jsonl_file"),
+        CheckTarget("recorder", "circuitry.runtime_plugins.jsonl_file"),
     )
 
 

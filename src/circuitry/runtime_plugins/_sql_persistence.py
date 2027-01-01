@@ -150,7 +150,7 @@ class SqlPersistenceBase(Recorder):
                 (
                     context.run_id,
                     str(context.orchestration_path),
-                    now_iso(),
+                    self.dialect.timestamp(now_iso()),
                     inputs_json,
                 ),
             )
@@ -181,8 +181,8 @@ class SqlPersistenceBase(Recorder):
             error = meta.get("error")
             status = "failed" if error else "success"
             etype = infer_effect_type(meta, effect_result)
-            started_at = meta.get("created_at") or now_iso()
-            ended_at = meta.get("completed_at") or now_iso()
+            started_at = self.dialect.timestamp(meta.get("created_at") or now_iso())
+            ended_at = self.dialect.timestamp(meta.get("completed_at") or now_iso())
             ph = self.dialect.placeholder
             placeholders = ", ".join([ph] * 14)
             try:
@@ -253,7 +253,7 @@ class SqlPersistenceBase(Recorder):
                 cur.execute(ddl)
             cur.execute(runs_ddl(self.dialect))
             cur.execute(effect_results_ddl(self.dialect))
-            for ddl in INDEX_DDL:
+            for ddl in () if self.dialect.inline_indexes else INDEX_DDL:
                 cur.execute(ddl)
         finally:
             cur.close()
@@ -270,7 +270,7 @@ class SqlPersistenceBase(Recorder):
                 self._exec(
                     f"UPDATE runs SET status = {ph}, ended_at = {ph}, "
                     f"error = {ph} WHERE run_id = {ph}",
-                    (status, now_iso(), error, run_id),
+                    (status, self.dialect.timestamp(now_iso()), error, run_id),
                 )
                 self._conn.commit()
             finally:

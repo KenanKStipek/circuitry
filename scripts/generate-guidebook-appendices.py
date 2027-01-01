@@ -125,9 +125,10 @@ The last column is the model that is asked for [when nobody chooses one](11-conf
 
 """
 
-RECORDERS_INTRO = """## Recorders
+#: (Chapter 16 leads to the heading by its old name.)
+RECORDERS_INTRO = """## Runtime plugins
 
-A recorder writes down what every run does, or sends it somewhere. The configuration names the ones that you want, each by its kind, with its settings beside it:
+These are called **recorders** now. A recorder writes down what every run does, or sends it somewhere. The configuration names the ones that you want, each by its kind, with its settings beside it:
 
 ```json
 {"runtime": {"record_to": ["jsonl", {"kind": "sqlite", "path": "runs.db"}]}}

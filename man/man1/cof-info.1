@@ -1,6 +1,7 @@
 .TH COF-INFO 1 "2026-11-13" "cof 0.5.0" "User Commands"
 .SH NAME
-cof-info \- Show details for a bundled orchestration, or for a tool
+cof-info \- Show details for a bundled orchestration, for a tool, or for a
+recorder
 .SH SYNOPSIS
 .nf
 cof info [OPTIONS] {name}
@@ -11,8 +12,8 @@ category, complexity, and required extensions.
 .SH OPTIONS
 .TP
 .B NAME
-Name of the orchestration, or tool:<name> for a tool: what it needs, its
-parameters, and an example.
+Name of the orchestration. tool:<name> is for a tool, and recorder:<kind> for
+what writes a run down: what it needs, its settings, and an example.
 .TP
 .B --json
 Output machine-readable JSON only.

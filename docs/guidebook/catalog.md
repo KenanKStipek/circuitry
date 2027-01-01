@@ -215,9 +215,9 @@ The last column is the model that is asked for [when nobody chooses one](11-conf
 | --- | --- | --- |
 | `scripted` | no model: the answers are in a file |  |
 
-## Recorders
+## Runtime plugins
 
-A recorder writes down what every run does, or sends it somewhere. The configuration names the ones that you want, each by its kind, with its settings beside it:
+These are called **recorders** now. A recorder writes down what every run does, or sends it somewhere. The configuration names the ones that you want, each by its kind, with its settings beside it:
 
 ```json
 {"runtime": {"record_to": ["jsonl", {"kind": "sqlite", "path": "runs.db"}]}}

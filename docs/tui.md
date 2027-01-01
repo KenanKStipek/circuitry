@@ -291,8 +291,8 @@ Three event sources feed it:
 
 - **`state_observer`** — full state snapshots. The runtime publishes one as
   each effect lands, which is what fills in statuses, timings and tokens.
-- **`effect_observer`** — `RunRequest`'s per-effect hook, the same one runtime
-  plugins see as `on_effect_complete`, carrying `(effect_path, effect_node)`.
+- **`effect_observer`** — `RunRequest`'s per-effect hook, the same one
+  recorders see as `on_effect_complete`, carrying `(effect_path, effect_node)`.
   Its counterpart `effect_start_observer` (`on_effect_start`) fires the same
   payload before an effect dispatches.
   Parallel work shows up through both sources while it runs: a `flow: tree`
@@ -300,8 +300,8 @@ Three event sources feed it:
   their worker threads at their full path, and each state snapshot overlays
   the branches' progress so far, so a parallel sibling is marked off as soon
   as *it* is done rather than when the last sibling finishes.
-- **`report_observer`** — `RunRequest`'s report hook, the same one runtime
-  plugins see as `on_report`, carrying `(path, level, message, data)`. Feeds
+- **`report_observer`** — `RunRequest`'s report hook, the same one
+  recorders see as `on_report`, carrying `(path, level, message, data)`. Feeds
   the run log and the status line (below), not the tree — a report never
   fires `effect_start`/`effect_complete` and has no row of its own there.
 
@@ -497,8 +497,8 @@ The model — the tree, the previews, the meta panel, file loading and the store
 Doctor answers "can this machine run anything" in two panels.
 
 The top panel is the preflight walk — the same `check()` call `cof doctor`
-makes on every enabled (or, with no allowlist, every compiled-in) adapter, tool
-plugin and configured runtime plugin. Enumerating what will be checked is
+makes on every enabled (or, with no allowlist, every compiled-in) adapter,
+tool and configured recorder. Enumerating what will be checked is
 instant, so every row is on screen immediately in a `checking…` state; results
 replace them as they arrive, up to `CHECK_CONCURRENCY` probes at a time. A slow
 network check therefore costs you one row, never the keyboard. `Ctrl-R` re-runs

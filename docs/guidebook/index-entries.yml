@@ -1407,7 +1407,7 @@
         - [05-tools, "The names are used twice"]
     - term: list of all
       at:
-        - [catalog, "A runtime plugin observes a run"]
+        - [catalog, "A recorder writes down what every run does"]
 - term: safety
   see: [trust]
 - term: sandbox

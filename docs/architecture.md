@@ -14,8 +14,8 @@ Orchestration YAML
     Runtime ──> Effect Execution ──> State Writes ──> on_effect_complete hooks
        |              |
     Store        Adapter Layer ──> Model Provider
-  (feedback)        Tool Plugins ──> external systems
-                    Runtime Plugins ──> persistence / observability
+  (feedback)        Tools ──────> external systems
+                    Recorders ──> files, databases, telemetry
 ```
 
 - **Compiler** — parses YAML into typed definition objects; validates against a Draft-07 JSON Schema and the static rules (namespace-rooted paths, unique names, `use` cycles).
@@ -120,7 +120,7 @@ circuitry/
 │   ├── schema/               orchestration.schema.json, profile.schema.json
 │   ├── adapters/             model providers behind one Adapter protocol
 │   ├── plugins/              70+ tool providers (fs, http, ffmpeg, github, slack, mcp, …)
-│   ├── runtime_plugins/      31 observers: persistence backends, pub/sub, telemetry exporters
+│   ├── runtime_plugins/      31 recorders: files, databases, messages, telemetry
 │   ├── curation/             the bundled library — learn/ utilities/ patterns/ recipes/ agents/
 │   ├── bundled/              the reference, plugin docs and example config the wheel ships
 │   ├── cli/                  cof (Typer + Rich): config, profiles, doctor, score, library sources

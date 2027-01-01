@@ -1,6 +1,6 @@
 # Contributing to Circuitry
 
-Thanks for your interest in contributing! Circuitry is in early alpha, so we are happy to receive bug reports, small fixes, additional bundled orchestrations, and adapter or tool plugins.
+Thanks for your interest in contributing! Circuitry is in early alpha, so we are happy to receive bug reports, small fixes, additional bundled orchestrations, and adapters or tools.
 
 Please skim this document before opening your first PR.
 
@@ -125,7 +125,7 @@ Use the PR template that appears when you open a pull request — it covers the 
 ## Areas that welcome contribution
 
 - Additional adapters (Mistral direct, Cohere, etc.)
-- Additional tool plugins (HTTP, file I/O, image utilities)
+- Additional tools (HTTP, file I/O, image utilities)
 - Additional bundled orchestrations
 - Documentation, examples, typo fixes, and asciinema recordings
 - Issues labeled [`good first issue`](https://github.com/kenankstipek/circuitry/labels/good%20first%20issue)

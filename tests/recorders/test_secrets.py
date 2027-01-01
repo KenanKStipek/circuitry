@@ -34,7 +34,7 @@ WITH_A_LOGIN = [
 IN_PAIRS = {
     "postgres": "host=db password={0}",
     "cockroachdb": "host=db password={0}",
-    "mssql": "Driver=x;Server=db;PWD={{{0}}}",
+    "mssql": "Driver=x;Server=db;PWD={0}",
     "azure_blob": "AccountName=n;AccountKey={0}",
 }
 
@@ -103,6 +103,7 @@ def failing_drivers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     }.items():  # fmt: skip
         fake = MagicMock()
         setattr(fake, attribute, fails)
+        fake.drivers.return_value = ["SQL Server"]
         if name == "azure.storage.blob":
             fake.BlobServiceClient = MagicMock(from_connection_string=fails)
         if name == "requests":
@@ -117,7 +118,7 @@ def failing_drivers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.mark.parametrize("form", ["new", "old"])
-@pytest.mark.parametrize("secret", ["hunter2", "a%40b%2Fc", "x@y"])
+@pytest.mark.parametrize("secret", ["hunter2", "a%40b%2Fc", "x@y", "a}b"])
 @pytest.mark.parametrize(
     ("name", "setting", "written"),
     [

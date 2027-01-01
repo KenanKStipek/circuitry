@@ -301,7 +301,7 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
             return "database: where a login and its data are sent, and whether encrypted"
         if "binary" in parts[2:] or "env" in parts[2:]:
             return "tool binary or environment: what Circuitry executes"
-        return "tool plugin setting"
+        return "tool setting"
     if section == "secrets":
         if "command" in parts[3:]:
             return "secret: a command Circuitry starts to get it"

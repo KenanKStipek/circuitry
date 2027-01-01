@@ -64,15 +64,15 @@ From [`src/circuitry/plugins/__init__.py`](../src/circuitry/plugins/__init__.py)
 - `ToolResult`
 - `validate_tool_result`
 - `build_plugin`
-- A curated subset of tool plugin classes — currently `Base64Plugin`,
+- A curated subset of tool classes — currently `Base64Plugin`,
   `ClockPlugin`, `CsvPlugin`, `EmailSmtpPlugin`, `EnvVarsPlugin`, `FsPlugin`,
   `GzipPlugin`, `HashPlugin`, `HexPlugin`, `HttpPlugin`, `JsonPlugin`,
   `MathPlugin`, `PortCheckPlugin`, `RegexPlugin`, `TarPlugin`, `UuidPlugin`,
   `ValidateYamlPlugin`, `ZipPlugin`. Unlike `circuitry.adapters` (every
-  compiled-in adapter), this is **not** the full list of ~70 bundled tool
-  plugins — see [`docs/plugins/`](./plugins/) and `cof list --extensions`
-  for the rest (runtime plugins are a separate registry, documented in
-  [`docs/runtime-plugins.md`](./runtime-plugins.md)). `build_plugin(name=...)` reaches any
+  compiled-in adapter), this is **not** the full list of ~70 bundled
+  tools — see [`docs/plugins/`](./plugins/) and `cof list --extensions`
+  for the rest (what writes runs down is in
+  [`docs/recorders.md`](./recorders.md)). `build_plugin(name=...)` reaches any
   of them by name regardless of whether its class is exported here, and is
   the stable way to construct one you don't see in this list.
 
@@ -228,7 +228,7 @@ failing is the only transport-level preflight failure this family can hit.
 package at call time. `litellm` is **not** a Circuitry dependency either —
 it is optional, [added separately](tools.md#how-to-add-a-library), and its
 absence is reported as a missing-dependency preflight failure (`library:litellm`)
-rather than an import error, same as any other optional tool-plugin
+rather than an import error, same as any other optional tool
 dependency. Circuitry does not pin a `litellm` version; whatever is
 installed is used as-is, so a breaking change in `litellm` can affect a run
 without a Circuitry release.

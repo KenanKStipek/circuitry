@@ -8,8 +8,8 @@ use std::path::Path;
 use electricity_bytecode::PERMANENTLY_REFUSED_ADAPTERS;
 use electricity_compiler::library::is_cached;
 use electricity_config::{
-    ConfigForRun, ConfigLayer, effective_settings_with_profile, persistence_enabled, recorder_kinds,
-    resolve_config_for_run,
+    ConfigForRun, ConfigLayer, effective_settings_with_profile, persistence_enabled,
+    recorder_kinds, resolve_config_for_run,
 };
 use electricity_platform::run_place::RunPlace;
 use electricity_value::pycompat::py_strip;

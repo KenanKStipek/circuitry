@@ -36,10 +36,10 @@ Top-level fields of an orchestration YAML file:
 
 Two other top-level keys feed the run's configuration, `runtime:` and `plugins:` (below). A top-level `label:`, in any case (`Label:`, `LABEL:`), is refused when the document loads (`top level: key 'label' is now 'name' — use name: instead.`). Any other key is ignored, and `cof check` says so — see [What `cof check` and `cof run` reject](#what-cof-check-and-cof-run-reject). How much of `runtime:` and `plugins:` applies depends on how the document reached `cof`:
 
-- **`runtime:`** — `runtime.complexity` (see [Complexity Configuration](./complexity-config.md)) and `runtime.state` (e.g. `record_children`, see [Complete record](#complete-record-opt-in)) always apply; each replaces the config-level block of the same name. `runtime.limits` always applies, too, and can only lower the config's: see [Limits for a Whole Run](#limits-for-a-whole-run). Every other key — `adapters`, `plugins`, `persistence`, `library`, `mcp`, `max_concurrency`, `concurrency_groups` (see [Concurrency Limits](#concurrency-limits)), anything else — is a host setting.
-- **`plugins:`** — runtime-plugin modules to load. An entry config.json already lists in `plugins` or `enabled_plugins` always loads; any other is a host setting too.
+- **`runtime:`** — `runtime.complexity` (see [Complexity Configuration](./complexity-config.md)) and `runtime.state` (e.g. `record_children`, see [Complete record](#complete-record-opt-in)) always apply; each replaces the config-level block of the same name. `runtime.limits` always applies, too, and can only lower the config's: see [Limits for a Whole Run](#limits-for-a-whole-run). Every other key — `adapters`, `plugins`, `persistence`, `record_to` (what writes a run down: [Recorders](./recorders.md)), `library`, `mcp`, `max_concurrency`, `concurrency_groups` (see [Concurrency Limits](#concurrency-limits)), anything else — is a host setting.
+- **`plugins:`** — the old way to name [recorders](./recorders.md), by their modules; `runtime.record_to` is the new one. An entry config.json already lists in `plugins` or `enabled_plugins` always loads; any other is a host setting too.
 
-config.json itself is documented in [Configuration](./guidebook/11-configuration.md); [`config.example.json`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/config.example.json) shows the documented keys, and [`.env.example`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/.env.example) shows every hosted adapter's and tool plugin's credential/endpoint environment variable, with realistic placeholders (runtime plugins' own env vars are documented per plugin in the [Runtime Plugin Catalog](./runtime-plugins.md)). The private `.env` `cof setup` writes at `~/.config/circuitry/.env` is loaded automatically, before config resolution, by every host entry point — the `cof` CLI, the TUI, the MCP server, and the REST trigger service; see [Configuration](./guidebook/11-configuration.md) for exactly how.
+config.json itself is documented in [Configuration](./guidebook/11-configuration.md); [`config.example.json`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/config.example.json) shows the documented keys, and [`.env.example`](https://github.com/kenankstipek/circuitry/blob/main/src/circuitry/bundled/examples/.env.example) shows every hosted adapter's and tool's credential/endpoint environment variable, with realistic placeholders ([Recorders](./recorders.md) has the variables of each recorder). The private `.env` `cof setup` writes at `~/.config/circuitry/.env` is loaded automatically, before config resolution, by every host entry point — the `cof` CLI, the TUI, the MCP server, and the REST trigger service; see [Configuration](./guidebook/11-configuration.md) for exactly how.
 
 **A file you run by path is trusted**, like a script you run: `cof run ./my.yml`, `cof check` / `cof score` on a path, a local file picked in the TUI Run view, the SDK's `run_orchestration(orchestration_path=...)` and scheduler jobs apply the document's whole `runtime:` block and `plugins:` list — unless that path resolves (symlinks followed) inside a refreshable (e.g. `github`) library source's own cache directory, which is fetched content regardless of what string named it and stays limited like a bare library-name run, on every surface (CLI, TUI, SDK, MCP, REST). When a trusted document includes host settings, `cof run` prints one line on stderr naming them (keys only, never values), and `cof check` shows the same line:
 
@@ -488,7 +488,7 @@ In every mode, `full` included, two fields describe the whole text:
 
 For a `messages` prompt the setting applies to the flattened `role: content` form that `meta.prompt_sent` holds. Only the record changes: the text in memory is untouched, so what the adapter receives, retries, fallback, complexity scoring and token estimates behave exactly as before. The fields are written alongside `meta.prompt_sent`, whether the prompt succeeds, fails, runs under `on_error: continue`, or is a dry run; a retry's or fallback's attempt record never carries the prompt text. `cof check` rejects any other value, and `head:0`, naming `runtime.state.prompt_sent`.
 
-Runtime plugins read the effect's `meta`, so what they store follows the setting; the bundled SQL persistence plugins keep no prompt text at all and have no column for the two new fields.
+Recorders read the effect's `meta`, so what they store follows the setting; the SQL recorders keep no prompt text at all and have no column for the two new fields.
 
 #### Coding-agent CLI adapters: `pi` and `claude_code`
 
@@ -668,7 +668,7 @@ Before `finally` existed, the only way to guarantee `stop_server` always ran was
       provider: service
       params: {action: stop, name: web}
 ```
-`start` refuses a port held by a process it did not start (reporting its pid, command and working directory, and never signalling it), and fails with the tail of the log if the process exits before it is ready. `stop` sends SIGTERM to the group, then SIGKILL to whatever is left after `grace_ms`, and waits for the ports to be free. An `https://` readiness URL is checked with certificate verification off, for local dev certificates. See [`service` tool plugin](./plugins/service.md) for every param, the ownership record and its state directory.
+`start` refuses a port held by a process it did not start (reporting its pid, command and working directory, and never signalling it), and fails with the tail of the log if the process exits before it is ready. `stop` sends SIGTERM to the group, then SIGKILL to whatever is left after `grace_ms`, and waits for the ports to be free. An `https://` readiness URL is checked with certificate verification off, for local dev certificates. See [`service` tool](./plugins/service.md) for every param, the ownership record and its state directory.
 
 ---
 
@@ -1073,7 +1073,7 @@ The built-in prime constrains the plan's step descriptions and every generated e
 | `max_steps` | integer | no | `8` | Alias for `max_effects` |
 | `max_repairs` | integer | no | `3` | How often the planner is asked again when its plan is [refused](#refused-plans), 0 to 10, for each planning cycle. `0`: a refused plan fails the reflector at once |
 | `prime_template` | string | no | built-in | Custom prime template for planning, rendered with Mustache (see below). The built-in prime enforces ASD-STE100 Simplified Technical English on generated plan text; supplying your own opts out |
-| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
+| `allow_tools` | array of string | no | `[]` | Literal list of tool provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
 | `label` | string | no | — | Mustache template rendered when this reflector starts, against the run's own state — see [Labelling an effect](#labelling-an-effect) |
 
 **Example:**
@@ -1503,7 +1503,7 @@ document run by path may use them that way, the same rule `http`'s
 `save_to` follows (#602): `comfyui`'s `image_output` (default `path`; see
 [its params reference](#comfyui-params-reference)) and `s3`'s `mode: get`
 with `path` (the LLM-callable tool, `plugins/s3_tool.py`, not the
-[runtime `s3` plugin](./runtime-plugins.md) that persists run state). A
+[recorder `s3`](./recorders.md#s3) that persists run state). A
 limited document's effect fails `cof check` when `params` alone already
 show it writing — the default, any literal other than `base64`/`url`, or
 `image_dir`/a `path` named there — and fails only at dispatch when a
@@ -1854,7 +1854,7 @@ An entry of `options` can be a mapping, with:
 - **A plan that a model wrote** may ask only with a literal `allow_tools: [ask]`:
   see [Generated documents and tools](#generated-documents-and-tools).
 
-See [`ask` tool plugin](./plugins/ask.md) for all of it.
+See [`ask` tool](./plugins/ask.md) for all of it.
 
 #### Secrets in `http` headers and a subprocess tool's `env`
 
@@ -1898,7 +1898,7 @@ Then name it with `{secret: <name>}`, optionally with `prefix:` (literal text
 put before the value, never rendered), in exactly two places: as a value in
 an `http` effect's `params.headers`, and as a value in a subprocess tool's
 host `env` (`runtime.plugins.<name>.env`, see
-[Binary tool plugins](./plugins/binary-tools.md)):
+[Binary tools](./plugins/binary-tools.md)):
 
 ```yaml
 - type: tool
@@ -2233,7 +2233,7 @@ because `params_json` is runtime-built and can carry model-generated content
 The same key is also rejected in `params:` itself when any of its string
 entries is still a Mustache tag (e.g. `allowed_commands: ["{{cmd}}"]`)
 rather than a plain, written-down value — only a literal list counts. See the
-[threat model](./threat-model.md#2-tool-plugin-shell-out).
+[threat model](./threat-model.md#2-tool-shell-out).
 
 ---
 
@@ -2241,9 +2241,9 @@ rather than a plain, written-down value — only a literal list counts. See the
 
 Runs another orchestration as an isolated sub-step. State is fully isolated: declared `inputs` are passed in as initial state; the parent does not see the child's working state directly. Outputs land at `prime.<name>` according to the namespacing mode (see below).
 
-Isolated state, shared observation: the child's effects are reported to the parent run's observers — the TUI, every runtime plugin's `on_effect_start` / `on_effect_complete`, and `cof run --events <file>` — at paths namespaced under the use node (`prime.<name>.<child_effect>`, nesting further for a `use` inside a `use`). `--live-state` shows a still-running child effect the same way it shows a running chain leaf — within the mirror's usual coalescing interval, even though the child runs in its own isolated store until it merges — and what actually lands in parent *state* is still exactly what the namespacing mode below says: in declared-outputs mode, a child effect visible there while it runs is gone again once the `use` finishes, unless `record_children` keeps it (see below).
+Isolated state, shared observation: the child's effects are reported to the parent run's observers — the TUI, every recorder's `on_effect_start` / `on_effect_complete`, and `cof run --events <file>` — at paths namespaced under the use node (`prime.<name>.<child_effect>`, nesting further for a `use` inside a `use`). `--live-state` shows a still-running child effect the same way it shows a running chain leaf — within the mirror's usual coalescing interval, even though the child runs in its own isolated store until it merges — and what actually lands in parent *state* is still exactly what the namespacing mode below says: in declared-outputs mode, a child effect visible there while it runs is gone again once the `use` finishes, unless `record_children` keeps it (see below).
 
-Config inheritance: the child executes with the exact same resolved `runtime.*` config as the parent run — adapters, tool plugins (including MCP servers), complexity settings — never re-resolved from disk. The child's own `runtime:` and `plugins:` keys are not read at all, so a composed child can change even less than a root document can. The one case that can still surprise you: when the top-level document itself declares `runtime.complexity` or `runtime.state`, that block replaces the config's block wholesale (see [File Structure](#file-structure)), so restate every field you still need rather than overriding part of it.
+Config inheritance: the child executes with the exact same resolved `runtime.*` config as the parent run — adapters, tools (including MCP servers), complexity settings — never re-resolved from disk. The child's own `runtime:` and `plugins:` keys are not read at all, so a composed child can change even less than a root document can. The one case that can still surprise you: when the top-level document itself declares `runtime.complexity` or `runtime.state`, that block replaces the config's block wholesale (see [File Structure](#file-structure)), so restate every field you still need rather than overriding part of it.
 
 **State output path:** `prime.<name>.value` (declared-outputs mode) or `prime.<name>.<child_effect>.value` (full-namespace mode)
 
@@ -2266,7 +2266,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 | `label` | string | no | — | Mustache template rendered when this use starts, against the same context the child's own inputs render against — see [Labelling an effect](#labelling-an-effect) |
 | `resume` | string | no | `continue` | `continue` or `restart`: what [`cof run --resume`](#resume-restart) does with this `use` when its saved node did not finish without error. `continue` continues inside its child when the saved state holds the child's record; `restart` always runs the child from its start in a fresh state. A finished one is skipped either way. |
 | `description` | string | no | — | |
-| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
+| `allow_tools` | array of string | no | `[]` | Literal list of tool provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
 
 \* Exactly one of `ref` / `path` / `inline` / `orchestration` must be present.
 
@@ -2703,7 +2703,7 @@ A `{from: <path>}` leaf in `data` that doesn't resolve — a missing path, or on
 
 **Console.** `cof run` prints the report's own line only on an interactive terminal: never under `--quiet`/`--json`/`--tail`, and never when stdout is piped or redirected. `electricity` has no such flags, so it prints the line only when stdout is a TTY.
 
-**Runtime plugins.** Every loaded plugin that implements the optional `on_report` hook receives one call per report: `report`, a dict with the same fields as the `--events` line minus the envelope (`v`/`seq`/`ev`) — `ts`, `path`, `level`, `message`, then `data` or `data_truncated`. A plugin missing the hook is skipped, the same optionality guard as `on_effect_start`/`on_effect_complete`; a plugin that raises is logged and never fails the run. Reports reach plugins whether or not `--events` is set. See [Runtime Plugin Catalog](runtime-plugins.md) for which built-ins forward a report and how.
+**Recorders.** Every recorder that implements the optional `on_report` hook receives one call per report: `report`, a dict with the same fields as the `--events` line minus the envelope (`v`/`seq`/`ev`) — `ts`, `path`, `level`, `message`, then `data` or `data_truncated`. A recorder without the hook hears of no report, and one that raises is logged and never fails the run. Reports reach recorders whether or not `--events` is set. [Recorders](recorders.md#what-becomes-of-a-report) says which of them write a report down, and how.
 
 **`cof tui`.** The Run view's log shows each report as `▸ <message>`, a `level: warning` one in the theme's warning colour — the message's first line only, capped at 120 characters. Its status line tracks the latest report alongside whatever it already shows.
 
@@ -2944,7 +2944,7 @@ runtime:
   resource (a single GPU, a rate-limited third-party API) out of reach of a
   document the host did not choose to trust.
 
-**Example — one GPU-bound tool plugin shared across parallel branches:**
+**Example — one GPU-bound tool shared across parallel branches:**
 ```yaml
 runtime:
   concurrency_groups:
@@ -4229,8 +4229,8 @@ run for `--last` and `--resume last`, saves nothing in `runtime.persistence`, an
 its state only to an `--out` that is named with it: not to a profile's `out:`, and not to
 the file that it goes on with, which `--out` and `--live-state` can't name either. So `cof
 run doc.yml --resume last --dry-run --verbose` is a look at what is left to do: it names
-those steps, and in the state that `--json` prints they have `meta.dry_run: true`. Runtime plugins, such as
-`jsonl-file`, hear of a dry run as of any other. If a run goes on with the state of a dry
+those steps, and in the state that `--json` prints they have `meta.dry_run: true`. Recorders, such as
+`jsonl`, hear of a dry run as of any other. If a run goes on with the state of a dry
 run, or with one that a dry run of version 0.4.1 or earlier has written over, a step that
 was only dry-run counts as not done, for `--resume` and for `--from`, and so do the groups
 and loops around it.
@@ -4323,7 +4323,7 @@ first signal lands. A second signal ends `cof` at once instead, and every
 process of the run with it, also one that is being started at that moment.
 Only a `service` that has its record goes on: a later `stop` finds it.
 This covers every `shell`/binary-wrapping
-tool plugin and every HTTP call that goes through curl (every model
+tool and every HTTP call that goes through curl (every model
 adapter's own prompt, `web_search`, `weather`, ComfyUI's REST calls). A
 few steps the kill genuinely cannot reach finish on their own instead,
 and only then does the run stop — the next step after one never starts,

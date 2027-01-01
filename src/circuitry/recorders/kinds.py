@@ -6,7 +6,7 @@ settings the name, what kind of value it is, its default and the environment
 variables that it can come from. Everything that tells about recorders reads it:
 the check of ``runtime.record_to``, ``docs/recorders.md``, ``cof info
 recorder:<kind>``, ``cof list --extensions --json`` and ``schema/recorders.json``
-(``scripts/generate-recorders.py`` writes the files). The recorders themselves get
+(``scripts/generate-tool-params.py`` writes the files). The recorders themselves get
 their settings through it, too (``recorders.settings``).
 
 ``tests/recorders/test_kinds.py`` runs every kind against its table: a setting that
@@ -278,12 +278,13 @@ _ALL: tuple[RecorderKind, ...] = (
         settings=(
             Setting(
                 "url",
-                "The ODBC connection string, with the login.",
+                "The address of the database, with the login, or an ODBC connection string.",
                 needed=True,
                 variables=("MSSQL_URL",),
                 is_secret=True,
+                schemes=("mssql", "sqlserver"),
                 in_pairs=True,
-                example="Driver={ODBC Driver 18 for SQL Server};Server=host,1433;Database=runs;UID=user;PWD=password",
+                example="mssql://user:password@host:1433/database",
                 old_names=("connection_string",),
             ),
             _raw("mssql"),

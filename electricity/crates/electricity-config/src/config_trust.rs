@@ -185,7 +185,7 @@ pub fn host_sensitive_reason(dotted_key: &str) -> Option<&'static str> {
         "plugins" if rest.contains(&"binary") || rest.contains(&"env") => {
             "tool binary or environment: what Circuitry executes"
         }
-        "plugins" => "tool plugin setting",
+        "plugins" => "tool setting",
         "secrets" if has(&["command"]) => "secret: a command Circuitry starts to get it",
         "secrets" => "secret: what Circuitry reads from this computer and sends along",
         "persistence" => "persistence: where run state is written",

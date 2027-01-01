@@ -14,7 +14,6 @@ from .kinds import KINDS, RecorderKind, Setting, kind_of_module
 from .record_to import RECORD_TO, RecordTo, is_plain_secret
 from .settings import as_bool, of_old_form, variable_with
 
-
 #: What is in every sentence about the old form.
 OLD_WAY = "the old way to say what writes a run down"
 

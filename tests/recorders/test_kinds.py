@@ -60,6 +60,7 @@ def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, MagicM
     monkeypatch.chdir(tmp_path)
     fakes = {name: MagicMock(name=name) for name in DRIVERS}
     fakes["nats"].connect = AsyncMock()
+    fakes["pyodbc"].drivers.return_value = ["SQL Server"]
     answer = fakes["requests"].Session.return_value.put.return_value
     answer.status_code, answer.json.return_value = 200, {"rev": "1-a"}
     for name in [it for it in sys.modules if it.split(".")[0] in DRIVERS]:

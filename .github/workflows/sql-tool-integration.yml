@@ -1,7 +1,8 @@
 name: SQL tool integration
 
 # The tool `sql` against a real server of every kind, and its old name `postgres`.
-# `sqlite` and `duckdb` need no server, and are tested with everything else.
+# `sqlite` and `duckdb` need no server, and are tested with everything else. The recorders
+# for Postgres, MySQL and SQL Server run against the same servers.
 
 on:
   push:
@@ -13,6 +14,12 @@ on:
     paths:
       - "src/circuitry/plugins/postgres.py"
       - "src/circuitry/plugins/sql/**"
+      - "src/circuitry/recorders/**"
+      - "src/circuitry/runtime_plugins/_sql_*.py"
+      - "src/circuitry/runtime_plugins/postgres.py"
+      - "src/circuitry/runtime_plugins/mysql.py"
+      - "src/circuitry/runtime_plugins/mssql.py"
+      - "tests/integration/test_recorders_integration.py"
       - "tests/plugins/test_sql_kinds.py"
       - "tests/integration/test_postgres_tool_integration.py"
       - "pyproject.toml"
@@ -83,6 +90,8 @@ jobs:
           sudo apt-get -qq install -y libltdl7 libkrb5-3 libgssapi-krb5-2
           pip install -e ".[tools,sql]" -c electricity/scripts/generator-constraints.txt
           pip install -r requirements-dev.txt
+          # The recorder for Postgres has another driver than the tool.
+          pip install "psycopg2-binary>=2.9"
 
       # Not every image has a shell to ask its own server with, so the tool asks.
       - name: Wait for the servers
@@ -106,6 +115,9 @@ jobs:
 
       - name: Run the tests of every kind
         run: pytest -m integration tests/plugins/test_sql_kinds.py -rs
+
+      - name: Run the tests of the recorders
+        run: pytest -m integration tests/integration/test_recorders_integration.py -rs
 
       - name: Run the tests of the old name
         env:

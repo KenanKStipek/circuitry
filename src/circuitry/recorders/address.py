@@ -175,6 +175,8 @@ def secrets_in(text: str) -> Iterator[tuple[str, str]]:
     server = _server_and_rest(text[begins.end() :])[0] if begins else ""
     login = server.rpartition("@")[0]
     for secret in [*([login] if login else []), *_passwords(text)]:
-        for written in {secret, unquote(secret), quote(unquote(secret), safe=""), secret.strip("'{}")}:
+        plain = unquote(secret)
+        # (ODBC writes a `}` twice.)
+        for written in {secret, plain, quote(plain, safe=""), plain.replace("}", "}}"), secret.strip("'{}")}:
             if written:
                 yield written, "***"
