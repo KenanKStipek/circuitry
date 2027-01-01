@@ -1126,7 +1126,9 @@ still reads from glyphs and modifiers, never colour alone.
   can say that, only the folder (`asking_runs::QuestionsFolder::is_paused`, which is asked once the
   process has gone). `RunStatus::Paused` counts as going, so that the steps to come stay to come, and what
   was cut off is `Pending`, as it begins again. Why a run can't go on is found by loading its document, so
-  it is kept for ten seconds; `answering::Answering` asks again before it opens the form. The reason is a
+  it is kept for ten seconds, with the used documents that begin again (`asking_runs::begins_again_text`);
+  `answering::Answering` asks again before it opens the form. The variables that it misses are looked for
+  where a run from here would find them, the person's own `.env` among them (`user_env::run_place_here`). The reason is a
   value, not a sentence (`cannot_go_on::CannotGoOn`), and `cof answer`'s words are its `Display`. Whoever
   draws a line asks for one of its width (`CannotGoOn::line`): the reason with the name of the file comes first,
   then the command, whole or not at all, and the run's name gives way to both. The run's own pane begins

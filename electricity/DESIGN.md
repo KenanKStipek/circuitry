@@ -1139,7 +1139,11 @@ of the run, so never while a node is borrowed. A question that has its answer go
 answer to an earlier question only for a step that goes on itself (`noted::begin_step`, #1255): what begins
 again asks again, and until its step has begun nobody sees an earlier question. Such a run isn't another
 try, so what had ended with an error isn't run again: `Resume::AfterRestart` says so, and `exec::ended`
-is the one place that decides what had ended and which error is handed on (#1258). Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
+is the one place that decides what had ended and which error is handed on (#1258). `run.json` has what
+such a run needs to say beforehand that it can't go on (#1260): `variables`, the names of the variables that
+its secrets and the keys of its models came from, and `allowed`, what `--allow-capabilities` gave, with the
+digest of each document that was asked about. `paused_run::why_not` and `paused_run::begins_again` read them
+and the state, for `cof answer`, osi and the Studio. Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
 scope row); the rest of
 this section otherwise describes the full reference behavior, including the parts (persistence
 auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:

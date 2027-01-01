@@ -434,8 +434,15 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   and no inputs: the run has both. Options that say how it is shown and saved count, as
   beside `--last`. Only one run can go on with it: a second one is told so.
 - **If it can't go on,** the list of `cof answer` says why, before you answer: the document or
-  the folder of the run has gone, or the document has changed. With `--force`, `--resume` goes
-  on with a document that has changed.
+  the folder of the run has gone, the document has changed, or an environment variable isn't set
+  that a secret of the run or the key of its model comes from. Only one that was set when the run
+  began is missed. With `--force`, `--resume` goes on with a document that has changed.
+- **If it was in a document that it uses, and that one has changed,** the run goes on all the same,
+  but that document begins again, with its questions, and your answer to one of them isn't used.
+  The list says so before you answer, and with `--json` it has that as `begins_again`.
+- **What you had allowed it** with `--allow-capabilities` still counts, for each library document
+  that is the same as it was. One that has changed needs your yes again. Only the run itself says
+  so, before its first step: your answer stays, and the message has the command that goes on.
 - **`cof answer <run> --forget`** removes the run instead, with its questions. It asks first,
   unless you say `--yes`. What the `finally:` of the run would do isn't done then.
 - **It goes on where it was.** A step that had ended isn't done again, whether it had worked or
@@ -480,8 +487,12 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   `--force`, you are asked again, and your answer is filled in where it still fits.
 - **A countdown stands still** while the run isn't there.
 - **The run works in the folder in which it began,** with the environment of the terminal in
-  which it goes on. If a key is missing there, it says so before its first step, and nothing
-  is lost.
+  which it goes on. If a key is missing there, for a model or for a secret, it says so before its
+  first step, and nothing is lost.
+- **Answers that were given in advance** go on where they were. An answer of `--answers` that a
+  step couldn't take is used up, and the next question gets the next one of the list. The run
+  doesn't keep the lines of stdin: give `--resume` only those that are still to come, without
+  the ones that a step had taken that has ended, well or not.
 - **What a restart takes away is gone:** the files in `/tmp`, and a `service` that the run had
   started. Its step counts as done all the same. Start such things in a `dynamic` with
   [`resume: restart`](../orchestration-reference.md#resume-restart).
@@ -497,7 +508,8 @@ While a question waits, it is a file in a folder that only you can open:
 the folder that `CIRCUITRY_QUESTIONS_DIR` names. `cof answer` puts the answer beside
 it. As long as a question is open, the state of the run is there as well, so that the
 run can [go on after a restart](#after-a-restart). It has the inputs as you gave them, a
-key or a password too, and stays until the run has gone on, or until `cof answer <run>
+key or a password too. Of the environment variables that the run needs, only their names are
+there, and no values. All of it stays until the run has gone on, or until `cof answer <run>
 --forget`. Nothing of it goes over a network, and the folder is empty again when the run
 ends.
 
@@ -517,6 +529,7 @@ from a program that you have started and that wants to do harm.
 
 - **`from`** is `terminal`, `cof answer`, `osi`, `studio`, `countdown`, `answers`, `stdin` or
   `default`.
+- **If a step couldn't take its answer** from `--answers`, it has only `{"from": "answers"}` there.
 - **`waited_ms`** is how long the run waited for a person. It is 0 if it didn't have to,
   and then there are no `id` and no `asked_at`.
 - **While it waits,** `--live-state` has only `id` and `asked_at` there.
