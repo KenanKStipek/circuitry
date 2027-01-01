@@ -40,7 +40,7 @@ ruff check .                       # lint
 mypy src                           # static types
 ```
 
-If you only changed one area, run the targeted suite first (e.g. `pytest tests/cli -q`) and run the full suite before pushing.
+If you only changed one area, run the targeted suite first (e.g. `pytest tests/cli -q`) and run the full suite before pushing. `--part 1/3` runs the first of three parts of it, as CI does on machines beside each other.
 
 Integration tests (real model/persistence backends) are opt-in and skipped by default:
 
