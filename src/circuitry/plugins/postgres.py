@@ -55,6 +55,7 @@ from .sql.postgres import (
     host_and_port,
     load_driver,
 )
+from .sql.postgres import connect as open_connection
 from .sql.postgres import driver_available as _driver_available
 from .tool_params import Mode, Param, ToolParams
 
@@ -132,7 +133,9 @@ class PostgresPlugin:
 
         def connect() -> PostgresSession:
             conninfo = (os.environ.get("DATABASE_URL") or "").strip()
-            connection = psycopg.connect(conninfo, **self._connect_kwargs())
+            connection = open_connection(
+                psycopg, conninfo, "DATABASE_URL", self._connect_kwargs()
+            )
             return PostgresSession(
                 psycopg, connection, read_only=job.read_only, passes_names_on=True
             )
@@ -154,7 +157,11 @@ class PostgresPlugin:
         if not driver_available:
             missing.append("library:psycopg")
 
-        host, port = self._probe_host_port()
+        try:
+            host, port = self._probe_host_port()
+        except ValueError as exc:
+            hints = [] if driver_available else ['pip install "psycopg[binary]"']
+            return CheckResult(ok=False, missing=missing, message="; ".join([*hints, str(exc)]))
         host_missing = False
         if not host.startswith("/") and not _host_reachable(host, port):
             missing.append(f"host:{host}:{port}")

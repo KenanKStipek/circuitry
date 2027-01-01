@@ -481,6 +481,11 @@ def test_a_missing_driver_is_one_sentence_with_the_command_for_it(
             "Invalid object name 'nix'.",
         ),
         ("mssql", "Driver Error: a [b] c", "Driver Error: a [b] c"),
+        (
+            "mssql",
+            "Driver Error: x; DDBC Error: [Microsoft][SQL Server]Login failed for user 'sa'.",
+            "Login failed for user 'sa'. It also says this when there is no such database, or when the login may not use it",
+        ),
     ],
 )  # fmt: skip
 def test_the_error_of_a_driver_without_what_is_around_it(kind: str, error: str, says: str) -> None:
@@ -833,7 +838,141 @@ def test_a_file_that_another_program_has_open_is_said(here: Path, duckdb: Any) -
     assert result.stderr == "sql: cannot connect (another program has the file open)."
 
 
+@pytest.mark.parametrize(
+    "sql",
+    ["WITH x AS (COPY (SELECT 1) TO 'hole') SELECT 1", "WITH x AS (/**/copy (SELECT 1) TO 'hole') SELECT 1"],
+)  # fmt: skip
+def test_a_copy_inside_of_a_question_isnt_sent(sql: str, nobody_is_called: None) -> None:
+    """DuckDB itself says that this is a SELECT, and a connection that only reads
+    writes the file."""
+    with pytest.raises(ValueError, match="COPY can't be anywhere in a statement"):
+        execute({"kind": "duckdb", "sql": sql, "read_only": True})
+    duck = KINDS["duckdb"]
+    for fine in ('SELECT "copy" FROM o', "SELECT 'COPY' AS a", "SELECT copy_of FROM o"):
+        assert duck.refusal(read(fine, duck.dialect, None), "query", read_only=True) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM enable_logging(storage='file', storage_path='hole')",
+        "SELECT * FROM enable_profiling(format='json', save_location='hole.json')",
+    ],
+)
+def test_a_question_to_duckdb_switches_nothing_on_that_writes(sql: str, here: Path, duckdb: Any) -> None:
+    result = execute({"kind": "duckdb", "sql": sql, "read_only": True})
+    assert not result.ok
+    assert list(here.iterdir()) == []
+
+
+def test_duckdb_takes_no_extension_of_somebody_else(here: Path, duckdb: Any) -> None:
+    """It is a program, and one of them runs commands out of a SELECT."""
+    known = {name for (name,) in duckdb.sql("SELECT name FROM duckdb_settings()").fetchall()}
+    for name, value in (("allow_community_extensions", "false"), ("allow_extension_repositories", "forbidden")):
+        if name not in known:
+            continue
+        step = {"kind": "duckdb", "sql": "SELECT value FROM duckdb_settings() WHERE name = %(n)s", "params": {"n": name}}
+        assert execute(step).value == [{"value": value}]
+    opened = execute({"kind": "duckdb", "mode": "execute", "sql": "SET allow_community_extensions = true"})
+    assert not opened.ok
+
+
+def test_an_older_duckdb_that_lacks_a_setting_is_fine(
+    here: Path, duckdb: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        sys.modules["circuitry.plugins.sql.duckdb"]._SETTINGS, "a_setting_of_the_next_version", "true"
+    )
+    assert execute({"kind": "duckdb", "sql": "SELECT 1 AS a"}).value == [{"a": 1}]
+
+
+def test_a_name_that_is_no_table_isnt_looked_for_in_this_program(here: Path, duckdb: Any) -> None:
+    result = execute({"kind": "duckdb", "sql": "SELECT * FROM values"})
+    assert "values" in (result.stderr or "")
+    assert ".py" not in (result.stderr or "")
+
+
+# Postgres
+
+
+PASSWORDS = {
+    "a key": "sk-proj-{}", "a slash": "postgresql://ada:pa/{}@127.0.0.1:1/shop",
+    "a slash after a number": "postgresql://ada:12/{}@127.0.0.1:1/shop",
+    "a question mark": "postgresql://ada:pa?{}@127.0.0.1:1/shop", "an at sign": "postgresql://ada:pa@{}@127.0.0.1:1/shop",
+    "a percent sign": "postgresql://ada:100%{}@127.0.0.1:1/shop", "no port": "postgresql://ada:x@127.0.0.1:{}/shop",
+    "no scheme": "ada:{}@127.0.0.1", "another scheme": "redis://ada:{}@127.0.0.1/shop",
+    "an option": "postgresql://ada:x@127.0.0.1:1/shop?foo={}", "quotes": '"postgresql://ada:{}@127.0.0.1:1/shop"',
+    "a wrong key": "host=127.0.0.1 port=1 user=ada Foo={}",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("address", PASSWORDS.values(), ids=PASSWORDS)
+@pytest.mark.parametrize("provider", ["sql", "postgres"])
+@pytest.mark.parametrize("has_driver", [True, False])
+def test_an_address_of_postgres_that_cant_be_read_isnt_shown(
+    provider: str, address: str, has_driver: bool, here: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if has_driver:
+        pytest.importorskip("psycopg")
+    else:
+        monkeypatch.setitem(sys.modules, "psycopg", None)
+    monkeypatch.setenv("DATABASE_URL", address.format(SECRET))
+    step = {"sql": "SELECT 1", **({"kind": "postgres"} if provider == "sql" else {})}
+    plugin: Any = build_plugin(plugin_name=provider, runtime={})
+    checked = plugin.check(step) if provider == "sql" else plugin.check()
+    said = f"{checked.missing} {checked.message}"
+    if has_driver:
+        result = execute(step, provider=provider)
+        assert (result.stderr or "").startswith(
+            f"{provider}: cannot connect (DATABASE_URL can't be read as an address. It has to be like postgresql://"
+        )
+        assert "DATABASE_URL can't be read as an address" in said
+        said += str(result)
+    assert SECRET not in said
+
+
+def test_an_address_of_postgres_with_its_signs_written_right_is_read(
+    here: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from circuitry.plugins.sql.postgres import host_and_port
+
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    for address, place in {
+        "postgresql://ada:p%40a%2Fb%25@db.test:7/shop": ("db.test", 7),
+        "postgresql://ada:p%40@db.test/a%40b?sslmode=require": ("db.test", 5432),
+        "postgresql://h1:1,h2:2/shop?user=a@b": ("h1", 1),
+        "postgresql://%2Fvar%2Frun:7/shop": ("/var/run", 7),
+        "postgresql:///shop": ("localhost", 5432),
+    }.items():
+        assert host_and_port(address) == place
+
+
 # MySQL
+
+
+def test_a_statement_of_mysql_is_ended_over_a_second_connection() -> None:
+    """Once, however often the watch over it asks; and where there is no second one, the
+    first is given up."""
+    from circuitry.plugins.sql.job import Job
+    from circuitry.plugins.sql.mysql import _Session
+
+    def session(connect_again: Any) -> tuple[Any, _Session]:
+        first = MagicMock(connection_id=7)
+        first.cursor.return_value.fetchall.return_value = [["8.4", ""]]
+        return first, _Session(first, Job("query", (), False), 1000, connect_again)
+
+    second = MagicMock()
+    connect = MagicMock(return_value=second)
+    first, ended = session(connect)
+    for _ in range(3):
+        ended._end_the_statement()
+    assert connect.call_count == 1
+    second.cursor.return_value.execute.assert_called_once_with("KILL QUERY 7")
+    assert second.close.called
+    assert not first.shutdown.called
+    first, ended = session(MagicMock(side_effect=OSError("too many connections")))
+    ended._end_the_statement()
+    assert first.shutdown.called
 
 
 def test_the_driver_of_mysql_doesnt_change_a_statement(monkeypatch: pytest.MonkeyPatch) -> None:

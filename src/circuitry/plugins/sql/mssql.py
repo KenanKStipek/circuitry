@@ -186,7 +186,13 @@ class MssqlKind(ServerKind):
         # "Driver Error: ...; DDBC Error: [Microsoft][SQL Server]Invalid object name 'a'."
         _, is_the_servers, rest = said.message.partition("DDBC Error:")
         if is_the_servers:
-            return said._replace(message=re.sub(r"^\s*(?:\[[^\]]*\]\s*)*", "", rest) or said.message)
+            said = said._replace(message=re.sub(r"^\s*(?:\[[^\]]*\]\s*)*", "", rest) or said.message)
+        if said.message.startswith("Login failed"):
+            message = (
+                f"{said.message.rstrip('.')}. It also says this when there is no such database, or "
+                "when the login may not use it"
+            )
+            return said._replace(message=message)
         return said
 
 

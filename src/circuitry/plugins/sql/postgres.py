@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -54,20 +55,42 @@ def _first(value: Any) -> str:
     return str(value).split(",")[0].strip()
 
 
-def _conninfo(url: str) -> dict[str, Any]:
-    """``{"host": ..., "port": ...}`` (whatever keys *url* sets), via
-    ``psycopg.conninfo.conninfo_to_dict`` when the driver is installed, else a
-    best-effort ``urlsplit`` fallback — never the DSN itself, which may carry
-    a password."""
-    try:
-        import psycopg
-    except ImportError:
-        return _conninfo_fallback(url)
-    try:
-        found: dict[str, Any] = psycopg.conninfo.conninfo_to_dict(url)
-        return found
-    except Exception:
+def _unreadable(variable: str) -> ValueError:
+    """For an address that can't be read: without a piece of it, as any piece can be one
+    of its password."""
+    return ValueError(
+        f"{variable} can't be read as an address. It has to be like "
+        "postgresql://user:password@host:5432/database. In a password, @ is written as %40, "
+        ": as %3A, / as %2F, % as %25 and # as %23"
+    )
+
+
+def _conninfo(url: str, variable: str) -> dict[str, Any]:
+    """``{"host": ..., "port": ...}`` (whatever keys *url*, the text of *variable*, sets),
+    via ``psycopg.conninfo.conninfo_to_dict`` when the driver is installed, else a
+    best-effort ``urlsplit`` fallback. Raises for one that the driver can't read, or reads
+    a part of the password in for another thing."""
+    if not url:
         return {}
+    try:
+        from psycopg import conninfo
+    except ImportError:
+        found = _conninfo_fallback(url)
+    else:
+        try:
+            found = dict(conninfo.conninfo_to_dict(url))
+        except Exception:
+            raise _unreadable(variable) from None
+    _, is_url, rest = url.partition("://")
+    after_the_host = re.split(r"[/?]", rest, maxsplit=1)[1:] if is_url else []
+    ports = str(found.get("port") or "").split(",")
+    if (
+        "@" in str(found.get("host") or "")
+        or any("@" in part.partition("?")[0] for part in after_the_host)
+        or any(port.strip() and not port.strip().isdigit() for port in ports)
+    ):
+        raise _unreadable(variable)
+    return found
 
 
 def _conninfo_fallback(url: str) -> dict[str, Any]:
@@ -92,16 +115,18 @@ def _conninfo_fallback(url: str) -> dict[str, Any]:
     if not host:
         return {}
     info: dict[str, Any] = {"host": host}
-    if port_str.isdigit():
-        info["port"] = int(port_str)
+    if port_str:
+        info["port"] = port_str
     return info
 
 
-def host_and_port(url: str, host: str | None = None, port: int | None = None) -> tuple[str, int]:
+def host_and_port(
+    url: str, host: str | None = None, port: int | None = None, *, variable: str = "DATABASE_URL"
+) -> tuple[str, int]:
     """Where a connection goes: *host* and *port* of the settings first, else
     *url*, else ``PGHOST``/``PGPORT``, else ``localhost:5432``. Each on its own,
     as libpq does it."""
-    info = _conninfo(url) if url else {}
+    info = _conninfo(url, variable)
     for given in (port, info.get("port"), os.environ.get("PGPORT")):
         if given and _first(given).isdigit():
             port = int(_first(given))
@@ -110,6 +135,13 @@ def host_and_port(url: str, host: str | None = None, port: int | None = None) ->
         _first(host or _first(info.get("host") or "") or os.environ.get("PGHOST") or "localhost"),
         port or 5432,
     )
+
+
+def connect(psycopg: Any, url: str, variable: str, options: Mapping[str, Any]) -> Any:
+    """A connection to *url*, the text of *variable*. What the driver says of an address
+    that it can't read has pieces of it, so that is looked at first."""
+    _conninfo(url, variable)
+    return psycopg.connect(url, **options)
 
 
 class PostgresSession(Session):
@@ -215,7 +247,7 @@ class PostgresKind(ServerKind):
         url = place.address(self.variables[0])
         if place.variable and not url:
             self.needed_address(place)
-        connection = psycopg.connect(url, **options)
+        connection = connect(psycopg, url, place.variable or self.variables[0], options)
         return PostgresSession(
             psycopg,
             connection,
@@ -236,7 +268,15 @@ class PostgresKind(ServerKind):
             return CheckResult(
                 ok=False, missing=[*missing, f"env:{place.variable}"], message="; ".join(hints) or None
             )
-        host, port = host_and_port(url, place.setting("host"), place.setting("port"))
+        try:
+            host, port = host_and_port(
+                url,
+                place.setting("host"),
+                place.setting("port"),
+                variable=place.variable or self.variables[0],
+            )
+        except ValueError as exc:
+            return CheckResult(ok=False, missing=missing, message="; ".join([*hints, str(exc)]))
         if not host.startswith("/") and not host_reachable(host, port):
             missing.append(f"host:{host}:{port}")
             hints.append(f"{host}:{port} is not accepting connections")

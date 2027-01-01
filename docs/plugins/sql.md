@@ -184,6 +184,7 @@ export DATABASE_URL="postgresql://ada:...@db.example.com/shop"
 
 In place of `DATABASE_URL` you can set `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`, and the other variables that Postgres's own programs read.
 
+- In a password, `@` is written as `%40`, `:` as `%3A`, `/` as `%2F`, `%` as `%25` and `#` as `%23`.
 - The connection is always encrypted: `sslmode` is `require`, whatever the address says. For a database on your own computer without encryption, set both `sslmode: disable` and `allow_insecure: true` in `runtime.plugins.sql.postgres`. `verify-full` also checks who the server is.
 - A mapping or a list goes in as `jsonb`, and a `jsonb` column comes back as what it is.
 - What you have set in `runtime.plugins.postgres` goes on counting, unless `runtime.plugins.sql.postgres` has the same setting (`dbname` is `database` there).
@@ -221,7 +222,8 @@ pip install duckdb
 
 - What is made in memory is gone when the step has ended.
 - Its SQL can read and write any file, and read from the web. For a document that isn't yours you are asked about all of that, with `read_only` as well.
-- `read_only` also takes `FROM ...` and `SUMMARIZE ...`, and refuses `EXPLAIN ANALYZE`, which runs what it explains.
+- `read_only` also takes `FROM ...` and `SUMMARIZE ...`. It refuses `EXPLAIN ANALYZE`, which runs what it explains, and `COPY` anywhere in the statement, which writes a file.
+- DuckDB gets its own extensions by itself, such as `httpfs`, `excel` or `spatial`. Those of others are switched off, as an extension is a program.
 - Steps of a run that use the same file take turns. A file that another program has open can't be opened.
 
 ## mysql

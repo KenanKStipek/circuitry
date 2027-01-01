@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from circuitry.core.cancellation import RunCancelledBySignal, get_token
 from circuitry.plugins.base import ToolResult
 from circuitry.plugins.factory import build_plugin
 from circuitry.plugins.sql import KINDS, make_plugin
@@ -493,6 +494,45 @@ def test_a_statement_ends_when_the_time_of_the_step_is_over(database: Database) 
     assert time.monotonic() - before < 15
     assert not result.ok
     assert "timeout" in (result.stderr or "")
+
+
+def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database) -> None:
+    """The token of the run says so, as after a signal."""
+    if database.here.kind in ("postgres", "clickhouse"):
+        pytest.skip("its driver looks for a signal itself, and waits in Python")
+    get_token().reset()
+    stop = threading.Timer(1, get_token().request)
+    stop.start()
+    before = time.monotonic()
+    try:
+        with pytest.raises(RunCancelledBySignal):
+            database.run(database.here.slow, timeout=40)
+        assert time.monotonic() - before < 10
+    finally:
+        stop.join()
+        get_token().reset()
+    if database.here.kind == "mysql":
+        left = "SELECT COUNT(*) AS n FROM information_schema.processlist WHERE info LIKE %(q)s AND id <> CONNECTION_ID()"
+        deadline = time.monotonic() + 10
+        while database.ask(left, q="%information_schema.columns c%") and time.monotonic() < deadline:
+            time.sleep(0.2)
+        assert database.ask(left, q="%information_schema.columns c%") == 0, "it runs on there"
+
+
+def test_a_write_of_mysql_has_the_limit_of_the_step_too(database: Database, table: str) -> None:
+    """MySQL's own limit is for SELECT alone."""
+    if database.here.kind != "mysql":
+        pytest.skip("its own limit is for everything")
+    before = time.monotonic()
+    result = database.run(
+        f"INSERT INTO {table} (id) SELECT COUNT(*) FROM information_schema.columns a, "
+        "information_schema.columns b, information_schema.columns c",
+        mode="execute",
+        timeout=1,
+    )
+    assert time.monotonic() - before < 5
+    assert "it took longer than the step may" in (result.stderr or "")
+    assert database.run(f"SELECT id FROM {table}").value == []
 
 
 def test_nobody_there_is_an_error_to_try_again(

@@ -4,6 +4,7 @@ other kinds (``SELECT * FROM 'orders.csv'``)."""
 from __future__ import annotations
 
 import os.path
+import re
 import threading
 import time
 from collections import defaultdict
@@ -28,6 +29,19 @@ from .values import rows_of, without_mappings
 #: DuckDB opens a file once in a process: a step that only reads it and one that
 #: writes, at the same time, would fail. So the steps on one file take turns.
 _TURNS: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+
+
+#: What every connection is set to.
+_SETTINGS = {
+    # Or a time with a zone comes in that of this computer.
+    "TimeZone": "'UTC'",
+    # An extension is a program, and DuckDB gets one from the web by itself. Its own ones
+    # are fine; what anybody can offer isn't, as some of them run commands.
+    "allow_community_extensions": "false",
+    "allow_extension_repositories": "'forbidden'",
+    # A name that is no table would be looked for among the variables of this module.
+    "python_enable_replacements": "false",
+}
 
 
 class _TimeIsOver(Exception):
@@ -114,6 +128,12 @@ class DuckdbKind(Kind):
     def refusal_to_read(self, statement: Statement) -> str | None:
         if RUNS_WHAT_IT_EXPLAINS.match(statement.words):
             return "with `read_only`, EXPLAIN ANALYZE can't be used: it runs what it explains."
+        # `WITH a AS (COPY ... TO 'file') SELECT 1` is a question to DuckDB itself.
+        if re.search(r"\bCOPY\b", statement.words):
+            return (
+                "with `read_only`, COPY can't be anywhere in a statement: it writes a file. "
+                '(A column of that name goes into quotes, `"copy"`.)'
+            )
         return None
 
     def connect(self, place: Place, job: Job) -> Session:
@@ -134,8 +154,16 @@ class DuckdbKind(Kind):
                 raise
         session = _Session(duckdb, connection, job, deadline, turn)
         try:
-            # Or a time with a zone comes in that of this computer.
-            connection.execute("SET TimeZone = 'UTC'")
+            known = {
+                name
+                for (name,) in connection.execute("SELECT name FROM duckdb_settings()").fetchall()
+            }
+            for name, value in _SETTINGS.items():
+                if name in known:  # Not every version has each of them.
+                    connection.execute(f"SET {name} = {value}")
+            if job.read_only:
+                # Or a function could still begin to write a log, or a profile.
+                connection.execute("SET lock_configuration = true")
         except BaseException:
             session.close()
             raise

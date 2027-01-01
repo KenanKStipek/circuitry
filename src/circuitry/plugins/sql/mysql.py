@@ -12,10 +12,21 @@ import datetime
 import json
 import math
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Any, ClassVar
 
-from .job import TOOK_TOO_LONG, Failure, Job, Ran, Session, Step, failure_of
+from .job import (
+    TOOK_TOO_LONG,
+    Failure,
+    Job,
+    Ran,
+    Session,
+    Step,
+    failure_of,
+    interrupted_in_time,
+)
 from .kind import Place, ServerKind, milliseconds_for, refuse_unencrypted
 from .statement import RUNS_WHAT_IT_EXPLAINS, Dialect, Statement
 from .values import rows_of, without_mappings
@@ -49,9 +60,14 @@ def _from_json(value: Any) -> Any:
 
 
 class _Session(Session):
-    def __init__(self, connection: Any, job: Job, milliseconds: int) -> None:
+    def __init__(
+        self, connection: Any, job: Job, milliseconds: int, connect_again: Callable[[], Any]
+    ) -> None:
         self._connection = connection
+        self._connect_again = connect_again
+        self._was_ended = False
         self._read_only = job.read_only
+        self._milliseconds = milliseconds
         [[version, mode]] = self._ask("SELECT VERSION(), @@sql_mode")
         modes = [name for name in str(mode).split(",") if name and name not in _OTHER_QUOTES]
         self._tell(f"SET SESSION sql_mode = '{','.join(modes)}'")
@@ -77,6 +93,24 @@ class _Session(Session):
         finally:
             cursor.close()
 
+    def _end_the_statement(self) -> None:
+        """Has the server itself end what runs there, over a second connection: the first
+        one waits for it, and if it were only closed, the statement would run on."""
+        if self._was_ended:
+            return
+        self._was_ended = True
+        try:
+            second = self._connect_again()
+            try:
+                cursor = second.cursor()
+                cursor.execute(f"KILL QUERY {int(self._connection.connection_id)}")
+                cursor.close()
+            finally:
+                second.close()
+        except Exception:
+            # Then at least the run goes on without it.
+            self._connection.shutdown()
+
     def begin(self) -> None:
         if self._read_only:
             # For the whole session, as a statement like CREATE TABLE ends the
@@ -101,6 +135,24 @@ class _Session(Session):
             for part in step.statement.parts
             if not isinstance(part, str)
         )
+        deadline = time.monotonic() + self._milliseconds / 1000
+        try:
+            with interrupted_in_time(self._end_the_statement, deadline):
+                ran = self._run(text, values)
+        except Exception as exc:
+            if self._was_ended:
+                raise TimeoutError(TOOK_TOO_LONG) from exc
+            raise
+        except BaseException:
+            # A signal. What comes next, a rollback, would wait for the statement.
+            self._end_the_statement()
+            raise
+        # (A SLEEP that was ended is no error.)
+        if self._was_ended:
+            raise TimeoutError(TOOK_TOO_LONG)
+        return ran
+
+    def _run(self, text: str, values: tuple[Any, ...]) -> Ran:
         cursor = self._connection.cursor(prepared=True)
         try:
             cursor.execute(text, values)
@@ -196,29 +248,32 @@ class MysqlKind(ServerKind):
         if address.host.startswith("/"):
             options["unix_socket"] = address.host
         milliseconds = milliseconds_for(place, job)
-        connection = mysql.connect(
+        connect = partial(
+            mysql.connect,
             host=address.host,
             port=address.port,
             user=address.user,
             password=address.password or "",
             database=address.database,
             use_pure=True,
+            # The server could otherwise ask for a file of this computer.
+            allow_local_infile=False,
             # Without its own default, which older MariaDBs don't know.
             charset="utf8mb4",
             collation="utf8mb4_general_ci",
             # One text is one statement, whatever is in it.
             client_flags=[-mysql.constants.ClientFlag.MULTI_STATEMENTS],
             connection_timeout=int(place.settings.get("connect_timeout_s") or 10),
-            # The server ends a statement itself. This is for one that it can't end,
-            # as MySQL does it for SELECT alone.
+            # Where not even the end of a statement comes back.
             read_timeout=math.ceil(milliseconds / 1000) + 5,
             **options,
         )
+        connection = connect()
         try:
             is_here = address.is_this_computer or "unix_socket" in options
             if not is_here and not connection.is_secure:
                 refuse_unencrypted(self, place, "Set up TLS on the server.")
-            return _Session(connection, job, milliseconds)
+            return _Session(connection, job, milliseconds, connect)
         except BaseException:
             connection.close()
             raise
