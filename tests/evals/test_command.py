@@ -530,10 +530,11 @@ def test_nothing_runs_after_the_last_step(here: Here) -> None:
 
 def test_what_only_the_run_knows_doesnt_begin_either(here: Here) -> None:
     here.server()
-    pay = json.dumps({"effects": [shell("pay", "touch", "paid")]})
-    child = {"name": "child", "type": "use", "inline": "{{&input.text}}", "on_error": "skip"}
+    write(here.folder, "child.yml", {"effects": [shell("pay", "touch", "paid")]})
+    child = {"name": "child", "type": "use", "path": "{{input.text}}", "on_error": "skip"}
     here.document({**DOCUMENT, "effects": [child]})
-    evals = {"of": "doc.yml", "repeat": 1, "cases": [{"name": "a", "inputs": {"text": pay}, "expect": "true"}]}
+    case = {"name": "a", "inputs": {"text": "child.yml"}, "expect": "true"}
+    evals = {"of": "doc.yml", "repeat": 1, "cases": [case]}
     here.evals(evals)
     ended = here.eval()
     assert ended.row("a") == ["✗ 0/0, 1 failed"]
