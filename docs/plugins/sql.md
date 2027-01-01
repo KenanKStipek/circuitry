@@ -120,6 +120,8 @@ params:
 
 Only the name stands there, written out: a template, a `{from: ...}` or `params_json` can't set it. A document from a library, and a plan that a model makes during a run, can't name another variable at all.
 
+Such a plan can also use only the kinds of database that your document uses itself. With `allow_tools: [sql]` on the step that makes the plan, it can use [every kind](../orchestration-reference.md#generated-documents-and-tools).
+
 What is no secret can also be in your config, for each kind:
 
 ```json

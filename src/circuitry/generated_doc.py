@@ -35,7 +35,8 @@ that inheritance through ``runtime_config``).
 **The ceiling.** A generated document may use only the tool providers its
 enclosing document uses itself, statically (:func:`static_tool_providers`),
 plus whatever the generating ``use``/``reflector`` effect's own, literal
-``allow_tools:`` lists. :func:`generated_document_errors` checks a parsed,
+``allow_tools:`` lists. The ``kind`` of the tool ``sql`` counts as a part of its
+name (:func:`_add_tool_provider`). :func:`generated_document_errors` checks a parsed,
 generated document against that ceiling and against the shell-specific
 rules — ``allowed_commands`` only ever as wide as the host config plus the
 enclosing document's own literal shell effects (:func:`current_shell_allowlist`),
@@ -157,6 +158,40 @@ def _normalize_name(value: Any) -> str | None:
     return normalized or None
 
 
+def _add_tool_provider(
+    provider: Any, params: Any, params_json: Any, providers: set[str]
+) -> None:
+    """Adds what a tool effect of a document lets its generated documents use. The tool
+    ``sql`` is one tool for each ``kind``, so that is ``sql:<kind>``; where the author left
+    the kind to the run, it is ``sql``, which is every kind."""
+    from .plugins.sql import is_open, kind_of
+
+    name = _normalize_name(provider)
+    if name == "sql":
+        params = params if isinstance(params, dict) else {}
+        if kind := kind_of(params):
+            name = f"sql:{kind}"
+        elif not is_open(params.get("kind")) and ("kind" in params or params_json is None):
+            return  # No kind at all, or one that there isn't: it never runs.
+    if name:
+        providers.add(name)
+
+
+def _is_allowed(name: str, kind: str | None, allowed: frozenset[str]) -> bool:
+    """Whether *allowed* has the tool *name*, ``sql`` with its *kind*. ``postgres`` is the
+    old name of ``sql`` with that kind."""
+    if name == "postgres":
+        kind = "postgres"
+    elif name != "sql":
+        return name in allowed
+    if kind is None:
+        # Known right before the step, which is then looked at again. One that there isn't
+        # is refused by the tool.
+        return any(one in ("sql", "postgres") or one.startswith("sql:") for one in allowed)
+    names = {"sql", f"sql:{kind}"} | ({"postgres"} if kind == "postgres" else set())
+    return not allowed.isdisjoint(names)
+
+
 def _best_effort_yaml(text: str) -> Any:
     """Parse *text* as YAML, or ``None`` on any failure.
 
@@ -196,9 +231,9 @@ def _walk_tool_providers(effects: Any, providers: set[str]) -> None:
             continue
         etype = _normalize_name(effect.get("type"))
         if etype == "tool":
-            prov = _normalize_name(effect.get("provider"))
-            if prov:
-                providers.add(prov)
+            _add_tool_provider(
+                effect.get("provider"), effect.get("params"), effect.get("params_json"), providers
+            )
         elif etype == "dynamic":
             _walk_tool_providers(
                 effect.get("effects") or effect.get("steps"), providers
@@ -317,9 +352,7 @@ def _walk_definition_tool_providers(effects: Any, providers: set[str]) -> None:
 
     for effect in effects or ():
         if isinstance(effect, ToolDefinition):
-            prov = _normalize_name(effect.provider)
-            if prov:
-                providers.add(prov)
+            _add_tool_provider(effect.provider, effect.params, effect.params_json, providers)
         elif isinstance(effect, DynamicDefinition):
             _walk_definition_tool_providers(effect.effects, providers)
             _walk_definition_tool_providers(effect.finally_effects, providers)
@@ -334,14 +367,11 @@ def _walk_definition_tool_providers(effects: Any, providers: set[str]) -> None:
             _walk_definition_tool_providers(effect.body, providers)
         elif isinstance(effect, ReflectorDefinition):
             _walk_definition_tool_providers(effect.inner.effects, providers)
-        elif isinstance(effect, UseDefinition):
-            if effect.inline is not None:
-                parsed = _best_effort_yaml(effect.inline)
-                if isinstance(parsed, dict):
-                    _walk_tool_providers(
-                        parsed.get("effects") or parsed.get("steps"), providers
-                    )
-                    _walk_tool_providers(parsed.get("finally"), providers)
+        elif isinstance(effect, UseDefinition) and effect.inline is not None:
+            parsed = _best_effort_yaml(effect.inline)
+            if isinstance(parsed, dict):
+                _walk_tool_providers(parsed.get("effects") or parsed.get("steps"), providers)
+                _walk_tool_providers(parsed.get("finally"), providers)
 
 
 def _walk_definition_shell_allowed_commands(effects: Any, commands: set[str]) -> None:
@@ -567,7 +597,9 @@ def _tool_effect_errors(
     """
     from .plugins.base import _as_bool
     from .plugins.shell import is_bare_command_name
+    from .plugins.sql import kind_of
 
+    kind = kind_of(params) if provider_name == "sql" else None
     errors: list[str] = []
     if provider_name == "shell" and "allowed_commands" in params:
         requested = params.get("allowed_commands")
@@ -636,7 +668,7 @@ def _tool_effect_errors(
     if (
         provider_name is not None
         and allowed_providers is not None
-        and provider_name not in allowed_providers
+        and not _is_allowed(provider_name, kind, allowed_providers)
         # A provider that isn't even a known plugin fails the usual way
         # (an "Unknown plugin" error at dispatch) instead of this one --
         # adding an unknown name to allow_tools would itself be a check
@@ -644,6 +676,7 @@ def _tool_effect_errors(
         # that generated it simply doesn't use.
         and (known_providers is None or provider_name in known_providers)
     ):
+        what = f"`sql` with `kind: {kind}`" if kind else f"tool provider '{provider_name}'"
         if provider_name == ASK_PROVIDER:
             errors.append(
                 f"generated effect '{effect_label}' asks a question, which "
@@ -656,15 +689,14 @@ def _tool_effect_errors(
             )
         elif allow_tools_available:
             errors.append(
-                f"generated effect '{effect_label}' uses tool provider "
-                f"'{provider_name}', which the document that generated it "
-                f"doesn't use; add '{provider_name}' to allow_tools on "
-                f"{generating_effect_path} to allow it."
+                f"generated effect '{effect_label}' uses {what}, which the document that "
+                f"generated it doesn't use; add '{provider_name}' to allow_tools on "
+                f"{generating_effect_path} to allow {'every kind' if kind else 'it'}."
             )
         else:
             errors.append(
-                f"generated effect '{effect_label}' uses tool provider "
-                f"'{provider_name}', generated by {generating_effect_path}; "
+                f"generated effect '{effect_label}' uses {what}, "
+                f"generated by {generating_effect_path}; "
                 "it isn't among the tool providers the document it serves "
                 "already uses, plus the fixed set a generated plan is always "
                 "allowed (json, regex, math, cel, clock, base64, hex, "

@@ -1073,7 +1073,7 @@ The built-in prime constrains the plan's step descriptions and every generated e
 | `max_steps` | integer | no | `8` | Alias for `max_effects` |
 | `max_repairs` | integer | no | `3` | How often the planner is asked again when its plan is [refused](#refused-plans), 0 to 10, for each planning cycle. `0`: a refused plan fails the reflector at once |
 | `prime_template` | string | no | built-in | Custom prime template for planning, rendered with Mustache (see below). The built-in prime enforces ASD-STE100 Simplified Technical English on generated plan text; supplying your own opts out |
-| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
+| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
 | `label` | string | no | — | Mustache template rendered when this reflector starts, against the run's own state — see [Labelling an effect](#labelling-an-effect) |
 
 **Example:**
@@ -2266,7 +2266,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 | `label` | string | no | — | Mustache template rendered when this use starts, against the same context the child's own inputs render against — see [Labelling an effect](#labelling-an-effect) |
 | `resume` | string | no | `continue` | `continue` or `restart`: what [`cof run --resume`](#resume-restart) does with this `use` when its saved node did not finish without error. `continue` continues inside its child when the saved state holds the child's record; `restart` always runs the child from its start in a fresh state. A finished one is skipped either way. |
 | `description` | string | no | — | |
-| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
+| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
 
 \* Exactly one of `ref` / `path` / `inline` / `orchestration` must be present.
 
@@ -2579,6 +2579,11 @@ to limits an author-written document isn't:
    effect's own literal `allow_tools:` adds. `allow_tools` must be a literal
    list of plain strings naming known providers; a Mustache template, a
    `{from: ...}` reference, or an unknown name is a `cof check` error.
+   The `kind` of a `sql` step counts as a part of the tool's name: a document
+   with `kind: sqlite` lets its plan use SQLite, and no other database. Where the
+   document leaves the kind to the run (a template, `{from: ...}`, `params_json`),
+   and with `allow_tools: [sql]`, it is every kind. `postgres`, the old name, is the
+   same as `sql` with `kind: postgres`.
    `ask` differs from all other tools: a generated document may ask a person
    only with `allow_tools: [ask]`, also where the document that generated it
    asks something itself.

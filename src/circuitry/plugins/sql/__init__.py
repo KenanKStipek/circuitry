@@ -152,6 +152,13 @@ def _kind_named(name: Any) -> Kind | None:
     return KINDS.get(name.strip().lower()) if isinstance(name, str) else None
 
 
+def kind_of(params: Mapping[str, Any]) -> str | None:
+    """The name of the kind that *params* have, or None: the run fills it in, or there is
+    no such kind."""
+    kind = _kind_named(params.get("kind"))
+    return kind.name if kind else None
+
+
 def _statement_errors(kind: Kind, params: Mapping[str, Any]) -> Iterator[str]:
     """What is wrong with the statements, as far as they are written out."""
     mode = str(params.get("mode") or "query").lower()
@@ -176,13 +183,14 @@ def _statement_errors(kind: Kind, params: Mapping[str, Any]) -> Iterator[str]:
             yield f"{place}: {exc}"
             continue
         refusal = kind.refusal(
-            statement, mode, read_only=not _is_open(read_only) and _as_bool(read_only)
+            statement, mode, read_only=not is_open(read_only) and _as_bool(read_only)
         )
         if refusal is not None:
             yield f"{place}: {refusal}"
 
 
-def _is_open(value: Any) -> bool:
+def is_open(value: Any) -> bool:
+    """Whether only the run knows it: a template, or a ``{from: ...}``."""
     return isinstance(value, dict) or (isinstance(value, str) and "{{" in value)
 
 
@@ -205,7 +213,7 @@ def capabilities(params: Mapping[str, Any], *, overlaid: bool, final: bool) -> f
     if kind is None:
         return ALL_CAPABILITIES
     read_only = params.get("read_only")
-    if (final or not _is_open(read_only)) and _as_bool(read_only):
+    if (final or not is_open(read_only)) and _as_bool(read_only):
         return kind.needs_to_read
     return kind.needs
 
@@ -295,11 +303,11 @@ class SqlPlugin:
         if params is None:
             return self._which_are_ready()
         name = params.get("kind")
-        if overlaid or _is_open(name):
+        if overlaid or is_open(name):
             return CheckResult(ok=True, message="kind: the one it is given when it runs")
         try:
             kind = self._kind(params)
-            if _is_open(params.get("path")):
+            if is_open(params.get("path")):
                 params = {**params, "path": "filled in when it runs"}
             return kind.check(self._place(kind, params))
         except ValueError as exc:

@@ -930,10 +930,16 @@ beyond it is refused, not silently ignored. A provider that isn't a real
 plugin at all is not refused here — it still fails the ordinary way (an
 "Unknown plugin" error) once the generated document actually tries to
 dispatch it, since adding an unknown name to `allow_tools` would itself be
-a `cof check` error. The rule goes by the tool, not by what the tool is pointed
-at: where the document uses `sql` with a SQLite file, a plan in it can also use
-`sql` with the server whose address is in the environment. It can't name another
-variable for that address (`url`).
+a `cof check` error. The `kind` of a `sql` step counts as a part of the tool's
+name: where the document uses `sql` with a SQLite file, a plan in it can use
+SQLite, and neither the server whose address is in the environment nor DuckDB,
+which reads and writes any file. Where the document leaves the kind to the run (a
+template, a `{from: ...}`, `params_json`), and with a literal
+`allow_tools: [sql]`, it is every kind. A kind that the plan itself leaves to
+the run is looked at right before the step. `postgres` is the old name of `sql`
+with `kind: postgres`, and counts as the same. What the plan does inside of a
+kind isn't limited further: another SQLite file is the same kind. It can't name
+another variable for a server's address (`url`).
 
 **Decomposition plans.** A decomposition plan (`runtime.complexity.decomposition`)
 is generated too and runs with limits of its own: when the context it runs

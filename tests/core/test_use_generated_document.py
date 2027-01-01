@@ -11,6 +11,8 @@ unaffected.
 
 from __future__ import annotations
 
+import sqlite3
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,7 +27,9 @@ from circuitry.generated_doc import (
     GENERATED_DOCUMENT_PROVIDERS_KEY,
     GENERATED_DOCUMENT_SHELL_COMMANDS_KEY,
     resolved_shell_allowlist,
+    static_tool_providers,
 )
+from circuitry.plugins.sql import SqlPlugin
 
 
 def _mock_adapter(response: str) -> MagicMock:
@@ -444,3 +448,99 @@ def test_reflector_plan_using_a_tool_the_document_already_uses_runs_unchanged() 
 
     planner = store.state["prime"]["planner"]
     assert planner["value"] is True
+
+
+# The kind of a `sql` step counts as a part of the tool's name
+
+SQLITE = {"kind": "sqlite", "path": "shop.db", "sql": "SELECT 1 AS a"}
+DUCKDB = {"kind": "duckdb", "sql": "SELECT 1 AS a"}
+POSTGRES = {"kind": "postgres", "sql": "SELECT 1 AS a"}
+
+
+def _run_plan(
+    step: dict, *, document: list[dict], allow_tools: frozenset[str] = frozenset()
+) -> dict:
+    """Runs a plan with *step* in a document with the steps *document*, and gives its state."""
+    plan = {
+        "interface": {"inputs": {}},
+        "effects": [
+            {"type": "tool", "name": "other", "provider": "json", "params": {"mode": "parse", "input": '"duckdb"'}},
+            {"type": "tool", "name": "t", "provider": "sql", **step},
+        ],
+    }
+    effects = [{"type": "tool", "name": f"s{n}", **one} for n, one in enumerate(document)]
+    effects.append({"type": "tool", "name": "j", "provider": "json", "params": {"mode": "parse", "input": "1"}})
+    runtime = UseRuntime(
+        UseDefinition(name="u", inline="{{{prime.gen.value}}}", allow_tools=allow_tools),
+        adapter=None,
+        model=None,
+        runtime_config={GENERATED_DOCUMENT_PROVIDERS_KEY: sorted(static_tool_providers({"effects": effects}))},
+    )
+    store = Store(state={"prime": {}})
+    runtime.execute(store=store, ctx={"prime": {"gen": {"value": yaml.dump(plan)}}})
+    return store.state
+
+
+@pytest.fixture
+def shop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    sqlite3.connect("shop.db").close()
+
+
+OPEN = {"kind": {"from": "prime.other.value"}, "sql": "SELECT 1 AS a"}
+
+
+@pytest.mark.parametrize(
+    ("step", "kind"),
+    [
+        ({"params": DUCKDB}, "duckdb"),
+        ({"params": {**DUCKDB, "kind": " DuckDB "}}, "duckdb"),
+        ({"params": POSTGRES}, "postgres"),
+        ({"params": {**DUCKDB, "kind": "{{prime.other.value}}"}}, "duckdb"),
+        ({"params": OPEN}, "duckdb"),
+        ({"params": {"sql": "SELECT 1 AS a"}, "params_json": '{"kind": "duckdb"}'}, "duckdb"),
+        ({"params": SQLITE, "params_json": '{"kind": "postgres", "path": null}'}, "postgres"),
+    ],
+)
+def test_a_plan_uses_sql_only_with_the_kinds_of_its_document(
+    step: dict, kind: str, shop: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def execute(*_: object, **__: object) -> None:
+        raise AssertionError("it ran")
+
+    document = [{"provider": "sql", "params": SQLITE}]
+    with monkeypatch.context() as patched:
+        patched.setattr(SqlPlugin, "execute", execute)
+        with pytest.raises(RuntimeError) as caught:
+            _run_plan(step, document=document)
+        said = str(caught.value)
+        assert f"uses `sql` with `kind: {kind}`, which the document that generated it doesn't use; add 'sql' to allow_tools on " in said
+        assert said.rstrip().endswith("to allow every kind.")
+        with pytest.raises(RuntimeError, match="it ran"):
+            _run_plan(step, document=document, allow_tools=frozenset({"sql"}))
+
+
+def test_a_plan_uses_sql_with_a_kind_of_its_document(shop: None) -> None:
+    for document in (
+        [{"provider": "sql", "params": SQLITE}],
+        [{"provider": "sql", "params": {**SQLITE, "kind": "{{input.kind}}"}}],
+        [{"provider": "sql", "params": {"sql": "SELECT 1"}, "params_json": "{{{input.place}}}"}],
+    ):
+        state = _run_plan({"params": SQLITE}, document=document)
+        assert state["u"]["t"]["value"] == [{"a": 1}]
+
+
+def test_a_plan_cant_allow_its_own_plans_another_kind() -> None:
+    inner = yaml.dump({"effects": [{"type": "tool", "name": "t", "provider": "sql", "params": DUCKDB}]})
+    plan = {"effects": [{"type": "use", "name": "inner", "inline": inner, "allow_tools": ["sql"]}]}
+    runtime = UseRuntime(
+        UseDefinition(name="u", inline="{{{prime.gen.value}}}"),
+        adapter=None,
+        model=None,
+        runtime_config={GENERATED_DOCUMENT_PROVIDERS_KEY: ["sql:sqlite"]},
+    )
+    with pytest.raises(RuntimeError, match="kind: duckdb"):
+        runtime.execute(store=Store(state={"prime": {}}), ctx={"prime": {"gen": {"value": yaml.dump(plan)}}})
+    plan["effects"][0]["inline"] = inner.replace("duckdb", "sqlite").replace("sql: SELECT", "path: shop.db\n    sql: SELECT")
+    with pytest.raises(RuntimeError, match=r"allow_tools to include \['sql'\], which the document"):
+        runtime.execute(store=Store(state={"prime": {}}), ctx={"prime": {"gen": {"value": yaml.dump(plan)}}})
