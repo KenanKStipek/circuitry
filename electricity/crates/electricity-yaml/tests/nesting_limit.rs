@@ -89,9 +89,11 @@ fn one_hundred_thousand_nested_flow_sequences_does_not_crash() {
     assert!(result.is_err());
 }
 
+/// 20,000 levels, not 100,000 as above: each line is indented one further, so
+/// the text grows with the square (200 MB here, 5 GB there).
 #[test]
 fn deeply_nested_block_mapping_at_dos_scale_does_not_crash() {
-    let text = nested_block_mapping(100_000);
+    let text = nested_block_mapping(20_000);
     let err = run_on_small_stack(text).unwrap_err();
     assert!(matches!(err, YamlError::NestingTooDeep { .. }));
 }
