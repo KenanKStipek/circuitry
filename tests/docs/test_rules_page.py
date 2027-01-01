@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,8 @@ import yaml
 
 from circuitry.cli.runtime_shim import validate
 
-PAGE = Path(__file__).resolve().parents[2] / "docs" / "rules.md"
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+PAGE = DOCS / "rules.md"
 
 
 def _blocks(language: str) -> list[str]:
@@ -49,6 +51,42 @@ def test_with_both_mistakes_put_right_all_three_hold(tmp_path: Path) -> None:
     ]
 
 
+def test_the_rules_for_the_guidebook_s_agent_hold(tmp_path: Path) -> None:
+    folder = tmp_path / "agent"
+    shutil.copytree(DOCS / "guidebook" / "examples" / "issue-to-pr", folder)
+    text = (folder / "agent.yml").read_text(encoding="utf-8")
+    checked = _checked(folder, "agent.yml", f"{text}\n{_blocks('yaml')[1]}")
+    assert checked["errors"] == []
+    assert [(rule["result"], rule["unless_stopped"]) for rule in checked["rules"]] == [
+        ("holds", False)
+    ] * 3
+
+
+def test_what_the_page_says_of_conditions(tmp_path: Path) -> None:
+    def says(asks: str, when: str, **more: Any) -> str:
+        check = {"type": "prompt", "name": "check", "template": "?", "prompt_type": "json", "schema": {}, **more}
+        last = {"type": "yield", "name": "last", "template": "x"}
+        document = {
+            "interface": {"inputs": {"most": {"type": "number"}}},
+            "effects": [check, {"type": "if", "if": {"mode": "cel", "expr": asks}, "then": [last]}],
+            "rules": [{"step": "last", "only_after": "check", "when": when}],
+        }
+        checked = _checked(tmp_path, "asks.yml", json.dumps(document))
+        assert "rules" in checked, (asks, more, checked["errors"])
+        return str(checked["rules"][0]["result"])
+
+    value = "state.prime.check.value"
+    assert says(f"{value} >= 0.8", "value > 0.5") == "holds"
+    assert says(f"{value} in ['a', 'b']", "value != 'c'") == "holds"
+    assert says(f"size({value}) > 0", "value != ''") == "holds"
+    assert says(f"{value}.startsWith('ok')", "value.startsWith('ok')") == "holds"
+    assert says(f"{value}.startsWith('ok')", "!value.startsWith('no')") == "undecided"
+    assert says(f"{value} > state.input.most", "value != null") == "undecided"
+    assert says(value, "value == true") == "broken"
+    assert says(value, "value == true", prompt_type="boolean") == "holds"
+    assert says(value, "value == true", schema={"type": "boolean"}) == "holds"
+
+
 def test_a_condition_that_isn_t_followed_goes_both_ways(tmp_path: Path) -> None:
     step = "{name: %s, type: tool, provider: shell, params: {command: x, allowed_commands: [x]}%s}"
     text = "\n".join([
@@ -63,7 +101,9 @@ def test_a_condition_that_isn_t_followed_goes_both_ways(tmp_path: Path) -> None:
         "  - {step: deploy, only_after: check}",
     ])  # fmt: skip
     checked = _checked(tmp_path, "deploy.yml", text)
-    assert _shown(checked["errors"]) in _blocks("text")
+    assert checked["ok"], checked["errors"]
+    (warning,) = [each for each in checked["warnings"] if "proven" in each]
+    assert f"Warning: {warning}\n" in _blocks("text")
 
 
 def test_the_warning_about_a_plan_is_the_one_shown(tmp_path: Path) -> None:
@@ -79,5 +119,5 @@ rules:
     checked = _checked(tmp_path, "plan.yml", text)
     assert checked["ok"]
     assert [f"Warning: {warning}\n" for warning in checked["warnings"]] == [
-        block for block in _blocks("text") if block.startswith("Warning")
+        block for block in _blocks("text") if block.startswith("Warning: plan.yml")
     ]

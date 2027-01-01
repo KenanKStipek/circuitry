@@ -51,6 +51,21 @@ All 3 rules hold, whatever the models say.
 
 `cof run learn/rules` is a small example to try, without a model.
 
+Rules are worth more in a larger orchestration, where nobody has all ways in mind. The
+[agent of the guidebook](./guidebook/examples/issue-to-pr/agent.yml) goes from an issue to a
+pull request, with questions, a loop that repairs, and three more documents. These three
+rules hold for it, whatever the models say:
+
+```yaml
+rules:
+  - {step: push, only_after: go, when: "value == 'open'"}
+  - {step: push, only_after: repair, when: "value.passed == true"}
+  - {step: clean_up, always_after: checkout}
+```
+
+Nothing is pushed unless somebody has said so, nothing is pushed whose tests failed, and what
+was checked out is cleaned up, even if somebody stops the run.
+
 ## The four rules
 
 Each entry has a `step`, and one of these:
@@ -90,15 +105,37 @@ What `stop_on_error`, `on_error`, `finally:` and `break` do is taken as the run 
 
 ### Conditions
 
-A condition that compares the `value` of a step, or a field in it, with a fixed text,
-number or `true`/`false` is followed: `state.prime.approve.value == 'refund'`, also with
-`!=`, `&&`, `||` and `!`. So the step behind that condition runs only after a refund.
+A condition in an `if`, a `while`, an `expect` or a `when` is followed: what it asks about one
+value has one answer, for as long as the value stays the same. So the step behind
+`if: state.prime.approve.value == 'refund'` runs only after a refund, and two steps behind the
+same question about an input run both, or none of them does.
 
-Any other condition counts as "either way", such as `size(state.prime.list.value) > 3`
-or one about `meta`. **So a rule can be called broken by a way that never happens:**
+| What is asked | |
+| --- | --- |
+| The `value` of a step, or a field in it | `state.prime.review.value.score >= 0.8` |
+| An input | `state.input.amount > 100` |
+| What a loop goes through | `state.order.total > 100`, with `as: order` |
+
+These are followed to the end, also with `&&`, `||` and `!` between them:
+
+- `==`, `!=` and `in` with what is written there: `value in ['a', 'b']`
+- `<`, `<=`, `>` and `>=` with a number: `value >= 0.8`
+- `size()` with a number, `has()`, and a value by itself: `state.prime.review.value.passed`
+
+So `value >= 0.8` in the `expect` of a step is enough for a rule `when: "value > 0.5"`.
+What a step can give is taken into account, too: the `options` of a question, yes or no for
+`prompt_type: boolean`, the types in the `schema` of a prompt, the `outputs` of a `use`.
+
+With any other question, such as `value.startsWith('ok')` or `value.matches('^[0-9]+$')`, the
+check knows that the same one has the same answer. It doesn't know which answers go together:
+that nothing begins with `ok` and with `no`, for example.
+
+Three kinds can go either way each time: one that compares two values with each other, one
+about `meta`, and one about `state.iter`. A rule that could only be broken by two such
+answers that may not go together isn't called broken. It can't be proven:
 
 ```text
- - deploy.yml:9: this rule can be broken: deploy runs only after check
+Warning: deploy.yml:9: this rule can't be proven: deploy runs only after check (nobody can say before a run whether this can happen):
     check   fails
     if      the condition is true
     deploy  runs, and check has failed
@@ -106,7 +143,12 @@ or one about `meta`. **So a rule can be called broken by a way that never happen
 
 Here the condition is `state.prime.check.meta.exit_code == 0`, which can't be true after
 a failure. Say it in a way that can be followed: let the failure end the run (leave
-out `on_error`), or compare a `value`.
+out `on_error`), or ask about a `value`.
+
+An `if` takes more than `true` for true: every text but an empty one, every number but 0, also
+`"false"` and `"no"`. So with `if: state.prime.check.value`, a rule `when: "value == true"` can
+be broken, and the way says by which value. Ask `== true` in both, or let the prompt say nothing else,
+with `prompt_type: boolean` or `type: boolean` in its `schema`.
 
 ## What can't be proven
 
@@ -121,17 +163,19 @@ Warning: plan.yml:7: this rule can't be proven: pay runs at most once (plan: a m
   with a path outside of the `reflector` can still be proven.
 - **A document that is only known during the run**, such as an `inline:` text with a
   `{{tag}}` in it.
+- **A condition that nobody can answer before**, as above. The warning shows how the rule
+  could be broken. If that can't happen, the rule holds.
 - **Too many ways.** All rules of a document together have 10 seconds. What often
   takes long is a large `flow: tree` with both steps of the rule in every branch.
 
 ## What a rule doesn't promise
 
-- **If somebody stops the run** (Ctrl-C, `--max-time`, `runtime.limits`), only the
-  `finally:` of what has begun still runs. That isn't counted as breaking a rule, but
+- **If the run is stopped** (Ctrl-C, `--max-time`, `runtime.limits`), or ends early with
+  `--until`, only the `finally:` of what has begun still runs. That isn't counted as breaking a rule, but
   `cof check` names each rule that holds only `unless somebody stops the run`. To make
   `always_after` hold then, too, put the step in the `finally:` of the same `dynamic`.
 - **If the run is killed**, or the computer goes off, nothing runs any more, `finally:`
-  neither.
+  neither. A second Ctrl-C does the same: it ends the run at once.
 - **A run that goes on** with `--resume` is another run. A step that was cut off in the
   middle begins again, so `at_most: 1` can't say that its work was done only once. And
   `--from`, `--set` and `--state` start with values that no step has given.
