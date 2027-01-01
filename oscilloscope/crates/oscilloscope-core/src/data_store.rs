@@ -2757,7 +2757,11 @@ mod tests {
         );
         let save = call("surrealdb", db, json!([]));
         let count = call("postgres", json!({"mode": "query"}), json!(7));
-        let due = call("sql", json!({"kind": "sqlite", "path": "shop.db"}), json!([]));
+        let due = call(
+            "sql",
+            json!({"kind": "sqlite", "path": "shop.db"}),
+            json!([]),
+        );
         let mut post = call(
             "http",
             json!({"method": "post", "url": "https://api.example.com/v1/jobs"}),
@@ -2850,7 +2854,7 @@ mod tests {
             "❯● POST api.example.com/v1/jobs |  | no reply yet"
         );
         assert_eq!(list.rows.last().unwrap().written, None);
-        assert_eq!(shown.calls_out, 5);
+        assert_eq!(shown.calls_out, 6);
         let entry = shown.selected.unwrap();
         assert_eq!(entry.holds, "nothing yet: the call is running");
         assert_eq!((entry.written, entry.took_s), (None, None));
@@ -3016,7 +3020,7 @@ mod tests {
         };
         assert_eq!(found("db.EXAMPLE").0, ["query db.example.com/shop/orders"]);
         assert_eq!(found("try later").0, ["POST api.example.com/v1/jobs"]);
-        assert_eq!(found("no such text"), (vec![], 5));
+        assert_eq!(found("no such text"), (vec![], 6));
 
         let (plan, state) = two_agents();
         let edit = "prime.repos.iter_0.edit".to_string();
