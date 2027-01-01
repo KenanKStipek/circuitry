@@ -56,6 +56,8 @@ impl<'a> StepQuestion<'a> {
 
     /// Where the answer came from, once there is one: [`answered_from`] has the words.
     pub fn from(self) -> Option<&'a str> {
+        // Without a time, it is one of `--answers` that the step couldn't take.
+        self.0.get("waited_ms")?;
         self.text("from")
     }
 

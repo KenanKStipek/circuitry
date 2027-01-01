@@ -1653,7 +1653,7 @@ def run(req: RunRequest) -> RunResult:
             )
         answers = Answers(req.answers, no_ask=req.no_ask, lines=lines, people=people)
         if req.goes_on_with is not None:
-            answers.go_on_from(state, root_def.name or "prime")
+            answers.go_on_from(state, root_def.name or "prime", since=try_since or "")
         if not req.dry_run:
             overrides = profile.effects if profile is not None else {}
             questions_in = partial(

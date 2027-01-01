@@ -2619,8 +2619,9 @@ pub async fn run_orchestration_with_config(
     let lines = (!req.no_ask).then(questions::stdin_lines).flatten();
     let answers = electricity_ask::Answers::new(&given, req.no_ask).or_from(lines);
     let saved = req.resume.then(|| store.snapshot(&store.root));
-    if let (Some(saved), Some(_)) = (&saved, &req.goes_on_with) {
-        answers.go_on_from(saved, program.root.name.as_deref().unwrap_or("prime"));
+    if let (Some(saved), Some(run)) = (&saved, &req.goes_on_with) {
+        let root = program.root.name.as_deref().unwrap_or("prime");
+        answers.go_on_from(saved, root, paused_run::try_since(run));
     }
     let asked = questions::Asked {
         loaded: &loaded,

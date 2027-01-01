@@ -1785,7 +1785,15 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                         observer.write();
                                                         observer.ask(&effect_path, instance, countdown_ms);
                                                     };
-                                                    let asked = ask::answer(dispatch_value, name, &path, frame, &on_open);
+                                                    let is_given = std::cell::Cell::new(false);
+                                                    let on_given = || {
+                                                        let from = (Value::from("from"), Value::from("answers"));
+                                                        let given = Value::Dict(Dict::from_iter([from]));
+                                                        set_leaf(store, &meta_node, "question", given);
+                                                        is_given.set(true);
+                                                    };
+                                                    let asked =
+                                                        ask::answer(dispatch_value, name, &path, frame, &on_open, &on_given);
                                                     match asked.await {
                                                         Ok((result, record)) => {
                                                             set_leaf(store, &meta_node, "question", record);
@@ -1793,7 +1801,9 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                         }
                                                         Err(err) => {
                                                             // Nobody is asked any more, and there is no answer.
-                                                            pop_leaf(&meta_node, "question");
+                                                            if !is_given.get() {
+                                                                pop_leaf(&meta_node, "question");
+                                                            }
                                                             Err(err)
                                                         }
                                                     }

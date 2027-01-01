@@ -142,6 +142,26 @@ def test_passes_at_the_same_time_take_their_own_answers(runs: Runs) -> None:
     assert values(runs(loop(ask(), flow="tree"), answers=given)) == ["stop", "publish", "publish"]
 
 
+@pytest.mark.parametrize(
+    ("meta", "next_one"),
+    [
+        ({"completed_at": "2026-12-31T10:00:00+00:00", "error": None}, 1),
+        ({"completed_at": "2026-12-31T10:00:00+00:00", "error": "pink isn't one of them"}, 1),
+        # It was cut off, so it begins again.
+        ({"completed_at": None, "error": None}, 0),
+        ({"completed_at": "2026-12-31T10:00:00+00:00", "error": "stopped", "cut_off": True}, 0),
+        # It had failed before this try, which does it again.
+        ({"completed_at": "2026-12-31T08:00:00+00:00", "error": "pink isn't one of them"}, 0),
+    ],
+)
+def test_a_run_goes_on_behind_the_answers_that_its_steps_have_used_up(meta: dict[str, Any], next_one: int) -> None:
+    answers = Answers({"prime.a": [0, 1]}, no_ask=False)
+    state = {"prime": {"a": {"value": None, "meta": {**meta, "question": {"from": "answers"}}}}}
+    answers.go_on_from(state, "prime", since="2026-12-31T09:00:00+00:00")
+    answer = answers.take("prime.a", QUESTION)
+    assert answer is not None and answer.given == next_one
+
+
 def test_a_list_gives_each_answer_once_to_threads() -> None:
     answers = Answers({"prime.a": list(range(400))}, no_ask=False)
     taken: list[Any] = []

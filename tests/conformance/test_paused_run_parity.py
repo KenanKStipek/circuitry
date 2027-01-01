@@ -973,6 +973,44 @@ def test_a_list_of_answers_goes_on_where_it_was(runs: _Runs, first: str, second:
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_an_answer_of_a_list_that_was_refused_is_used_up(runs: _Runs, first: str, second: str) -> None:
+    picks = _ASKS.replace("name: go", "name: tone").replace("provider: ask", "provider: ask, on_error: skip")
+    (runs.work / "doc.yml").write_text(
+        _PASSES.replace(f"- {_ASKS}\n", f"- {picks}\n      - {_ASKS}\n", 1)
+        .replace("publish-{{page}}", "publish-{{page}}-{{prime.tone.value}}")
+    )
+    (runs.work / "answers.yml").write_text("prime.pages.tone: [pink, stop, go, stop]\n")
+    run = runs.start(first, "doc.yml", "--answers", "answers.yml")
+    runs.asked()
+    runs.dies(run)
+    state = json.loads((runs.folder() / "state.json").read_text())
+    assert state["prime"]["pages"]["iter_0"]["tone"]["meta"]["question"] == {"from": "answers"}
+    runs.answer()
+    run = runs.start(second, "--resume", runs.folder().name, "--events", "events.jsonl")
+    for page in "bcd":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert [each for each in runs.log() if each.startswith("publish")] == [
+        "publish-a-", "publish-b-stop", "publish-c-go", "publish-d-stop",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_step_whose_answer_was_refused_has_no_answer_in_the_events(runs: _Runs, engine: str) -> None:
+    picks = _ASKS.replace("provider: ask", "provider: ask, on_error: skip")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {picks}\n")
+    (runs.work / "answers.yml").write_text("prime.go: pink\n")
+    code, said = runs.end(runs.start(engine, "doc.yml", "--answers", "answers.yml", "--events", "events.jsonl"))
+    assert code == 0, said
+    lines = [json.loads(line) for line in (runs.work / "events.jsonl").read_text().splitlines()]
+    assert [(line["ev"], line.get("ok")) for line in lines if line.get("path") == "prime.go"] == [
+        ("start", None), ("end", False),
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)

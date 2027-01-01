@@ -519,7 +519,8 @@ class EventLog:
                     ms = None
                 meta = node.get("meta") if isinstance(node, dict) else None
                 question = meta.get("question") if isinstance(meta, dict) else None
-                if question:
+                # Without a time, it is one of --answers that the step couldn't take.
+                if question and "waited_ms" in question:
                     self._write_line(
                         {
                             "v": 1,
@@ -544,7 +545,7 @@ class EventLog:
                 }
                 if ms is not None:
                     payload["ms"] = ms
-                if question and question["waited_ms"]:
+                if question and question.get("waited_ms"):
                     payload["waited_ms"] = question["waited_ms"]
                 if error is not None:
                     payload["error"] = _truncate_error(str(error))
