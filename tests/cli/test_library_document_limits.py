@@ -640,6 +640,13 @@ SERVERS: dict[str, tuple[str, dict[str, Any], ToolResult]] = {
             stderr="postgres: cannot connect (failed to resolve host 'gw.invalid': no K3Y).",
         ),
     ),
+    "sql": (
+        "circuitry.plugins.sql.SqlPlugin", {"kind": "mysql", "sql": "x"},
+        ToolResult(
+            value=None, raw={"mode": "query"}, ok=False,
+            stderr="sql: cannot connect (Access denied for user 'K3Y'@'gw.invalid').",
+        ),
+    ),
 }  # fmt: skip
 
 

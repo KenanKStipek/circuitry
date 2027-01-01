@@ -47,6 +47,42 @@ CASES: dict[str, tuple[str, str, str, str | None, str | None]] = {
         "deprecated", "effects[0].type", "type", "if",
     ),
     "old flow": ("flow: cot\neffects:\n" + STEP, "deprecated", "flow", "flow", "chain"),
+    "old name of a tool": (
+        "effects:\n  - type: tool\n    name: a\n    provider: postgres  # was\n    params:\n      # one\n      sql: SELECT 1\n",
+        "deprecated", "effects[0].provider", "provider",
+        "sql  # was\n    params:\n      # one\n      kind: postgres\n      sql: SELECT 1".removesuffix("sql: SELECT 1"),
+    ),
+    "old name of a tool, after its params": (
+        "effects:\n  - {type: tool, name: a, params: {sql: SELECT 1}, provider: 'Postgres'}\n",
+        "deprecated", "effects[0].provider", "provider", "kind: postgres, sql: SELECT 1}, provider: 'sql",
+    ),
+    "old name of a tool in JSON": (
+        json.dumps({"effects": [{"type": "tool", "name": "a", "provider": "postgres", "params": {"sql": "SELECT 1"}}]}),
+        "deprecated", "effects[0].provider", '"provider"', 'sql", "params": {"kind": "postgres", ',
+    ),
+    "old name of a tool, whose statement is read in another way": (
+        tool("postgres", "sql: SELECT 5 %% 2"), "deprecated", "effects[0].provider", "provider", None,
+    ),
+    "old name of a tool, whose params are somewhere else": (
+        "x: &p {sql: SELECT 1}\neffects:\n  - {type: tool, name: a, provider: postgres, params: *p}\n",
+        "deprecated", "effects[0].provider", "provider", None,
+    ),
+    "values that don't go together": (
+        tool("sql", "kind: mssql, sql: SELECT 1, read_only: true"),
+        "conflicting-keys", "effects[0].params.read_only", "read_only", None,
+    ),
+    "a mode that a kind doesn't have": (
+        tool("sql", "kind: clickhouse, mode: transaction, statements: [{sql: SELECT 1}]"),
+        "conflicting-keys", "effects[0].params.mode", "mode", None,
+    ),
+    "a path for a server": (
+        tool("sql", "kind: mysql, path: a.db, sql: SELECT 1"),
+        "no-effect", "effects[0].params.path", "path", None,
+    ),
+    "an address in the document": (
+        tool("sql", "kind: mysql, url: a, sql: SELECT 1"),
+        "wrong-type", "effects[0].params.url", "a", None,
+    ),
     "input without its namespace": (
         INPUT + "effects:\n" + cel("topic == 'topic'"),
         "unknown-state-path", "effects[0].if.expr", "\"topic == 'topic'\"", "state.input.topic",

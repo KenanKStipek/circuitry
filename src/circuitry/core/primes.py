@@ -450,7 +450,7 @@ sql          *kind (postgres, sqlite, duckdb, mysql, mssql, clickhouse), *sql wi
              %(name)s placeholders, params (their values: never put one into the
              sql with a template), mode: query|execute|transaction, path (the
              file of sqlite or duckdb), read_only, statements (transaction: a
-             list of sql and params). A server's address is in the environment.
+             list of sql and params). The address of a server isn't a param.
 s3           mode: list|get|put|delete, *bucket, key, prefix (list), path (a
              local file), content (put)
 notion       mode: query_database|get_page|create_page|search, database_id,
