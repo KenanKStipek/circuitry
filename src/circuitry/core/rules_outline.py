@@ -475,6 +475,8 @@ class _Cell:
                 for value in (_ABSENT, *values)
             ]
         found += maps
+        if any(isinstance(it, dict) for it in literals):
+            found += [{**one, text: 0} for one in maps]
         for size in sizes:
             found += [
                 {**one, **{f"{text} {n}": 0 for n in range(size - len(one))}}
