@@ -1306,7 +1306,7 @@ def run(req: RunRequest) -> RunResult:
             )
             state["runtime"]["plugins"]["events"].extend(start_events)
 
-        from ..core.document_rules import rule_errors
+        from ..core.document_rules import prove_rules, rule_errors
 
         # The structural gate `cof check` applies, then compile YAML -> core
         # definitions, both before adapter/model initialization and before
@@ -1429,9 +1429,26 @@ def run(req: RunRequest) -> RunResult:
                 *old_tool_names(orch, is_left_out=is_left_out),
                 *misspelled,
             ]
-            if req.on_warning is not None:
-                for name in misspelled:
-                    req.on_warning(name)
+        # The profile may have switched steps off, so they are proven as it runs them.
+        proven = prove_rules(
+            orch,
+            root_def,
+            root_path=req.orchestration_path,
+            runtime=effective.runtime,
+            came_in=came_in,
+            registry=library_registry,
+        )
+        label = place_of(req.orchestration_path).name
+        if proven.broken:
+            raise ValueError(
+                "Orchestration validation failed:\n"
+                + "\n".join(f"  - {each.finding(label)}" for each in proven.broken)
+            )
+        undecided = [str(each.finding(label)) for each in proven.undecided]
+        misspelled = [*misspelled, *undecided]
+        if not req.validate_only and req.on_warning is not None:
+            for name in misspelled:
+                req.on_warning(name)
         warnings.extend(misspelled)
 
         # The root document is the first "enclosing document" a nested
@@ -2408,6 +2425,10 @@ def _use_path_child_check_errors(
         return [
             Finding(problem.message, "ambiguous-path", problem.place, key=problem.key)
             if problem.is_about_two_files
+            else problem.rule.finding(
+                _relative_to_root(problem.label, root_dir), "child-document", problem.place
+            )
+            if problem.rule is not None
             else Finding(
                 f"{_relative_to_root(problem.label, root_dir)}: {problem.message}",
                 "child-document",
@@ -2824,7 +2845,7 @@ def _validate(
                 "warnings": lint_warnings,
             }
 
-        from ..core.document_rules import rule_errors
+        from ..core.document_rules import prove_rules, rule_errors
 
         found_in_rules = rule_errors(
             orch, root_path=document, runtime=merged_runtime, file_cache=file_cache
@@ -2860,6 +2881,19 @@ def _validate(
                 "ok": False,
                 "errors": child_check_errors,
                 "warnings": lint_warnings,
+            }
+
+        proven = prove_rules(
+            orch, root_def, root_path=document, runtime=merged_runtime, file_cache=file_cache
+        )
+        lint_warnings += [each.finding(place_of(document).name) for each in proven.undecided]
+        its_rules = {"rules": proven.rules} if proven.rules else {}
+        if proven.broken:
+            return {
+                "ok": False,
+                "errors": [each.finding(place_of(document).name) for each in proven.broken],
+                "warnings": lint_warnings,
+                **its_rules,
             }
 
         # Preflight gate (Story 1). Same gating policy as allowlist — only
@@ -2912,6 +2946,7 @@ def _validate(
             "secrets": named_secrets,
             "secret_sources": secret_sources,
             "secret_children": secret_children,
+            **its_rules,
             **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:

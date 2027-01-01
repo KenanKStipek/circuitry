@@ -1146,6 +1146,8 @@ def _do_validate(
 
     if result["ok"]:
         console.print("[green]Valid[/green]")
+        for line in _about_rules(result.get("rules", [])):
+            console.print(escape(line))
         if result.get("secrets"):
             sources = result["secret_sources"]
             children = result.get("secret_children") or {}
@@ -1190,6 +1192,27 @@ def _do_validate(
 
     if not result["ok"]:
         raise typer.Exit(code=1)
+
+
+def _about_rules(rules: list[dict[str, Any]]) -> list[str]:
+    """What is so of the rules of a document that has no broken one."""
+    hold = [rule for rule in rules if rule["result"] == "holds"]
+    if not hold:
+        return []
+    if len(rules) == 1:
+        which = "Its rule holds"
+    elif len(hold) == len(rules):
+        which = f"All {len(rules)} rules hold"
+    else:
+        which = f"{len(hold)} of {len(rules)} rules {'holds' if len(hold) == 1 else 'hold'}"
+    return [
+        f"{which}, whatever the models say.",
+        *(
+            f" - {rule['rule']}, unless somebody stops the run"
+            for rule in hold
+            if rule["unless_stopped"]
+        ),
+    ]
 
 
 def _library_registry(

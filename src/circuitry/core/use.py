@@ -37,6 +37,7 @@ from .cancellation import (
 )
 from .child_templates import render_child_document, render_child_text
 from .document_check import structural_errors
+from .document_rules import broken_rules
 from .effect_identity import call_path, model_call, nested_container, step_label
 from .expect import (
     ExpectDef,
@@ -748,7 +749,7 @@ def _validate_inline_document(parsed: Any) -> tuple[bool, list[str]]:
     if "effects" not in parsed:
         return False, ["Inline orchestration is missing required 'effects' key."]
 
-    errors = structural_errors(parsed)
+    errors = structural_errors(parsed) or broken_rules(parsed, root_path=None)
     return (len(errors) == 0), errors
 
 
@@ -1480,7 +1481,10 @@ class UseRuntime:
         # file named on the command line — `cof check` on the parent never
         # loads it, and nothing else would before it runs.
         if self.defn.validate:
-            errors = structural_errors(child_orch)
+            errors = structural_errors(child_orch) or broken_rules(
+                child_orch, root_path=resolved_path, runtime=self.runtime_config,
+                came_in=self._came_in(),
+            )  # fmt: skip
             if errors:
                 raise ValueError(
                     f"Orchestration {resolved_path} validation failed:\n"

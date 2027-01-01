@@ -37,7 +37,7 @@ from .positions import (
 from .prompt_compose import all_effect_names
 from .state_ns import NAMESPACES, declared_input_names, root_effect_names
 
-__all__ = ["finding_of", "problems"]
+__all__ = ["finding_of", "lines_at", "problems"]
 
 #: The most mappings that ``<<`` brings into one, and how deep it is followed.
 _MAX_MERGED = 1000
@@ -106,9 +106,20 @@ def problems(
                     "document_path": path,
                     "span": _span_json(span),
                     "fix": fix and {"span": _span_json(fix[0]), "text": fix[1]},
+                    **({"way": [{"step": s, "what": w} for s, w in found.way]} if found.way else {}),
                 }
             )
     return result
+
+
+def lines_at(text: str, suffix: str, places: Iterable[str]) -> list[int | None]:
+    """The line, from 1, in which each of *places* (``rules[0]``) is in the document
+    *text*."""
+    document = _compose(text, suffix)
+    if document is None:
+        return [None for _ in places]
+    spans = [_placed(document, Finding("", "other", place), dict)[1] for place in places]
+    return [None if span is None else span.start.line + 1 for span in spans]
 
 
 def _compose(text: str, suffix: str) -> Document | None:

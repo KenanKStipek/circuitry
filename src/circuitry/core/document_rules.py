@@ -1,5 +1,6 @@
-"""Mistakes in the ``rules:`` of a document (#1318): a step that isn't there, and
-a ``when`` that is no condition on ``value``.
+"""The ``rules:`` of a document (#1318): mistakes in them, a step that isn't there or a
+``when`` that is no condition on ``value``, and whether they hold in every run
+(``circuitry.rules`` proves that).
 
 A name stands for every step of that name, also in the documents that this one
 uses; a path (``leaving.pay``) for one. Steps of an ``if`` or a loop without a
@@ -10,19 +11,22 @@ runs, any name can come up: nothing is said about one there.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .document_check import only_close_name
-from .document_text import Document
+from .document_text import Document, document_bytes, document_suffix
 from .finding import Finding, Replace, in_step
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
+    from .dynamic import DynamicDefinition
 
-__all__ = ["rule_errors"]
+__all__ = ["ProvenRules", "RuleProblem", "broken_rules", "prove_rules", "rule_errors"]
 
 #: The keys of a rule that name a step.
 _STEP_KEYS = ("step", "only_after", "always_after")
@@ -116,6 +120,137 @@ def _when_errors(expr: str, place: str) -> list[str]:
     except ValueError as exc:
         return [finding_of(exc)]
     return []
+
+
+@dataclass(frozen=True)
+class RuleProblem:
+    """A rule that a run can break, or that can't be decided before one."""
+
+    sentence: str
+    code: str
+    place: str
+    line: int | None
+    #: How a run breaks it: each step, and what happens there.
+    way: tuple[tuple[str, str], ...] = ()
+
+    def finding(self, label: str, code: str | None = None, place: str | None = None) -> Finding:
+        """As a sentence about the file *label*."""
+        where = f"{label}:{self.line}" if self.line is not None and label else self.place
+        return Finding(
+            f"{where}: {self.sentence}",
+            code or self.code,
+            self.place if place is None else place,
+            way=self.way,
+        )
+
+
+@dataclass(frozen=True)
+class ProvenRules:
+    """What is so of the rules of a document, in every run of it."""
+
+    broken: list[RuleProblem]
+    undecided: list[RuleProblem]
+    #: In the order of the document: each rule as a sentence, its line, and what is so.
+    rules: list[dict[str, Any]]
+
+
+def prove_rules(
+    orch: Mapping[str, Any],
+    root: DynamicDefinition,
+    *,
+    root_path: Document | None,
+    runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
+    registry: LibraryRegistry | None = None,
+    file_cache: dict[Path, bytes] | None = None,
+) -> ProvenRules:
+    """Goes through every way that *root*, which is *orch* compiled, leaves open.
+    :func:`rule_errors` has found nothing in it."""
+    from ..rules.proof import BROKEN, HOLDS, prove
+    from .problems import lines_at
+    from .rules_outline import document_outline
+
+    proven = ProvenRules([], [], [])
+    rules = orch.get("rules")
+    if not rules:
+        return proven
+    outline, made = document_outline(
+        root, rules, root_path=root_path, runtime=runtime, came_in=came_in,
+        registry=registry, file_cache=file_cache,
+    )  # fmt: skip
+    places = [f"rules[{index}]" for index in range(len(made))]
+    at: list[int | None] = [None for _ in places]
+    if root_path is not None:
+        text = document_bytes(root_path, file_cache).decode("utf-8")
+        at = lines_at(text, document_suffix(root_path), places)
+    for verdict, place, line in zip(prove(outline, made), places, at, strict=True):
+        says = {"rule": str(verdict.rule), "line": line, "result": verdict.result}
+        if verdict.result == HOLDS:
+            says["unless_stopped"] = verdict.unless_stopped
+        proven.rules.append(says)
+        if verdict.result == BROKEN:
+            width = max(len(step) for step, _ in verdict.way)
+            lines = [f"    {step:{width}}  {what}" for step, what in verdict.way]
+            sentence = "\n".join([f"this rule can be broken: {verdict.rule}", *lines])
+            way = tuple((step, what) for step, what in verdict.way)
+            proven.broken.append(RuleProblem(sentence, "broken-rule", place, line, way))
+        elif verdict.result != HOLDS:
+            sentence = f"this rule can't be proven: {verdict.rule} ({verdict.reason})"
+            proven.undecided.append(RuleProblem(sentence, "undecided-rule", place, line))
+    return proven
+
+
+#: What :func:`broken_rules` has found, by document, with the files that it has read.
+_FOUND: dict[tuple[str, str], tuple[dict[Path, bytes], list[str]]] = {}
+
+
+def broken_rules(
+    orch: Mapping[str, Any],
+    *,
+    root_path: Path | None,
+    runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
+) -> list[str]:
+    """What is wrong with the rules of a document that a run comes to: one that a
+    ``use`` step runs, or that a model has written. It is the same until one of the
+    files changes."""
+    if not orch.get("rules"):
+        return []
+    from ..cli.library_sources import child_confinement_root
+    from .compiler import compile_orchestration
+
+    def digest(file: Path) -> bytes:
+        try:
+            return hashlib.sha256(file.read_bytes()).digest()
+        except OSError:
+            return b""
+
+    settings = [(runtime or {}).get(key) for key in ("complexity", "library")]
+    whole = json.dumps([orch, settings], sort_keys=True, default=str)
+    key = (hashlib.sha256(whole.encode()).hexdigest(), str(root_path))
+    if key in _FOUND and all(digest(file) == was for file, was in _FOUND[key][0].items()):
+        return _FOUND[key][1]
+    read: dict[Path, bytes] = {}
+    where: dict[str, Any] = {
+        "root_path": root_path, "runtime": runtime, "came_in": came_in, "file_cache": read,
+    }  # fmt: skip
+    found = rule_errors(orch, **where)
+    if not found:
+        folder = root_path.parent if root_path is not None else None
+        try:
+            project = folder and child_confinement_root(folder, runtime=runtime, came_in=came_in)
+            root = compile_orchestration(
+                orch=dict(orch), document_dir=folder, confinement_root=project, trusted=True,
+                file_cache=read,
+            )  # fmt: skip
+        except Exception:
+            return []  # It can't run, and the run says why.
+        label = root_path.name if root_path is not None else ""
+        found = [each.finding(label) for each in prove_rules(orch, root, **where).broken]
+    while len(_FOUND) >= 64:
+        _FOUND.pop(next(iter(_FOUND)))
+    _FOUND[key] = ({file: digest(file) for file in read}, found)
+    return found
 
 
 class _Reader:

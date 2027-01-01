@@ -35,6 +35,7 @@ from .yaml_load import read_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
+    from .document_rules import RuleProblem
 
 
 class CycleDetected(ValueError):
@@ -593,6 +594,8 @@ class ChildProblem(NamedTuple):
     is_about_two_files: bool = False
     #: The key of that step with the path, if it is in the root itself.
     key: str | None = None
+    #: If one of the rules of that document is broken, or can't be decided.
+    rule: RuleProblem | None = None
 
 
 def check_use_path_children(
@@ -680,6 +683,7 @@ def check_use_path_children(
     from ..cli.orchestration_loader import load_orchestration_file
     from .compiler import compile_orchestration, unknown_concurrency_group_errors
     from .document_check import structural_errors
+    from .document_rules import prove_rules, rule_errors
     from .library_ref import LibraryRefError, build_registry, resolve_ref
     from .provider_names import unknown_tool_findings
     from .tool_param_check import tool_param_findings
@@ -717,7 +721,10 @@ def check_use_path_children(
         except LibrarySourceError:
             return False
 
-    def report(tolerant: bool, label: str, message: str) -> None:
+    def report(
+        tolerant: bool, label: str, message: str, rule: RuleProblem | None = None
+    ) -> None:
+        problem = ChildProblem(label, message, root_step[0], rule=rule)
         rkey = (label, message)
         already_error = reported.get(rkey)
         if already_error:
@@ -725,14 +732,14 @@ def check_use_path_children(
         if already_error is False:
             if not tolerant:
                 warnings[:] = [known for known in warnings if known[:2] != rkey]
-                failures.append(ChildProblem(label, message, root_step[0]))
+                failures.append(problem)
                 reported[rkey] = True
             return
         if tolerant:
-            warnings.append(ChildProblem(label, message, root_step[0]))
+            warnings.append(problem)
             reported[rkey] = False
         else:
-            failures.append(ChildProblem(label, message, root_step[0]))
+            failures.append(problem)
             reported[rkey] = True
 
     def visit(
@@ -885,6 +892,8 @@ def check_use_path_children(
                     continue
 
             report_tools(child_orch, resolved, effect_tolerant)
+            if check_validate:
+                report_rules(child_orch, resolved, effect_tolerant, child_came_in)
             visit(
                 child_orch,
                 child_document_dir,
@@ -909,6 +918,38 @@ def check_use_path_children(
                 + "\n".join(f"  - {error}" for error in errors),
             )
 
+    def report_rules(
+        orch: dict[str, Any], path: Path, tolerant: bool, came_in: Path | None
+    ) -> None:
+        """What a run that comes to this document would say of its ``rules:``."""
+        if not orch.get("rules"):
+            return
+        where: dict[str, Any] = {
+            "root_path": path, "runtime": runtime, "came_in": came_in, "file_cache": file_cache,
+        }  # fmt: skip
+        if errors := rule_errors(orch, **where):
+            report(
+                tolerant,
+                str(path),
+                f"Orchestration {path} validation failed:\n"
+                + "\n".join(f"  - {error}" for error in errors),
+            )
+            return
+        try:
+            root = compile_orchestration(
+                orch=orch, document_dir=path.parent, trusted=True, file_cache=file_cache,
+                confinement_root=child_confinement_root(
+                    path.parent, runtime=runtime, came_in=came_in
+                ),
+            )  # fmt: skip
+        except Exception:
+            return
+        proven = prove_rules(orch, root, **where)
+        for broken in proven.broken:
+            report(tolerant, str(path), broken.sentence, broken)
+        for doubt in proven.undecided:
+            report(True, str(path), doubt.sentence, doubt)
+
     def visit_entry(
         kind: str, value: str, folder: Path | None, tolerant: bool, came_in: Path | None
     ) -> None:
@@ -929,6 +970,7 @@ def check_use_path_children(
         seen_entries.add((str(found.path), tolerant))
         entry = load_orch(found.named, file_cache=file_cache)
         report_tools(entry, found.path, tolerant)
+        report_rules(entry, found.path, tolerant, found.came_in)
         for effect, effect_tolerant in _use_effects_by_tolerance(entry, tolerant=tolerant):
             named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
             kind, value = next((each for each in named if each[1]), ("", ""))

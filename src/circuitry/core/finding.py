@@ -57,6 +57,8 @@ PROBLEM_CODES: dict[str, str] = {
     "secret-reference": "a `{secret: ...}` is wrong, or in the wrong place",
     "secret-not-allowed": "this document may not name a secret",
     "unknown-step": "a rule names a step that isn't there",
+    "broken-rule": "a run can break a rule of the document",
+    "undecided-rule": "nobody can say before a run whether a rule of the document holds",
     "unknown-group": "a concurrency group that isn't configured",
     "invalid-config": "a setting is wrong, or the file it is in isn't used",
     "use-cycle": "documents use each other in a circle",
@@ -152,6 +154,8 @@ class Finding(str):
     #: The mistakes that the sentence puts together, each with its own place.
     #: Empty for one mistake.
     parts: tuple[Finding, ...]
+    #: For a rule that a run can break: how, as steps and what happens there.
+    way: tuple[tuple[str, str], ...]
 
     def __new__(
         cls,
@@ -164,6 +168,7 @@ class Finding(str):
         fix: Fix | None = None,
         mark: tuple[int, int] | None = None,
         parts: Iterable[Finding] = (),
+        way: Iterable[tuple[str, str]] = (),
     ) -> Finding:
         finding = super().__new__(cls, message)
         finding.code = code
@@ -173,6 +178,7 @@ class Finding(str):
         finding.fix = fix
         finding.mark = mark
         finding.parts = tuple(parts)
+        finding.way = tuple(way)
         return finding
 
     def __reduce__(self) -> tuple[type[str], tuple[str]]:
