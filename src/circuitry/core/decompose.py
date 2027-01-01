@@ -1121,8 +1121,11 @@ def _execute_in_store(
     """Compile and run *orch* against the already-built *child_store*."""
     from .compiler import compile_orchestration
     from .dynamic import DynamicRuntime
+    from .stand_in import with_stand_ins
 
-    root = compile_orchestration(orch=dict(orch), root_name="prime")
+    root = with_stand_ins(
+        compile_orchestration(orch=dict(orch), root_name="prime"), runtime_config
+    )
     # A child document run with `use` sees only its own declared prompts
     # (#396) — same contract here: `root.prompts`/`root.effect_names`, just
     # compiled from THIS plan's own dict, never the parent's, so a

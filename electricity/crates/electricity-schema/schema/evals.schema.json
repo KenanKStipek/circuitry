@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CircuitryEvals",
+  "description": "JSON Schema for the cases of `cof eval` (<document>.evals.yml): what goes into an orchestration, and what has to come out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["of", "cases"],
+  "properties": {
+    "of": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The orchestration that is measured: a path, from the folder of this file."
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "description": "What is tried, each with every model.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "expect"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Its name in the table. No two cases have the same."
+          },
+          "inputs": {
+            "type": "object",
+            "description": "The inputs of the run, as `cof run -e` gives them, but of any kind."
+          },
+          "expect": {
+            "description": "One condition in CEL on the state of the run, as in an `if`, or a list of which all have to hold.",
+            "type": ["string", "array"],
+            "minLength": 1,
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "stand_ins": {
+            "type": "object",
+            "description": "Stand-ins for this case. They win over those of the file."
+          }
+        }
+      }
+    },
+    "stand_ins": {
+      "type": "object",
+      "description": "Steps that don't run, by name, or by path (`group.step`) for one of several, and the value that each has instead."
+    },
+    "runs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Steps that do run, although they can do something outside of the run."
+    },
+    "until": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Each run ends after this step, so only what comes before it is measured."
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 5,
+      "description": "How often each case runs, with each model."
+    },
+    "enough": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.9,
+      "description": "The share of right answers that is good enough, for a case and for a model."
+    },
+    "models": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "The models to compare, each as `<adapter>/<model>`. `--model` is taken instead."
+    }
+  }
+}
