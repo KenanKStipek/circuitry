@@ -221,6 +221,38 @@ def test_an_answer_that_counts_is_removed_a_moment_after_its_question(
     assert not away.exists()
 
 
+def test_an_answer_that_was_taken_at_once_counts_however_slowly_it_is_removed(
+    run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = run.ask({"path": "prime.go"})
+    [waiting] = waiting_runs()
+    away = question.folder.with_name(f".{question.folder.name}")
+    put_first, unlink = folder_module._put_first, folder_module._unlink
+
+    def slowly(path: Path) -> None:
+        """A busy computer comes back to the run only much later."""
+        unlink(path)
+        if path.parent == away:
+            time.sleep(0.2)
+
+    def and_is_taken_at_once(folder: Path, name: str, data: dict[str, object]) -> bool:
+        assert put_first(folder, name, data)
+        taking.start()
+        # Whoever has sent it looks for the first time when a part of it has gone.
+        while (away / "question.json").exists() or not away.exists():
+            if away.exists() and not (away / "answer.json").exists():
+                break
+            time.sleep(0.001)
+        return True
+
+    taking = threading.Thread(target=question.take)
+    monkeypatch.setattr(folder_module, "_unlink", slowly)
+    monkeypatch.setattr(folder_module, "_put_first", and_is_taken_at_once)
+    assert send(waiting, waiting.questions[0], "yes", source="osi").kind == "taken"
+    taking.join()
+    assert not away.exists()
+
+
 def test_an_answer_that_was_there_in_time_counts_however_slowly_it_is_removed(
     run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch
 ) -> None:
