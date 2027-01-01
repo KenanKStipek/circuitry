@@ -3,6 +3,9 @@
 //! run need `STUDIO_TEST_ELECTRICITY=<its path>` or `STUDIO_TEST_COF=<its path>`, and do nothing
 //! without it.
 
+#[cfg(unix)]
+mod ending;
+
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -28,6 +31,14 @@ const RUN: &str = "0a1b2c3d-run";
 struct Desk {
     folder: tempfile::TempDir,
     places: Places,
+}
+
+/// No engine runs in these tests on Windows.
+#[cfg(unix)]
+impl Drop for Desk {
+    fn drop(&mut self) {
+        ending::end_runs(&self.places);
+    }
 }
 
 struct Page {
@@ -57,6 +68,8 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().canonicalize().unwrap().join("home");
         std::fs::create_dir(&home).unwrap();
+        #[cfg(unix)]
+        ending::also_from_outside(folder.path());
         Desk {
             places: Places::new(&home, |_| None),
             folder,
@@ -1091,7 +1104,7 @@ exit 1
                 let desk = Desk::new();
                 let document = ship(&desk);
                 let osi = Osi::new(&desk, engine, &path, &document);
-                let mut started = Started(osi.start(|engine, spec| engine.command(spec).unwrap()));
+                let mut started = osi.start(|engine, spec| engine.command(spec).unwrap());
                 let mut page = desk.open();
                 page.runs.show_list(true);
                 page.wait_for_a_question();
@@ -1128,8 +1141,7 @@ exit 1
                 let run_id = there.folder.file_name().unwrap().to_string_lossy();
                 // The Studio can be closed meanwhile.
                 let mut page = (signal == libc::SIGKILL).then_some(page);
-                let mut next =
-                    Started(osi.start(|engine, spec| engine.go_on_command(&run_id, spec)));
+                let mut next = osi.start(|engine, spec| engine.go_on_command(&run_id, spec));
                 assert!(wait_for("its end", || next.0.try_wait().unwrap()).success());
                 let page = page.get_or_insert_with(|| desk.open());
                 page.runs.show_list(true);
@@ -1164,7 +1176,7 @@ exit 1
             }
         }
 
-        fn start(&self, command: impl FnOnce(&dyn Engine, &RunSpec) -> Command) -> Child {
+        fn start(&self, command: impl FnOnce(&dyn Engine, &RunSpec) -> Command) -> Started {
             std::fs::write(self.document.with_file_name("config.json"), "{}").unwrap();
             let spec = RunSpec {
                 orchestration: self.document.to_path_buf(),
@@ -1186,7 +1198,7 @@ exit 1
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            let child = command.spawn().unwrap();
+            let child = Started(command.spawn().unwrap());
             let text = |path: PathBuf| path.to_string_lossy().into_owned();
             let run_id = || {
                 let events = std::fs::read_to_string(spec.events_path()).ok()?;
@@ -1198,7 +1210,7 @@ exit 1
                 orchestration: text(self.document.to_path_buf()),
                 config: None,
                 engine: self.engine.name().to_string(),
-                pid: child.id(),
+                pid: child.0.id(),
                 launcher: "osi".to_string(),
                 run_dir: text(spec.run_dir.clone()),
                 events: text(spec.events_path()),
@@ -1380,7 +1392,11 @@ exit 1
                 ("ship", Done),
                 ("hold", Skipped),
             ];
-            assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
+            // What was left out is known once the engine has written its state, a moment after it has
+            // told of the end.
+            page.wait("the steps at the end", |page| {
+                at_the_end(page) == with(&ended)
+            });
 
             // A run starts from one only as long as the state has it, and else it is said where.
             let from = |step: &str| {
@@ -1398,6 +1414,11 @@ exit 1
             // It is the run of these texts, whatever becomes of the files. Of a run that somebody
             // else started nobody has the texts.
             let its = desk.places.studio_state.join("runs").join(&run);
+            // The engine tells the end of a run before it has written its state.
+            wait_for("its state", || {
+                let state = std::fs::read_to_string(its.join("state.json")).ok()?;
+                serde_json::from_str::<serde_json::Value>(&state).ok()
+            });
             let elsewhere = desk.folder.path().join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
             for name in ["state.json", "events.jsonl"] {

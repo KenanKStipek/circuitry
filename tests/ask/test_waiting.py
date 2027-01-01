@@ -281,20 +281,38 @@ def test_whoever_sees_a_question_can_shut_the_computer_down(
 
     monkeypatch.setattr(folder_module, "put", puts)
     monkeypatch.setattr(os, "_exit", ends)
+    # What the branch says would be written just when the last words are read, and over them.
+    monkeypatch.setattr("circuitry.ask.waiting.say", lambda text: None)
     # A question that nobody closes would stay open for the tests after this one.
     monkeypatch.setattr(process_token(), "_outliving", {})
+    is_asked = threading.Event()
+
+    def waits() -> None:
+        # The signal can come before `submit` has returned.
+        assert is_asked.wait(SECONDS)
+        people.wait("prime.go", Question(form))
+
     with ThreadPoolExecutor(1) as pool, sigterm_as_interrupt():
-        with pytest.raises(_Ended, match="143"):
-            try:
-                asked = pool.submit(people.wait, "prime.go", Question(form)) if not on_main else None
-                if asked is None:
-                    people.wait("prime.go", Question(form))
-                time.sleep(SECONDS)
-            except KeyboardInterrupt:
-                pytest.fail("the signal has stopped the run")
-        assert not get_token().is_set()
-        assert "doc.yml is paused, not running: prime.go still waits for an answer." in capfd.readouterr().err
-        shutil.rmtree(questions)
+        asked = None if on_main else pool.submit(waits)
+        try:
+            with pytest.raises(_Ended, match="143"):
+                try:
+                    if on_main:
+                        people.wait("prime.go", Question(form))
+                    is_asked.set()
+                    # A signal that comes just before a sleep doesn't end it: only short ones.
+                    until = time.monotonic() + SECONDS
+                    while time.monotonic() < until:
+                        time.sleep(0.02)
+                except KeyboardInterrupt:
+                    pytest.fail("the signal has stopped the run")
+            assert not get_token().is_set()
+            assert "doc.yml is paused, not running: prime.go still waits for an answer." in capfd.readouterr().err
+        finally:
+            # In one step: once its files are gone, the run puts another one there. Also if something
+            # is wrong: the branch would wait for ever.
+            gone = questions.rename(questions.with_name("gone"))
+        shutil.rmtree(gone)
         if asked is not None:
             with pytest.raises(ValueError, match=FOLDER_REMOVED):
                 asked.result(SECONDS)
