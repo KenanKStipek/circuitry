@@ -1089,8 +1089,10 @@ exit 1
                 page.status_of(&run) == Some(ends)
             });
             // What somebody has stopped isn't meant to go on.
-            let left = look_at_all_runs_in(&desk.places.questions).unwrap();
-            assert_eq!(left.len(), usize::from(!is_stopped), "{left:?}");
+            wait_for("what is left of it", || {
+                let left = look_at_all_runs_in(&desk.places.questions).unwrap();
+                (left.len() == usize::from(!is_stopped)).then_some(())
+            });
         }
     }
 
