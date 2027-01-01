@@ -17,6 +17,7 @@ use crate::names;
 use crate::questions::epoch_ms;
 use crate::registry::{self, RealLiveness};
 use crate::render::Header;
+use crate::user_env::run_place_here;
 
 /// A run with a question open, or one that is paused.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -301,7 +302,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// How long it counts what was found out about the document of a paused run.
 const LOAD_AGAIN: Duration = Duration::from_secs(10);
 
-/// Why a paused run can't go on, as far as that shows without starting it.
+/// Why a paused run can't go on, as far as that shows without starting it. Its environment is the one
+/// of the place that this thread is in (`electricity_platform::run_place`).
 pub fn why_not_of(run: &WaitingRun) -> Option<CannotGoOn> {
     electricity::paused_run::why_not(run).map(CannotGoOn::Run)
 }
@@ -310,6 +312,7 @@ pub fn why_not_of(run: &WaitingRun) -> Option<CannotGoOn> {
 pub fn why_not_here(run: &WaitingRun) -> Option<CannotGoOn> {
     let engine = text(&run.data, "engine");
     let engine = || engine_that_goes_on(engine.as_deref(), is_installed);
+    let _place = run_place_here().enter();
     why_not_of(run).or_else(|| engine().err().map(CannotGoOn::Engine))
 }
 

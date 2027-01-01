@@ -18,6 +18,7 @@ use specta::Type;
 
 use crate::answer_form::{self, FieldDraft, Form, LookedAt};
 use crate::engine::{self, EngineName, write_private};
+use crate::library_consent::run_place;
 use crate::places::Places;
 use crate::run_folder::{RunFolder, own_name};
 use crate::run_reader::{Computer, RunFiles};
@@ -197,6 +198,16 @@ pub(crate) fn why_not(
     chosen: Option<&Path>,
 ) -> Option<CannotGoOn> {
     let engine = || engine_for(run, computer, chosen);
+    let about = AskingRun::of(run);
+    let mut place = run_place(computer, &about.works_in);
+    let live_state = about.live_state.unwrap_or_default();
+    let own = own_name(&computer.places, &live_state);
+    let own = own.and_then(|name| RunFolder::named(&computer.places, &name));
+    // It goes on with what the Studio gave it besides.
+    place
+        .variables
+        .extend(own.into_iter().flat_map(|own| own.note.variables));
+    let _place = place.enter();
     why_not_of(run).or_else(|| engine().err().map(CannotGoOn::Engine))
 }
 

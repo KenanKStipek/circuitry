@@ -9,9 +9,11 @@ use electricity_ask::folder::all_runs;
 use electricity_compiler::{CheckOptions, library, prepare_document};
 use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
+use electricity_platform::{environment::variable_name, run_place};
 use electricity_tools::programs_of_run::RUN_ID;
 use electricity_value::{Dict, Value};
 use electricity_vm::rewind::ended_in_try;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -142,6 +144,8 @@ pub enum WhyNot {
         /// What goes on all the same.
         command: String,
     },
+    /// Environment variables that its secrets and models need, and that it had.
+    VariablesNotSet(Vec<String>),
 }
 
 impl fmt::Display for WhyNot {
@@ -161,11 +165,66 @@ impl fmt::Display for WhyNot {
                 "{} has changed since. To go on all the same: {command}",
                 document.display()
             ),
+            WhyNot::VariablesNotSet(names) => match names.as_slice() {
+                [name] => write!(
+                    f,
+                    "It needs the environment variable {name}, which isn't set here."
+                ),
+                names => write!(
+                    f,
+                    "It needs these environment variables, which aren't set here: {}",
+                    names.join(", ")
+                ),
+            },
         }
     }
 }
 
-/// Why *run* can't go on, as far as that shows without starting it.
+/// What `run.json` has of the environment variables that a run has *needed*: the names of
+/// those that are set, and no value. One that never was set stops nobody later.
+pub(crate) fn variables_in_run_json(needed: &BTreeSet<String>) -> Option<(&'static str, Value)> {
+    let lacking = not_set(needed.iter());
+    let names = needed.iter().filter(|name| !lacking.contains(name));
+    let names: Vec<Value> = names.map(|name| Value::from(name.as_str())).collect();
+    (!names.is_empty()).then_some(("variables", Value::List(names)))
+}
+
+/// Those of *names* that aren't set where the run is ([`run_place`]).
+fn not_set<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let variables = run_place::variables();
+    let is_set = |name: &&String| {
+        let value = variables.get(&variable_name(name.to_string()));
+        value.is_some_and(|value| !value.is_empty())
+    };
+    names.filter(|name| !is_set(name)).cloned().collect()
+}
+
+/// What is missing here of [`variables_in_run_json`].
+fn lacks_variables(run: &WaitingRun) -> Option<WhyNot> {
+    let names = run.data.get(&Value::from("variables"));
+    let names = names.and_then(Value::as_list).unwrap_or_default();
+    let names: Vec<String> = names
+        .iter()
+        .filter_map(|name| Some(name.as_str()?.to_string()))
+        .collect();
+    let missing = not_set(names.iter());
+    (!missing.is_empty()).then_some(WhyNot::VariablesNotSet(missing))
+}
+
+/// Before anything of the run begins.
+///
+/// # Errors
+///
+/// If one that it needs isn't set.
+pub fn check_variables_of(run: &WaitingRun) -> Result<(), String> {
+    match lacks_variables(run) {
+        Some(why) => Err(format!("This run can't go on: {why}")),
+        None => Ok(()),
+    }
+}
+
+/// Why *run* can't go on, as far as that shows without starting it. The environment is the
+/// one of [`run_place`].
 pub fn why_not(run: &WaitingRun) -> Option<WhyNot> {
     let Ok(arguments) = arguments_of(run) else {
         return Some(WhyNot::NotSaved);
@@ -182,7 +241,7 @@ pub fn why_not(run: &WaitingRun) -> Option<WhyNot> {
     let stands_for = arguments.args.get(&Value::from("as"));
     let stands_for = stands_for.is_some_and(|path| path.as_str().is_some_and(|it| !it.is_empty()));
     if stands_for || !has_changed(&document, text_of(run, "document_hash")) {
-        return None;
+        return lacks_variables(run);
     }
     let id: String = text_of(run, "run_id").chars().take(8).collect();
     Some(WhyNot::DocumentHasChanged {

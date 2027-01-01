@@ -6,12 +6,15 @@ use crate::run::RunRequest;
 use electricity_ask::{Answers, Lines};
 use electricity_bytecode::Program;
 use electricity_compiler::Loaded;
-use electricity_compiler::questions::{questions_of, unknown_answer, without_answer};
+use electricity_compiler::questions::{
+    questions_of, unknown_answer, variables_for_secrets, without_answer,
+};
 use electricity_platform::errors::strerror;
 use electricity_platform::paths::written_by_python;
 use electricity_tools::programs_of_run::RUN_ID;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, IsTerminal, Read};
 use std::time::Duration;
 
@@ -72,6 +75,7 @@ pub(crate) fn about_the_run(
     label: Option<&str>,
     started_at: &str,
     document_hash: Value,
+    needed_variables: &BTreeSet<String>,
 ) -> Dict {
     let document = crate::out::python_path_str(&req.orchestration_path);
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -106,6 +110,7 @@ pub(crate) fn about_the_run(
     };
     about.push(("try_since", Value::from(try_since)));
     about.extend(within().map(|run| ("within", Value::from(run))));
+    about.extend(crate::paused_run::variables_in_run_json(needed_variables));
     about.extend([(
         "arguments",
         Value::Dict(req.arguments.clone().unwrap_or_default()),
@@ -121,6 +126,8 @@ pub(crate) struct Checked {
     pub(crate) may_ask: bool,
     /// If one that it uses, and that is only known when the run gets there, could.
     pub(crate) has_unseen: bool,
+    /// From which its secrets come.
+    pub(crate) variables: BTreeSet<String>,
 }
 
 /// The document that a run is of, and what is known of the run.
@@ -163,6 +170,7 @@ impl Asked<'_> {
             warning: None,
             may_ask: !questions.is_empty(),
             has_unseen: questions.has_unseen,
+            variables: variables_for_secrets(&questions, self.runtime),
         };
         if !answers.no_ask {
             return Ok(checked);

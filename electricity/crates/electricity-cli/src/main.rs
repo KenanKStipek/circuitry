@@ -44,7 +44,8 @@ use std::process::ExitCode;
 use electricity::CancellationToken;
 use electricity::from_step::{StepRange, remembered_set, source_file_error};
 use electricity::paused_run::{
-    WaitingRun, arguments_of, check_document_of, find_paused, state_file_of, work_in_its_folder,
+    WaitingRun, arguments_of, check_document_of, check_variables_of, find_paused, state_file_of,
+    work_in_its_folder,
 };
 use electricity::run::{DocumentText, RunRequest, RunResult, Signal};
 use electricity_config::LastRun;
@@ -2239,6 +2240,7 @@ fn begin_paused_run(run_args: &mut RunArgs) -> Result<Option<(WaitingRun, LastRu
     }
     let arguments = arguments_of(&paused)?;
     check_document_of(&paused, &run_args.orchestration)?;
+    check_variables_of(&paused)?;
     if let Some(setting) = arguments.unreplayable_setting() {
         return Err(format!(
             "That run used {setting}, which electricity doesn't have \u{2014} run `cof run \

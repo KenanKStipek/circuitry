@@ -621,6 +621,10 @@ impl Adapter for PerplexityAdapter {
         Some(self.reply_limit(timeout).told())
     }
 
+    fn key_variable(&self) -> Option<&str> {
+        self.cfg.key_variable()
+    }
+
     async fn check(&self) -> CheckResult {
         check_dependencies(&self.cfg)
     }

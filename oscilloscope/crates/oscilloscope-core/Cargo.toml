@@ -48,6 +48,8 @@ electricity-value = { path = "../../../electricity/crates/electricity-value" }
 unicode-width = "0.2"
 # theme: the folder of Circuitry's user config (`global_config_path`).
 electricity-config = { path = "../../../electricity/crates/electricity-config" }
+# user_env: where a run is that is started from here.
+electricity-platform = { path = "../../../electricity/crates/electricity-platform" }
 # theme: a theme file's own keys and colours, with the line of each.
 # "parse" alone: `to_toml` writes the two kinds of line a theme file
 # has itself. Builds two more crates, `toml` and `serde_spanned`; the
@@ -69,5 +71,4 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 electricity-json = { path = "../../../electricity/crates/electricity-json" }
-electricity-platform = { path = "../../../electricity/crates/electricity-platform" }
 insta = "1"

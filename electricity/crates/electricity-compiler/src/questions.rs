@@ -10,8 +10,10 @@ use crate::use_children::{
     trimmed_str_field, walk_effects,
 };
 use electricity_ask::{ANY_PASS, Answers, ReadOptions, did_you_mean, parts_after, read_form};
+use electricity_bytecode::secrets::secret_ref;
+use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// How many questions a message names.
@@ -60,6 +62,10 @@ pub struct Questions {
     plans_may_ask: bool,
     /// If a document is used that is only known when the run gets there.
     pub has_unseen: bool,
+    /// The secrets that the headers of its `http` steps name.
+    secrets: BTreeSet<String>,
+    /// The providers of its tool steps.
+    tools: BTreeSet<String>,
 }
 
 impl Questions {
@@ -80,6 +86,8 @@ impl Questions {
         let below = |rest: Vec<String>| [at.path.as_slice(), &rest].concat();
         self.plans_may_ask |= used.plans_may_ask;
         self.has_unseen |= used.has_unseen;
+        self.secrets.extend(used.secrets);
+        self.tools.extend(used.tools);
         self.unknown.extend(used.unknown.into_iter().map(below));
         self.asked
             .extend(used.asked.into_iter().map(|each| Question {
@@ -202,6 +210,11 @@ impl Walk<'_> {
                         .providers
                         .and_then(|given| given(&own.address.join(".")));
                     let provider = given.unwrap_or_else(|| text("provider").to_string());
+                    let provider = py_strip(&provider).to_lowercase();
+                    if provider == "http" {
+                        found.secrets.extend(named_in_headers(effect));
+                    }
+                    found.tools.insert(provider.clone());
                     if is_ask(&provider) {
                         found.asked.push(question(effect, own));
                     }
@@ -275,6 +288,41 @@ impl Walk<'_> {
     }
 }
 
+/// The names of the secrets in `params.headers` of *effect*.
+fn named_in_headers(effect: &Dict) -> Vec<String> {
+    let params = effect.get(&Value::from("params"));
+    let headers = params.and_then(|params| dict_get(params, "headers")?.as_dict());
+    let values = headers.into_iter().flat_map(|headers| headers.values());
+    values
+        .filter_map(|value| Some(secret_ref(value)?.name))
+        .collect()
+}
+
+/// The environment variables from which the secrets come that the documents of *questions*
+/// need. Where a step isn't known before it runs, it can need each of `runtime.secrets`.
+pub fn variables_for_secrets(questions: &Questions, runtime: Option<&Value>) -> BTreeSet<String> {
+    let entries = |key: &str| {
+        let entries = runtime.and_then(|runtime| dict_get(runtime, key)?.as_dict());
+        entries.into_iter().flat_map(|entries| entries.iter())
+    };
+    let of_tools = entries("plugins")
+        .filter(|(tool, _)| {
+            tool.as_str()
+                .is_some_and(|tool| questions.tools.contains(tool))
+        })
+        .filter_map(|(_, settings)| dict_get(settings, "env")?.as_dict())
+        .flat_map(|env| env.values())
+        .filter_map(|value| Some(secret_ref(value)?.name));
+    let needed: BTreeSet<String> = of_tools.chain(questions.secrets.iter().cloned()).collect();
+    let is_needed = |name: &Value| {
+        !questions.unknown.is_empty() || name.as_str().is_some_and(|name| needed.contains(name))
+    };
+    entries("secrets")
+        .filter(|(name, _)| is_needed(name))
+        .filter_map(|(_, secret)| Some(dict_get(secret, "env")?.as_str()?.to_string()))
+        .collect()
+}
+
 /// If *document* asks something, or lets a plan do it, those that it uses left
 /// aside.
 pub fn asks_itself(document: &Value) -> bool {
@@ -290,7 +338,7 @@ pub fn asks_itself(document: &Value) -> bool {
 }
 
 pub(crate) fn is_ask(provider: &str) -> bool {
-    electricity_value::pycompat::py_strip(provider).to_lowercase() == "ask"
+    py_strip(provider).to_lowercase() == "ask"
 }
 
 fn lets_a_plan_ask(effect: &Dict) -> bool {

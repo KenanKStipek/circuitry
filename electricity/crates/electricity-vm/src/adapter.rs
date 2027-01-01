@@ -296,6 +296,12 @@ pub trait Adapter {
         Vec::new()
     }
 
+    /// The environment variable with its key (`api_key_env` in Python), or None for an
+    /// adapter without one.
+    fn key_variable(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether this adapter accepts image inputs at all --
     /// `image_asset_warnings` (`runtime_shim.py:1610-1640`) warns once
     /// per run when a prompt attaches
