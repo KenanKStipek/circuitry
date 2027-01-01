@@ -1030,9 +1030,9 @@ class _Builder:
             )  # fmt: skip
             if found is None or found.outside or found.path in place.around:
                 return "its document can't be read before the run"
-            doc = load_orch(found.named, file_cache=self.file_cache)
-            where = (found.path.parent, found.came_in, (*place.around, found.path))
             key = found.path
+            doc = None if key in self._children else load_orch(found.named, file_cache=self.file_cache)
+            where = (found.path.parent, found.came_in, (*place.around, found.path))
         if key not in self._children:
             from ..cli.library_sources import child_confinement_root
 

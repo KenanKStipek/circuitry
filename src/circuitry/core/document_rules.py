@@ -271,6 +271,8 @@ class _Reader:
         file_cache: dict[Path, bytes] | None,
     ) -> None:
         self.runtime, self.registry, self.file_cache = runtime, registry, file_cache
+        #: A document that several steps use is read once.
+        self.read: dict[Path, dict[str, Any] | None] = {}
 
     def document(
         self,
@@ -336,7 +338,9 @@ class _Reader:
             )  # fmt: skip
             if found is None or found.outside or found.path in around:
                 break
-            child = load_orch(found.named, file_cache=self.file_cache)
+            if found.path not in self.read:
+                self.read[found.path] = load_orch(found.named, file_cache=self.file_cache)
+            child = self.read[found.path]
             if not child:
                 break
             return self.document(
