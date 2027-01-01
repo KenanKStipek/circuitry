@@ -112,7 +112,7 @@ def _without_repeats(lines: list[Line]) -> list[Line]:
 
 def _line(node: Node, what: str, detail: Any, shown: str) -> Line | None:
     if node.kind == "choice":
-        return Line(*node.fails) if what == "fails" else None
+        return Line(*node.fails[:2]) if what == "fails" else None
     if what == "left out":
         step = getattr(node.step, "steps", ())[detail]
         return Line(getattr(step, "shown", ""), "is left out, because another branch has failed")

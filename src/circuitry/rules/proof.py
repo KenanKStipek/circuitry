@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .graph import Graph
 from .moves import Move, Moves, State
@@ -180,23 +180,38 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
     times: dict[Source, int] = {}
     guessed: set[Source] = set()
     found: set[Source] = set()
-    #: The loops over a list that go on. Each of them says how long it is.
-    begun: set[int] = set()
+    lists: dict[Source, _List] = {}
+    #: The loops over a list that go on, with their passes so far.
+    begun: dict[int, int] = {}
     for move in way:
         said = move.said
         node = graph.nodes[said.node] if said.node >= 0 else None
         uses = [(use.source, use.times, use.is_guess) for use in said.uses]
-        if node is not None and node.kind in ("loop", "passes") and isinstance(node.step, Loop):
-            loop = node.step
-            if loop.condition is None and loop.items is None:
-                if said.node not in begun:
-                    uses.append((loop.source, 1, True))
-                begun.discard(said.node)
-                if said.what == "another pass":
-                    begun.add(said.node)
+        loop = node.step if node is not None and node.kind in ("loop", "passes") else None
+        if isinstance(loop, Loop) and loop.condition is None and loop.items is None:
+            if loop.source not in lists:
+                uses.append((loop.source, 1, True))
+            there = lists.setdefault(loop.source, _List())
+            there.loops += said.node not in begun
+            passes = begun.pop(said.node, 0)
+            if said.what == "another pass":
+                begun[said.node] = passes + 1
+                there.least = max(there.least, passes + 1)
+            elif said.what == "too long":
+                there.least = max(there.least, (loop.most or 0) + 1)
+            else:
+                there.lengths.add(int(said.detail or 0) if said.what == "passes" else passes)
+            if there.is_odd():
+                found.add(loop.source)
         elif node is not None and node.kind == "given":
-            # Two things in a list can be as different as they like, but not one.
-            uses = [use for use in uses if not use[2] or _item_of(use[0]) in (None, *graph.settled)]
+            for source, _, _ in uses:
+                # Two things in a list can be as different as they like. But the next loop
+                # over it finds the same ones.
+                if (of := _item_of(source)) in lists:
+                    lists[of].read_in.add(lists[of].loops)
+                    if len(lists[of].read_in) > 1:
+                        found.add(source)
+            uses = [use for use in uses if _item_of(use[0]) not in lists]
         if said.what in (FAILED, "fails"):
             begun.clear()  # It can be the end of any of them.
         for source, often, is_guess in uses:
@@ -205,6 +220,7 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
                 if isinstance(move.to[0], int):
                     times.pop(source, None)
                     guessed.discard(source)
+                    lists.pop(source, None)
                 continue
             times[source] = times.get(source, 0) + often
             if is_guess:
@@ -212,6 +228,20 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
             if source in guessed and (source is None or times[source] > 1):
                 found.add(source)
     return frozenset(found)
+
+
+@dataclass
+class _List:
+    """What the loops on a way say of a list that they go through."""
+
+    loops: int = 0
+    lengths: set[int] = field(default_factory=set)
+    least: int = 0
+    #: In which of the loops something in it was read.
+    read_in: set[int] = field(default_factory=set)
+
+    def is_odd(self) -> bool:
+        return len(self.lengths) > 1 or any(length < self.least for length in self.lengths)
 
 
 def _item_of(source: Source) -> Source:

@@ -106,7 +106,9 @@ class Moves:
 
     def _at_choice(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         yield Said(at, "goes well"), (), node.ok, known
-        yield Said(at, "fails"), (), node.failed, known
+        uses = tuple(Uses(cell, 1, True) for cell in node.fails[2])
+        if self.graph.with_open or self._is_allowed(uses):
+            yield Said(at, "fails", None, False, uses), (), node.failed, known
 
     def _at_mark(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         yield Said(at, node.what), (Event(node.step, node.what, node.roles),), node.ok, known

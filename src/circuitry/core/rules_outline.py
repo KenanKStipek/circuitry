@@ -353,14 +353,16 @@ class _Cell:
         )
 
     def every_answer(self, question: _Question, sure: bool) -> _Results:
-        """What it can say, whatever the value is. *sure*: of a value that there is."""
+        """What it can say, whatever the value is. *sure*: of one that a step gives."""
         if not self.is_followed:
             return _EITHER if sure else _UNSURE if self.is_readable else _ANYTHING
-        return frozenset(
+        values = self.values if sure else self.candidates()
+        found = frozenset(
             self.answer(question, value)
-            for value in self.candidates()
+            for value in values
             if not (sure and isinstance(value, _Assumed))
         )
+        return found - {"raises"} if self.is_readable else found
 
     def kind_of(self, value: Any) -> int:
         """The number of the values that every question answers like *value*."""
@@ -909,7 +911,7 @@ class _Builder:
     ) -> Condition:
         if mode == "cel":
             return self.condition(expr or "", strict, place)
-        return Condition(True, (), lambda _: frozenset({"yes", "no", "fails"}))
+        return Condition(True, (), lambda *_: frozenset({"yes", "no", "fails"}))
 
     def conditional(
         self, effect: ConditionalDefinition, path: str, shown: str, place: _Place

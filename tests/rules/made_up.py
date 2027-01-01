@@ -456,7 +456,7 @@ def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool, w
     """Where the model doesn't offer what the run did, or None if it always does."""
     root, _, builder = outline_of(document, [])
     cells = {cell.number: cell for cell in builder.cells.values()}
-    moves = Moves(Graph(root, None, passes=8, follow_all=True, with_stops=with_stop))
+    moves = Moves(Graph(root, None, passes=8, follow_all=True, with_stops=with_stop, with_open=True))
 
     # A step that a stop has cut off has no end in the events.
     begun = [each.path for each in seen if each.what == BEGINS]

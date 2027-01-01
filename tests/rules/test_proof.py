@@ -101,7 +101,7 @@ def test_an_answer_is_followed_into_the_question_about_it() -> None:
     # Here, somebody can say something else.
     asks = ask("approve", "yes", "no")
     asks["params"]["other"] = True
-    assert way([asks, other], AFTER_YES)[0] == "approve gives something else"
+    assert way([asks, other], AFTER_YES)[0] == 'approve gives "another text"'
 
 
 def test_a_field_of_an_answer_is_followed() -> None:
@@ -350,14 +350,18 @@ def test_a_prompt_that_a_model_may_take_apart() -> None:
 
 
 def test_a_condition_that_can_t_be_followed_goes_both_ways() -> None:
-    big = when("size(state.prime.approve.value) > 2", step("pay"))
-    assert way([ask("approve", "yes", "no"), big], AFTER_YES)[-1] == (
-        "pay runs, and the last result of approve wasn't so"
-    )
-    odd = {**AFTER, "when": "value.size() > 2"}
-    found = say([ask("approve", "yes", "no"), step("pay")], odd)
+    well = "state.prime.check.meta.exit_code == 0"
+    steps = [step("check"), when(well, step("approve")), when(well, step("pay"))]
+    found = say(steps, AFTER)
+    # Nobody knows that it goes the same way twice.
     assert found.result == UNDECIDED
-    assert "value.size() > 2" in found.reason
+    assert found.reason == "nobody can say before a run whether this can happen"
+    assert [" ".join(line) for line in found.way] == [
+        "if the condition is false", "if the condition is true",
+        "pay runs, and approve hasn't ended before",
+    ]  # fmt: skip
+    # Once, it can go as it likes.
+    assert way([step("check"), when(well, step("pay"))], AFTER)[0] == "if the condition is true"
 
 
 def test_there_is_a_limit() -> None:
@@ -426,7 +430,9 @@ def test_what_comes_again_and_again_is_there_once() -> None:
         "pay the same 19 more times",
         "pay runs for the 22nd time",
     ]
+    each = {"each": {"in": "input.y", "as": "y"}}
     inner = loop(step("pay"), name="four", max_iterations=4, **each)
+    each = {"each": {"in": "input.x", "as": "x"}}
     found = way([loop(inner, name="all", **each)], {"step": "pay", "at_most": 20})
     assert found[:6] == [
         "all a pass begins",

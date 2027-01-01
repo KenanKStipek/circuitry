@@ -38,6 +38,9 @@ __all__ = ["Graph", "Node"]
 ENDED_WELL, ENDED_FAILED, ENDED_STOPPED, LEFT_OUT = "well", "failed", "stopped", "left out"
 
 
+_Failure = tuple[str, str, tuple[int, ...]]
+
+
 @dataclass
 class Node:
     #: end, choice, begin, run, mark, if, set, given, loop, passes, tree, gate, open
@@ -69,8 +72,9 @@ class Node:
     skips: bool = False
     reads: tuple[int, ...] = ()
     dead: tuple[int, ...] = ()
-    #: The step at a choice that fails there, and what happens to it.
-    fails: tuple[str, str] = ("", "")
+    #: The step at a choice that fails there, what happens to it, and the values that
+    #: have to be so for it.
+    fails: _Failure = ("", "", ())
     given: Given | None = None
 
 
@@ -105,7 +109,7 @@ class Graph:
     def __post_init__(self) -> None:
         self._cells: dict[int, int] = {}
         self._inside: dict[int, tuple[bool, bool]] = {}
-        self._fails: dict[int, tuple[str, str] | None] = {}
+        self._fails: dict[int, _Failure | None] = {}
         self._needed: set[int] = set()
         self._kept: dict[int, bool] = {}
         self._find_needed()
@@ -167,24 +171,24 @@ class Graph:
             self._kept[id(effect)] = kept
         return kept
 
-    def first_failure(self, effect: Effect) -> tuple[str, str] | None:
+    def first_failure(self, effect: Effect) -> _Failure | None:
         """The first step that can make *effect* fail, and how, if there is one."""
         if id(effect) not in self._fails:
             self._fails[id(effect)] = self._first_failure(effect)
         return self._fails[id(effect)]
 
-    def _first_failure(self, effect: Effect) -> tuple[str, str] | None:
+    def _first_failure(self, effect: Effect) -> _Failure | None:
         if isinstance(effect, Off):
             return None
         if isinstance(effect, Step):
             can_fail = effect.can_fail and (self.with_open or effect.surely_fails)
-            return (effect.shown, "fails") if can_fail and not effect.absorbs else None
+            return (effect.shown, "fails", ()) if can_fail and not effect.absorbs else None
         if isinstance(effect, Use) and not self.with_open and not effect.absorbs:
             if any(False in answer.passes for answer in effect.answers):
-                return effect.shown, "fails"
+                return effect.shown, "fails", ()
             return self.first_failure(effect.child)
         if isinstance(effect, (Use, Open)):
-            return None if effect.absorbs else (effect.shown, "fails")
+            return None if effect.absorbs else (effect.shown, "fails", ())
         if isinstance(effect, Group):
             if effect.absorbs:
                 return None
@@ -192,13 +196,11 @@ class Graph:
             # An `if` takes only the failure of its question, a loop all of them.
             if isinstance(effect, Loop):
                 return None
-        elif isinstance(effect, Loop) and effect.too_long:
-            return effect.shown, "its list is longer than max_iterations"
-        elif effect.condition is not None and (
-            effect.condition.by_model or (self.with_open and _can_fail(effect.condition))
-        ):
+        elif isinstance(effect, Loop) and effect.too_long and self.with_open:
+            return effect.shown, "its list is longer than max_iterations", ()
+        elif effect.condition is not None and _can_fail(effect.condition, not self.with_open):
             what = "question" if effect.condition.by_model else "condition"
-            return effect.shown, f"the {what} fails"
+            return effect.shown, f"the {what} fails", effect.condition.reads
         return next((name for c in _children(effect) if (name := self.first_failure(c))), None)
 
     # -- nodes ---------------------------------------------------------------------
@@ -247,7 +249,7 @@ class Graph:
                 ok = self._choice(name, here)
         return ok
 
-    def _choice(self, fails: tuple[str, str] | None, to: _Exits) -> int:
+    def _choice(self, fails: _Failure | None, to: _Exits) -> int:
         if fails is None:
             return to.ok
         return self._add(Node("choice", ok=to.ok, failed=to.failed, stop=to.stop, fails=fails))
@@ -660,7 +662,7 @@ def _cells_in(effect: Effect) -> list[int]:
     return found
 
 
-def _can_fail(condition: Condition | None) -> bool:
-    if condition is None:
-        return False
-    return "fails" in condition.outcomes(tuple(UNKNOWN for _ in condition.reads))
+def _can_fail(condition: Condition, sure: bool) -> bool:
+    if sure and not condition.by_model and (condition.guesses or sum(condition.weights) > 1):
+        return False  # One question about one value can be answered by it as it likes.
+    return "fails" in condition.outcomes(tuple(UNKNOWN for _ in condition.reads), sure)
