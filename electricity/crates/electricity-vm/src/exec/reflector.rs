@@ -128,7 +128,7 @@ pub(crate) async fn execute_reflector(
             .map(|iteration| Start {
                 iteration,
                 planning: false,
-                rest: Resume::Saved,
+                rest: resume.clone(),
                 is_placed: false,
             });
             if start.is_none() {

@@ -6,7 +6,7 @@ import signal
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
@@ -39,25 +39,36 @@ from .expect import expect_attempts
 from .label import render_effect_label
 from .prompt import PromptDefinition, PromptRuntime
 from .resume import (
+    CUT_OFF,
+    FAILED_BRANCHES,
     Cursor,
+    EndedBefore,
     RegionResume,
     Resume,
     ResumeMode,
     begin_step,
     can_go_on,
     effect_completed_ok,
+    failure_to_hand_on,
     forget_effects,
     forget_ends,
+    forget_ends_below,
     forget_unnamed_record,
     forget_unnamed_records,
     has_writes,
+    is_from_before,
+    is_over,
     is_question,
+    note_cut_off,
     note_writer,
+    of_earlier_try,
     own_node,
     restarting,
     saved_unnamed_record,
     sort_notes,
     start_writes,
+    try_since,
+    written_again,
 )
 from .scope import SeenFromBranches, enter_container
 from .stop_after import RegionStop, RunStopped, stop_after
@@ -79,8 +90,8 @@ class _TreeResume(RegionResume):
     """A ``flow: tree`` group's branches: those that are *kept* are reused as they are,
     whatever is saved of them. A run that starts in one of them reuses no other."""
 
-    def __init__(self, resume: Resume, kept: frozenset[int]) -> None:
-        super().__init__(resume)
+    def __init__(self, resume: Resume, runtime_config: Mapping[str, Any], kept: frozenset[int]) -> None:
+        super().__init__(resume, runtime_config)
         self._kept = kept
 
     def reuses(self, index: int, node: Any) -> bool:
@@ -105,13 +116,14 @@ class TreeExecutionError(RuntimeError):
             # about, not the wrapper's. A process's non-zero exit reads as
             # the `RuntimeError` it is a subclass of (#963).
             original = err.__cause__ or err
-            type_name = (
-                RuntimeError.__name__
-                if isinstance(original, ProcessExitError)
-                else type(original).__name__
-            )
-            parts.append(f"  [{i}] {type_name}: {err}")
+            parts.append(f"  [{i}] {_shown_type(original)}: {err}")
         return "\n".join(parts)
+
+
+def _shown_type(exc: BaseException) -> str:
+    if isinstance(exc, EndedBefore):
+        return exc.shown_type
+    return RuntimeError.__name__ if isinstance(exc, ProcessExitError) else type(exc).__name__
 
 
 
@@ -373,6 +385,8 @@ class DynamicRuntime:
         # branch its saved node took when its condition selects that branch
         # again (#573).
         self.resume = resume
+        #: Whether a step has begun, and isn't only reused.
+        self._has_run = False
 
     def execute(
         self,
@@ -398,6 +412,9 @@ class DynamicRuntime:
         had_finished = self.resume is True and effect_completed_ok(dyn)
         if not self.resume:
             forget_unnamed_records(dyn)
+        since = try_since(self.runtime_config) if self.resume is True else None
+        if since is None:
+            meta.pop(FAILED_BRANCHES, None)
 
         meta.update(
             {
@@ -414,6 +431,7 @@ class DynamicRuntime:
             }
         )
         meta.pop("finally_error", None)
+        meta.pop(CUT_OFF, None)
 
         if self.defn.flow not in ("chain", "tree"):
             meta["error"] = f"Unsupported flow: {self.defn.flow}"
@@ -540,7 +558,7 @@ class DynamicRuntime:
                     # past it last time, so this run must too). A disabled
                     # effect doesn't count: it's a deterministic no-op this run
                     # regardless of resume, not a sign the position is stale.
-                    region = RegionResume(self.resume)
+                    region = RegionResume(self.resume, self.runtime_config)
                     stop = RegionStop(
                         self.runtime_config,
                         region,
@@ -671,7 +689,7 @@ class DynamicRuntime:
                                 saved = saved_effect_node(
                                     effect, store=child_store, record_key=str(idx)
                                 )
-                                is_completed = effect_completed_ok(saved)
+                                is_completed = is_over(saved, since)
                                 if is_completed or self._goes_on_without_a_name(effect, saved):
                                     for region_name in region_effect_names([effect]):
                                         if region_name in child_store.state:
@@ -685,12 +703,25 @@ class DynamicRuntime:
                                     forget_unnamed_record(dyn, str(idx))
                                 continue
                             existing = child_store.state.get(branch_name)
-                            if effect_completed_ok(existing):
+                            if is_over(existing, since):
                                 isolated_stores[idx].state[branch_name] = existing
                             elif existing is not None and (can_go_on(effect) or is_question(effect)):
                                 # It goes on inside, as in a chain. A copy: the other
                                 # branches show the state with this node in it meanwhile.
                                 isolated_stores[idx].state[branch_name] = deepcopy(existing)
+
+                    failed_before: set[int] = set()
+                    has_begun: set[int] = set()
+                    if since is not None:
+                        for idx, failure in self._failed_before(child_store, begin_again, since):
+                            failed_before.add(idx)
+                            if not (tree_errors and self.defn.stop_on_error):
+                                tree_errors.append(self._of_branch(idx, failure))
+                        has_begun = {
+                            idx
+                            for idx, effect in enumerate(self.defn.effects)
+                            if self._has_begun(effect, store=child_store, index=idx, since=since)
+                        }
 
                     # An empty tree runs nothing, like an empty chain;
                     # ThreadPoolExecutor itself refuses max_workers=0. Unset
@@ -741,6 +772,8 @@ class DynamicRuntime:
                     stop_event = (
                         threading.Event() if self.defn.stop_on_error else None
                     )
+                    if stop_event is not None and tree_errors:
+                        stop_event.set()
 
                     with live_ctx:
                         # Deliberately not ``with ThreadPoolExecutor(...) as
@@ -793,6 +826,9 @@ class DynamicRuntime:
                             # dispatch for why (#370).
                             with nested_container(child_store, None):
                                 for idx, effect in enumerate(self.defn.effects):
+                                    if idx in failed_before:
+                                        store.fire_branch_settled(self.defn.name)
+                                        continue
                                     # One `deferred_signal_region` around both
                                     # the submit and recording its future
                                     # (#555 follow-up): `submit_with_
@@ -811,10 +847,14 @@ class DynamicRuntime:
                                             ctx=tree_ctx,
                                             index=idx,
                                             region=_TreeResume(
-                                                False if idx in begin_again else self.resume, kept_branches
+                                                False if idx in begin_again else self.resume,
+                                                self.runtime_config,
+                                                kept_branches,
                                             ),
                                             tree_stopped=tree_stopped,
+                                            # One that had begun goes on, whatever has failed.
                                             stop_event=stop_event,
+                                            is_begun=idx in has_begun,
                                             tracker=tree_tracker,
                                         )
                                         all_submitted.append(future)
@@ -960,6 +1000,7 @@ class DynamicRuntime:
                             # tree it actually names, not a '.finally.' segment that
                             # isn't really there (issue #272).
                             label=self.defn.name,
+                            since=since,
                         )
                 except BaseException as fe:
                     finally_exc = fe
@@ -999,11 +1040,13 @@ class DynamicRuntime:
                 # `--until`: unfinished and without an error, so that `--resume`
                 # goes on from here.
                 dyn["value"] = None
+                meta.pop(FAILED_BRANCHES, None)
                 store.fire_effect_complete(self.defn.name, dyn)
                 raise stopped
 
             if body_exc is not None:
                 dyn["value"] = False
+                note_cut_off(meta, body_exc)
                 meta["error"] = _error_text(body_exc)
                 if finally_exc is not None:
                     # The body's own failure is reported as-is; a finally
@@ -1012,10 +1055,13 @@ class DynamicRuntime:
                     meta["finally_error"] = _error_text(finally_exc)
             elif finally_exc is not None:
                 dyn["value"] = False
+                note_cut_off(meta, finally_exc)
                 meta["error"] = _error_text(finally_exc)
             else:
                 dyn["value"] = True
 
+            if CUT_OFF not in meta:  # Such a group can still go on.
+                meta.pop(FAILED_BRANCHES, None)
             meta["completed_at"] = _now_iso()
             # Balances the start fired above, on every exit — success, a body
             # failure, a finally failure, or both.
@@ -1112,7 +1158,7 @@ class DynamicRuntime:
                 question,
                 store=store.child(self.defn.name),
                 ctx=store.state,
-                region=RegionResume(False),
+                region=RegionResume(False, self.runtime_config),
                 index=index,
             )
         except Exception as e:
@@ -1123,6 +1169,8 @@ class DynamicRuntime:
         finally:
             pop_bare_effect_scope(scope)
         node["value"] = failure is None
+        if failure is not None:
+            note_cut_off(meta, failure)
         meta["error"] = None if failure is None else _error_text(failure)
         meta["completed_at"] = _now_iso()
         store.fire_effect_complete(self.defn.name, node)
@@ -1153,6 +1201,8 @@ class DynamicRuntime:
         this thread promptly enough to run its pending handler (#385
         follow-up) — see that function's own docstring.
         """
+        if self.defn.stop_on_error and tree_errors:
+            return  # Only the first failure counts, and that was before the restart.
         for future in as_completed_promptly(futures):
             idx = futures[future]
             try:
@@ -1161,13 +1211,7 @@ class DynamicRuntime:
                 # Name the failing child's path, same as chain flow does
                 # (#289), so a tree container's own meta.error is a
                 # breadcrumb into the child either way.
-                effect_path = self._effect_path(
-                    effect=self.defn.effects[idx], index=idx
-                )
-                wrapped = RuntimeError(f"{effect_path}: {e}")
-                wrapped.__cause__ = e
-                copy_signal_outranked_tag(e, wrapped)
-                tree_errors.append(wrapped)
+                tree_errors.append(self._of_branch(idx, e))
                 if self.defn.stop_on_error:
                     # stop_event (set in _execute_branch) is what actually
                     # keeps a freed worker from picking up the next queued
@@ -1194,6 +1238,47 @@ class DynamicRuntime:
             if self.defn.stop_on_error and tree_errors:
                 break
 
+    def _of_branch(self, index: int, exc: Exception) -> RuntimeError:
+        path = self._effect_path(effect=self.defn.effects[index], index=index)
+        wrapped = RuntimeError(f"{path}: {exc}")
+        wrapped.__cause__ = exc
+        copy_signal_outranked_tag(exc, wrapped)
+        return wrapped
+
+    def _failed_before(
+        self, store: Store, begin_again: set[int], since: str
+    ) -> list[tuple[int, EndedBefore]]:
+        """The branches that had failed before the restart, in the order in which they did.
+        *store* is that of the group. Those that *begin_again* aren't among them."""
+        meta = store.record_node["meta"]
+        noted = meta.get(FAILED_BRANCHES)
+        noted = [each for each in noted if isinstance(each, dict)] if isinstance(noted, list) else []
+        types = {each.get("at"): str(each.get("type")) for each in noted}
+        order = {at: number for number, at in enumerate(types)}
+        found = []
+        for idx, effect in enumerate(self.defn.effects):
+            if idx in begin_again:
+                continue
+            failure = failure_to_hand_on(
+                effect, saved_effect_node(effect, store=store, record_key=str(idx)), since
+            )
+            if failure is not None:
+                failure.shown_type = types.get(idx, failure.shown_type)
+                found.append((idx, failure))
+        found.sort(key=lambda each: order.get(each[0], len(order)))
+        # Those that begin again can fail again.
+        meta[FAILED_BRANCHES] = [
+            {"at": idx, "type": failure.shown_type} for idx, failure in found
+        ]
+        if not found:
+            del meta[FAILED_BRANCHES]
+        return found
+
+    def _has_begun(self, effect: EffectDef, *, store: Store, index: int, since: str) -> bool:
+        saved = saved_effect_node(effect, store=store, record_key=str(index))
+        meta = saved.get("meta") if isinstance(saved, dict) else None
+        return bool(meta) and not of_earlier_try(meta, since)
+
     @staticmethod
     def _raise_what_stopped(futures: Sequence[Future[Any]]) -> None:
         """Raise the stop that ended one of *futures*, which are all done, in place of
@@ -1214,6 +1299,7 @@ class DynamicRuntime:
         child_store: Store,
         ctx: dict[str, Any],
         label: str | None = None,
+        since: str | None = None,
     ) -> None:
         """Run *effects* in sequence, stopping at the first failure.
 
@@ -1221,7 +1307,9 @@ class DynamicRuntime:
         always runs sequentially regardless of this dynamic's own
         ``flow``, and (unlike the chain-flow body, which inlines its own
         positional ``cof run --resume`` skip logic in ``execute()``)
-        never skips via resume — see the ``resume_active=False`` below.
+        never skips via ``--resume``). *since*: after a restart, the run goes on in this
+        dynamic. If no step of the body ran, it had been in this ``finally:``
+        already, and the steps that had ended don't run again.
         ``label`` overrides the wrapped error's path prefix, defaulting to
         this dynamic's own name — see ``_effect_path``. A ``finally``
         effect writes into the same child_store namespace as the body, so
@@ -1229,25 +1317,43 @@ class DynamicRuntime:
         ``.finally`` segment, which wouldn't match the real state tree).
         """
         container_name = label or self.defn.name
-        for name in sorted(region_effect_names(effects)):
-            note_writer(child_store, name, "finally")
+        names = region_effect_names(effects)
+        goes_on = since is not None and not self._has_run
+        for name in sorted(names):
+            note_writer(child_store, name, "finally", goes_on=goes_on)
+        # Whose end a node has can't be told if another step writes it, too.
+        unsure = written_again(self.defn.effects, effects)
+        region = RegionResume(goes_on, self.runtime_config)
+        if self.resume and not goes_on:
+            # Those that ended did so before the body went on.
+            self._forget_cleanup(names - unsure, child_store)
+        elif goes_on and since is not None:
+            # An earlier try did these. Cleanup runs again in each one.
+            old = {name for name in names if is_from_before(child_store.state.get(name), since)}
+            self._forget_cleanup(old - unsure, child_store)
         for idx, effect in enumerate(effects):
             effect_path = self._effect_path(
                 effect=effect, index=idx, container_name=container_name
             )
             try:
-                # `cof run --resume` (#330) never skips a `finally:` effect
-                # — this helper's only remaining caller — even if its node
-                # already completed OK in the prior run: cleanup (stopping
-                # a server, releasing a lock) must run again every time the
-                # body finishes, not just the first time it ever ran.
-                self._execute_effect(
+                # `cof run --resume` (#330) never skips a `finally:` effect, even
+                # if its node already completed OK in the prior run: cleanup
+                # (stopping a server, releasing a lock) must run again every time
+                # the body finishes, not just the first time it ever ran.
+                if region.asks_nodes and region_effect_names([effect]) & unsure:
+                    region.ran()
+                outcome = self._execute_effect(
                     effect,
                     store=child_store,
                     ctx=ctx,
-                    region=RegionResume(False),
+                    region=region,
                     index=idx,
-                    )
+                    forgets=lambda at=idx + 1: self._forget_cleanup(
+                        region_effect_names(effects[at:]) - unsure, child_store
+                    ),
+                )
+                if outcome == "ran":
+                    region.ran()
             except Exception as e:
                 wrapped = RuntimeError(f"{effect_path}: {e}")
                 copy_signal_outranked_tag(e, wrapped)
@@ -1255,6 +1361,11 @@ class DynamicRuntime:
             finally:
                 if store.on_write:
                     store.on_write(store.root_state)
+
+    @staticmethod
+    def _forget_cleanup(names: Collection[str], store: Store) -> None:
+        """No step of a ``finally:`` with one of these *names* has ended yet."""
+        forget_ends_below(store, {name: store.state.get(name) for name in sorted(names)})
 
     def _branches_that_share_a_name(self) -> set[int]:
         """The branches of a tree that have a step's name in common with another one. The
@@ -1309,6 +1420,7 @@ class DynamicRuntime:
         region: RegionResume,
         tree_stopped: list[int],
         stop_event: threading.Event | None = None,
+        is_begun: bool = False,
         tracker: _TreeStatus | None = None,
     ) -> None:
         """Run one tree branch, then republish its isolated store.
@@ -1329,7 +1441,7 @@ class DynamicRuntime:
         dequeued the work item (so cancel_futures can no longer stop it)
         the instant cancellation is requested.
         """
-        if stop_event is not None and stop_event.is_set():
+        if stop_event is not None and stop_event.is_set() and not is_begun:
             return
         get_token().check()
         until = stop_after(self.runtime_config)
@@ -1349,7 +1461,11 @@ class DynamicRuntime:
         except RunStopped:
             # The other branches finish; the dynamic stops after them.
             tree_stopped.append(index)
-        except Exception:
+        except Exception as e:
+            with store._lock:
+                # Before the state is handed over that has the end of the branch.
+                failed = store.record_node["meta"].setdefault(FAILED_BRANCHES, [])
+                failed.append({"at": index, "type": _shown_type(e)})
             if until is not None and until.take():
                 tree_stopped.append(index)
             if stop_event is not None:
@@ -1374,6 +1490,7 @@ class DynamicRuntime:
         check_use_input_change: bool = True,
         record_key: str | None = None,
         question_only: bool = False,
+        forgets: Callable[[], None] | None = None,
     ) -> str:
         """Execute a single effect within the dynamic.
 
@@ -1398,7 +1515,8 @@ class DynamicRuntime:
 
         *record_key* is where an unnamed ``if`` or loop keeps its record in
         this dynamic's node (``core.resume.start_unnamed_record``); None for
-        a ``finally:`` effect, which no resume ever skips.
+        a ``finally:`` effect. *forgets* is for such a one, too: a run that goes on in the
+        ``finally:`` still has to do those after it.
         """
         # Local imports to avoid circular imports at module load time
         from .conditional import ConditionalDefinition, ConditionalRuntime
@@ -1451,7 +1569,7 @@ class DynamicRuntime:
         if (
             is_use
             and check_use_input_change
-            and region.asks_nodes
+            and region.asks_inputs
             and effect_completed_ok(existing_node)
         ):
             from .use import use_rerun_for_changed_inputs
@@ -1468,6 +1586,7 @@ class DynamicRuntime:
                 timeout_seconds=self.timeout_seconds,
             )
 
+        region.raise_if_failed(effect, existing_node)
         if region.reuses(index, existing_node) and not use_inputs_changed:
             if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
                 line = (
@@ -1482,7 +1601,12 @@ class DynamicRuntime:
         effective_resume = begin_step(
             store, effect, record_key, effective_resume, runtime_config=self.runtime_config
         )
-        if region.asks_nodes and self.defn.flow == "chain" and not is_report:
+        if not is_report:
+            self._has_run = True
+        if forgets is not None:
+            if region.asks_nodes and not is_report:
+                forgets()
+        elif region.asks_nodes and self.defn.flow == "chain" and not is_report:
             forget_ends(self.defn.effects, index + 1, store=store)
 
         if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:

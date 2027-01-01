@@ -90,7 +90,7 @@ from ..core.provider_names import (
 )
 from ..core.reflector import INNER_DOCUMENTS_KEY
 from ..core.report import build_report_payload
-from ..core.resume import Cursor, drop_bad_writes
+from ..core.resume import AFTER_RESTART_KEY, Cursor, drop_bad_writes
 from ..core.rewind import (
     RewindError,
     Rewound,
@@ -175,6 +175,7 @@ from .kept_steps import changed_documents, nothing_to_do
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
+from .paused_run import as_finished
 from .profiles import (
     HOST_KEYS,
     ProfileSettings,
@@ -1178,6 +1179,9 @@ def run(req: RunRequest) -> RunResult:
             # over a hash that only matters for a *future* --resume.
             document_hash = None
         started_at = _now_iso()
+        try_since: str | None = None
+        if req.goes_on_with is not None:
+            try_since = str(req.goes_on_with.data.get("try_since") or "")
         earlier = state["runtime"].get("last_run")
         earlier_run_id = earlier.get("run_id") if isinstance(earlier, dict) else None
         state["runtime"]["last_run"] = {
@@ -1495,9 +1499,9 @@ def run(req: RunRequest) -> RunResult:
                 req.until_path,
                 cursor=rewound.cursor if rewound is not None else (),
                 from_path=req.from_path or (req.set_values[0][0] if req.set_values else None),
-                state=state,
-                resume=req.resume,
-                load_child=load_child,
+                state=state if try_since is None else as_finished(state, try_since),
+                    resume=req.resume,
+                    load_child=load_child,
             )
             if problem is not None:
                 raise RewindError(problem)
@@ -1622,6 +1626,8 @@ def run(req: RunRequest) -> RunResult:
                     "cwd": os.path.abspath(os.curdir),
                     "started_at": started_at,
                     **({"done_since": done_since} if done_since else {}),
+                    # What had failed before this is from an earlier try (`--resume`).
+                    "try_since": started_at if try_since is None else try_since,
                     **({"within": within} if within else {}),
                     "arguments": dict(req.arguments or {}),
                 },
@@ -1668,6 +1674,7 @@ def run(req: RunRequest) -> RunResult:
                     questions_in(without_disabled(rest, switched_off)),
                     answers,
                     finished=state if req.resume else {},
+                    since=try_since,
                 )
                 if warning is not None:
                     warnings.append(warning)
@@ -1863,6 +1870,8 @@ def run(req: RunRequest) -> RunResult:
         if until is not None:
             runtime_config[STOP_AFTER_KEY] = until
         runtime_config[INNER_DOCUMENTS_KEY] = totals_accumulator.documents
+        if try_since is not None:
+            runtime_config[AFTER_RESTART_KEY] = try_since
         runtime = DynamicRuntime(
             root_def,
             adapter=adapter,

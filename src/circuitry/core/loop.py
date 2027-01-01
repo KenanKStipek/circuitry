@@ -57,12 +57,14 @@ from .resume import (
     is_parallel,
     nested_record_key,
     next_number,
+    note_cut_off,
     note_writer,
     own_node,
     saved_unnamed_record,
     sort_notes,
     start_unnamed_record,
     start_writes,
+    try_since,
 )
 from .scope import SeenFromBranches, enter_container, place_node
 from .scope import local_writes as _local_writes_state
@@ -518,20 +520,26 @@ class LoopRuntime:
                 # on the run that produced it, so it is correctly absent here
                 # even though iter_<N> itself holds some finished-looking
                 # children (#270 F5).
-                prior_completed = meta.get("completed_passes")
-                prior_set = (
-                    {i for i in prior_completed if isinstance(i, int)}
-                    if isinstance(prior_completed, list)
-                    else set()
-                )
-                idx = 0
-                while idx in prior_set:
-                    resume_from = idx + 1
-                    idx += 1
-                if resume_from > 0:
-                    completed_indices.extend(range(resume_from))
-                    iteration_count = resume_from
-                    last_completed = resume_from - 1
+                prior = {
+                    field: {i for i in passes if isinstance(i, int)}
+                    for field in ("completed_passes", "failed_passes")
+                    if isinstance(passes := meta.get(field), list)
+                }
+                prior_completed = prior.get("completed_passes", set())
+                prior_failed: set[int] = set()
+                goes_past_a_failure = self.defn.on_error == "continue"
+                if goes_past_a_failure and try_since(self.runtime_config) is not None:
+                    # Nobody has asked for another try of these.
+                    prior_failed = prior.get("failed_passes", set())
+                while resume_from in prior_completed or resume_from in prior_failed:
+                    resume_from += 1
+                failed_passes.extend(sorted(i for i in prior_failed if i < resume_from))
+                completed_indices.extend(sorted(i for i in prior_completed if i < resume_from))
+                # A failed pass that runs again hasn't failed any more.
+                _write_passes(meta, completed_indices, failed_passes)
+                if completed_indices:
+                    iteration_count = len(completed_indices)
+                    last_completed = completed_indices[-1]
                     prev_writes = _local_writes_state(
                         node[f"iter_{last_completed}"], frozenset(), self._body_names()
                     )
@@ -1211,6 +1219,9 @@ class LoopRuntime:
                                 if self.defn.on_error == "break":
                                     break
                                 # continue: skip this iteration
+                                # As above: a run that is killed goes on after it.
+                                if meta is not None:
+                                    _write_passes(meta, completed_indices, failed_passes)
                         else:
                             termination_reason = "collection_exhausted"
 
@@ -1461,6 +1472,9 @@ class LoopRuntime:
                             if self.defn.on_error == "break":
                                 break
                             # continue: skip this iteration
+                            # As above: a run that is killed goes on after it.
+                            if meta is not None:
+                                _write_passes(meta, completed_indices, failed_passes)
                             iteration_count += 1
                 finally:
                     _progress_cm.__exit__(None, None, None)
@@ -1553,6 +1567,7 @@ class LoopRuntime:
                     _forget_passes_after(node, last_begun)
             error_text = str(e) if isinstance(e, Exception) else _error_text(e)
             if meta:
+                note_cut_off(meta, e)
                 meta["error"] = error_text
                 meta["completed_at"] = _now_iso()
                 # Whatever passes this call did complete before the
@@ -1574,6 +1589,7 @@ class LoopRuntime:
                     }
                 self._link_last(node, last_completed)
             if record is not None:
+                note_cut_off(record, e)
                 record["error"] = error_text
                 record["completed_at"] = _now_iso()
             if is_named and self.defn.name:
@@ -2096,7 +2112,7 @@ Answer (yes/no):"""
 
         body_indent = "  " * (self.depth + 1)
         executed: list[dict[str, Any]] = []
-        region = RegionResume(resume)
+        region = RegionResume(resume, self.runtime_config)
         # A pass of a loop without a name leaves nothing that a resume reuses.
         stop = RegionStop(
             self.runtime_config,
@@ -2187,7 +2203,7 @@ Answer (yes/no):"""
             use_inputs_changed = False
             if (
                 is_use
-                and region.asks_nodes
+                and region.asks_inputs
                 and effect_completed_ok(existing_node)
             ):
                 from .use import use_rerun_for_changed_inputs
@@ -2204,6 +2220,7 @@ Answer (yes/no):"""
                     timeout_seconds=self.timeout_seconds,
                 )
 
+            region.raise_if_failed(effect, existing_node, by_name=True)
             if region.reuses(body_idx, existing_node) and not use_inputs_changed:
                 if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
                     _console.print(

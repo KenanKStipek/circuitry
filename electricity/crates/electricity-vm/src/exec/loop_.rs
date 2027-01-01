@@ -8,6 +8,7 @@
 //! -- every pass here always starts at index 0.
 
 use super::condition_model::Judgement;
+use super::ended::note_cut_off;
 use super::resume::{Level, RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
 use super::tree_passes::TreePasses;
@@ -30,7 +31,7 @@ use electricity_value::{IntValue, Value};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use indexmap::IndexMap;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -64,8 +65,8 @@ struct RunState {
     /// Its number.
     placed_pass: Option<u32>,
     placed_tree: Option<PlacedTree>,
-    /// `--resume`: a `flow: tree` loop goes on where an earlier run left it.
-    goes_on: bool,
+    /// What the loop itself was told: a pass that goes on is told the same.
+    resume: Resume,
     /// `--until`'s step ended in the pass before, as its last one; false if the
     /// loop's question isn't asked any more.
     stopping: Option<bool>,
@@ -138,7 +139,7 @@ impl RunState {
         if Some(index) != resume_pass {
             return Resume::No;
         }
-        self.placed.clone().unwrap_or(Resume::Saved)
+        self.placed.clone().unwrap_or_else(|| self.resume.clone())
     }
 
     /// A pass failed: whether `--until`'s step was in it.
@@ -345,18 +346,23 @@ pub(crate) async fn execute_loop(
     if resume_eligible {
         let meta = meta.as_ref().expect("resume_eligible implies is_named");
         let node = node.as_ref().expect("resume_eligible implies is_named");
-        let prior_completed = pass_numbers(store, meta, "completed_passes");
-        let prior_set: HashSet<u32> = prior_completed.into_iter().collect();
-        let mut idx = 0u32;
-        while prior_set.contains(&idx) {
-            resume_from = idx + 1;
-            idx += 1;
+        let prior = |field: &str| -> BTreeSet<u32> {
+            pass_numbers(store, meta, field).into_iter().collect()
+        };
+        let prior_completed = prior("completed_passes");
+        // After a restart, nobody has asked for another try of these.
+        let goes_past_a_failure = matches!(op.on_error, OnError::Continue);
+        let prior_failed = match goes_past_a_failure && resume.is_after_restart() {
+            true => prior("failed_passes"),
+            false => BTreeSet::new(),
+        };
+        while prior_completed.contains(&resume_from) || prior_failed.contains(&resume_from) {
+            resume_from += 1;
         }
-        if resume_from > 0 {
-            kept_passes.extend(0..resume_from);
-            if let Ok(Some(last_iter)) =
-                store.child(node, &key(&format!("iter_{}", resume_from - 1)))
-            {
+        kept_passes.extend(prior_completed.range(..resume_from));
+        kept_failed.extend(prior_failed.range(..resume_from));
+        if let Some(last) = kept_passes.last() {
+            if let Ok(Some(last_iter)) = store.child(node, &key(&format!("iter_{last}"))) {
                 resume_prev_writes = Some(local_writes_of(&last_iter, &HashSet::new(), &own_names));
             }
         }
@@ -475,10 +481,14 @@ pub(crate) async fn execute_loop(
     state.completed_indices = kept_passes;
     state.passes_before = passes_before;
     state.failed_passes = kept_failed.clone();
+    if let (true, Some(meta)) = (resume_eligible, &meta) {
+        // A failed pass that runs again hasn't failed any more.
+        state.write_passes(store, meta);
+    }
     state.noted = noted;
     state.pass_n = pass_n;
     state.placed = placed.as_ref().map(|placed| placed.rest.clone());
-    state.goes_on = resume.is_saved();
+    state.resume = resume.clone();
     state.placed_pass = placed.as_ref().map(|placed| placed.pass);
     state.placed_tree = placed.filter(|_| tree).map(|placed| PlacedTree {
         placed,
@@ -573,6 +583,9 @@ pub(crate) async fn execute_loop(
         );
         store.set_leaf(node, key("value"), Value::Dict(value_map));
 
+        if let Err(error) = &outcome {
+            note_cut_off(store, meta, error);
+        }
         if let Some(err_text) = &error_text {
             store.set_leaf(meta, key("error"), Value::Str(err_text.clone()));
         }
@@ -589,6 +602,9 @@ pub(crate) async fn execute_loop(
         link_last(store, node, state.last_completed);
     }
     if let Some(record) = &state.record {
+        if let Err(error) = &outcome {
+            note_cut_off(store, record, error);
+        }
         if let Some(text) = error_text {
             store.set_leaf(record, key("error"), Value::Str(text));
         }
@@ -1639,6 +1655,7 @@ async fn execute_body<'a>(
             body_ops,
         )
         .await
+        .and_then(super::ExecOutcome::handed_on)
         {
             Ok(outcome) => {
                 if outcome == super::ExecOutcome::Ran {
@@ -1814,6 +1831,10 @@ async fn run_each_chain<'a>(
                         loop_progress(idx + 1, Some(total), t0.elapsed().as_secs_f64()),
                     );
                 }
+                if let (OnError::Continue, Some(m)) = (on_error, meta) {
+                    // As above: a run that is killed goes on after it.
+                    state.write_passes(store, m);
+                }
                 observer.write();
                 match on_error {
                     OnError::Fail => {
@@ -1885,7 +1906,7 @@ async fn run_each_tree<'a>(
             placed,
             kept_failed,
         }) => TreePasses::start_from(store, write_parent, meta, capped, &placed.keep, kept_failed),
-        None if state.goes_on => TreePasses::go_on(store, write_parent, meta, capped),
+        None if state.resume.is_saved() => TreePasses::go_on(store, write_parent, meta, capped),
         None => TreePasses::start(store, write_parent, meta, capped),
     });
     let kept: HashSet<u32> = match (&placed, &passes) {
@@ -1994,6 +2015,7 @@ async fn run_each_tree<'a>(
         let mut in_flight = FuturesUnordered::new();
 
         let (noted, passes_place) = (&state.noted, &state.passes_place);
+        let state = &*state;
         let launch = |idx: u32| {
             let branch_root = &branches[idx as usize];
             let item = &capped[idx as usize];
@@ -2001,7 +2023,7 @@ async fn run_each_tree<'a>(
                 Some(tree) if tree.placed.pass == idx => tree.placed.rest.clone(),
                 Some(_) => Resume::No,
                 None => match &passes {
-                    Some(passes) if passes.begun.contains(&idx) => Resume::Saved,
+                    Some(passes) if passes.begun.contains(&idx) => state.resume.clone(),
                     _ => Resume::No,
                 },
             };
@@ -2655,6 +2677,10 @@ async fn run_while<'a>(
                             t0.elapsed().as_secs_f64(),
                         ),
                     );
+                }
+                if let (OnError::Continue, Some(m)) = (on_error, meta) {
+                    // As above: a run that is killed goes on after it.
+                    state.write_passes(store, m);
                 }
                 observer.write();
                 match on_error {

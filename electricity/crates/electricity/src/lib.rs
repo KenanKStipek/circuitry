@@ -2500,10 +2500,17 @@ pub async fn run_orchestration_with_config(
     }
 
     // `--from`, `--set` and `--until` (#1106): before anything is asked or run.
+    let resume = match (req.resume, &req.goes_on_with) {
+        (true, Some(paused)) => {
+            electricity_vm::Resume::AfterRestart(paused_run::try_since(paused).into())
+        }
+        (true, None) => electricity_vm::Resume::Saved,
+        (false, _) => electricity_vm::Resume::No,
+    };
     let begin = from_step::prepare(
         &req.steps,
         &set_values,
-        req.resume,
+        resume,
         &store,
         &program,
         &runtime_config_value,
@@ -2608,6 +2615,10 @@ pub async fn run_orchestration_with_config(
         overrides,
         still_runs: &taken,
         saved: saved.as_ref(),
+        try_since: req
+            .goes_on_with
+            .as_ref()
+            .map(|paused| paused_run::try_since(paused).to_string()),
     };
     let (may_ask, keeps_state) = match asked.check(&answers) {
         Ok(checked) => {

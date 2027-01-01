@@ -14,6 +14,7 @@ pub mod conditional;
 pub(crate) mod decision;
 pub mod disabled;
 pub mod dynamic;
+pub(crate) mod ended;
 pub(crate) mod live_scope;
 pub mod loop_;
 pub(crate) mod noted;
@@ -34,6 +35,7 @@ use crate::{
 };
 use electricity_bytecode::{LeafKind, NodeKind, Op, Region};
 use electricity_value::Value;
+use ended::{CUT_OFF, REFUSED};
 use indexmap::IndexMap;
 use resume::Resume;
 use std::future::Future;
@@ -81,10 +83,22 @@ pub(crate) fn error_for_document(runtime_config: &Value, error: String) -> Strin
 /// that actually dispatched (named or not: `_execute_effect`'s own
 /// `return "reported" if is_report else "ran"` names every report, not
 /// only an unnamed one) -- is [`ExecOutcome::NotRan`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ExecOutcome {
     Ran,
     NotRan,
+    /// It had failed before the restart, with this error, and nothing had taken that.
+    HadFailed(VmError),
+}
+
+impl ExecOutcome {
+    /// What had failed before the restart fails again, where the step stands.
+    pub(crate) fn handed_on(self) -> Result<ExecOutcome, VmError> {
+        match self {
+            ExecOutcome::HadFailed(error) => Err(error),
+            outcome => Ok(outcome),
+        }
+    }
 }
 
 /// A recursive async executor's own return type -- every container
@@ -642,6 +656,7 @@ pub(crate) fn execute_op<'a>(
     Box::pin(async move {
         let reused = resume == Resume::Reused;
         observer.step_begins();
+        let own_place = place.clone();
         let outcome = dispatch_op(
             op,
             store,
@@ -658,15 +673,18 @@ pub(crate) fn execute_op<'a>(
             list,
         )
         .await;
+        if matches!(outcome, Err(VmError::Refused { .. })) {
+            ended::note_refusal(store, parent, op, own_place.as_ref());
+        }
         // As cof hands the state over after each step, whether it failed or not: also the
         // end of an `if` or a loop without a name. One that is reused has changed nothing.
-        if !matches!(outcome, Ok(ExecOutcome::NotRan)) {
+        if !matches!(outcome, Ok(ExecOutcome::NotRan | ExecOutcome::HadFailed(_))) {
             observer.write();
         }
         if let (Some(stop), Some(_)) = (frame.stop_after(), &op.name) {
             let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
             let ended = match &outcome {
-                Ok(ExecOutcome::Ran) => true,
+                Ok(ExecOutcome::Ran | ExecOutcome::HadFailed(_)) => true,
                 // A step that is reused doesn't end in this run.
                 Ok(ExecOutcome::NotRan) => op.enabled == is_report && !reused,
                 Err(error) => !error.is_fatal(),
@@ -698,6 +716,7 @@ fn dispatch_op<'a>(
 ) -> BoxExecOutcomeFuture<'a> {
     let mut resume = resume;
     let asks_nodes = resume.is_saved();
+    let asks_inputs = check_use_input_change && !resume.is_after_restart();
     Box::pin(async move {
         // Wired now (`core/
         // dynamic.py::DynamicRuntime._execute_effect`'s own single
@@ -754,10 +773,10 @@ fn dispatch_op<'a>(
         // first too).
         if resume.is_saved() {
             if let (None, Some(place)) = (&op.name, &place) {
-                if unnamed::saved_record(store, place, op)
-                    .is_some_and(|record| unnamed::record_completed_ok(store, &record))
-                {
-                    return Ok(ExecOutcome::NotRan);
+                if let Some(record) = unnamed::saved_record(store, place, op) {
+                    if let Some(ended) = ended::outcome(store, op, &record, &resume) {
+                        return Ok(ended);
+                    }
                 }
             }
             if let Some(name) = &op.name {
@@ -767,9 +786,14 @@ fn dispatch_op<'a>(
                     noted::SavedStep::WrittenOver => return Ok(ExecOutcome::NotRan),
                     noted::SavedStep::Node(existing) => Some(existing),
                 };
-                if let Some(existing) = existing.filter(|node| effect_completed_ok(store, node)) {
+                let meta = |node: &NodeRef| store.child(node, &key("meta")).ok().flatten();
+                let ended = existing.and_then(|node| {
+                    let ended = ended::outcome(store, op, &meta(&node)?, &resume)?;
+                    Some((node, ended))
+                });
+                if let Some((existing, ended)) = ended {
                     let use_op = match &op.kind {
-                        NodeKind::Leaf(leaf) if check_use_input_change => match leaf.as_ref() {
+                        NodeKind::Leaf(leaf) if asks_inputs => match leaf.as_ref() {
                             LeafKind::Use(use_op) => Some(use_op),
                             _ => None,
                         },
@@ -786,7 +810,7 @@ fn dispatch_op<'a>(
                         None => false,
                     };
                     if !use_inputs_changed {
-                        return Ok(ExecOutcome::NotRan);
+                        return Ok(ended);
                     }
                 }
             }
@@ -827,6 +851,8 @@ fn dispatch_op<'a>(
             if let Some(meta) = meta {
                 pop_leaf(&meta, "disabled");
                 pop_leaf(&meta, "edited");
+                pop_leaf(&meta, REFUSED);
+                pop_leaf(&meta, CUT_OFF);
             }
         }
         // Only an `if` or a loop without a name keeps a record of its own.

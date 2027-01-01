@@ -326,15 +326,21 @@ class _Player:
                 saved["input"]["items"] = case.items
                 state.write_text(json.dumps(saved))
                 seen["changed list"] += 1
-            if case.on_error != "fail" and pick.random() < 0.3:
+            # After a kill, what had failed isn't tried again.
+            if case.on_error != "fail" and how[0] == "doc.yml" and pick.random() < 0.3:
                 for step in broken:
                     (work / f"broken-{step}").unlink()
                 broken = set()
         else:
+            failed = bool(broken)
             if case.on_error == "fail":
                 for step in broken:
                     (work / f"broken-{step}").unlink()
             code = self.play(engines[-1], *how)
+            if code == 1 and case.on_error == "fail" and how[0] == "--resume" and failed:
+                # The run ends with what had failed before the kill. Somebody tries again.
+                seen["ended with a failure from before"] += 1
+                code = self.play(engines[-1], *self.left()[0])
             assert code == 0
         self.check(seen)
         return seen

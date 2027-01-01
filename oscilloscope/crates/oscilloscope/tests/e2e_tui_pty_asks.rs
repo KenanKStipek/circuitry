@@ -217,11 +217,16 @@ fn a_opens_the_form_of_the_selected_run_and_every_key_is_the_forms() {
     assert_eq!(answer_text(&wait_for_the_answer(&first)), "plan");
     first.take();
     wait_for(&captured, &["who asks · 2 of 2"]);
-    // Somebody else is faster.
+    // Somebody else is faster, and osi has seen whose answer waits before the run takes it: it
+    // looks at the question again (every 30 ms) before it shows another key.
     let runs = look_at_runs_in(&home.path().join("questions")).unwrap();
     let mut second = second;
     second.send(Value::from("me"), "terminal").unwrap();
-    std::thread::sleep(Duration::from_millis(400));
+    send_bytes(&mut master, b"late\r");
+    wait_for(&captured, &["hasn't looked at an earlier answer"]);
+    std::thread::sleep(Duration::from_millis(100));
+    send_bytes(&mut master, b"comer");
+    wait_for(&captured, &["latecomer"]);
     second.take();
     wait_for(&captured, &["who was answered in the terminal"]);
     assert_eq!(runs.len(), 1);

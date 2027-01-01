@@ -31,6 +31,10 @@ finished is recorded in the enclosing group's ``meta.unnamed`` (#1116, see
 would. An unnamed loop that didn't finish still runs from its first pass: all
 its passes write the same nodes, so what an unfinished one left can't be told
 from what the pass before it left.
+
+A run that goes on after a restart (``AFTER_RESTART_KEY``) isn't another try: nobody has
+asked for one. There, what had ended with an error counts as finished, too. If nothing had
+taken that error, it is raised again where the step stands (``failure_to_hand_on``).
 """
 
 from __future__ import annotations
@@ -51,10 +55,14 @@ if TYPE_CHECKING:
     from .use import UseDefinition
 
 __all__ = [
+    "AFTER_RESTART_KEY",
     "BEGAN_AGAIN_KEY",
+    "CUT_OFF",
+    "FAILED_BRANCHES",
     "RESUME_MODES",
     "WRITTEN_OVER",
     "Cursor",
+    "EndedBefore",
     "RegionResume",
     "Resume",
     "ResumeMode",
@@ -64,17 +72,24 @@ __all__ = [
     "can_go_on",
     "drop_bad_writes",
     "effect_completed_ok",
+    "failure_to_hand_on",
     "forget_effects",
+    "forget_ends_below",
     "forget_unnamed_record",
     "forget_unnamed_records",
+    "has_ended",
     "has_writes",
     "has_writes_for",
+    "is_from_before",
+    "is_over",
     "is_parallel",
     "is_question",
     "last_write",
     "nested_record_key",
     "next_number",
+    "note_cut_off",
     "note_writer",
+    "of_earlier_try",
     "of_pass",
     "own_node",
     "place_order",
@@ -85,6 +100,7 @@ __all__ = [
     "start_writes",
     "started_at",
     "take_back",
+    "try_since",
     "writes_of",
     "written_again",
 ]
@@ -100,6 +116,18 @@ RESUME_MODES: tuple[ResumeMode, ...] = ("continue", "restart")
 #: again: why, for a person who has answered a question in there.
 BEGAN_AGAIN_KEY = "_began_again"
 
+#: In the runtime configuration of a run that goes on after a restart, where another one was
+#: killed (``cof answer``). ``--resume`` of a run that has ended doesn't have it: somebody
+#: tries that again. Only ``RegionResume`` and what is around it ask for this. Its value is
+#: the time at which this try began: what had failed earlier has to be done again, and the
+#: run hadn't got to it when it was killed (``try_since``).
+AFTER_RESTART_KEY = "_after_restart"
+
+#: In the ``meta`` of a ``flow: tree`` group that isn't over: which of its branches have
+#: failed, in this order, and with what type of exception. The group's own text has both, and
+#: the nodes of the branches have neither. A run that goes on after a restart needs it.
+FAILED_BRANCHES = "failed_branches"
+
 #: A pass in a loop's node.
 _PASS = re.compile(r"iter_[0-9]+\Z")
 #: Where an effect stands in its group (``nested_record_key``).
@@ -108,9 +136,14 @@ _PLACE = re.compile(
 )
 _MAX_N = 2**53
 
+#: In the ``meta`` of a container, or the record of one without a name, whose ``error`` isn't
+#: a failure: a signal or a limit had stopped the run in there. It has a ``completed_at``,
+#: too, but steps of it still have to be done.
+CUT_OFF = "cut_off"
+
 #: What a node's ``meta`` says of a step that didn't run: a profile had disabled it, or
-#: ``--set`` gave it its value.
-_MARKS = ("disabled", "edited")
+#: ``--set`` gave it its value. Or that electricity couldn't run it, or that it was cut off.
+_MARKS = ("disabled", "edited", "refused", CUT_OFF)
 
 #: The node of a step that had ended when a later one of the same name began, and that
 #: no step has seen since (``own_node``).
@@ -144,13 +177,21 @@ class Cursor:
 Resume = bool | Cursor
 
 
+class EndedBefore(RuntimeError):
+    """The failure of a step that had ended before the restart."""
+
+    #: What the text of a ``flow: tree`` group calls it, if several of its branches fail.
+    shown_type = RuntimeError.__name__
+
+
 class RegionResume:
     """Which effects of one list are reused: the ``effects`` of a chain, a
     branch or the body of a pass. The one place that says it for all three."""
 
-    def __init__(self, resume: Resume) -> None:
+    def __init__(self, resume: Resume, runtime_config: Mapping[str, Any]) -> None:
         self._cursor = resume if isinstance(resume, Cursor) and resume else None
         self._active = resume is True
+        self._try_since = try_since(runtime_config) if self._active else None
 
     @property
     def set_at(self) -> int | None:
@@ -164,11 +205,29 @@ class RegionResume:
         """Whether each node is still asked if it finished."""
         return self._active
 
+    @property
+    def asks_inputs(self) -> bool:
+        """Whether a finished ``use`` runs again if it gets other inputs now."""
+        return self._active and self._try_since is None
+
+    def raise_if_failed(self, effect: Any, node: Any, *, by_name: bool = False) -> None:
+        """If *effect* had failed before the restart, and its ``on_error`` hadn't taken that,
+        fail as it did, without running it. *by_name*: its name is in front of the text, as
+        a branch and a pass have it."""
+        since = self._try_since
+        failure = None if since is None else failure_to_hand_on(effect, node, since)
+        if failure is None:
+            return
+        name = getattr(effect, "name", None)
+        if by_name and name:
+            raise RuntimeError(f"{name}: {failure}") from failure
+        raise failure
+
     def reuses(self, index: int, node: Any) -> bool:
         """Whether effect *index* is reused. With None for its *node*: whether it is
         whatever is saved of it, so that not even ``enabled: false`` takes it away."""
         if self._cursor is None:
-            return self._active and effect_completed_ok(node)
+            return self._active and is_over(node, self._try_since)
         at = self._cursor.level["at"]
         return bool(index < at or index == self.set_at)
 
@@ -266,6 +325,76 @@ def effect_completed_ok(node: Any) -> bool:
     if not isinstance(meta, dict):
         return False
     return bool(meta.get("completed_at")) and not meta.get("error")
+
+
+def try_since(runtime_config: Mapping[str, Any]) -> str | None:
+    """Since when a run that goes on after a restart is at it. None for any other run."""
+    since: str | None = runtime_config.get(AFTER_RESTART_KEY)
+    return since
+
+
+def of_earlier_try(meta: Mapping[str, Any], since: str) -> bool:
+    """Whether a step with this *meta* had failed before the try that began at *since*."""
+    # Both engines write these in UTC, so that their order is the one of the texts.
+    return bool(meta.get("error")) and str(meta.get("completed_at") or since) < since
+
+
+def is_from_before(node: Any, since: str) -> bool:
+    """Whether what *node* says of its step is from before the try that began at *since*,
+    whether it had worked or not."""
+    meta = node.get("meta") if isinstance(node, dict) else None
+    if not isinstance(meta, dict):
+        return False
+    return str(meta.get("completed_at") or meta.get("created_at") or since) < since
+
+
+def is_over(node: Any, since: str | None) -> bool:
+    """Whether a resumed run leaves *node* as it is. *since* is ``try_since``."""
+    return effect_completed_ok(node) or (since is not None and has_ended(node, since))
+
+
+def has_ended(node: Any, since: str) -> bool:
+    """True when *node* is an effect record that finished, with an error in the try that
+    began at *since*, or without."""
+    meta = node.get("meta") if isinstance(node, dict) else None
+    if not isinstance(meta, dict) or not meta.get("completed_at"):
+        return False
+    # In the pause before its next try, a tool has the end of the one before.
+    if of_earlier_try(meta, since):
+        return False
+    if "attempts" in meta and "retries_used" not in meta:
+        return False
+    # What electricity can't run stopped its run, whatever `on_error` said.
+    return "refused" not in meta and CUT_OFF not in meta
+
+
+def note_cut_off(meta: dict[str, Any], exc: BaseException) -> None:
+    """A container ends with *exc*, which its *meta* gets as its ``error``. Call this before
+    ``completed_at`` is there: another thread can hand the state over at any time."""
+    if not isinstance(exc, Exception):
+        meta[CUT_OFF] = True
+
+
+def failure_to_hand_on(effect: Any, node: Any, since: str) -> EndedBefore | None:
+    """What *effect* raised when it ended, as its *node* has it. None if it hasn't ended, had
+    no error, or its ``on_error`` had passed over that."""
+    from .conditional import ConditionalDefinition
+    from .report import ReportDefinition
+    from .use import UseDefinition
+
+    if not has_ended(node, since) or node["meta"].get("error") is None:
+        return None
+    meta = node["meta"]
+    is_handed_on = getattr(effect, "on_error", "fail") == "fail"
+    if isinstance(effect, ConditionalDefinition):
+        is_handed_on = is_handed_on or meta.get("branch_failed") is True
+    if isinstance(effect, ReportDefinition) or not is_handed_on:
+        return None
+    text = str(meta["error"])
+    if isinstance(effect, UseDefinition):
+        given = meta.get("resolved_path") or effect.ref or effect.path or effect.orchestration
+        text = f"use '{effect.name}' -> {given or 'inline'}: {text}"
+    return EndedBefore(text)
 
 
 def written_again(effects: Sequence[Any], cleanup: Sequence[Any] = ()) -> set[str]:

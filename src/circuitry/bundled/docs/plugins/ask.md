@@ -438,13 +438,24 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
   on with a document that has changed.
 - **`cof answer <run> --forget`** removes the run instead, with its questions. It asks first,
   unless you say `--yes`. What the `finally:` of the run would do isn't done then.
-- **It goes on** by the rules of [`--resume`](../orchestration-reference.md#resuming-a-run-cof-run---resume):
-  in the pass of a loop and in the branch in which it was. A loop with `flow: tree` can be
-  in several passes at once: it keeps those that have finished, if it has a name. A step
-  that was cut off begins again. In the document of a `use`, and in the plan of a `reflector`,
-  it goes on after the last finished step, too, and the plan isn't made again. A question among
-  a reflector's own steps lets the reflector begin again, with the plans that it had already run.
-  If the run dies once more, it can go on once more, also if no
+- **It goes on where it was.** A step that had ended isn't done again, whether it had worked or
+  not. A failure that an `on_error` had passed over stays passed over. Any other one still counts,
+  for the group around it, for the `finally:`, and for the exit code of the run. That is the
+  difference to [`--resume`](../orchestration-reference.md#resuming-a-run-cof-run---resume) of a
+  run that has ended: there you ask for another try, so the first step that had failed is done
+  again, and so is what comes after it. If you want that here, let the run end first, and then
+  use `--resume last`.
+- **A step that was cut off begins again,** also if the shutdown had ended its program a moment
+  before the run. (That can't be told of the program of a model, such as `claude` or `pi`: such a
+  step can count as failed.) A group, a loop, a `use` or an `if` that a signal or a limit had
+  stopped goes on, whatever its `on_error` says. (Such a `use` begins its document again, unless
+  the state [keeps its steps](../orchestration-reference.md#complete-record-opt-in), and a
+  `reflector` that was in a plan asks for another one.) Otherwise the rules are those of `--resume`: the run goes on in the pass of a loop and in the branch in
+  which it was. A loop with `flow: tree` can be in several passes at once: it keeps those that
+  have finished, if it has a name. In the document of a `use`, in a `finally:`, and in the plan of
+  a `reflector`, it goes on after the last step that had ended, too, and the plan isn't made
+  again. A question among a reflector's own steps lets the reflector begin again, with the plans
+  that it had already run. If the run dies once more, it can go on once more, also if no
   question is open then. What only an earlier run had done, whose state the run began with
   (`--state`, or `--resume` after a failure), doesn't count as done if it had to be done
   again.
@@ -458,7 +469,8 @@ Without an open question, SIGTERM ends a run as always, with its `finally:`.
     warns of such a loop. (After a loop with a name, its last pass is
     `prime.<loop>.last.<step>`.)
   - a group or a `use` with [`resume: restart`](../orchestration-reference.md#resume-restart);
-  - a reflector's own steps, and a `finally:`;
+  - a reflector's own steps;
+  - an `if` or a loop without a name in a `finally:`, and all that comes after it there;
   - the branches of a `flow: tree` group that have a step of the same name, because the state
     can't say whose it is;
   - the document of a `use`, if it has changed or gets other inputs now.

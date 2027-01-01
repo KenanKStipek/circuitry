@@ -2280,6 +2280,19 @@ pub async fn execute_tool<R: ParamsCtx>(
             }
         }
 
+        let exit_code = match failure.as_ref().map(|failure| &failure.cause) {
+            Some(electricity_tools::ErrorCause::ProcessExit { exit_code }) => Some(*exit_code),
+            Some(_) => None,
+            None => match read_key(store, &meta_node, "exit_code") {
+                Value::Int(electricity_value::IntValue::Small(exit_code)) => {
+                    i32::try_from(exit_code).ok()
+                }
+                _ => None,
+            },
+        };
+        if exit_code.is_some_and(|exit_code| token.may_be_shutdown(exit_code)) {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
         // As in cof: a step that fails once the signal is there was interrupted.
         // Nothing of it is recorded as a failure, so `--resume` runs it again.
         if failure.is_some() && token.is_set() {

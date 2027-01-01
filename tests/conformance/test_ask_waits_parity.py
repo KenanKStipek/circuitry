@@ -128,9 +128,10 @@ def test_a_question_waits_until_its_answer_is_valid(start: Start) -> None:
     assert node_at(told[0], "go")["meta"]["question"]["from"] == "cof answer"
     (cof, asked), (electricity, asked_too) = shown
     assert list(cof) == list(electricity)
-    # It began with nothing that is older than itself.
-    assert all(run["done_since"] == run["started_at"] for run in (cof, electricity))
-    other = {"run_id", "pid", "started_at", "done_since", "engine", "arguments"}
+    # It began with nothing that is older than itself, and this is its first try.
+    began = ("done_since", "try_since")
+    assert all(run[key] == run["started_at"] for run in (cof, electricity) for key in began)
+    other = {"run_id", "pid", "started_at", "engine", "arguments", *began}
     same = [{key: it for key, it in run.items() if key not in other} for run in (cof, electricity)]
     assert same[0] == same[1]
     assert (cof["engine"], electricity["engine"]) == ("cof", "electricity")

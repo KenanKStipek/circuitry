@@ -96,7 +96,8 @@ def _forget_what_ended_before(since: str, node: Any) -> bool:
     if is_older:
         del node["meta"]
     has_begun = bool(meta) and not is_older
-    finished = {*(meta.get("completed_passes") or []), *finished_passes(meta)}
+    ended = (meta.get(field) or [] for field in ("completed_passes", "failed_passes"))
+    finished = {*(number for passes in ended for number in passes), *finished_passes(meta)}
     passes = {f"iter_{number}" for number in finished}
     not_begun = []
     for name, below in node.items():
@@ -164,3 +165,29 @@ def _has_changed(document: Path, digest: Any) -> bool:
     except Exception:
         return False
     return isinstance(digest, str) and now != digest
+
+
+def as_finished(node: Any, since: str) -> Any:
+    """A copy of *node* for ``until_error``, which asks what a resumed run reuses: what had
+    failed in the try since *since* looks finished, because it isn't run again either."""
+    from ..core.resume import has_ended
+
+    if not isinstance(node, dict):
+        return node
+    meta = node.get("meta")
+    copy = {
+        key: below if key in ("value", "meta") else as_finished(below, since)
+        for key, below in node.items()
+    }
+    if not isinstance(meta, dict):
+        return copy
+    passes = [*(meta.get("completed_passes") or []), *(meta.get("failed_passes") or [])]
+    records = meta.get("unnamed")
+    copy["meta"] = {**meta, **({"completed_passes": passes} if passes else {})}
+    if has_ended(node, since):
+        copy["meta"]["error"] = None
+    if isinstance(records, dict):
+        copy["meta"]["unnamed"] = {
+            place: as_finished({"meta": record}, since)["meta"] for place, record in records.items()
+        }
+    return copy

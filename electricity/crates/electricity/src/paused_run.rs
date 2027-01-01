@@ -11,12 +11,18 @@ use electricity_config::LastRun;
 use electricity_platform::errors::strerror;
 use electricity_tools::programs_of_run::RUN_ID;
 use electricity_value::{Dict, Value};
+use electricity_vm::rewind::ended_in_try;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 fn text_of<'a>(run: &'a WaitingRun, key: &str) -> &'a str {
     let text = run.data.get(&Value::from(key)).and_then(Value::as_str);
     text.unwrap_or_default()
+}
+
+/// When the try began in which *run* was: that of the first run, if it had gone on itself.
+pub(crate) fn try_since(run: &WaitingRun) -> &str {
+    text_of(run, "try_since")
 }
 
 /// The paused run with this id, or the beginning of it. None if there is none.
@@ -228,7 +234,7 @@ fn forget_in(node: &mut Value, since: &str) -> bool {
         .or(time("created_at"))
         .is_some_and(|time| time < since);
     let is_of_this_run = !meta.is_empty() && !is_older;
-    let passes: Vec<String> = ["completed_passes", "finished_passes"]
+    let passes: Vec<String> = ["completed_passes", "failed_passes", "finished_passes"]
         .iter()
         .filter_map(|field| match meta.get(&Value::from(*field)) {
             Some(Value::List(numbers)) => Some(numbers),
@@ -268,6 +274,47 @@ fn forget_in(node: &mut Value, since: &str) -> bool {
         }
     }
     has_begun
+}
+
+/// `cli/paused_run.py::as_finished`: a copy of *node* for `until_error`, which asks what a
+/// resumed run reuses. What had failed in the try since *since* looks finished, because it
+/// isn't run again either.
+pub(crate) fn as_finished(node: &Value, since: &str) -> Value {
+    let Some(node) = node.as_dict() else {
+        return node.clone();
+    };
+    let mut copy = Dict::new();
+    for (name, below) in node {
+        match name.as_str() {
+            Some("value") => drop(copy.insert(name.clone(), below.clone())),
+            Some("meta") => drop(copy.insert(name.clone(), meta_as_finished(below, since))),
+            _ => drop(copy.insert(name.clone(), as_finished(below, since))),
+        }
+    }
+    Value::Dict(copy)
+}
+
+/// The same for a `meta`, or the record of an `if` or a loop without a name.
+fn meta_as_finished(meta: &Value, since: &str) -> Value {
+    let Some(meta) = meta.as_dict() else {
+        return meta.clone();
+    };
+    let get = |field: &str| meta.get(&Value::from(field));
+    let mut copy = meta.clone();
+    if ended_in_try(Some(meta), since) {
+        copy.insert(Value::from("error"), Value::None);
+    }
+    let passes = ["completed_passes", "failed_passes"].map(|field| get(field)?.as_list());
+    let passes: Vec<Value> = passes.into_iter().flatten().flatten().cloned().collect();
+    if !passes.is_empty() {
+        copy.insert(Value::from("completed_passes"), Value::List(passes));
+    }
+    if let Some(records) = get("unnamed").and_then(Value::as_dict) {
+        let records = records.iter();
+        let records = records.map(|(place, it)| (place.clone(), meta_as_finished(it, since)));
+        copy.insert(Value::from("unnamed"), Value::Dict(records.collect()));
+    }
+    Value::Dict(copy)
 }
 
 fn is_pass(name: &str) -> bool {

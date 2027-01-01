@@ -92,8 +92,8 @@ _AGAIN = {
     "a use that restarts": (
         _document("{type: use, name: all, path: later.yml, resume: restart}"), "prime.all.go", _RESTART,
     ),
-    "a finally": (
-        "effects:\n  - {type: yield, name: said, template: x}\nfinally:\n" + _indented(_LATER, 2),
+    "a finally, after a step without a name": (
+        "effects:\n  - {type: yield, name: said, template: x}\nfinally:\n" + _indented([_if(_OTHER), *_LATER], 2),
         "prime.go",
         _SOMETHING,
     ),
@@ -304,6 +304,7 @@ _GOES_ON = {
     "an if without a name": (_document(_if(*_STEPS)), "prime.go"),
     "an if without a name in a branch": (_document(_group("all", _if(*_STEPS), _OTHER, more=_TREE)), "prime.all.go"),
     "a document that is used": (_document("{type: use, name: all, path: child.yml}"), "prime.all.go"),
+    "a finally": (_document(_OTHER) + "finally:\n" + _indented(_STEPS, 2), "prime.go"),
 }  # fmt: skip
 
 

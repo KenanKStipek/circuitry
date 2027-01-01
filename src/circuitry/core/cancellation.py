@@ -331,6 +331,10 @@ _Event = threading.Event
 #: that doesn't answer.
 _START_WAIT_SECONDS = 5.0
 
+#: SIGKILL and SIGTERM, and how long one program can get its own before another one does.
+_SIGNALS_OF_A_SHUTDOWN = (9, 15)
+_SHUTDOWN_SECONDS = 1.0
+
 #: How long it goes on killing what a process group still has.
 _GROUP_END_SECONDS = 1.0
 
@@ -710,6 +714,15 @@ class CancellationToken:
         main thread does it, and nobody acts on the signal before. It asks this again,
         and if the question has got its answer since, the signal stops the run."""
         return signum == signal.SIGTERM and bool(self._outliving) and not self._event.is_set()
+
+    def wait_for_shutdown(self, exit_code: int) -> None:
+        """A step's program has ended with *exit_code*. A computer that shuts down ends every
+        program, and that one can have got its signal before this process does. Then its step
+        was cut off, and hasn't failed: a run that goes on begins it again. So as long as a
+        SIGTERM would put the run aside, wait a moment for it."""
+        ended_by = -exit_code if exit_code < 0 else exit_code - 128  # The latter is from a shell.
+        if ended_by in _SIGNALS_OF_A_SHUTDOWN and self.puts_aside(signal.SIGTERM):
+            time.sleep(_SHUTDOWN_SECONDS)
 
     def put_aside(self, exit_code: int) -> bool:
         """End this process, and leave the run to whoever answers it. Main thread only.

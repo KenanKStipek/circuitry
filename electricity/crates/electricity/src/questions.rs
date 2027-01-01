@@ -99,6 +99,12 @@ pub(crate) fn about_the_run(
         None => Some(Value::from(started_at)),
     };
     about.extend(done_since.map(|since| ("done_since", since)));
+    // What had failed before this is from an earlier try (`--resume`).
+    let try_since = match &req.goes_on_with {
+        Some(paused) => crate::paused_run::try_since(paused),
+        None => started_at,
+    };
+    about.push(("try_since", Value::from(try_since)));
     about.extend(within().map(|run| ("within", Value::from(run))));
     about.extend([(
         "arguments",
@@ -128,6 +134,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) still_runs: &'a Value,
     /// What a run that is resumed has saved.
     pub(crate) saved: Option<&'a Value>,
+    /// It goes on after a restart, so what had failed in this try has ended, too.
+    pub(crate) try_since: Option<String>,
 }
 
 impl Asked<'_> {
@@ -178,6 +186,11 @@ impl Asked<'_> {
                 .try_fold(saved.clone(), |node, part| below(&node, part))
         });
         let meta = node.and_then(|node| below(&node, "meta"));
-        electricity_vm::rewind::finished_ok(meta.as_ref().and_then(Value::as_dict))
+        let meta = meta.as_ref().and_then(Value::as_dict);
+        electricity_vm::rewind::finished_ok(meta)
+            || self
+                .try_since
+                .as_ref()
+                .is_some_and(|since| electricity_vm::rewind::ended_in_try(meta, since))
     }
 }

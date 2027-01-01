@@ -259,6 +259,24 @@ pub(crate) fn can_go_on(op: &Op) -> bool {
     }
 }
 
+/// The same for a step of a group's `finally:`, at *place*. *goes_on*: the run had been
+/// in there already, and a step that was noted there isn't noted again.
+pub(crate) fn note_cleanup(
+    store: &Store,
+    node: &NodeRef,
+    name: &str,
+    place: &RecordPlace,
+    goes_on: bool,
+) {
+    let is_noted = goes_on
+        && with_writes(store, node, |writes| {
+            writes::last_write(writes, &place.key, name).and_then(writes::by) == Some(&place.key)
+        }) == Some(true);
+    if !is_noted {
+        note(store, node, name, place);
+    }
+}
+
 /// [`writes::written_from`], of the `meta.writes` of *holder*.
 pub(crate) fn written_from(
     store: &Store,

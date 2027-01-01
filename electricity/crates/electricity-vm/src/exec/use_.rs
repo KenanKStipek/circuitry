@@ -75,6 +75,7 @@
 //! the CLI `-e` text-only one `build_input_namespace`'s own preamble
 //! builds) -- a minimal, additive visibility change, not a reshape of its behaviour.
 
+use super::ended::{CUT_OFF, note_cut_off};
 use super::resume::{Level, Resume};
 use super::stop::StopAfter;
 use crate::adapter::{Adapter, SetTimeout};
@@ -204,8 +205,12 @@ struct SavedChildRun {
     inputs: Value,
     orchestration_sha256: Value,
     expect_failed: bool,
+    /// After a restart: what the `expect:` of this try had said already.
+    expect: Option<Value>,
     /// Those that had failed before the one in which the run ended.
     attempts: Vec<Value>,
+    /// What the `use` was told, and so its child.
+    resume: Resume,
 }
 
 /// `core/use.py::_saved_form` -- *value* as it would read back from a
@@ -233,7 +238,13 @@ impl SavedChildRun {
     /// `core/use.py::_SavedChildRun.of`. `None` if nothing in *node* can be gone on with.
     /// A `use` that has ended keeps its child's steps only with *record_children* (or as
     /// its output). While it runs, the state has them in any case (#1230).
-    fn of(store: &Store, node: &NodeRef, meta: &NodeRef, record_children: bool) -> Option<Self> {
+    fn of(
+        store: &Store,
+        node: &NodeRef,
+        meta: &NodeRef,
+        record_children: bool,
+        resume: &Resume,
+    ) -> Option<Self> {
         let has_ended = is_truthy(Some(&read_key(store, meta, "completed_at")));
         if has_ended && !record_children {
             return None;
@@ -244,8 +255,12 @@ impl SavedChildRun {
             clear_child_record(node); // That one begins with nothing.
         }
         let expect = read_key(store, meta, "expect");
-        let expect_failed =
-            matches!(&expect, Value::Dict(it) if !is_truthy(it.get(&Value::from("result"))));
+        let result = |it: &Dict| it.get(&Value::from("result")).cloned();
+        let expect_failed = matches!(&expect, Value::Dict(it) if !is_truthy(result(it).as_ref()));
+        let has_said = matches!(&expect, Value::Dict(it) if result(it).is_some());
+        let after_restart = resume
+            .try_since()
+            .is_some_and(|since| !super::ended::of_earlier_try(store, meta, since));
         let attempts = match read_key(store, meta, "attempts") {
             Value::List(ref attempts) if !has_ended => attempts.clone(),
             _ => Vec::new(),
@@ -253,7 +268,9 @@ impl SavedChildRun {
         Some(SavedChildRun {
             inputs: read_key(store, meta, "inputs"),
             orchestration_sha256: read_key(store, meta, "orchestration_sha256"),
-            expect_failed: expect_failed && !waited_for_next_attempt,
+            expect_failed: expect_failed && !waited_for_next_attempt && !after_restart,
+            expect: (after_restart && has_said && !waited_for_next_attempt).then_some(expect),
+            resume: resume.clone(),
             attempts: attempts
                 .into_iter()
                 .filter(|each| matches!(each, Value::Dict(_)))
@@ -274,7 +291,12 @@ impl SavedChildRun {
 
 /// `core/use.py::_CHILD_RECORDS`: what the `meta` of a `use` has of its child's root, where
 /// the child's effects go into its node.
-pub const CHILD_RECORDS: [&str; 3] = ["unnamed", "writes", "child_finished"];
+pub const CHILD_RECORDS: [&str; 4] = [
+    "unnamed",
+    "writes",
+    "child_finished",
+    super::dynamic::FAILED_BRANCHES,
+];
 
 fn records_of(node: &NodeRef) -> IndexMap<Value, Slot> {
     let Some(Slot::Node(meta)) = node.borrow().get(&key("meta")).cloned() else {
@@ -2129,6 +2151,7 @@ async fn attempt_once<R: ParamsCtx>(
     // attempt's own freshly rendered inputs and the child's own digest --
     // `loaded.digest` is `meta.orchestration_sha256`'s own value for this
     // run (set just above `attempt_once`'s own allowlist check).
+    let mut said_before = None;
     let resume_child = match child_resume {
         // Whatever becomes of this run, no step of an earlier one stays under the
         // node: in an unnamed loop, that of the pass before.
@@ -2149,7 +2172,10 @@ async fn attempt_once<R: ParamsCtx>(
                 attempts.clone_from(&saved.attempts);
                 write_attempts(store, meta_node, attempts);
             }
-            goes_on.then_some((taken, Resume::Saved))
+            if goes_on {
+                said_before.clone_from(&saved.expect);
+            }
+            goes_on.then(|| (taken, saved.resume.clone()))
         }
         // `--from` a step in here: the place decides, also when the inputs are
         // others now.
@@ -2363,7 +2389,23 @@ async fn attempt_once<R: ParamsCtx>(
     // 5), and only a fatal `VmError` out of `condition_model::
     // evaluate_model_expect` (a cancellation or a refusal reached
     // while rendering/dispatching) propagates as fatal.
-    if let Some(expect) = &use_op.expect {
+    if let (Some(expect), Some(said)) = (&use_op.expect, &said_before) {
+        set_leaf(store, meta_node, "expect", said.clone());
+        let result = said
+            .as_dict()
+            .and_then(|said| said.get(&Value::from("result")));
+        if !is_truthy(result) {
+            let asked = match expect {
+                ExpectCondition::Cel { expr } => expr.clone(),
+                ExpectCondition::Model { template } => expect_model_summary(&template.source),
+            };
+            return Err(AttemptProblem::Retryable {
+                message: format!("expect failed: {asked}"),
+                child_record: None,
+                by_child: false,
+            });
+        }
+    } else if let Some(expect) = &use_op.expect {
         let value_snapshot = store.snapshot(effect_node);
         let value_for_expect = value_snapshot
             .as_dict()
@@ -2530,6 +2572,7 @@ fn record_use_cancelled(
     observer: &dyn RunObserver,
 ) -> VmError {
     let text = super::interrupted_text(token);
+    note_cut_off(store, meta_node, &VmError::Cancelled);
     set_leaf(store, meta_node, "error", Value::Str(text.clone()));
     set_leaf(store, meta_node, "completed_at", now_iso());
     observer.effect_complete(
@@ -2643,7 +2686,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
     // read before any reset below touches `meta`.
     let record_children = record_children_enabled(run_ctx.runtime_config);
     let saved_child_run = match resume.is_saved() {
-        true => SavedChildRun::of(store, &effect_node, &meta_node, record_children),
+        true => SavedChildRun::of(store, &effect_node, &meta_node, record_children, &resume),
         false => None,
     };
 
@@ -2670,6 +2713,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
     set_leaf(store, &meta_node, "validation_errors", Value::None);
     set_leaf(store, &meta_node, "error", Value::None);
     set_leaf(store, &meta_node, "child_errors", Value::None);
+    super::pop_leaf(&meta_node, CUT_OFF);
     set_leaf(store, &meta_node, "inputs", Value::None);
     set_leaf(store, &meta_node, "orchestration_sha256", Value::None);
     pop_leaf(&meta_node, "expect");
@@ -2906,6 +2950,7 @@ pub(crate) async fn execute_use_or_refuse<R: ParamsCtx>(
                 refused @ (VmError::Refused { .. } | VmError::ChildChanged(_)),
             )) => {
                 let text = refused.to_string();
+                note_cut_off(store, &meta_node, &refused);
                 set_leaf(store, &meta_node, "error", Value::Str(text.clone()));
                 let completed_at = now_iso();
                 set_leaf(store, &meta_node, "completed_at", completed_at.clone());

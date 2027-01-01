@@ -1137,7 +1137,9 @@ step and at the end of the document of a `use` (`RunObserver::step_begins`), and
 of the run, so never while a node is borrowed. A question that has its answer goes with the first state that has the end of its step
 (#1250): a run that dies in between has the answer, or the end. A run that goes on uses the
 answer to an earlier question only for a step that goes on itself (`noted::begin_step`, #1255): what begins
-again asks again, and until its step has begun nobody sees an earlier question. Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
+again asks again, and until its step has begun nobody sees an earlier question. Such a run isn't another
+try, so what had ended with an error isn't run again: `Resume::AfterRestart` says so, and `exec::ended`
+is the one place that decides what had ended and which error is handed on (#1258). Any other run-id needs `runtime.persistence`, which electricity doesn't have (§13's own
 scope row); the rest of
 this section otherwise describes the full reference behavior, including the parts (persistence
 auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:
