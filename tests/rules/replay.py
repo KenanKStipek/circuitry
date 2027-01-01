@@ -11,6 +11,7 @@ branches of a tree begin. These are counted.
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import time
@@ -28,7 +29,7 @@ from circuitry.rules.outline import If, Loop, Step
 from circuitry.rules.proof import _Search, _TooMuch
 from circuitry.rules.rule import WELL, Rule
 
-from .made_up import Case, _when, breaks, outline_of, run_in
+from .made_up import VALUES, Case, _when, breaks, outline_of, run_in
 
 
 class CantBeMade(Exception):
@@ -105,7 +106,11 @@ class _Plan:
                     definition, YieldDefinition
                 ) else None
                 if self._is_program(definition):
-                    self.programs.setdefault(step.path, []).append(f"{value or '-'} {lines}")
+                    if what != WELL:
+                        value = "-"
+                    elif "parse" in definition.params:
+                        value = json.dumps(value, separators=(",", ":"))
+                    self.programs.setdefault(step.path, []).append(f"{value} {lines}")
                     lines += 1
                     event = move.events[0]
                     if what != WELL and not event.again:
@@ -137,10 +142,12 @@ class _Plan:
             can = [True, False]
         elif definition is not None and definition.provider == "ask":
             can = definition.params["options"]
-        found = next((value for value in can if cell.answers(value) == answers), None)
-        if found is None or (self._is_program(definition) and isinstance(found, bool)):
-            raise CantBeMade("a value that no program gives")
-        return found
+        elif self._is_program(definition):
+            can = [*VALUES, "c"] if "parse" in definition.params else ["c", "a", "b"]
+        for value in can:
+            if cell.answers(value) == answers:
+                return value
+        raise CantBeMade("a value that no program gives")
 
     def _model(self, template: str, said: str) -> None:
         self.models.setdefault(template.split()[-1], []).append(said)

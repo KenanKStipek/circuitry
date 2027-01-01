@@ -31,10 +31,11 @@ from circuitry.rules.moves import Event, Moves
 from circuitry.rules.proof import BROKEN, HOLDS, prove
 from circuitry.rules.rule import BEGINS, FAILED, WELL, Rule
 
-#: `sh step.sh <step> <how often it fails, of ten>`: what it says, and whether it
-#: fails, depends on the seed and on how often it has run. With a folder `plan`, that
+#: `sh step.sh <step> <how often it fails, of ten> [<what it can say>...]`: what it says,
+#: and whether it fails, depends on the seed and on how often it has run. With a folder `plan`, that
 #: says it, and how many lines the log has to have before the step may end.
 STEP = """\
+set -f
 echo "B $1" >> "$LOG"
 n=$(grep -cx "B $1" "$LOG")
 if test -d plan; then
@@ -46,8 +47,19 @@ if test -d plan; then
 fi
 h=$(printf '%s' "$SEED $1 $n" | cksum | cut -d ' ' -f 1)
 test $((h % 10)) -ge "$2" || { echo "F $1" >> "$LOG"; exit 1; }
-case $((h / 10 % 3)) in 0) printf a;; 1) printf b;; *) printf c;; esac
+test $# -gt 2 || set -- "$1" "$2" a b c
+shift $((2 + h / 10 % ($# - 2)))
+printf %s "$1"
 """
+
+#: What a step can say that prints JSON.
+VALUES: list[Any] = [
+    None, True, False, 0, 1, 1.0, 0.5, -3, 2**60, 2**70, "", "a", "b", "true", "1", [], ["a"], {},
+    {"k": None}, {"k": "a"}, {"k": "b"}, {"k": 1}, {"k": False}, {"k": {}}, {"k": {"m": "a"}},
+    {"k": {"m": None}}, {"k": ["a"]}, {"j": "a"}, {"k": "a", "j": None},
+]  # fmt: skip
+LITERALS = [*["'a'", "'b'", "null", "true", "false"] * 2, "1", "0", "0.5", "''", "'true'", '"a"']
+FIELDS = ["", "", "", ".k", ".k", ".k.m", "['k']", ".j"]
 
 
 class Seen(NamedTuple):
@@ -80,6 +92,8 @@ class Case:
         self.plan: dict[str, list[str]] | None = None
         #: The steps whose document is only known during the run.
         self.unknown: set[str] = set()
+        #: The names of the steps that give any JSON value.
+        self.any_value: set[str] = set()
         #: The paths of all steps, in the order in which they stand there.
         self.paths: list[str] = []
         #: The lists that the document asks for that is being made, if it isn't the first one.
@@ -125,7 +139,7 @@ class Case:
         parts = []
         for _ in range(pick.choice([1, 1, 2])):
             path = pick.choice(paths[-5:])
-            part = f"state.prime.{path}.value {pick.choice(['==', '!='])} '{pick.choice('ab')}'"
+            part = self._comparison(f"state.prime.{path}.value", path.rpartition(".")[2])
             if self._one(0.1):
                 part = f"has(state.prime.{path}.value)"
             parts.append(f"!({part})" if self._one(0.2) else part)
@@ -133,6 +147,23 @@ class Case:
             "mode": "cel", "expr": pick.choice([" && ", " || "]).join(parts),
             **({"strict": True} if self._one(0.2) else {}),
         }  # fmt: skip
+
+    def _comparison(self, value: str, name: str = "") -> str:
+        """Of the value of step *name*, or of one that gives any JSON value."""
+        pick = self.random
+        sign = pick.choice(["==", "!="])
+        if name and name not in self.any_value and self._one(0.9):
+            return f"{value} {sign} '{pick.choice('ab')}'"
+        sides = [f"{value}{pick.choice(FIELDS)}", sign, pick.choice(LITERALS)]
+        return " ".join(sides if self._one(0.9) else sides[::-1])
+
+    def _of_value(self) -> str:
+        """An ``expect`` or a ``when`` about any JSON value."""
+        found = self._comparison("value")
+        while self._one(0.35):
+            sign = self.random.choice(["&&", "||"])
+            found = f"({found}) {sign} {self._comparison('value')}"
+        return f"!({found})" if self._one(0.15) else found
 
     def _effect(self, depth: int, path: tuple[str, ...], seen: list[list[str]], taken: set[Any]) -> Any:
         pick = self.random
@@ -176,7 +207,7 @@ class Case:
                 child["interface"] = {"inputs": {each: {"type": "array"} for each in self.lists}}
                 node["inputs"] = {each: list(range(pick.randint(0, 3))) for each in self.lists}
             self.lists = around
-            if depth == 0 and self._one(0.25):
+            if depth == 0 and name.startswith("n") and self._one(0.25):
                 # Nobody knows its steps before the run.
                 self.inputs[f"text_{name}"] = json.dumps(child)
                 node["inline"] = f"{{{{{{input.text_{name}}}}}}}"
@@ -261,6 +292,13 @@ class Case:
             node["on_error"] = pick.choice(["skip", "continue"])
         if self._one(0.25):
             node["expect"] = f"value {pick.choice(['==', '!='])} '{pick.choice('ab')}'"
+        if self._one(0.4):
+            self.any_value.add(name)
+            can = [json.dumps(value, separators=(",", ":")) for value in pick.sample(VALUES, 4)]
+            node["params"]["args"] += can
+            node["params"]["parse"] = "json"
+            if "expect" in node:
+                node["expect"] = self._of_value()
         if self._one(0.07):
             node["enabled"] = False
         return node
@@ -284,7 +322,9 @@ class Case:
                 | pick.choice(
                     [
                         {"only_after": other},
-                        {"only_after": other, "when": f"value {pick.choice(['==', '!='])} 'a'"},
+                        {"only_after": other, "when": self._of_value()}
+                        if other.rpartition(".")[2] in self.any_value
+                        else {"only_after": other, "when": f"value {pick.choice(['==', '!='])} 'a'"},
                         {"at_most": pick.randint(1, 3)},
                         {"always": True},
                         {"always_after": other},
