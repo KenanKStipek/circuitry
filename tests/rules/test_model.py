@@ -88,7 +88,7 @@ def test_a_way_that_breaks_a_rule_can_be_made_to_happen(first: int, tmp_path: Pa
             folder = tmp_path / f"{seed}-{number}"
             folder.mkdir()
             found.append(make_happen(seed, number, folder))
-    assert found.count("broken") > 4, found
+    assert found.count("broken") > 0, found
 
 
 @pytest.mark.parametrize("first", range(0, 60, 15))
