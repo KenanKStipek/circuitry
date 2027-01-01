@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from .. import http_conventions
+from ..recorders import shown as recorders
 
 REDACTED = "***REDACTED***"
 
@@ -138,6 +139,16 @@ def _redact_adapter_env(adapters: Any) -> Any:
     return out
 
 
+def _redact_strings(value: Any) -> Any:
+    """The settings of recorders, whose own table has already said what is secret: only
+    what looks like a key or a login wherever it stands."""
+    if isinstance(value, dict):
+        return {key: _redact_strings(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_strings(item) for item in value]
+    return _redact_string(value) if isinstance(value, str) else value
+
+
 def redact(value: Any) -> Any:
     """Recursively redact credential-like fields.
 
@@ -149,6 +160,8 @@ def redact(value: Any) -> Any:
       ``endpoint``, ``expo_url``, ``proxy``, any key ending in ``_url`` or
       ``_proxy``, at any depth) gets the URL rule
       (:func:`http_conventions.redact_url`), regardless of its shape.
+    - What ``record_to`` and ``runtime_plugins`` say of recorders goes by the
+      recorders' own table (``recorders.shown``).
     - Any other string value is redacted when it looks like a JWT, an API
       key, or a URL carrying both ``://`` and ``@`` -- the
       redaction of an ordinary string.
@@ -164,6 +177,10 @@ def redact(value: Any) -> Any:
                 out[k] = REDACTED
             elif k == "adapters":
                 out[k] = _redact_adapter_env(v)
+            elif k == "record_to" and isinstance(v, list):
+                out[k] = [_redact_strings(recorders.without_secrets(entry)) for entry in v]
+            elif k == "runtime_plugins" and isinstance(v, dict):
+                out[k] = _redact_strings(recorders.old_form_without_secrets(v))
             elif isinstance(k, str) and _is_url_key(k) and isinstance(v, str):
                 out[k] = REDACTED if _is_token_shaped(v) else http_conventions.redact_url(v, REDACTED)
             else:

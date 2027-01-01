@@ -1,7 +1,7 @@
 """JSONL append-log persistence runtime plugin.
 
 Stdlib only — no external dependencies. Unlike the document/KV/object
-storage plugins, jsonl-file appends one line per lifecycle event to a
+storage plugins, it appends one line per lifecycle event to a
 local file rather than rewriting a full-state snapshot. The on-disk
 record is an event stream, not the latest state, which makes it well
 suited for after-the-fact analysis (grep, jq) and CI logs.
@@ -13,47 +13,31 @@ Per-event lines look like:
     {"event": "run_success", "run_id": "...", "ended_at": ...}
     {"event": "run_failure", "run_id": "...", "ended_at": ..., "error": ...}
 
-Configuration:
-  1. Env var ``CIRCUITRY_JSONL_PATH`` /
-     ``runtime_plugins.jsonl-file.path`` (default ``./circuitry-runs.jsonl``).
-  2. Env var ``CIRCUITRY_JSONL_INCLUDE_EFFECTS`` /
-     ``runtime_plugins.jsonl-file.include_effects`` (bool, default True):
-     when False, ``effect_complete`` events are omitted; ``report`` events
-     are written regardless, since a report is never counted as an effect.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder
 
 logger = logging.getLogger(__name__)
-_TRUTHY = ("1", "true", "yes", "y", "on")
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _coerce_bool(val: Any, default: bool) -> bool:
-    if val is None:
-        return default
-    if isinstance(val, bool):
-        return val
-    if isinstance(val, str):
-        return val.strip().lower() in _TRUTHY
-    return bool(val)
-
-
-class JsonlFilePlugin:
+class JsonlFilePlugin(Recorder):
     name: str = "jsonl-file"
+    kind = "jsonl"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -64,23 +48,11 @@ class JsonlFilePlugin:
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         del state
         with self._lock:
-            cfg = (
-                (context.runtime_config or {})
-                .get("runtime_plugins", {})
-                .get("jsonl-file", {})
-            )
-            raw_path = (
-                os.environ.get("CIRCUITRY_JSONL_PATH")
-                or cfg.get("path")
-                or "./circuitry-runs.jsonl"
-            )
-            self._path = Path(raw_path).expanduser()
+            settings = self.settings(context.runtime_config)
+            self._path = Path(settings["path"]).expanduser()
             self._label = context.label
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._include_effects = _coerce_bool(
-                os.environ.get("CIRCUITRY_JSONL_INCLUDE_EFFECTS"),
-                _coerce_bool(cfg.get("include_effects"), True),
-            )
+            self._include_effects = settings["include_effects"]
             self._append({
                 "event": "run_start",
                 "run_id": context.run_id,

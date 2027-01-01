@@ -3,7 +3,7 @@
 Exposes per-run lifecycle as Prometheus metrics. Supports two
 registration modes:
 
-  * **Pushgateway** (default when ``PROMETHEUS_PUSHGATEWAY`` is set):
+  * **Pushgateway** (where the setting ``pushgateway`` names one):
     metrics are pushed to a Prometheus Pushgateway on each run
     finalize. Suitable for batch / cron-style runs that don't expose
     a persistent ``/metrics`` endpoint.
@@ -25,16 +25,17 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-import os
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder, address_in
 
 logger = logging.getLogger(__name__)
 
 
-class PrometheusPlugin:
+class PrometheusPlugin(Recorder):
     name: str = "prometheus"
+    kind = "prometheus"
 
     def __init__(self) -> None:
         self._registry: Any = None
@@ -60,17 +61,11 @@ class PrometheusPlugin:
         except ImportError:
             return
 
-        cfg = (
-            (context.runtime_config or {})
-            .get("runtime_plugins", {})
-            .get("prometheus", {})
-        )
-        self._pushgateway = (
-            os.environ.get("PROMETHEUS_PUSHGATEWAY") or cfg.get("pushgateway")
-        )
-        self._job = str(
-            os.environ.get("PROMETHEUS_JOB") or cfg.get("job") or "circuitry"
-        )
+        settings = self.settings(context.runtime_config)
+        self._pushgateway = settings["pushgateway"]
+        if self._pushgateway:
+            address_in(self.kind, "pushgateway", self._pushgateway)
+        self._job = settings["job"]
         # When using a pushgateway, use a fresh registry per-run so
         # we can push exactly this run's deltas. When not pushing,
         # use a process-wide registry the host can scrape.
@@ -184,7 +179,10 @@ class PrometheusPlugin:
                     self._pushgateway, job=self._job, registry=self._registry
                 )
             except Exception as exc:
-                logger.warning("prometheus: pushgateway delivery failed: %s", exc)
+                logger.warning(
+                    "prometheus: pushgateway delivery failed: %s",
+                    self.without_secrets(str(exc)),
+                )
 
 
 def plugin() -> PrometheusPlugin:

@@ -6,34 +6,22 @@ or the standard Google Cloud auth chain.
 
 Optional dep: ``google-cloud-storage``. Its extra is ``gcs``.
 
-Config sources (priority order):
-  1. Env var ``GCS_BUCKET`` / ``runtime_plugins.gcs.bucket`` (required).
-  2. Env var ``GCS_PREFIX`` / ``runtime_plugins.gcs.prefix``
-     (default ``"runs/"``).
-  3. ``GCS_PROJECT`` / ``runtime_plugins.gcs.project``.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
+from collections.abc import Mapping
 from typing import Any
 
 from ._snapshot_persistence import SnapshotPersistenceBase
 
 
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str | None]:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("gcs", {})
-    return {
-        "bucket": os.environ.get("GCS_BUCKET") or cfg.get("bucket"),
-        "prefix": os.environ.get("GCS_PREFIX") or cfg.get("prefix") or "runs/",
-        "project": os.environ.get("GCS_PROJECT") or cfg.get("project") or "",
-    }
-
-
 class GcsPlugin(SnapshotPersistenceBase):
     name: str = "gcs"
+    kind = "gcs"
 
     def __init__(self) -> None:
         super().__init__()
@@ -50,21 +38,17 @@ class GcsPlugin(SnapshotPersistenceBase):
             return False, ["library:google-cloud-storage"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         from google.cloud import storage  # type: ignore[import-not-found]
 
-        cfg = _resolve_config(context.runtime_config or {})
-        if not cfg["bucket"]:
-            raise RuntimeError(
-                "gcs: bucket not configured. Set GCS_BUCKET or "
-                "runtime.runtime_plugins.gcs.bucket."
-            )
+        if not settings["bucket"]:
+            raise RuntimeError("gcs: it needs `bucket`, or the variable GCS_BUCKET.")
         kwargs: dict[str, Any] = {}
-        if cfg["project"]:
-            kwargs["project"] = cfg["project"]
+        if settings["project"]:
+            kwargs["project"] = settings["project"]
         self._client = storage.Client(**kwargs)
-        self._bucket = self._client.bucket(cfg["bucket"])
-        self._prefix = cfg["prefix"] or "runs/"
+        self._bucket = self._client.bucket(settings["bucket"])
+        self._prefix = settings["prefix"]
         if not self._prefix.endswith("/"):
             self._prefix = self._prefix + "/"
 

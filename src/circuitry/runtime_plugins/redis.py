@@ -5,30 +5,23 @@ Optional dep: ``redis``. Its extra is ``redis``.
 Stores the JSON-serialised snapshot at ``run:<run_id>`` with optional
 TTL.
 
-Config sources (priority order):
-  1. Env var ``REDIS_URL`` (e.g. ``redis://:password@host:6379/0``).
-  2. ``runtime_plugins.redis.url`` in config.json.
-  3. Default ``redis://localhost:6379``.
-
-Optional:
-  - ``runtime_plugins.redis.ttl_seconds`` (int): TTL for the run key.
-    Default unset (no expiration).
-  - ``runtime_plugins.redis.key_prefix`` (str): prepended to the
-    ``run:`` key (default empty).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
+from collections.abc import Mapping
 from typing import Any
 
+from ..recorders.settings import address_in
 from ._snapshot_persistence import SnapshotPersistenceBase
 
 
 class RedisPlugin(SnapshotPersistenceBase):
     name: str = "redis"
+    kind = "redis"
 
     def __init__(self) -> None:
         super().__init__()
@@ -41,21 +34,13 @@ class RedisPlugin(SnapshotPersistenceBase):
             return False, ["library:redis"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         import redis  # type: ignore[import-not-found]
 
-        cfg = (
-            (context.runtime_config or {}).get("runtime_plugins", {}).get("redis", {})
-        )
-        url = (
-            os.environ.get("REDIS_URL")
-            or cfg.get("url")
-            or "redis://localhost:6379"
-        )
-        self._client = redis.from_url(url)
-        self._key_prefix = str(cfg.get("key_prefix") or "")
-        ttl_raw = cfg.get("ttl_seconds")
-        self._ttl = int(ttl_raw) if ttl_raw is not None else None
+        address_in(self.kind, "url", settings["url"])
+        self._client = redis.from_url(settings["url"])
+        self._key_prefix = settings["key_prefix"] or ""
+        self._ttl = settings["ttl_seconds"]
 
     def _key_for(self, run_id: str) -> str:
         return f"{self._key_prefix}run:{run_id}"

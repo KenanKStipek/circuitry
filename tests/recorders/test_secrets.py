@@ -1,0 +1,261 @@
+"""Nobody sees a password, a key or an address with a login of a recorder (#1327)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+from urllib.parse import quote
+
+import pytest
+
+from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.config_trust import flatten_settings, host_sensitive_reason
+from circuitry.cli.redaction import redact
+from circuitry.cli.runtime_shim import RunRequest, RunResult, run
+from circuitry.recorders.address import (
+    Address,
+    has_password,
+    read_address,
+    secrets_in,
+    without_login,
+)
+from circuitry.recorders.kinds import KINDS, RecorderKind, Setting
+from circuitry.recorders.record_to import read_record_to
+
+PASSWORD = "pw#7/x@y"
+DOCUMENT = "effects:\n  - {name: say, type: yield, template: hi}\n"
+WITH_A_LOGIN = [
+    (kind, setting) for kind in KINDS.values() for setting in kind.settings if "password@" in setting.example
+]
+IN_PAIRS = {
+    "postgres": "host=db password={0}",
+    "cockroachdb": "host=db password={0}",
+    "mssql": "Driver=x;Server=db;PWD={{{0}}}",
+    "azure_blob": "AccountName=n;AccountKey={0}",
+}
+
+
+def _run(tmp_path: Path, runtime: dict[str, Any], **more: Any) -> RunResult:
+    document = tmp_path / "doc.yml"
+    document.write_text(DOCUMENT, encoding="utf-8")
+    config = CircuitryConfig.from_dict({"runtime": runtime, **more})
+    return run(
+        RunRequest(
+            orchestration_path=document, state_path=None, out_path=None, dry_run=False,
+            validate_only=False, verbose=False, config=config, skip_preflight=True,
+        )
+    )
+
+
+def _with_password(setting: Setting, password: str) -> str:
+    return setting.example.replace("password@", f"{password}@")
+
+
+@pytest.mark.parametrize(("kind", "setting"), WITH_A_LOGIN, ids=lambda it: it.name)
+def test_an_address_that_cannot_be_read_is_not_in_the_message(kind: RecorderKind, setting: Setting) -> None:
+    wrong = [
+        _with_password(setting, PASSWORD),
+        _with_password(setting, "hunter2").replace("host", "host:port"),
+        _with_password(setting, "hunter2").partition("://")[2],
+        _with_password(setting, "hunter2").replace("://", ":/"),
+        "ftp" + _with_password(setting, "hunter2"),
+    ]
+    for address in wrong:
+        found = read_record_to({"record_to": [{"kind": kind.name, setting.name: address}]})
+        said = "\n".join([*found.errors, *found.warnings])
+        assert "can't be read as an address" in said, address
+        for secret in (PASSWORD, "hunter2", "7/x@y", "x@y", "pw#"):
+            assert secret not in said
+
+
+@pytest.mark.parametrize(("kind", "setting"), WITH_A_LOGIN, ids=lambda it: it.name)
+def test_a_password_with_signs_in_it_arrives_as_it_is(kind: RecorderKind, setting: Setting) -> None:
+    del kind
+    read = read_address(setting, _with_password(setting, quote(PASSWORD, safe="")))
+    assert isinstance(read, Address)
+    assert read.password == PASSWORD
+    assert read_address(setting, read.text()) == read
+    # An `@` alone is clear, as the last one ends the login.
+    read = read_address(setting, _with_password(setting, "a@b"))
+    assert isinstance(read, Address)
+    assert (read.password, "a%40b@" in read.text()) == ("a@b", True)
+
+
+@pytest.fixture
+def failing_drivers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Libraries whose errors have all in them that they were given."""
+    given: list[str] = []
+
+    def fails(*args: Any, **more: Any) -> Any:
+        said = f"cannot connect: {args} {more}"
+        given.append(said)
+        raise OSError(said)
+
+    for name, attribute in {
+        "psycopg2": "connect", "pyodbc": "connect", "mysql.connector": "connect",
+        "clickhouse_connect": "get_client", "pymongo": "MongoClient", "opensearchpy": "OpenSearch",
+        "elasticsearch": "Elasticsearch", "redis": "from_url", "pika": "URLParameters", "surrealdb": "Surreal",
+        "nats": "connect", "requests": "Session", "azure.storage.blob": "BlobServiceClient",
+    }.items():  # fmt: skip
+        fake = MagicMock()
+        setattr(fake, attribute, fails)
+        if name == "azure.storage.blob":
+            fake.BlobServiceClient = MagicMock(from_connection_string=fails)
+        if name == "requests":
+            fake.Session = lambda: MagicMock(put=fails)
+        parts = name.split(".")
+        for at in range(1, len(parts)):
+            parent = MagicMock()
+            setattr(parent, parts[at], fake)
+            monkeypatch.setitem(sys.modules, ".".join(parts[:at]), parent)
+        monkeypatch.setitem(sys.modules, name, fake)
+    return given
+
+
+@pytest.mark.parametrize("form", ["new", "old"])
+@pytest.mark.parametrize("secret", ["hunter2", "a%40b%2Fc", "x@y"])
+@pytest.mark.parametrize(
+    ("name", "setting", "written"),
+    [
+        *((kind.name, it.name, it.example.replace("password@", "{0}@")) for kind, it in WITH_A_LOGIN),
+        *((name, "url", written) for name, written in IN_PAIRS.items()),
+        ("mysql", "password", "{0}"),
+        ("clickhouse", "password", "{0}"),
+    ],
+)
+def test_what_a_library_says_goes_without_the_login_into_the_state_and_the_log(
+    name: str,
+    setting: str,
+    written: str,
+    secret: str,
+    form: str,
+    failing_drivers: list[str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    kind = KINDS[name]
+    settings = {setting: written.format(secret)}
+    if setting == "password":
+        settings |= {"host": "db", "database": "d", "user": "u"}
+    if name == "azure_blob":
+        settings["container"] = "c"
+    runtime: dict[str, Any] = (
+        {"record_to": [{"kind": name, **settings}]}
+        if form == "new"
+        else {"runtime_plugins": {kind.name_in_old_form: settings}}
+    )
+    with caplog.at_level(logging.DEBUG):
+        result = _run(tmp_path, runtime, plugins=[kind.module] if form == "old" else [])
+
+    assert result.ok
+    events = result.state["runtime"]["plugins"]["events"]
+    started = next(event for event in events if event["hook"] == "on_run_start")
+    assert not started["ok"]
+    assert failing_drivers
+    assert "cannot connect" in started["error"]
+    out = capfd.readouterr()
+    everything = [json.dumps(result.state, default=str), caplog.text, *result.warnings, out.out, out.err]
+    for text in everything:
+        for shown in {secret, secret.replace("%40", "@").replace("%2F", "/")}:
+            assert shown not in text
+
+
+def test_a_secret_of_the_config_is_not_seen_either(
+    failing_drivers: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("RUNS", "postgresql://u:hunter2@db/runs")
+    monkeypatch.setenv("SASL", "hunter3")
+    runtime = {
+        "secrets": {"runs": {"env": "RUNS"}, "sasl": {"env": "SASL"}},
+        "record_to": [
+            {"kind": "postgres", "url": {"secret": "runs"}},
+            {"kind": "elasticsearch", "url": "https://es", "api_key": {"secret": "sasl"}},
+        ],
+    }
+    result = _run(tmp_path, runtime)
+
+    assert len(failing_drivers) == 2
+    assert "hunter2" in failing_drivers[0]
+    assert "hunter3" in failing_drivers[1]
+    shown = json.dumps(result.state, default=str) + caplog.text
+    assert "hunter" not in shown
+    assert "[secret:sasl]" in shown
+    assert result.warnings == []
+
+
+def test_a_password_in_plain_text_works_with_a_warning_that_says_what_is_better() -> None:
+    found = read_record_to(
+        {
+            "record_to": [
+                {"kind": "postgres", "url": "postgresql://u:hunter2@db/runs"},
+                {"kind": "honeycomb", "api_key": "hunter2"},
+                {"kind": "kafka", "brokers": "b:1", "producer_config": {"sasl.password": "hunter2"}},
+                {"kind": "loki", "url": "http://loki", "labels": {"team": "a"}},
+                {"kind": "postgres", "url": "postgresql://db/runs"},
+            ]
+        }
+    )
+    assert len(found.entries) == 5
+    assert not found.errors
+    assert [warning.path for warning in found.warnings] == [f"runtime.record_to[{at}]" for at in range(3)]
+    assert found.warnings[0] == (
+        "runtime.record_to[0]: `url` has a password or a key in plain text. Better: put it into the "
+        "environment variable DATABASE_URL, write postgres_url: {env: DATABASE_URL} under runtime.secrets, "
+        "and here url: {secret: postgres_url}."
+    )
+    assert "hunter2" not in "".join(found.warnings)
+
+
+def test_what_others_see_of_the_settings() -> None:
+    settings = {
+        "record_to": [
+            "jsonl",
+            {"kind": "postgres", "url": "postgresql://u:hunter2@db/runs"},
+            {"kind": "MSSQL", "connection_string": "Server=db;PWD=hunter2"},
+            {"kind": "honeycomb", "api_key": {"secret": "honey"}, "dataset": "d"},
+            {"kind": "kafka", "brokers": "b:1", "producer_config": {"sasl.password": "hunter2", "acks": 1}},
+            {"kind": "elasticsearch", "url": "https://es", "api_key": "hunter2"},
+            {"module": "my.recorder", "token": "hunter2", "to": "https://u:hunter2@x/y", "level": 3},
+        ],
+        "runtime_plugins": {
+            "mssql": {"connection_string": "Server=db;PWD=hunter2"},
+            "azure-blob": {"connection_string": "AccountName=n;AccountKey=hunter2", "container": "c"},
+            "mine": {"password": "hunter2", "path": "a.db"},
+        },
+    }
+    in_state = redact(settings)
+    in_question = flatten_settings({"runtime": settings})
+
+    assert "hunter2" not in json.dumps([in_state, dict(in_question)["runtime.record_to[1]"]])
+    assert all("hunter2" not in json.dumps(value) for key, value in in_question if "record_to" in key)
+    assert in_state["record_to"][0] == "jsonl"
+    assert in_state["record_to"][1]["url"] == "postgresql://***REDACTED***@db/runs"
+    assert in_state["record_to"][3] == settings["record_to"][3]  # type: ignore[index]
+    assert in_state["record_to"][4]["producer_config"]["acks"] == 1
+    assert in_state["record_to"][6]["level"] == 3
+    assert in_state["runtime_plugins"]["mine"]["path"] == "a.db"
+    for key, _ in in_question:
+        reason = host_sensitive_reason(key)
+        assert reason is not None
+        assert reason.startswith("recorder: where each run is written down or sent")
+
+
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("redis://:pw@h:6379/0", "redis://***@h:6379/0"),
+        ("http://h:8123/db", "http://h:8123/db"),
+        ("host=db user=u password='a b'", "***"),
+        ("localhost:11211", "localhost:11211"),
+    ],
+)
+def test_an_address_without_its_login(address: str, shown: str) -> None:
+    assert without_login(address) == shown
+    assert has_password(address) == (address != shown)
+    texts = [text for text, _ in secrets_in(address)]
+    assert (address in texts) == (address != shown)

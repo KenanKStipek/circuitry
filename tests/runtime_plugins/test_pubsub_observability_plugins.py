@@ -260,7 +260,7 @@ def test_kafka_requires_brokers(
         run_id="r", orchestration_path=tmp_path / "x.yml",
         dry_run=False, validate_only=False, runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="kafka: brokers"):
+    with pytest.raises(RuntimeError, match="kafka: it needs `brokers`"):
         plugin.on_run_start(state={}, context=ctx)
 
 

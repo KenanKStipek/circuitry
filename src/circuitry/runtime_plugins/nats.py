@@ -6,25 +6,24 @@ NATS uses an asynchronous client API. To keep the pub/sub base class
 synchronous, this plugin runs an event loop on a dedicated thread for
 the duration of each run and submits coroutines to it.
 
-Config sources (priority order):
-  1. Env var ``NATS_URL`` / ``runtime_plugins.nats.url``
-     (default ``"nats://localhost:4222"``).
-  2. ``runtime_plugins.nats.topic`` (default ``"circuitry-runs"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
-import os
 import threading
+from collections.abc import Mapping
 from typing import Any
 
+from ..recorders.settings import address_in
 from ._pubsub import PubSubBase
 
 
 class NatsPlugin(PubSubBase):
     name: str = "nats"
+    kind = "nats"
 
     def __init__(self) -> None:
         super().__init__()
@@ -53,20 +52,15 @@ class NatsPlugin(PubSubBase):
         self._loop_thread.start()
         ready.wait()
 
-    def _open_publisher(self, runtime_config: dict[str, Any]) -> None:
+    def _open_publisher(self, settings: Mapping[str, Any]) -> None:
         import nats  # type: ignore[import-not-found]
 
-        cfg = (runtime_config or {}).get("runtime_plugins", {}).get("nats", {})
-        url = (
-            os.environ.get("NATS_URL")
-            or cfg.get("url")
-            or "nats://localhost:4222"
-        )
+        address_in(self.kind, "url", settings["url"])
         self._start_loop()
         assert self._loop is not None
 
         async def _connect() -> Any:
-            return await nats.connect(url)
+            return await nats.connect(settings["url"])
 
         future = asyncio.run_coroutine_threadsafe(_connect(), self._loop)
         self._client = future.result(timeout=10.0)

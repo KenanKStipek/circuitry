@@ -20,75 +20,39 @@ SurrealDB has no need for a JSON-as-string column. There is also no
 ``CREATE``, so — unlike ClickHouse — this plugin does not manage a
 monotonic counter.
 
-Connection/auth conventions mirror the ``circuitry.plugins.surrealdb``
-tool plugin:
+A ``token`` counts before ``user`` and ``password``. With those, the signin tries the
+most specific scope first (namespace and database, then namespace only, then bare), since
+SurrealDB does not fall back across auth levels server-side, and nothing says which level
+the user is defined at.
 
-Config sources (priority order), read from
-``runtime.runtime_plugins.surrealdb.*`` in config.json when the env var
-is unset:
-  1. Env var ``SURREAL_URL`` / config ``url``
-     (default ``"ws://localhost:8000/rpc"``).
-  2. Env var ``SURREAL_NAMESPACE`` / config ``namespace``
-     (default ``"circuitry"``).
-  3. Env var ``SURREAL_DATABASE`` / config ``database``
-     (default ``"circuitry"``).
-  4. Env var ``SURREAL_TOKEN`` / config ``token`` — when set, authenticates
-     via ``authenticate(token)`` and takes priority over user/pass.
-  5. Env var ``SURREAL_USER`` + ``SURREAL_PASS`` / config ``user`` +
-     ``password`` — root/namespace/database signin via ``signin(...)``. The
-     signin payload tries the most specific scope first (namespace +
-     database, then namespace only, then bare) since SurrealDB does not
-     fall back across auth levels server-side and the resolved
-     namespace/database don't reveal which level the user is defined at.
-
-``environment: prod`` (``CIRCUITRY_ENV=prod``) omits the ``raw`` field on
-``effects`` — same ``store_raw`` cascade as the SQL plugins:
-``CIRCUITRY_SURREALDB_STORE_RAW`` env > ``runtime_plugins.surrealdb.store_raw``
-config > environment default (dev=true, else false).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import logging
-import os
 import threading
+from collections.abc import Mapping
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder, address_in
 from ..surrealdb_sdk import open_client, run_query
 from ._sql_persistence import (
-    coerce_bool,
     extract_inputs,
     infer_effect_type,
     now_iso,
-    resolve_environment,
+    stores_raw,
 )
-from ._sql_schema import default_store_raw, parse_effect_path
+from ._sql_schema import parse_effect_path
 
 logger = logging.getLogger(__name__)
 
 
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str | None]:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("surrealdb", {})
-    return {
-        "url": (
-            os.environ.get("SURREAL_URL") or cfg.get("url") or "ws://localhost:8000/rpc"
-        ),
-        "namespace": (
-            os.environ.get("SURREAL_NAMESPACE") or cfg.get("namespace") or "circuitry"
-        ),
-        "database": (
-            os.environ.get("SURREAL_DATABASE") or cfg.get("database") or "circuitry"
-        ),
-        "token": os.environ.get("SURREAL_TOKEN") or cfg.get("token"),
-        "user": os.environ.get("SURREAL_USER") or cfg.get("user"),
-        "password": os.environ.get("SURREAL_PASS") or cfg.get("password"),
-    }
-
-
-class SurrealdbPlugin:
+class SurrealdbPlugin(Recorder):
     name: str = "surrealdb"
+    kind = "surrealdb"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -98,12 +62,10 @@ class SurrealdbPlugin:
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         with self._lock:
-            self._client = self._open_client(context.runtime_config or {})
+            settings = self.settings(context.runtime_config)
+            self._client = self._open_client(settings)
             self._ensure_schema()
-            self._store_raw = self._resolve_store_raw(
-                context.runtime_config or {},
-                config_environment=getattr(context, "environment", None),
-            )
+            self._store_raw = stores_raw(settings, context)
             self._run_id = context.run_id
             self._query(
                 "CREATE runs CONTENT $data",
@@ -166,8 +128,8 @@ class SurrealdbPlugin:
                 )
             except Exception as exc:
                 logger.warning(
-                    "surrealdb plugin failed to record effect %r: %s",
-                    effect_path, exc, exc_info=True,
+                    "%s failed to write down step %r: %s",
+                    self.name, effect_path, self.without_secrets(str(exc)),
                 )
                 raise
 
@@ -200,24 +162,22 @@ class SurrealdbPlugin:
         )
         return run_query(response)
 
-    def _open_client(self, runtime_config: dict[str, Any]) -> Any:
+    def _open_client(self, settings: Mapping[str, Any]) -> Any:
         from surrealdb import Surreal  # type: ignore[import-not-found]
 
-        cfg = _resolve_config(runtime_config)
-        url = cfg["url"]
-        assert url is not None  # _resolve_config always fills in a default
-        client = open_client(Surreal, url)
-        if cfg["token"]:
-            client.authenticate(cfg["token"])
-        elif cfg["user"] and cfg["password"]:
+        address_in(self.kind, "url", settings["url"])
+        client = open_client(Surreal, settings["url"])
+        if settings["token"]:
+            client.authenticate(settings["token"])
+        elif settings["user"] and settings["password"]:
             _signin_with_fallback(
                 client,
-                username=cfg["user"],
-                password=cfg["password"],
-                namespace=cfg["namespace"] or "",
-                database=cfg["database"] or "",
+                username=settings["user"],
+                password=settings["password"],
+                namespace=settings["namespace"],
+                database=settings["database"],
             )
-        client.use(cfg["namespace"], cfg["database"])
+        client.use(settings["namespace"], settings["database"])
         return client
 
     def _ensure_schema(self) -> None:
@@ -228,19 +188,6 @@ class SurrealdbPlugin:
         )
         self._query(
             "DEFINE INDEX IF NOT EXISTS idx_effects_run_id ON TABLE effects COLUMNS run_id"
-        )
-
-    def _resolve_store_raw(
-        self, runtime_config: dict[str, Any], *, config_environment: str | None = None
-    ) -> bool:
-        env = resolve_environment(config_environment)
-        env_raw = os.environ.get("CIRCUITRY_SURREALDB_STORE_RAW")
-        cfg_section = (
-            (runtime_config or {}).get("runtime_plugins", {}).get("surrealdb", {})
-        )
-        return coerce_bool(
-            env_raw,
-            coerce_bool(cfg_section.get("store_raw"), default_store_raw(env)),
         )
 
     def _finalize_run(

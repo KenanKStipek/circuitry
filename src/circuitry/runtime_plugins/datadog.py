@@ -11,8 +11,7 @@ Plus a histogram for token counts when present:
 
 Optional dep: ``datadog``. Its extra is ``datadog``.
 
-Auth: ``DD_API_KEY`` env (and optionally ``DD_APP_KEY``,
-``DD_SITE`` — default ``datadoghq.com``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
@@ -23,12 +22,14 @@ import os
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder
 
 logger = logging.getLogger(__name__)
 
 
-class DatadogPlugin:
+class DatadogPlugin(Recorder):
     name: str = "datadog"
+    kind = "datadog"
 
     def __init__(self) -> None:
         self._statsd: Any = None
@@ -37,7 +38,7 @@ class DatadogPlugin:
     def _check_dep(self) -> tuple[bool, list[str]]:
         if importlib.util.find_spec("datadog") is None:
             return False, ["library:datadog"]
-        if not os.environ.get("DD_API_KEY"):
+        if not self.has_setting("api_key"):
             return False, ["env:DD_API_KEY"]
         return True, []
 
@@ -47,14 +48,11 @@ class DatadogPlugin:
             from datadog import initialize, statsd  # type: ignore[import-not-found]
         except ImportError:
             return
-        api_key = os.environ.get("DD_API_KEY")
-        if not api_key:
-            logger.info("datadog: DD_API_KEY not set; plugin is a no-op.")
+        settings = self.settings(context.runtime_config)
+        if not settings["api_key"]:
+            logger.info("datadog: no API key; it writes nothing down.")
             return
-        initialize(
-            api_key=api_key,
-            app_key=os.environ.get("DD_APP_KEY"),
-        )
+        initialize(api_key=settings["api_key"], app_key=settings["app_key"])
         self._statsd = statsd
         self._tags = [
             f"run_id:{context.run_id}",

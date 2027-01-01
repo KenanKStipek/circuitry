@@ -16,7 +16,7 @@ The base class handles:
   * ``effect_path`` decomposition into
     ``(effect_name, parent_path, iteration_index)`` via
     :func:`parse_effect_path`.
-  * ``store_raw`` resolution (env > config > environment-default).
+  * ``store_raw``, whose default depends on the environment.
 
 ClickHouse uses a different driver model (clickhouse-connect's Client
 doesn't follow DBAPI cursor semantics) and has its own plugin file.
@@ -28,10 +28,12 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder, as_bool
 from ._sql_schema import (
     INDEX_DDL,
     SqlDialect,
@@ -42,21 +44,10 @@ from ._sql_schema import (
 )
 
 logger = logging.getLogger(__name__)
-_TRUTHY = ("1", "true", "yes", "y", "on")
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def coerce_bool(val: Any, default: bool) -> bool:
-    if val is None:
-        return default
-    if isinstance(val, bool):
-        return val
-    if isinstance(val, str):
-        return val.strip().lower() in _TRUTHY
-    return bool(val)
 
 
 def resolve_environment(config_environment: str | None = None) -> str:
@@ -96,7 +87,15 @@ def infer_effect_type(meta: dict[str, Any], node: dict[str, Any]) -> str:
     return "effect"
 
 
-class SqlPersistenceBase:
+def stores_raw(settings: Mapping[str, Any], context: Any) -> bool:
+    """The setting ``store_raw``, or what the environment says without it: yes in
+    ``dev``, no in ``prod`` and ``test``."""
+    if settings["store_raw"] is not None:
+        return as_bool(settings["store_raw"])
+    return default_store_raw(resolve_environment(getattr(context, "environment", None)))
+
+
+class SqlPersistenceBase(Recorder):
     """Base class for B-prime SQL persistence runtime plugins.
 
     Subclasses must declare ``name`` and ``dialect`` and implement
@@ -122,7 +121,7 @@ class SqlPersistenceBase:
         """Return ``(ok, missing)``. Override per-driver."""
         raise NotImplementedError
 
-    def _open_connection(self, runtime_config: dict[str, Any]) -> Any:
+    def _open_connection(self, settings: Mapping[str, Any]) -> Any:
         """Open and return a DBAPI connection. Override per-driver."""
         raise NotImplementedError
 
@@ -131,42 +130,16 @@ class SqlPersistenceBase:
         return
 
     # ------------------------------------------------------------------
-    # Configuration
-    # ------------------------------------------------------------------
-
-    def _resolve_store_raw(
-        self, runtime_config: dict[str, Any], *, config_environment: str | None = None
-    ) -> bool:
-        """Resolve store_raw with the standard cascade:
-        ``CIRCUITRY_<NAME>_STORE_RAW`` env > runtime_plugins.<name>.store_raw
-        > environment default (dev=true, prod/test=false), where the
-        environment itself is ``CIRCUITRY_ENV``/``CIRCUITRY_ENVIRONMENT`` >
-        ``config_environment`` (``CircuitryConfig.environment``) > ``"dev"``.
-        """
-        env = resolve_environment(config_environment)
-        env_var = f"CIRCUITRY_{self.name.upper()}_STORE_RAW"
-        env_raw = os.environ.get(env_var)
-        cfg_section = (
-            (runtime_config or {}).get("runtime_plugins", {}).get(self.name, {})
-        )
-        return coerce_bool(
-            env_raw,
-            coerce_bool(cfg_section.get("store_raw"), default_store_raw(env)),
-        )
-
-    # ------------------------------------------------------------------
     # Lifecycle hooks
     # ------------------------------------------------------------------
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         with self._lock:
-            self._conn = self._open_connection(context.runtime_config or {})
+            settings = self.settings(context.runtime_config)
+            self._conn = self._open_connection(settings)
             self._setup_connection(self._conn)
             self._ensure_schema()
-            self._store_raw = self._resolve_store_raw(
-                context.runtime_config or {},
-                config_environment=getattr(context, "environment", None),
-            )
+            self._store_raw = stores_raw(settings, context)
             self._run_id = context.run_id
             inputs_json = json.dumps(extract_inputs(state), default=str)
             ph = self.dialect.placeholder
@@ -238,8 +211,8 @@ class SqlPersistenceBase:
                 self._conn.commit()
             except Exception as exc:
                 logger.warning(
-                    "%s plugin failed to record effect %r: %s",
-                    self.name, effect_path, exc, exc_info=True,
+                    "%s failed to write down step %r: %s",
+                    self.name, effect_path, self.without_secrets(str(exc)),
                 )
                 raise
 

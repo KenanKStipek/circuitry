@@ -14,17 +14,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..core.finding import Finding
 from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_record import prompt_sent_errors
 from ..core.run_limits import NO_LIMITS, RunLimits, resolve_run_limits
 from ..default_models import unchosen_model
+from ..recorders.kinds import is_enabled
+from ..recorders.old_form import each_once, old_form_warning
+from ..recorders.record_to import (
+    NO_RECORDERS,
+    RECORD_TO,
+    RecordTo,
+    not_enabled,
+    read_record_to,
+)
 from .complexity_config import (
     DEFAULT_COMPLEXITY_SETTINGS,
     ComplexitySettings,
     RoutingSettings,
     resolve_complexity_settings,
 )
-from .config import CircuitryConfig, ConfigError
+from .config import CircuitryConfig, ConfigError, config_files
 
 if TYPE_CHECKING:
     from .profiles import ProfileSettings
@@ -56,6 +66,8 @@ class EffectiveSettings:
     # What the whole run may use: the smallest of the options, the document's
     # and the config's `runtime.limits`, which `runtime["limits"]` then has.
     limits: RunLimits = NO_LIMITS
+    # What `runtime.record_to` names. `plugins` has none of them any more.
+    record_to: RecordTo = NO_RECORDERS
     # Host `runtime:` keys and unlisted `plugins:` entries the orchestration
     # set: one line each when they were dropped, or the one "Applied host
     # settings" notice when the document is trusted. For the run's own warning
@@ -285,12 +297,12 @@ def _split_orchestration_plugins(
     """
     if trusted:
         return list(orch_plugins), []
-    host_listed = {*cfg.plugins, *(cfg.enabled_plugins or [])}
+    host_listed = [*cfg.plugins, *(cfg.enabled_plugins or [])]
     accepted: list[Any] = []
     warnings: list[str] = []
     for plugin_id in orch_plugins:
         # Non-strings pass through to the "Plugins must be strings" error.
-        if not isinstance(plugin_id, str) or plugin_id in host_listed:
+        if not isinstance(plugin_id, str) or is_enabled(plugin_id, host_listed):
             accepted.append(plugin_id)
             continue
         warnings.append(
@@ -414,6 +426,70 @@ def orchestration_host_setting_warnings(
             document_name=document_name,
         )[1],
     ]
+
+
+def recorders_of_a_run(
+    runtime: dict[str, Any],
+    plugins: list[str],
+    *,
+    cfg: CircuitryConfig,
+    orch_runtime: dict[str, Any],
+    document_name: str | None,
+) -> tuple[list[str], RecordTo]:
+    """*plugins* without those that the merged `runtime.record_to` has too, and what it
+    says. Its sentences begin with the file that has the list; only a document's own have
+    a place."""
+    found = read_record_to(runtime)
+    is_of_document = "record_to" in orch_runtime
+    file = (document_name or "the orchestration") if is_of_document else config_files(cfg)
+
+    def placed(one: Finding) -> Finding:
+        said = f"{file}: {one}"
+        return one.saying(said) if is_of_document else Finding(said, one.code)
+
+    plugins, twice = each_once(plugins, found)
+    return plugins, RecordTo(
+        found.entries,
+        tuple(placed(one) for one in found.errors),
+        (
+            *(placed(one) for one in found.warnings),
+            *(Finding(said, "deprecated") for said in twice),
+            *(
+                Finding(not_enabled(entry), "not-allowed")
+                for entry in found.entries
+                if not is_enabled(entry.module, cfg.enabled_plugins)
+            ),
+        ),
+    )
+
+
+def old_form_warnings(
+    orch_plugins: list[Any],
+    orch_runtime: dict[str, Any],
+    runtime: dict[str, Any],
+    *,
+    cfg: CircuitryConfig,
+    trusted: bool,
+    document_name: str | None,
+) -> list[Finding]:
+    """What to write in place of `plugins`: once for the config, and once for a document
+    that may say `runtime.record_to`."""
+    of_config = old_form_warning(
+        config_files(cfg), cfg.plugins, cfg.runtime, record_to=read_record_to(cfg.runtime)
+    )
+    of_document = (
+        old_form_warning(
+            document_name or "the orchestration",
+            orch_plugins,
+            runtime,
+            record_to=read_record_to(orch_runtime),
+            own_runtime=orch_runtime,
+        )
+        if trusted
+        else None
+    )
+    found = [Finding(of_config, of_config.code)] if of_config is not None else []
+    return [*found, *([of_document] if of_document is not None else [])]
 
 
 #: `runtime` keys merged one level deeper than the rest: a document setting
@@ -693,6 +769,18 @@ def resolve_effective_settings(
     warnings.extend(runtime_warnings)
 
     runtime = _merge_runtime(cfg.runtime, orch_runtime)
+    plugins, record_to = recorders_of_a_run(
+        runtime, plugins, cfg=cfg, orch_runtime=orch_runtime, document_name=document_name
+    )
+    if record_to.errors:
+        raise ConfigError(f"Invalid {RECORD_TO}:\n" + "\n".join(f"  - {one}" for one in record_to.errors))
+    warnings.extend(record_to.warnings)
+    if cli_plugins is None:
+        warnings.extend(
+            old_form_warnings(
+                orch_plugins, orch_runtime, runtime, cfg=cfg, trusted=trusted, document_name=document_name
+            )
+        )
     sources["runtime"] = (
         "orchestration" if orch_runtime else ("config" if cfg.runtime else "default")
     )
@@ -821,6 +909,7 @@ def resolve_effective_settings(
         model_locked=model_locked,
         unchosen_model=unchosen_model_name,
         limits=limits,
+        record_to=record_to,
         warnings=tuple(warnings),
     )
 

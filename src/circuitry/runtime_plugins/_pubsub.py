@@ -21,13 +21,12 @@ Each event has a stable shape:
 Subclasses provide:
   * ``name`` (str)
   * ``_check_dep(self) -> tuple[bool, list[str]]``
-  * ``_open_publisher(self, runtime_config) -> None`` — connect / set up
+  * ``_open_publisher(self, settings) -> None`` — connect / set up
   * ``_publish(self, topic, payload_bytes) -> None``
   * ``_close_publisher(self) -> None``
 
-Configuration:
-  * ``runtime_plugins.<name>.topic`` (default ``"circuitry-runs"``)
-  * ``runtime_plugins.<name>.publish_per_effect`` (bool, default True)
+The setting ``topic`` says where the events go, and ``publish_per_effect`` whether
+there is one for each step and each report.
 """
 
 from __future__ import annotations
@@ -35,10 +34,12 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder
 
 logger = logging.getLogger(__name__)
 
@@ -47,15 +48,14 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class PubSubBase:
+class PubSubBase(Recorder):
     """Base class for pub/sub lifecycle event emitters."""
 
     name: str = ""
-    default_topic: str = "circuitry-runs"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._topic: str = self.default_topic
+        self._topic: str = ""
         self._publish_per_effect: bool = True
 
     # ------------------------------------------------------------------
@@ -65,7 +65,7 @@ class PubSubBase:
     def _check_dep(self) -> tuple[bool, list[str]]:
         raise NotImplementedError
 
-    def _open_publisher(self, runtime_config: dict[str, Any]) -> None:
+    def _open_publisher(self, settings: Mapping[str, Any]) -> None:
         raise NotImplementedError
 
     def _publish(self, topic: str, payload: bytes) -> None:
@@ -75,25 +75,16 @@ class PubSubBase:
         return None
 
     # ------------------------------------------------------------------
-    # Configuration
-    # ------------------------------------------------------------------
-
-    def _resolve_config(self, runtime_config: dict[str, Any]) -> None:
-        cfg = (
-            (runtime_config or {}).get("runtime_plugins", {}).get(self.name, {})
-        )
-        self._topic = str(cfg.get("topic") or self.default_topic)
-        self._publish_per_effect = bool(cfg.get("publish_per_effect", True))
-
-    # ------------------------------------------------------------------
     # Lifecycle hooks
     # ------------------------------------------------------------------
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         del state
         with self._lock:
-            self._resolve_config(context.runtime_config or {})
-            self._open_publisher(context.runtime_config or {})
+            settings = self.settings(context.runtime_config)
+            self._topic = settings["topic"]
+            self._publish_per_effect = settings["publish_per_effect"]
+            self._open_publisher(settings)
             self._emit({
                 "event": "run_start",
                 "run_id": context.run_id,

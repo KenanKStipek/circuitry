@@ -390,7 +390,7 @@ def test_cockroachdb_requires_connection_string(
         validate_only=False,
         runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="cockroachdb: connection string"):
+    with pytest.raises(RuntimeError, match="cockroachdb: it needs `url`"):
         plugin.on_run_start(state={}, context=ctx)
 
 
@@ -400,12 +400,12 @@ def test_cockroachdb_requires_connection_string(
 
 
 def test_mysql_dsn_parsed_to_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify _resolve_kwargs converts a mysql:// DSN to driver kwargs
+    """A mysql:// address becomes what the driver takes,
     independent of whether mysql-connector is installed."""
     monkeypatch.setenv(
         "MYSQL_URL", "mysql://alice:secret@db.example:3306/inventory"
     )
-    kwargs = mysql_mod._resolve_kwargs({})
+    kwargs = mysql_mod._connection_of(mysql_mod.plugin().settings({}))
     assert kwargs["host"] == "db.example"
     assert kwargs["port"] == 3306
     assert kwargs["user"] == "alice"
@@ -420,7 +420,7 @@ def test_mysql_env_var_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MYSQL_PASSWORD", "p")
     monkeypatch.setenv("MYSQL_DATABASE", "d")
     monkeypatch.setenv("MYSQL_PORT", "3307")
-    kwargs = mysql_mod._resolve_kwargs({})
+    kwargs = mysql_mod._connection_of(mysql_mod.plugin().settings({}))
     assert kwargs == {
         "host": "h", "user": "u", "password": "p",
         "database": "d", "port": 3307,
@@ -484,7 +484,7 @@ def test_mssql_requires_connection_string(
         validate_only=False,
         runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="connection string"):
+    with pytest.raises(RuntimeError, match="mssql: it needs `url`"):
         plugin.on_run_start(state={}, context=ctx)
 
 
@@ -592,7 +592,7 @@ def test_clickhouse_url_parsed_to_kwargs(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv(
         "CLICKHOUSE_URL", "https://alice:secret@ch.example:8443/analytics"
     )
-    kwargs = clickhouse_mod._resolve_client_kwargs({})
+    kwargs = clickhouse_mod._connection_of(clickhouse_mod.plugin().settings({}))
     assert kwargs["host"] == "ch.example"
     assert kwargs["port"] == 8443
     assert kwargs["username"] == "alice"
