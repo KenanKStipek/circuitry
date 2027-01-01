@@ -572,7 +572,7 @@ def test_a_state_file_one_engine_wrote_resumes_on_the_other_with_the_same_final_
             _diagnose_and_fail(proc, timeout=20.0, label="waiting for SIGINT to stop the run")
             interrupted_stdout, interrupted_stderr = "", ""  # unreachable
         assert proc.returncode == 130, (interrupt_engine, interrupted_stdout, interrupted_stderr)
-    assert (case_dir / "out.json").exists()
+    interrupted_state = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))
 
     (case_dir / "proceed").write_text("")
     resumed = _run_to_completion(
@@ -599,6 +599,9 @@ def test_a_state_file_one_engine_wrote_resumes_on_the_other_with_the_same_final_
         totals = state.get("runtime", {}).get("last_run", {}).get("totals")
         if isinstance(totals, dict):
             totals.pop("effects_run", None)
+    # Only a run that goes on says when the first one began (#1276).
+    first_started_at = resumed_state["runtime"]["last_run"].pop("first_started_at")
+    assert first_started_at == interrupted_state["runtime"]["last_run"]["started_at"]
 
     # No `replacements` needed here, unlike most of this suite's own
     # cross-directory comparisons: every marker filename in the
