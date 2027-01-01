@@ -49,12 +49,14 @@ from circuitry.ask import form
 from circuitry.ask.sources import Answer
 from circuitry.cli.app import app
 from circuitry.core.compiler import compile_orchestration
+from circuitry.core.provider_names import TOOLS_OF_A_KIND
 from circuitry.core.store.store import Store
 from circuitry.core.tool import ToolDefinition, ToolRuntime
 from circuitry.core.tool_param_check import ParamProblem, param_problems
 from circuitry.generated_doc import generated_document_errors
 from circuitry.plugins import cel, embed, rerank
 from circuitry.plugins.factory import PLUGIN_REGISTRY, build_plugin
+from circuitry.plugins.sql import KINDS as SQL_KINDS
 from circuitry.plugins.tool_params import (
     GROUPS,
     KINDS,
@@ -125,6 +127,13 @@ LIBRARIES = (
     "trafilatura",
     "whois",
     "wikipediaapi",
+    # The drivers of `sql`, with the packages that they are in.
+    *dict.fromkeys(
+        ".".join(kind.module.split(".")[:end])
+        for kind in SQL_KINDS.values()
+        for end in range(1, kind.module.count(".") + 2)
+        if kind.module and kind.module != "psycopg"
+    ),
 )
 
 #: What makes a client, or says who one is: it reaches nothing.
@@ -155,6 +164,11 @@ KEYS = {
     "SLACK_BOT_TOKEN": "key",
     "SEARXNG_URL": "https://search.example.com",
     "SURREAL_TOKEN": "key",
+    "DATABASE_URL": "postgresql://ada@example.com/shop",
+    "MYSQL_URL": "mysql://ada@127.0.0.1/shop",
+    "MSSQL_URL": "mssql://ada@127.0.0.1/shop",
+    "CLICKHOUSE_URL": "http://ada@127.0.0.1/shop",
+    "SHOP_DB": "postgresql://ada@example.com/other",
 }
 
 #: Stands for the folder that the test runs in, as an absolute path.
@@ -198,6 +212,7 @@ VALUES: dict[str, dict[str, Any]] = {
     "port_check": {"port": 1},
     "postgres": {"sql": "select 1", "statements": [{"sql": "select 1"}]},
     "python_eval": {"code": "1 + 1", "inputs": {"n": 1}},
+    "sql": {"sql": "select 1", "statements": [{"sql": "select 1"}], "url": {"env": "SHOP_DB"}},
     "regex": {"pattern": "a", "flags": ["ASCII"]},
     "service": {"cwd": ".", "command": ["sleep", "1"], "ports": [1], "ready": 1},
     "shell": {"command": "ls", "allowed_commands": ["ls"]},
@@ -256,6 +271,7 @@ BESIDE: dict[tuple[str, str], dict[str, Any]] = {
     ("rerank", "top_k"): {"candidates": ["a", "b"]},
     ("s3", "path"): {"path": "notes.txt"},
     ("service", "shell"): {"command": "sleep 1"},
+    ("sql", "params"): {"sql": "select %(a)s"},
     ("validate_yaml", "max_errors"): {"yaml": "effects: [{}, {}]"},
     ("validate_yaml", "strip_fences"): {"yaml": f"```yaml\n{SAME_NAME_TWICE}\n```"},
     ("xml", "from_path"): {"input": "page.html"},
@@ -393,6 +409,9 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     surreal: Any = sys.modules["surrealdb"]
     for database in (surreal.Surreal.return_value, surreal.Surreal.return_value.__enter__.return_value):
         database.query_raw.return_value = {"result": []}
+    mysql: Any = sys.modules["mysql.connector"]
+    cursor = mysql.connect.return_value.cursor.return_value
+    cursor.fetchall.return_value, cursor.description = [["8.4", "ANSI"]], None
     drive: Any = sys.modules["googleapiclient.http"]
     drive.MediaIoBaseDownload.return_value.next_chunk.return_value = (None, True)
     bucket: Any = sys.modules["boto3"]
@@ -579,7 +598,10 @@ def _with(tool: str, mode: str | None, param: Param) -> dict[str, Any]:
                     params.pop(other_name, None)
         params[when.param] = when.values[0] if when.values else _value(tool, mode, table.param(when.param))
         for other in table.takes:
-            if other.needed_with is not None and other.needed_with.param == when.param:
+            needed = other.needed_with
+            if needed is None or needed.param != when.param:
+                continue
+            if not needed.values or params[when.param] in needed.values:
                 params.setdefault(other.name, _value(tool, mode, other))
     return params | BESIDE.get((tool, param.name), {})
 
@@ -745,6 +767,9 @@ NOT_SAID = {
     ("service", "ready"),
     ("service", "ready_timeout_ms"),
     ("shell", "allowed_commands"),
+    ("sql", "params"),
+    ("sql", "statements"),
+    ("sql", "url"),
     ("systemone", "questions"),
     ("tar", "sources"),
     ("web_search", "max_results"),
@@ -1038,13 +1063,18 @@ def test_the_values_of_the_table_are_the_ones_the_tool_takes(
         params = _with(tool, mode, param) | {name: value}
         for other in TABLES[tool].takes:
             for when in (other.only_with, other.needed_with):
-                if when is not None and when.param == name and value in when.values:
+                known = value.lower() if param.any_case and isinstance(value, str) else value
+                if when is not None and when.param == name and known in when.values:
                     params |= {other.name: _value(tool, mode, other)} | BESIDE.get((tool, other.name), {})
         if param.kind.startswith("list"):
             params[name] = [value]
         files = outside.files()
         outcome = _run(tool, params, outside)
         outside.put_back(files)
+        if any(problem.code == "conflicting-keys" for problem in _said(tool, params)):
+            # What the table says that this one can't do.
+            assert _refused(outcome)
+            return replace(outcome, error=None)
         return outcome
 
     for value in param.values:
@@ -1181,6 +1211,7 @@ LIMITED: dict[tuple[str, str], dict[str, Any]] = {
     ("http", "save_to"): {"save_to": "made.bin"},
     ("http", "within"): {"save_to": "made.bin", "within": FOLDER},
     ("s3", "path"): {"mode": "get", "key": "a", "path": "made.bin"},
+    ("sql", "url"): {"kind": "postgres", "sql": "select 1", "url": {"env": "SHOP_DB"}},
     ("systemone", "state_file"): {"state_file": "state.json", "within": FOLDER},
     ("systemone", "within"): {"state_file": "state.json", "within": FOLDER},
 }
@@ -1352,6 +1383,8 @@ def test_a_tools_example_is_a_step_that_cof_check_takes(
     assert checked.exit_code == 0, checked.output
     # One can show an input, or the text of an earlier step, which isn't there.
     for problem in json.loads(checked.stdout)["problems"]:
+        if tool in TOOLS_OF_A_KIND and problem["code"] == "deprecated":
+            continue
         assert problem["code"] == "unknown-state-path", problem
         assert re.search(r"'(prime|input)\.", problem["message"]), problem
     # `cof check` says nothing about other names, and they become an empty text.

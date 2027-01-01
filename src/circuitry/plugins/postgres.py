@@ -60,7 +60,7 @@ from .tool_params import Mode, Param, ToolParams
 
 PARAMS = ToolParams(
     group="Databases and storage",
-    about="Runs SQL on Postgres.",
+    about="The old name of `sql` with `kind: postgres`. It goes on working.",
     modes=(
         Mode("query", "Runs a statement, and gives its rows."),
         Mode("execute", "Runs a statement, and gives how many rows it changed."),

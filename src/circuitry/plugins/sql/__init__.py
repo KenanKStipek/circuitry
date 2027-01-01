@@ -45,8 +45,8 @@ _FILES = tuple(name for name, kind in KINDS.items() if kind.is_file)
 _SERVERS = tuple(name for name, kind in KINDS.items() if not kind.is_file)
 
 _ONLY_BY_PATH = (
-    "only a document that you run by its path can name another variable for the address"
-    + LIMITED_WRITE_FIX
+    "only a document run by path may name another variable for the address (a limited "
+    "document, a library entry or a generated plan cannot)" + LIMITED_WRITE_FIX
 )
 
 
