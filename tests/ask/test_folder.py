@@ -266,9 +266,10 @@ def test_a_run_that_can_go_on_is_left_by_whoever_reads_that_their_answer_was_ref
         patched.setattr(folder_module.time, "sleep", is_killed)
         outcome = send(waiting, waiting.questions[0], "yes", source="osi")
     assert outcome.errors == ("the run doesn't wait for this answer any more",)
+    # Before the runs are listed, which clears away as well.
+    assert waiting.folder.exists() == another_is_open
     left = [(run.is_paused, [question.data["path"] for question in run.questions]) for run in all_runs()]
     assert left == ([(True, ["prime.b"])] if another_is_open else [])
-    assert waiting.folder.exists() == another_is_open
 
 
 def test_a_question_that_was_closed_takes_no_answer(run: QuestionsOfRun, questions: Path) -> None:
