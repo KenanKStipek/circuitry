@@ -259,3 +259,12 @@ def test_an_address_without_its_login(address: str, shown: str) -> None:
     assert has_password(address) == (address != shown)
     texts = [text for text, _ in secrets_in(address)]
     assert (address in texts) == (address != shown)
+
+
+@pytest.mark.parametrize("name", ["postgres", "cockroachdb"])
+def test_the_library_of_postgres_gets_a_login_that_it_cannot_misread(
+    name: str, failing_drivers: list[str], tmp_path: Path
+) -> None:
+    """It ends a login at the first `@`, and would then say `y@db` as if that were the host."""
+    _run(tmp_path, {"record_to": [{"kind": name, "url": "postgres://u:x@y@db:1,db2:2/runs?sslmode=require"}]})
+    assert failing_drivers == ["cannot connect: ('postgres://u:x%40y@db:1,db2:2/runs?sslmode=require',) {}"]
