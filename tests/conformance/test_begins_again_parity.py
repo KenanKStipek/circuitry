@@ -383,6 +383,27 @@ def test_an_if_that_takes_its_other_branch_now(name: str, ends: str, goes_on: st
     assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, {"input": {"urgent": False}}))
 
 
+@pytest.mark.parametrize("name", ["", "gate"])
+@pytest.mark.parametrize("asks", ["for the inputs", "for its own step"])
+@pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
+def test_an_if_that_is_a_branch_of_a_tree_does_not_see_what_it_had_left(
+    asks: str, name: str, ends: str, goes_on: str, runs: _Runs  # noqa: F811
+) -> None:
+    """It finds its steps at the full path through the group, too."""
+    inputs = asks == "for the inputs"
+    alarm = f"prime.all.{name}.alarm" if name else "prime.all.alarm"
+    note = _step("note", f"[{{{{{alarm}.value}}}}]")
+    gate = _if("state.input.urgent" if inputs else f"!has(state.{alarm})", _step("alarm"), _step("call"), other=note, name=name)
+    case = _Case(runs, [f"{{type: dynamic, name: all, flow: tree, effects: [{gate}, {_step('beside')}]}}"])
+    state = case.fails(ends, {"input": {"urgent": True}}, "call")
+    case.is_mended()
+    given = ("-e", "urgent=false") if inputs else ()
+    log, state, _ = case.resumes(goes_on, state, *given)
+    assert log == (["note"] if inputs else ["call"])
+    whole = case.in_one_go(ends, {"input": {"urgent": not inputs}})
+    assert _comparable(state["prime"]) == _comparable(whole)
+
+
 @pytest.mark.parametrize("flow", ["chain", "tree"])
 @pytest.mark.parametrize("files", [[], ["c"]])
 @pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)

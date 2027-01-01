@@ -328,12 +328,12 @@ class ConditionalRuntime:
                 _path_prefix=store.own_path,
             )
         self._forget_branches(before, around, since)
-        others = {name: (node, before.state.get(name)) for name, node in left.items()}
+        others = {name: ((node,), before.state.get(name)) for name, node in left.items()}
         return self._with_others(ctx, store, others)
 
     @staticmethod
     def _with_others(
-        ctx: dict[str, Any], store: Store, others: dict[str, tuple[Any, Any]]
+        ctx: dict[str, Any], store: Store, others: dict[str, tuple[tuple[Any, ...], Any]]
     ) -> dict[str, Any]:
         return with_other_nodes(ctx, {"prime", *call_path(store, None).split(".")}, others)
 
@@ -481,7 +481,12 @@ class ConditionalRuntime:
         if self.resume is True and saved_branch != branch:
             # An earlier try took the other one, or none: what it left there goes, too.
             names = region_effect_names([*self.defn.then_effects, *self.defn.else_effects])
-            left = {name: child_store.state.get(name) for name in names}
+            # With a copy of each, since what goes is also taken out of the nodes themselves.
+            left = {
+                name: (child_store.state[name], copy.deepcopy(child_store.state[name]))
+                for name in names
+                if name in child_store.state
+            }
             self._forget_branches(child_store, around, since)
             now = {name: (there, child_store.state.get(name)) for name, there in left.items()}
             branches_ctx = self._with_others(branches_ctx, child_store, now)

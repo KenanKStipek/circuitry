@@ -166,11 +166,12 @@ def with_own_writes(
 
 
 def with_other_nodes(
-    ctx: dict[str, Any], names: Collection[str], others: Mapping[str, tuple[Any, Any]]
+    ctx: dict[str, Any], names: Collection[str], others: Mapping[str, tuple[Collection[Any], Any]]
 ) -> dict[str, Any]:
-    """*ctx* with other nodes: *others* has, by name, the one that stands there and what takes
-    its place, or None for nothing. A step finds a node at several paths, so this looks in all
-    containers called one of *names*. Copies only what changes."""
+    """*ctx* with other nodes: *others* has, by name, the ones that can stand there and what takes
+    their place, or None for nothing. Nodes that are equal count as the same, because a branch of
+    a tree goes on with copies of those that *ctx* has. A step finds a node at several paths, so
+    this looks in all containers called one of *names*. Copies only what changes."""
     changed: dict[str, Any] = {}
     for name in names:
         inner = ctx.get(name)
@@ -179,7 +180,7 @@ def with_other_nodes(
             if new is not inner:
                 changed[name] = new
     for name, (there, new) in others.items():
-        if there is not None and ctx.get(name) is there:
+        if name in ctx and ctx[name] in there:
             changed[name] = new
     if not changed:
         return ctx
