@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1318",
+  "description": "A rule that names a step that isn't there is an error before the first step, in the same words in both engines.",
+  "engines": ["python", "electricity"],
+  "expect": "failure",
+  "error_compare": "location"
+}

@@ -1,0 +1,14 @@
+effects:
+  - {name: approve, type: yield, template: "yes"}
+  - name: changes
+    type: if
+    if: {mode: cel, expr: "state.prime.approve.value == 'yes'"}
+    then:
+      - {name: pay, type: yield, template: paid}
+finally:
+  - {name: reply, type: yield, template: "{{prime.changes.pay.value}}"}
+rules:
+  - {step: pay, only_after: approve, when: "value == 'yes'"}
+  - {step: pay, at_most: 1}
+  - {step: reply, always_after: changes.pay}
+  - {step: reply, always: true}

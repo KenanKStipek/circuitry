@@ -1,0 +1,13 @@
+{"v":1,"seq":0,"ts":"2027-01-01T16:41:39.804Z","ev":"run_start","run_id":"f3920d3d-2740-4424-b909-1e4d3bf3749a","orchestration":"orchestration.yml","config":null,"engine":"cof 0.5.0","pid":9753}
+{"v":1,"seq":1,"ts":"2027-01-01T16:41:39.806Z","ev":"start","id":0,"path":"prime"}
+{"v":1,"seq":2,"ts":"2027-01-01T16:41:39.806Z","ev":"start","id":1,"path":"prime.approve"}
+{"v":1,"seq":3,"ts":"2027-01-01T16:41:39.806Z","ev":"end","id":1,"path":"prime.approve","ok":true,"ms":0}
+{"v":1,"seq":4,"ts":"2027-01-01T16:41:39.806Z","ev":"start","id":2,"path":"prime.changes"}
+{"v":1,"seq":5,"ts":"2027-01-01T16:41:39.807Z","ev":"decision","path":"prime.changes","kind":"if","mode":"cel","branch":"then","values":{"state.prime.approve.value":"yes"}}
+{"v":1,"seq":6,"ts":"2027-01-01T16:41:39.807Z","ev":"start","id":3,"path":"prime.changes.pay"}
+{"v":1,"seq":7,"ts":"2027-01-01T16:41:39.807Z","ev":"end","id":3,"path":"prime.changes.pay","ok":true,"ms":0}
+{"v":1,"seq":8,"ts":"2027-01-01T16:41:39.807Z","ev":"end","id":2,"path":"prime.changes","ok":true,"ms":1}
+{"v":1,"seq":9,"ts":"2027-01-01T16:41:39.807Z","ev":"start","id":4,"path":"prime.reply"}
+{"v":1,"seq":10,"ts":"2027-01-01T16:41:39.807Z","ev":"end","id":4,"path":"prime.reply","ok":true,"ms":0}
+{"v":1,"seq":11,"ts":"2027-01-01T16:41:39.808Z","ev":"end","id":0,"path":"prime","ok":true,"ms":2}
+{"v":1,"seq":12,"ts":"2027-01-01T16:41:39.808Z","ev":"run_end","ok":true}

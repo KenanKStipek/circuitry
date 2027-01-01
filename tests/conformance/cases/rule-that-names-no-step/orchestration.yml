@@ -1,0 +1,6 @@
+effects:
+  - {name: approve, type: yield, template: "yes"}
+  - {name: pay, type: yield, template: paid}
+rules:
+  - {step: pay, only_after: aprove}
+  - {step: nobody, at_most: 1}

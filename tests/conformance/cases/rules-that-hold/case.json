@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #1318",
+  "description": "A document with `rules:` that hold runs as one without them, in both engines. electricity says that it doesn't prove them, and that isn't compared.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}
