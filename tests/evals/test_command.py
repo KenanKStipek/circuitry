@@ -530,15 +530,24 @@ def test_nothing_runs_after_the_last_step(here: Here) -> None:
 
 def test_what_only_the_run_knows_doesnt_begin_either(here: Here) -> None:
     here.server()
-    write(here.folder, "child.yml", {"effects": [shell("pay", "touch", "paid")]})
-    child = {"name": "child", "type": "use", "path": "{{input.text}}", "on_error": "skip"}
-    here.document({**DOCUMENT, "effects": [child]})
-    case = {"name": "a", "inputs": {"text": "child.yml"}, "expect": "true"}
-    evals = {"of": "doc.yml", "repeat": 1, "cases": [case]}
+    child = {
+        "name": "child", "type": "use", "inline": "{{&input.text}}", "on_error": "skip",
+        "allow_tools": ["shell"],
+    }  # fmt: skip
+    # A text can only have commands that the document has as well.
+    here.document({**DOCUMENT, "effects": [shell("other"), child]})
+    pay = json.dumps({"effects": [shell("pay", "touch", "paid")]})
+    case = {"name": "a", "inputs": {"text": pay}, "expect": "true"}
+    evals = {"of": "doc.yml", "repeat": 1, "stand_ins": {"other": 1}, "cases": [case]}
     here.evals(evals)
     ended = here.eval()
+    assert "Only the runs know how many prompts there are" in ended.out
     assert ended.row("a") == ["✗ 0/0, 1 failed"]
     assert "child.pay can do something outside of a run, and has no stand-in" in ended.out
     assert not (here.folder / "paid").exists()
-    here.evals({**evals, "stand_ins": {"child.pay": 1}})
+    here.evals({**evals, "stand_ins": {"other": 1, "child.pay": 1}})
     assert here.eval().row("a") == ["✓ 1/1"]
+    assert not (here.folder / "paid").exists()
+    here.evals({**evals, "runs": ["child.pay"]})
+    assert here.eval().row("a") == ["✓ 1/1"]
+    assert (here.folder / "paid").exists()

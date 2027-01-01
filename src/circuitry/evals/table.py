@@ -34,6 +34,8 @@ def before_it_starts(plan: Plan) -> list[str]:
     first = f"{evals.document.name}: {cases}, {often}{models}."
     if plan.asks_a_model:
         prompts = f"At least {_count(plan.fewest_prompts, 'prompt')}"
+        if not plan.fewest_prompts:
+            prompts = "Only the runs know how many prompts there are"
         if plan.leaves:
             lines = [f"{first} {prompts}.", *_where_they_go(plan)]
         else:
