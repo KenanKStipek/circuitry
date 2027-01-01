@@ -55,7 +55,7 @@
         },
         "extra": {
           "type": "string",
-          "description": "The extra of circuitry-cof to install for it."
+          "description": "The extra of circuitry-cof that has the libraries it needs."
         },
         "programs": {
           "$ref": "#/$defs/Names",
