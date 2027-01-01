@@ -133,6 +133,7 @@ from ..default_models import (
     UNCHOSEN_MODEL_KEY,
     unchosen_model,
 )
+from ..evals.file import is_evals, with_lines
 from ..plugins.factory import build_plugin
 from ..plugins.sql import SqlPlugin
 from ..plugins.web_search import WebSearchPlugin
@@ -796,6 +797,9 @@ def run(req: RunRequest) -> RunResult:
         # gets this; its name, its folder and its records are the path's.
         document: Document = req.text or req.orchestration_path
         orch = load_orchestration_file(document, file_cache=file_cache)
+        if is_evals(orch):
+            name = place_of(req.orchestration_path).name
+            raise ValueError(f"{name} has the cases of an eval. To run them: cof eval {name}")
 
         # Capability consent (#275): gated on the whole document for a
         # `cof fetch`/`cof run-library` asset (`shared_library_metadata` is
@@ -2603,6 +2607,15 @@ def _validate(
 
     try:
         orch = load_orchestration_file(document, file_cache=file_cache)
+        if is_evals(orch):
+            from ..evals.check import check_evals
+
+            _checked, wrong, said = check_evals(document, orch, config=config)
+            return {
+                "ok": not wrong,
+                "errors": with_lines(wrong, document),
+                "warnings": [*config_warnings, *said],
+            }
 
         from ..core.lint import lint_orchestration, prompt_file_warnings
         lint_warnings = [
