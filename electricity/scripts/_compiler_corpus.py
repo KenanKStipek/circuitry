@@ -85,6 +85,7 @@ from pathlib import Path
 from typing import Any
 
 from circuitry.cli import config as _config_module
+from circuitry.cli import orchestration_loader as _loader_module
 from circuitry.cli.app import (
     _parse_env_vars,
     _raw_env_var_text,
@@ -96,6 +97,9 @@ from circuitry.core.compiler import compile_orchestration
 from circuitry.core.primes import REFLECTOR_PRIME_V1
 from circuitry.core.prompt_compose import document_content_digest
 from circuitry.core.prompt_files import default_project_root
+
+# The command is for the environment that runs this, and the golden files are for all.
+_loader_module.how_to_add = lambda library: f"Install it with: pipx inject circuitry-cof {library}"
 
 _LEAKED_PATH_PATTERNS = [
     re.compile(re.escape(str(Path.home()))),

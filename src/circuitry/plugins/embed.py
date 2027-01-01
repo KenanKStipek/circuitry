@@ -1,7 +1,6 @@
 """Text embedding tool plugin via sentence-transformers.
 
-Optional dep: ``sentence-transformers``. Install with
-``pip install circuitry-cof[embed]``.
+Optional dep: ``sentence-transformers``. Its extra is ``embed``.
 
 The first call with a given ``model`` triggers a model download
 (hundreds of MB; cached under ``~/.cache/huggingface``). For latency-
@@ -19,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool
 from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
@@ -78,8 +78,7 @@ class EmbedPlugin:
             del sentence_transformers
         except ImportError as exc:
             raise RuntimeError(
-                "embed: sentence-transformers not installed. "
-                "Install with: pip install sentence-transformers"
+                f"embed: sentence-transformers not installed. {how_to_add('sentence-transformers')}"
             ) from exc
 
         text_input = params.get("input")
@@ -124,6 +123,5 @@ class EmbedPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:sentence-transformers"],
-                message="pip install sentence-transformers",
             )
         return CheckResult(ok=True, missing=[])

@@ -1,6 +1,6 @@
 """Webhook POST tool plugin via requests.
 
-Optional dep: ``requests``. Install with ``pip install circuitry-cof[webhook]``.
+Optional dep: ``requests``. Its extra is ``webhook``.
 
 Why a separate plugin from ``http``? The http tool uses stdlib urllib
 to keep circuitry dependency-free. Webhook callers typically want
@@ -23,6 +23,7 @@ from typing import Any
 
 from .. import http_conventions
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool, http_error_excerpt
 from .tool_params import OneOf, Param, ToolParams
 
@@ -66,8 +67,7 @@ class WebhookPlugin:
             import requests  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "webhook: requests not installed. "
-                "Install with: pip install requests"
+                f"webhook: requests not installed. {how_to_add('requests')}"
             ) from exc
 
         url = params.get("url")
@@ -160,6 +160,5 @@ class WebhookPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:requests"],
-                message="pip install requests",
             )
         return CheckResult(ok=True, missing=[])

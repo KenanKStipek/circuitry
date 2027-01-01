@@ -1,8 +1,7 @@
 """Screenshot tool plugin via Playwright.
 
 Optional dep: ``playwright`` plus a one-time browser install
-(``playwright install chromium``). Install with
-``pip install circuitry-cof[screenshot]``.
+(:func:`~circuitry.python_libraries.command_to_get_browser`). Its extra is ``screenshot``.
 
 A focused subset of the playwright plugin for the common case of "load
 a URL, save a screenshot". For richer browser interaction use the
@@ -18,7 +17,9 @@ from typing import Any
 
 from .. import http_conventions
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool
+from .playwright import launched
 from .tool_params import Param, ToolParams
 
 PARAMS = ToolParams(
@@ -32,7 +33,7 @@ PARAMS = ToolParams(
         Param("wait_for", "text", "Waits until this is on the page before it takes the picture. It is a CSS selector, such as `#chart`.", default_about="doesn't wait", leaves_out=True),
     ),
     extra="screenshot",
-    setup="Get the browser once with `playwright install chromium`.",
+    setup="It also needs a browser, which you get once.",
     example="""
 - type: tool
   name: picture
@@ -60,8 +61,7 @@ class ScreenshotPlugin:
             )
         except ImportError as exc:
             raise RuntimeError(
-                "screenshot: playwright not installed. Install with: "
-                "pip install playwright && playwright install chromium"
+                f"screenshot: playwright not installed. {how_to_add('playwright')}"
             ) from exc
 
         url = params.get("url")
@@ -78,7 +78,7 @@ class ScreenshotPlugin:
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True)
+            browser = launched(pw, self.name)
             try:
                 ctx_kwargs: dict[str, Any] = {}
                 if isinstance(viewport, dict):
@@ -115,6 +115,5 @@ class ScreenshotPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:playwright"],
-                message="pip install playwright && playwright install chromium",
             )
         return CheckResult(ok=True, missing=[])

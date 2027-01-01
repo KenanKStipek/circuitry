@@ -1,0 +1,79 @@
+name: Adding a library
+
+# `cof` says how to add a library that is missing to the environment that it is
+# installed in. This installs it with pipx, as a tool of uv and with pip, and does
+# what it says.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # The job below skips on a draft PR; ready_for_review runs it once the PR is
+    # marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "src/circuitry/python_libraries.py"
+      - "src/circuitry/preflight.py"
+      - "src/circuitry/output.py"
+      - "src/circuitry/cli/doctor.py"
+      - "src/circuitry/plugins/rss.py"
+      - "src/circuitry/plugins/tool_page.py"
+      - "tests/test_python_libraries.py"
+      - "tests/integration/test_adding_a_library.py"
+      - "scripts/install.sh"
+      - "pyproject.toml"
+      - ".github/workflows/adding-a-library.yml"
+
+# A push to a pull request ends the runs of the commit it replaces. On main
+# every commit keeps its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  adding-a-library:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -e ".[tools]" -c electricity/scripts/generator-constraints.txt
+          python -m pip install -r requirements-dev.txt
+          # In an environment of its own: the tests leave this one alone.
+          uv tool install pipx
+          uv tool dir --bin >> "$GITHUB_PATH"
+
+      # The Python of setup-python lies in folders where everybody may write, as on no
+      # computer of anybody, and pipx adds nothing to an environment that uses such a one.
+      - name: Let only root change the Python
+        if: runner.os == 'Linux'
+        run: |
+          at=$(readlink -f "$(command -v python)")
+          while [ "$at" != / ]; do
+            sudo chown root "$at" && sudo chmod go-w "$at"
+            at=$(dirname "$at")
+          done
+
+      # Without them the tests would be skipped.
+      - name: See that pipx and uv are there
+        run: pipx --version && uv --version
+
+      - name: Run the tests
+        env:
+          CIRCUITRY_RUN_INTEGRATION: "1"
+        run: python -m pytest -rs tests/test_python_libraries.py tests/integration/test_adding_a_library.py

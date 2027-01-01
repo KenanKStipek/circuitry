@@ -1,8 +1,7 @@
 """Browser automation tool plugin via Playwright (sync API).
 
 Optional dep: ``playwright`` plus a one-time browser install
-(``playwright install chromium``). Install with
-``pip install circuitry-cof[playwright]``.
+(:func:`~circuitry.python_libraries.command_to_get_browser`). Its extra is ``playwright``.
 
 Each ``execute()`` call launches an ephemeral browser, runs the
 specified steps, and tears it down. This keeps the plugin stateless at
@@ -19,6 +18,7 @@ from typing import Any
 from .. import http_conventions
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
+from ..python_libraries import command_to_get_browser, how_to_add
 from .base import ToolResult, _as_bool
 from .tool_params import Mode, Param, ToolParams
 
@@ -91,7 +91,7 @@ PARAMS = ToolParams(
         Param("user_agent", "text", "What the browser says that it is.", default_about="the browser's own", leaves_out=True),
     ),
     extra="playwright",
-    setup="Get the browser once with `playwright install chromium`.",
+    setup="It also needs a browser, which you get once.",
     example="""
 - type: tool
   name: headline
@@ -103,6 +103,19 @@ PARAMS = ToolParams(
       - {action: extract, selector: h1}
 """,
 )
+
+
+def launched(playwright: Any, tool: str, browser: str = "chromium", *, headless: bool = True) -> Any:
+    """*browser*, for *tool*. Playwright's own error for one that isn't there names a
+    program that pipx and uv don't put on the PATH."""
+    try:
+        return getattr(playwright, browser).launch(headless=headless)
+    except Exception as exc:
+        if "Executable doesn't exist" not in str(exc):
+            raise
+        raise RuntimeError(
+            f"{tool}: {browser} isn't there yet. Get it with: {command_to_get_browser(browser)}"
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -121,8 +134,7 @@ class PlaywrightPlugin:
             )
         except ImportError as exc:
             raise RuntimeError(
-                "playwright: playwright not installed. Install with: "
-                "pip install playwright && playwright install chromium"
+                f"playwright: playwright not installed. {how_to_add('playwright')}"
             ) from exc
 
         url = params.get("url")
@@ -141,7 +153,7 @@ class PlaywrightPlugin:
         user_agent = params.get("user_agent")
 
         with sync_playwright() as pw:
-            browser = getattr(pw, browser_name).launch(headless=headless)
+            browser = launched(pw, self.name, browser_name, headless=headless)
             try:
                 ctx_kwargs: dict[str, Any] = {}
                 if isinstance(user_agent, str) and user_agent:
@@ -183,6 +195,5 @@ class PlaywrightPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:playwright"],
-                message="pip install playwright && playwright install chromium",
             )
         return CheckResult(ok=True, missing=[])

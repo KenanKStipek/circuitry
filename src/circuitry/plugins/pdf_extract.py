@@ -1,7 +1,6 @@
 """PDF text-extraction tool plugin via pdfplumber.
 
-Optional dep: ``pdfplumber``. Install with
-``pip install circuitry-cof[pdf_extract]``.
+Optional dep: ``pdfplumber``. Its extra is ``pdf_extract``.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from typing import Any
 
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import Mode, Param, ToolParams
 
@@ -151,8 +151,7 @@ class PdfExtractPlugin:
             import pdfplumber  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "pdf_extract: pdfplumber not installed. "
-                "Install with: pip install pdfplumber"
+                f"pdf_extract: pdfplumber not installed. {how_to_add('pdfplumber')}"
             ) from exc
 
         path = params.get("path")
@@ -202,6 +201,5 @@ class PdfExtractPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:pdfplumber"],
-                message="pip install pdfplumber",
             )
         return CheckResult(ok=True, missing=[])

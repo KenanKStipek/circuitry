@@ -12,6 +12,8 @@ from rich.console import Console
 from rich.segment import Segment
 from rich.theme import Theme
 
+from .python_libraries import has_command
+
 THEME = Theme(
     {
         "info": "dim cyan",
@@ -102,6 +104,12 @@ class ResilientConsole(Console):
                 for each in buffer
             ]
         return super()._render_buffer(buffer)
+
+    def print(self, *objects: Any, **how: Any) -> None:
+        """As ever, but a text with a command to copy isn't broken into lines."""
+        if any(isinstance(each, str) and has_command(each) for each in objects):
+            how.setdefault("soft_wrap", True)
+        super().print(*objects, **how)
 
     def _check_buffer(self) -> None:
         if self.quiet:

@@ -1,6 +1,6 @@
 """System information tool plugin via psutil.
 
-Optional dep: ``psutil``. Install with ``pip install circuitry-cof[psutil]``.
+Optional dep: ``psutil``. Its extra is ``psutil``.
 
 Returns ``value`` = dict keyed by section.
 """
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import Param, ToolParams
 
@@ -52,8 +53,7 @@ class SystemInfoPlugin:
             import psutil  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "system_info: psutil not installed. "
-                "Install with: pip install psutil"
+                f"system_info: psutil not installed. {how_to_add('psutil')}"
             ) from exc
 
         sections = params.get("sections")
@@ -125,6 +125,5 @@ class SystemInfoPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:psutil"],
-                message="pip install psutil",
             )
         return CheckResult(ok=True, missing=[])

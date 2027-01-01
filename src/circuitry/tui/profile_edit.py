@@ -324,7 +324,7 @@ BACKENDS: tuple[BackendSpec, ...] = (
     ),
     BackendSpec(
         "mongodb",
-        "Needs circuitry-cof[mongodb].",
+        "Needs the library pymongo.",
         (
             BackendField(
                 "uri", "URI", required=True, placeholder="mongodb://localhost:27017"

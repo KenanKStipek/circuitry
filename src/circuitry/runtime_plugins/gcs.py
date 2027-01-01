@@ -4,8 +4,7 @@ Stores one blob per run at ``runs/<run_id>.json`` in the configured
 bucket. Auth via ``GOOGLE_APPLICATION_CREDENTIALS`` (service account)
 or the standard Google Cloud auth chain.
 
-Optional dep: ``google-cloud-storage``. Install with
-``pip install circuitry-cof[gcs]``.
+Optional dep: ``google-cloud-storage``. Its extra is ``gcs``.
 
 Config sources (priority order):
   1. Env var ``GCS_BUCKET`` / ``runtime_plugins.gcs.bucket`` (required).

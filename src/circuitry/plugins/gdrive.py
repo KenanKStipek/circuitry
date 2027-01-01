@@ -1,7 +1,7 @@
 """Google Drive tool plugin via google-api-python-client.
 
-Optional deps: ``google-api-python-client``, ``google-auth``. Install
-with ``pip install circuitry-cof[gdrive]``.
+Optional deps: ``google-api-python-client``, ``google-auth``.
+Their extra is ``gdrive``.
 
 Auth: ``GOOGLE_APPLICATION_CREDENTIALS`` pointing to a service-account
 JSON file. Drive scope:
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int, _of_kind
 from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
@@ -86,8 +87,7 @@ class GDrivePlugin:
             del googleapiclient
         except ImportError as exc:
             raise RuntimeError(
-                "gdrive: google-api-python-client not installed. "
-                "Install with: pip install google-api-python-client google-auth"
+                f"gdrive: google-api-python-client not installed. {how_to_add('google-api-python-client', 'google-auth')}"
             ) from exc
         from googleapiclient.http import (  # type: ignore[import-not-found]
             MediaFileUpload,

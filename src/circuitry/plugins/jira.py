@@ -1,7 +1,6 @@
 """Jira tool plugin via atlassian-python-api.
 
-Optional dep: ``atlassian-python-api``. Install with
-``pip install circuitry-cof[jira]``.
+Optional dep: ``atlassian-python-api``. Its extra is ``jira``.
 
 Auth (Atlassian Cloud):
   - ``JIRA_URL`` — your Atlassian site (``https://acme.atlassian.net``).
@@ -17,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
@@ -84,8 +84,7 @@ class JiraPlugin:
             del atlassian  # presence check only — actual import below
         except ImportError as exc:
             raise RuntimeError(
-                "jira: atlassian-python-api not installed. "
-                "Install with: pip install atlassian-python-api"
+                f"jira: atlassian-python-api not installed. {how_to_add('atlassian-python-api')}"
             ) from exc
 
         client = _jira_client(int(timeout_seconds))

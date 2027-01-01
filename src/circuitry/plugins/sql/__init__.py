@@ -21,6 +21,7 @@ from typing import Any
 
 from ...core.output_limit import MAX_OUTPUT_MB
 from ...preflight import CheckResult
+from ...python_libraries import command_to_add, how_to_add
 from ..base import LIMITED_WRITE_FIX, ToolResult, _as_bool
 from ..tool_params import Mode, Param, Refusal, ToolParams, When
 from . import clickhouse, duckdb, mssql, mysql, postgres, sqlite
@@ -79,6 +80,7 @@ PARAMS = ToolParams(
     ),
     refusals=_refusals(),
     extra="sql",
+    library_for=tuple((name, kind.package) for name, kind in KINDS.items() if kind.package),
     keys=tuple(kind.variables[0] for kind in KINDS.values() if kind.variables),
     setup="`sqlite` needs nothing at all. Each other kind needs a driver of its own, and `cof check` has the command for just that one. A server also needs its address in the environment.",
     example="""
@@ -316,11 +318,10 @@ class SqlPlugin:
     def _which_are_ready(self) -> CheckResult:
         ready = [name for name, kind in KINDS.items() if kind.is_installed()]
         said = [f"{', '.join(ready)}: ready"]
-        said += [
-            f'{name}: pip install "{kind.package}"'
-            for name, kind in KINDS.items()
-            if name not in ready
-        ]
+        needed = {name: kind.package for name, kind in KINDS.items() if name not in ready}
+        said += [f"{name}: {command_to_add(library) or library}" for name, library in needed.items()]
+        if needed and command_to_add(*needed.values()) is None:
+            said.append(how_to_add(*needed.values()))
         return CheckResult(ok=True, message="; ".join(said))
 
 

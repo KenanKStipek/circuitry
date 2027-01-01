@@ -25,6 +25,7 @@ Three groups live here:
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -56,6 +57,7 @@ from ..core.runtime_plugins import load_plugins
 from ..core.tool_param_check import tool_param_findings
 from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
 from ..preflight import CheckResult, call_check
+from ..python_libraries import how_to_add
 
 __all__ = [
     "CATEGORIES",
@@ -71,6 +73,7 @@ __all__ = [
     "config_file_rows",
     "load_diagnostics",
     "next_step",
+    "next_steps",
     "run_check",
     "run_checks",
     "settings_rows",
@@ -127,10 +130,19 @@ def next_step(item: str) -> str:
     if kind == "binary":
         return f"Install {rest} and make sure it is on your PATH."
     if kind == "library":
-        return f"Install the Python package: pip install {rest.split('.')[0]}"
+        return how_to_add(rest)
     if kind == "host":
         return f"Start the service at {rest}, or point the config at a host that is up."
     return f"Resolve: {item}"
+
+
+def next_steps(missing: Sequence[str]) -> tuple[str, ...]:
+    """:func:`next_step` of each, but one for all the libraries: one command adds them."""
+    libraries = [item for item in missing if item.startswith("library:")]
+    steps = [next_step(item) for item in missing if item not in libraries]
+    if libraries:
+        steps.insert(0, how_to_add(*(item.removeprefix("library:") for item in libraries)))
+    return tuple(steps)
 
 
 @dataclass(frozen=True)
@@ -170,8 +182,8 @@ class ExtensionCheck:
 
     @property
     def next_steps(self) -> tuple[str, ...]:
-        """One actionable sentence per missing dependency."""
-        return tuple(next_step(item) for item in self.missing)
+        """What to do about each missing dependency, in sentences."""
+        return next_steps(self.missing)
 
     @property
     def detail(self) -> str:
@@ -585,7 +597,7 @@ def validate_report(
                     "preflight",
                     _preflight_message(result),
                     label,
-                    tuple(next_step(item) for item in result.missing or ()),
+                    next_steps(result.missing or ()),
                 )
                 for label, result in hard_results
                 if not result.ok

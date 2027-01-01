@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime
 import decimal
 import json
+import re
 import sys
 import types
 import uuid
@@ -24,6 +25,7 @@ from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.core.output_limit import OutputLimit, output_limited_to
 from circuitry.plugins import build_plugin
 from circuitry.plugins.postgres import PostgresPlugin
+from circuitry.python_libraries import how_to_add
 
 
 class FakeColumn:
@@ -379,7 +381,7 @@ def test_connection_closed_on_success(fake_db: FakeDb) -> None:
 def test_missing_driver_is_actionable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "psycopg", None)
 
-    with pytest.raises(RuntimeError, match='pip install "psycopg\\[binary\\]"'):
+    with pytest.raises(RuntimeError, match=re.escape(how_to_add("psycopg[binary]"))):
         _plugin().execute(params={"mode": "query", "sql": "SELECT 1"})
 
 
@@ -670,7 +672,7 @@ def test_check_message_reports_the_unreachable_host_not_the_driver_hint(
     assert result.ok is False
     assert result.missing == ["host:db.example:5433"]
     assert result.message == "db.example:5433 is not accepting connections"
-    assert 'pip install "psycopg[binary]"' not in (result.message or "")
+    assert "Install" not in (result.message or "")
 
 
 def test_check_never_leaks_a_database_url_password_into_the_result(
@@ -717,7 +719,7 @@ def test_check_driver_missing_message_and_fallback_dsn_parsing(
     assert result.ok is False
     assert result.missing == ["library:psycopg", "host:127.0.0.1:1"]
     assert result.message == (
-        'pip install "psycopg[binary]"; 127.0.0.1:1 is not accepting connections'
+        f"{how_to_add('psycopg[binary]')}; 127.0.0.1:1 is not accepting connections"
     )
     assert "sekrit-pw" not in result.message
     assert "admin" not in result.message

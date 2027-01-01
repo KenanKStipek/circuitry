@@ -5,8 +5,7 @@ Python driver (``psycopg2-binary``). The plugin reuses the
 :class:`PostgresPlugin` base behaviour with the COCKROACHDB dialect
 (an alias of POSTGRES).
 
-Optional dep: ``psycopg2-binary``. Install with
-``pip install circuitry-cof[cockroachdb]``.
+Optional dep: ``psycopg2-binary``. Its extra is ``cockroachdb``.
 
 Configuration sources, in priority order:
   1. Env var ``CRDB_URL``.

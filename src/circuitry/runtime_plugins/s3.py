@@ -5,7 +5,7 @@ bucket. Distinct from the ``s3`` *tool plugin* (the LLM-callable
 storage surface) — both share the name but live in different
 namespaces (PLUGIN_REGISTRY for tools, runtime_plugins/ for runtime).
 
-Optional dep: ``boto3``. Install with ``pip install circuitry-cof[s3-runtime]``.
+Optional dep: ``boto3``. Its extra is ``s3-runtime``.
 
 Config sources (priority order):
   1. Env var ``S3_BUCKET`` / ``runtime_plugins.s3.bucket`` (required).

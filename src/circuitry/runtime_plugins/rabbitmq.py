@@ -1,6 +1,6 @@
 """RabbitMQ pub/sub runtime plugin via pika.
 
-Optional dep: ``pika``. Install with ``pip install circuitry-cof[rabbitmq]``.
+Optional dep: ``pika``. Its extra is ``rabbitmq``.
 
 Publishes JSON-encoded lifecycle events to the configured exchange +
 routing key. The default exchange is ``""`` (the AMQP default

@@ -5,7 +5,7 @@ SDK required. Stores one document per run at ``<db>/<run_id>``.
 CouchDB's MVCC needs the previous ``_rev`` field on updates; the
 plugin tracks it across the run's lifecycle.
 
-Optional dep: ``requests``. Install with ``pip install circuitry-cof[couchdb]``.
+Optional dep: ``requests``. Its extra is ``couchdb``.
 
 Config sources (priority order):
   1. Env var ``COUCHDB_URL`` (full URL incl. credentials and database

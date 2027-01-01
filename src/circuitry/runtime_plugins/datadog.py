@@ -9,7 +9,7 @@ Emits one count metric per lifecycle event:
 Plus a histogram for token counts when present:
   - ``circuitry.tokens.sent`` / ``circuitry.tokens.received``
 
-Optional dep: ``datadog``. Install with ``pip install circuitry-cof[datadog]``.
+Optional dep: ``datadog``. Its extra is ``datadog``.
 
 Auth: ``DD_API_KEY`` env (and optionally ``DD_APP_KEY``,
 ``DD_SITE`` — default ``datadoghq.com``).

@@ -4,8 +4,7 @@ Fetches a URL with ``requests`` and runs the response through
 ``trafilatura`` to strip boilerplate (navigation, ads, footers) and
 return only the article content.
 
-Optional deps: ``requests``, ``trafilatura``. Install with
-``pip install circuitry-cof[web_fetch]``.
+Optional deps: ``requests``, ``trafilatura``. Their extra is ``web_fetch``.
 
 ToolResult's ``exit_code`` is always ``None`` — this plugin issues no
 process. The HTTP status lands on ``meta.status_code`` (from
@@ -20,6 +19,7 @@ from typing import Any
 
 from .. import http_conventions
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool, http_error_excerpt
 from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
@@ -69,8 +69,7 @@ class WebFetchPlugin:
             import requests  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "web_fetch: requests not installed. "
-                "Install with: pip install requests trafilatura"
+                f"web_fetch: requests not installed. {how_to_add('requests', 'trafilatura')}"
             ) from exc
 
         url = params.get("url")
@@ -138,7 +137,7 @@ class WebFetchPlugin:
         except ImportError as exc:
             raise RuntimeError(
                 "web_fetch: trafilatura not installed (required for "
-                "text/markdown modes). Install with: pip install trafilatura"
+                f"text/markdown modes). {how_to_add('trafilatura')}"
             ) from exc
 
         output_format = "markdown" if mode == "markdown" else "txt"
@@ -162,6 +161,5 @@ class WebFetchPlugin:
             return CheckResult(
                 ok=False,
                 missing=missing,
-                message="pip install requests trafilatura",
             )
         return CheckResult(ok=True, missing=[])

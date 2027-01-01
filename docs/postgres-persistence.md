@@ -2,8 +2,7 @@
 
 Circuitry supports optional runtime state persistence to Postgres.
 For local integration testing, a SQLite backend is also available, plus
-`jsonl-file` (stdlib append log) and `mongodb` (`pip install
-circuitry-cof[mongodb]`). Any of the four can also be selected per run from a
+`jsonl-file` (stdlib append log) and `mongodb` (with the library `pymongo`). Any of the four can also be selected per run from a
 named profile — see [Named Profiles → Persistence](profiles.md#persistence).
 
 ## Configuration
@@ -64,17 +63,8 @@ last matching record back. `mongodb` writes one document per run with
 
 ## Dependencies
 
-Install psycopg for Postgres support:
-
-```bash
-pip install "psycopg[binary]"
-```
-
-MongoDB support:
-
-```bash
-pip install "circuitry-cof[mongodb]"
-```
+Postgres needs the library `psycopg[binary]`, and MongoDB `pymongo`:
+[how to add a library](tools.md#how-to-add-a-library).
 
 `sqlite` and `jsonl-file` are stdlib-only.
 

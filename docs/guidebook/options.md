@@ -323,7 +323,7 @@ Run the circuitry MCP server (stdio transport).
 
 ## `cof tui`
 
-Launch the terminal UI (requires the 'tui' extra).
+Launch the terminal UI (needs the library textual).
 
 ## `cof man`
 

@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from ...python_libraries import how_to_add
 from ..saved_state import json_safe_default
 from ._identifiers import validate_table_name
 
@@ -166,8 +167,8 @@ class PostgresStatePersistence:
             import psycopg  # type: ignore[import-not-found]
         except ImportError as e:
             raise RuntimeError(
-                "psycopg is required for postgres persistence. Install with: "
-                "pip install psycopg[binary]"
+                "psycopg is required for postgres persistence. "
+                f"{how_to_add('psycopg[binary]')}"
             ) from e
 
         conninfo = self.dsn

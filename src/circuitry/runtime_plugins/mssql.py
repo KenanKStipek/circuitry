@@ -1,8 +1,8 @@
 """SQL Server (MSSQL) B-prime persistence runtime plugin.
 
 Optional dep: ``pyodbc`` plus an ODBC driver for SQL Server (e.g.
-``msodbcsql18`` on Linux, the bundled driver on Windows). Install with
-``pip install circuitry-cof[mssql]``.
+``msodbcsql18`` on Linux, the bundled driver on Windows).
+Its extra is ``mssql``.
 
 Configuration sources, in priority order:
   1. Env var ``MSSQL_URL`` (full ODBC connection string).

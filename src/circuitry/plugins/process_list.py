@@ -1,6 +1,6 @@
 """Process list tool plugin via psutil.
 
-Optional dep: ``psutil``. Install with ``pip install circuitry-cof[psutil]``.
+Optional dep: ``psutil``. Its extra is ``psutil``.
 
 Returns ``value`` = list of dicts:
 ``{"pid", "name", "username", "status", "cpu_percent", "memory_percent"}``.
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int
 from .tool_params import Param, ToolParams
 
@@ -54,8 +55,7 @@ class ProcessListPlugin:
             import psutil  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "process_list: psutil not installed. "
-                "Install with: pip install psutil"
+                f"process_list: psutil not installed. {how_to_add('psutil')}"
             ) from exc
 
         name_filter = params.get("filter")
@@ -109,6 +109,5 @@ class ProcessListPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:psutil"],
-                message="pip install psutil",
             )
         return CheckResult(ok=True, missing=[])

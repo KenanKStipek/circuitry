@@ -2,7 +2,7 @@
 persists run state). This one is the LLM-callable surface for object
 storage operations within an orchestration.
 
-Optional dep: ``boto3``. Install with ``pip install circuitry-cof[s3-tool]``.
+Optional dep: ``boto3``. Its extra is ``s3-tool``.
 
 Auth: standard AWS credentials chain (env, profile, instance role, etc).
 """
@@ -16,6 +16,7 @@ from typing import Any
 
 from ..core.output_limit import read_limited
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import LIMITED_WRITE_FIX, ToolResult
 from .tool_params import Mode, OneOf, Param, ToolParams
 
@@ -123,7 +124,7 @@ class S3ToolPlugin:
             del boto3
         except ImportError as exc:
             raise RuntimeError(
-                "s3: boto3 not installed. Install with: pip install boto3"
+                f"s3: boto3 not installed. {how_to_add('boto3')}"
             ) from exc
 
         bucket = params.get("bucket")
@@ -220,6 +221,5 @@ class S3ToolPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:boto3"],
-                message="pip install boto3",
             )
         return CheckResult(ok=True, missing=[])

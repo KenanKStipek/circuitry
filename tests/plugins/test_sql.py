@@ -38,6 +38,7 @@ from circuitry.plugins.capabilities import tool_capabilities
 from circuitry.plugins.factory import build_plugin
 from circuitry.plugins.sql import KINDS, SqlPlugin
 from circuitry.plugins.sql.statement import read
+from circuitry.python_libraries import command_to_add, how_to_add
 
 SECRET = "sekrit-of-mine"
 
@@ -471,8 +472,7 @@ def test_a_missing_driver_is_one_sentence_with_the_command_for_it(
         monkeypatch.setitem(sys.modules, kind.module, None)
         with pytest.raises(RuntimeError) as caught:
             execute({"kind": name, "sql": "SELECT 1"})
-        assert str(caught.value).endswith(f'nstall it with: pip install "{kind.package}"') or name == "postgres"
-        assert f'pip install "{kind.package}"' in str(caught.value)
+        assert str(caught.value).endswith(f". {how_to_add(kind.package)}")
 
 
 @pytest.mark.parametrize(
@@ -632,7 +632,7 @@ def test_the_check_before_a_run_looks_for_what_the_kinds_in_the_document_need(
     assert check({"kind": "sqlite", "path": "a.db", "sql": "SELECT 1"}, config=config)["ok"]
     [error] = check({"kind": "duckdb", "sql": "SELECT 1"}, config=config)["errors"]
     assert "library:duckdb" in error
-    assert 'pip install "duckdb"' in error
+    assert how_to_add("duckdb") in error
     assert check({"kind": "duckdb", "sql": "SELECT 1"}, config=config, on_error="continue")["ok"]
     assert check({"kind": "{{input.kind}}", "sql": "SELECT 1"}, config=config)["ok"]
 
@@ -645,7 +645,7 @@ def test_cof_doctor_says_which_kinds_are_ready(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("circuitry.plugins.sql.kind.importlib.util.find_spec", lambda _name: None)
     checked = SqlPlugin().check()
     assert checked.ok
-    assert checked.message == 'postgres, sqlite, mysql, mssql, clickhouse: ready; duckdb: pip install "duckdb"'
+    assert checked.message == f"postgres, sqlite, mysql, mssql, clickhouse: ready; duckdb: {command_to_add('duckdb')}"
 
 
 # The old name
@@ -1142,6 +1142,6 @@ def test_its_page_has_each_kind_with_its_driver_and_its_settings() -> None:
     page = PAGE.read_text(encoding="utf-8")
     for name, kind in KINDS.items():
         assert f"\n## {name}\n" in page
-        assert not kind.package or f'pip install "{kind.package}"' in page
+        assert not kind.package or f"`{kind.package}` |" in page
         assert all(f"`{setting}`" in page for setting in kind.settings), name
         assert not kind.variables or f"`{kind.variables[0]}`" in page

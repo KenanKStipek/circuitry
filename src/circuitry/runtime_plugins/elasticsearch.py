@@ -1,7 +1,6 @@
 """Elasticsearch persistence runtime plugin.
 
-Optional dep: ``elasticsearch``. Install with
-``pip install circuitry-cof[elasticsearch]``.
+Optional dep: ``elasticsearch``. Its extra is ``elasticsearch``.
 
 Indexes one document per run at ``<index>/_doc/<run_id>``. Uses
 ``client.index(...)`` so subsequent writes for the same run_id

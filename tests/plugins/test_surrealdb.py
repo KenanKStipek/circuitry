@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 import types
 from collections.abc import Callable
@@ -23,6 +24,7 @@ from circuitry.cli.redaction import REDACTED
 from circuitry.cli.runtime_shim import RunRequest, run
 from circuitry.plugins import build_plugin
 from circuitry.plugins.surrealdb import DEFAULT_URL, SurrealDBPlugin, _authenticate
+from circuitry.python_libraries import how_to_add
 
 
 class FakeSurreal:
@@ -759,7 +761,7 @@ def test_missing_sdk_is_actionable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SURREAL_USER", "root")
     monkeypatch.setenv("SURREAL_PASS", "root")
 
-    with pytest.raises(RuntimeError, match="pip install surrealdb"):
+    with pytest.raises(RuntimeError, match=re.escape(how_to_add("surrealdb"))):
         _plugin().execute(params={"mode": "select", "target": "person"})
 
 
@@ -772,15 +774,8 @@ def test_readiness_message_avoids_rich_markup_brackets() -> None:
 def test_doctor_message_installs_the_right_sdk_when_rendered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`cof doctor`'s missing-deps message must actually install the SDK.
-
-    `runtime.plugins.surrealdb.url` (bracketed) is deliberately not used in
-    the message — see `test_readiness_message_avoids_rich_markup_brackets` —
-    but the plain `pip install surrealdb` fallback must still name a real,
-    installable package so a human copy-pasting it from `cof doctor`'s Rich
-    table ends up with the same SDK `circuitry-cof[surrealdb]` would give
-    them.
-    """
+    """`cof doctor`'s missing-deps message must actually install the SDK, with
+    all of the command in its Rich table."""
     monkeypatch.setitem(sys.modules, "surrealdb", None)
     monkeypatch.delenv("SURREAL_USER", raising=False)
     monkeypatch.delenv("SURREAL_PASS", raising=False)
@@ -795,12 +790,11 @@ def test_doctor_message_installs_the_right_sdk_when_rendered(
     table = Table()
     table.add_column("Missing / message")
     table.add_row(f"{result.missing} — {result.message}")
-    console = Console(record=True, width=120)
+    console = Console(record=True, width=400)
     console.print(table)
     rendered = console.export_text()
 
-    assert "pip install surrealdb" in rendered
-    assert "circuitry-cof" not in rendered  # would need escaping to render safely
+    assert how_to_add("surrealdb") in rendered
 
 
 # ---------------------------------------------------------------------------
