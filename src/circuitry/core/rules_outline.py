@@ -356,10 +356,11 @@ class _Cell:
         )
 
     def every_answer(self, question: _Question, sure: bool) -> _Results:
-        """What it can say, whatever the value is. *sure*: of one that a step gives."""
+        """What it can say, whatever the value is, also if there is none. *sure*: of one that
+        a step gives."""
         if not self.is_followed:
             return _EITHER if sure else _UNSURE if self.is_readable else _ANYTHING
-        values = self.values if sure else self.candidates()
+        values = self.values if sure else [*self.candidates(), _ABSENT]
         found = frozenset(
             self.answer(question, value)
             for value in values
