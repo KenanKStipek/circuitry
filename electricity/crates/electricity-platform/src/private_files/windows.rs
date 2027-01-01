@@ -68,6 +68,11 @@ pub fn to_replace(path: &Path, _file: &Path) -> io::Result<Option<Metadata>> {
     path.metadata().map(Some)
 }
 
+/// Whether a file may be created in *_folder*: only an attempt would show that.
+pub fn may_create_in(_folder: &Path) -> bool {
+    true
+}
+
 /// Whose *file* is, and who gets at it, is a matter of the folder it is in.
 pub fn own_as(_file: &File, _before: &Metadata) -> io::Result<()> {
     Ok(())

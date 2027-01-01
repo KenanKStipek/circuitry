@@ -240,13 +240,9 @@ fn an_invalid_document_fails_and_still_writes_state() {
     }
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
-    // Schema-invalid (a `tool` effect needs a `provider` and
-    // `params`): this fails in electricity's `fail!` macro (load
-    // step), which still saves state before returning (`lib.rs`'s own
-    // `state: Some(store.saved(...))`), so `--out` still gets written
-    // -- unlike the preview-marker refusal below, which writes
-    // nothing. electricity's own `{"ok":false,...}` JSON still
-    // carries the error on stdout either way (DESIGN.md §4.1).
+    // Schema-invalid: a `tool` effect needs a `provider` and `params`. electricity writes no
+    // `--out` for a run that never began, and osi leaves a state in the run directory itself.
+    // electricity's own `{"ok":false,...}` JSON carries the error on stdout (DESIGN.md §4.1).
     let doc = write_doc(
         work.path(),
         "do.yml",
@@ -288,19 +284,10 @@ fn unsupported_content_is_refused_as_a_pre_execution_failure() {
     }
     let home = TestHome::new();
     let work = tempfile::tempdir().unwrap();
-    // A `prompt` effect is schema-valid but refused with the preview
-    // marker (issue #431's Goal: "prompt/loop/use/reflector/yield ...
-    // refused before the run starts"): osi's own summary reads it the
-    // same way as the invalid document above (`■ run failed`, exit
-    // 1), but the refusal itself is the case that writes *nothing* at
-    // all under the run directory -- electricity never even reaches
-    // the `fail!` macro that saves state for the invalid-document
-    // case, since the refusal check runs earlier still. `litellm` (a
-    // Python-SDK-only adapter issue #503 left unbuilt) stays the
-    // unbuildable example here -- the config's own default adapter,
-    // `ollama`, became a real, buildable adapter as part of that same
-    // issue, so a bare `prompt` with no `provider:` no longer hits
-    // this refusal at all.
+    // A `prompt` effect is schema-valid but refused with the preview marker, before the run
+    // starts: osi reads it as the invalid document above (`■ run <name>  failed`, exit 1).
+    // `litellm` (a Python-SDK-only adapter issue #503 left unbuilt) is the unbuildable example
+    // here: the config's own default adapter, `ollama`, is a real, buildable one.
     let doc = write_doc(
         work.path(),
         "do.yml",
@@ -331,7 +318,11 @@ fn unsupported_content_is_refused_as_a_pre_execution_failure() {
     );
     assert!(stdout.contains(PREVIEW_MARKER), "stdout:\n{stdout}");
     assert!(stdout.contains("exit 1"), "stdout:\n{stdout}");
-    assert!(!run_dir.join("state.json").is_file());
+    // It is osi's own: the engine writes none for a run that never began.
+    let state = std::fs::read(run_dir.join("state.json")).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    assert!(oscilloscope_core::model::run_ended(&state), "{state}");
+    assert!(state["prime"].is_null(), "{state}");
     assert!(!stderr.contains("look swapped"), "stderr:\n{stderr}");
 }
 

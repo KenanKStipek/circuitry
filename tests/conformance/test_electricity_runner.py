@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NoReturn
 
@@ -183,6 +184,48 @@ def test_resolve_electricity_binary_skips_outside_ci_with_no_binary_and_no_cargo
 
     assert binary is None
     assert failure is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="its cargo is a shell script")
+def test_a_session_builds_electricity_once_and_no_later_build_takes_it_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #1299: with `pytest -n`, one process could start the binary just
+    when the `cargo build` of another one had removed it."""
+    workspace, session, bin_dir = tmp_path / "electricity", tmp_path / "session", tmp_path / "bin"
+    for folder in (workspace, session, bin_dir):
+        folder.mkdir()
+    cargo = bin_dir / "cargo"
+    # Like cargo on macOS, but each moment in which something is missing is long.
+    cargo.write_text(
+        """#!/bin/sh
+echo built >> builds
+mkdir -p target/debug
+rm -f target/debug/electricity
+sleep 0.3
+printf '#!/bin/sh\\nexit 0\\n' > target/debug/electricity
+sleep 0.3
+chmod +x target/debug/electricity
+"""
+    )
+    cargo.chmod(0o755)
+    monkeypatch.setattr(harness, "ELECTRICITY_DIR", workspace)
+    monkeypatch.setenv(harness.SESSION_DIR_ENV_VAR, str(session))
+    monkeypatch.delenv(ELECTRICITY_BINARY_ENV_VAR, raising=False)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    def resolved_and_started(_number: int) -> int:
+        binary, failure = harness.resolve_electricity_binary()
+        assert binary is not None, failure
+        return subprocess.run([str(binary)], check=False, timeout=30).returncode
+
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(resolved_and_started, range(4))) == [0] * 4
+    assert (workspace / "builds").read_text().split() == ["built"]
+
+    # Somebody builds beside the session: the one that the tests start stays.
+    (workspace / "target" / "debug" / "electricity").unlink()
+    assert resolved_and_started(5) == 0
 
 
 def _run_electricity(
@@ -430,12 +473,15 @@ def test_case(case_dir: Path, tmp_path: Path, electricity_binary: Path | None) -
             location_pattern=metadata.get("location_pattern"),
         )
 
+        expected_out = case_dir / "expected.out.json"
+        if not expected_out.exists():
+            assert not out_path.exists(), "a run that never began wrote --out"
+            assert json.loads(result.stdout)["state_out"] is None
+            return
         actual_out_text = out_path.read_text(encoding="utf-8")
         assert_out_serialization(actual_out_text, pretty=False)
         actual_out_state = json.loads(actual_out_text)
-        expected_out_state = json.loads(
-            (case_dir / "expected.out.json").read_text(encoding="utf-8")
-        )
+        expected_out_state = json.loads(expected_out.read_text(encoding="utf-8"))
         third_party_text = metadata.get("third_party_text", [])
         assert_states_equal(
             prepare_for_comparison(actual_out_state, replacements, third_party_text),

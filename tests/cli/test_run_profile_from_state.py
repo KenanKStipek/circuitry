@@ -99,6 +99,7 @@ def test_profile_from_state_reproduces_the_run_without_the_profile_file(
 def test_last_replays_profile_from_state(tmp_path: Path) -> None:
     """--last must restore --profile-from-state, not silently drop it (#265 part 2)."""
     orch = _write_orch(tmp_path)
+    orch.write_text(orch.read_text(encoding="utf-8").replace("type: prompt", "type: yield"), encoding="utf-8")
     _write(
         tmp_path / "profiles" / "repro.yml",
         "model: reproduced-model\neffects:\n  extra:\n    enabled: false\n",
@@ -114,7 +115,6 @@ def test_last_replays_profile_from_state(tmp_path: Path) -> None:
             "repro",
             "-e",
             "topic=widgets",
-            "--dry-run",
             "--out",
             str(first_out),
         ],
@@ -131,7 +131,6 @@ def test_last_replays_profile_from_state(tmp_path: Path) -> None:
             str(first_out),
             "-e",
             "topic=widgets",
-            "--dry-run",
             "--out",
             str(second_out),
         ],

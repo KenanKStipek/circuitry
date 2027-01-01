@@ -82,13 +82,11 @@ def test_tail_leaves_stdout_to_the_value_whatever_else_is_asked_for(tmp_path: Pa
     )
     asked = ("ask.yml", "--dry-run", "--scoring", "--explain-routing", "--verbose")
 
-    tail = _cof(tmp_path, *asked, "--tail")
-    again = _cof(tmp_path, "--last")
+    result = _cof(tmp_path, *asked, "--tail")
 
-    for result in (tail, again):
-        assert json.loads(result.stdout)["message"] == "done", result.stderr
-        assert "▸ prime.ask score" in result.stderr
-        assert "✓" in result.stderr
+    assert json.loads(result.stdout)["message"] == "done", result.stderr
+    assert "▸ prime.ask score" in result.stderr
+    assert "✓" in result.stderr
 
 
 @pytest.mark.parametrize("flags", [["--json"], []], ids=["json", "pipe"])
@@ -239,15 +237,30 @@ def test_a_dry_run_beside_last_saves_no_snapshot(tmp_path: Path, fails: bool) ->
     assert _cof(tmp_path, "--last").returncode == 0
     state = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
     assert state["prime"]["before"]["value"] == "had hi\n"
-    # One that is typed out is saved, as ever.
-    saved = len(snapshots.read_bytes().splitlines())
+    # Nor does one that is typed out (#1272).
+    saved = snapshots.read_bytes()
     assert _cof(tmp_path, "kept.yml", "--dry-run").returncode == 0
-    assert len(snapshots.read_bytes().splitlines()) == saved + 1
+    assert snapshots.read_bytes() == saved
 
 
-def test_a_dry_run_that_was_typed_out_is_repeated_as_one(tmp_path: Path) -> None:
+def test_a_dry_run_that_was_typed_out_is_not_the_last_run(tmp_path: Path) -> None:
     (tmp_path / "real.yml").write_text(REAL, encoding="utf-8")
-    _cof(tmp_path, "real.yml", "--dry-run", "--out", "r.json")
+    (tmp_path / "ready").write_text("yes", encoding="utf-8")
+    assert _cof(tmp_path, "real.yml", "--dry-run", "--out", "dry.json").returncode == 0
+    assert "No previous run found" in _cof(tmp_path, "--last").stderr
+    assert _cof(tmp_path, "real.yml", "--out", "r.json").returncode == 0
+    assert _cof(tmp_path, "real.yml", "--dry-run", "--out", "dry.json").returncode == 0
+    (tmp_path / "r.json").unlink()
+    assert _cof(tmp_path, "--last").returncode == 0
+    assert _work(tmp_path, "r.json") == "hi\n"
+
+
+def test_the_dry_run_that_an_older_version_kept_is_repeated_as_one(tmp_path: Path) -> None:
+    (tmp_path / "real.yml").write_text(REAL, encoding="utf-8")
+    assert _cof(tmp_path, "real.yml", "--out", "r.json").returncode == 1
+    stash = tmp_path / "home" / ".config" / "circuitry" / "last-run.json"
+    kept = {**json.loads(stash.read_text(encoding="utf-8")), "dry_run": True}
+    stash.write_text(json.dumps(kept), encoding="utf-8")
     for again in (["--last"], ["--last", "--dry-run"]):
         (tmp_path / "r.json").unlink()
         assert _cof(tmp_path, *again).returncode == 0

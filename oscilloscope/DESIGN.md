@@ -94,7 +94,7 @@ These values were measured but were not what a reader would expect:
 | A running branch or pass in **tree** flow (dynamic or `each`) | *(as measured against `cof` 0.1.0, before issue #634 fixed this.)* Branches ran in isolated stores that republished only once a branch finished, so a leaf appeared only when it completed, and a nested container inside a branch (`prime.fan.inner`) appeared only when the whole container completed; the loop node's `progress.done` was the only live sign. `cof` now republishes a branch's own snapshot at every effect start inside it (and on every write, as any leaf already did), so a running leaf appears there the same way it does at the top level, within the mirror's usual coalescing interval -- the same outcome electricity's own, unchanged mechanism already gave it (electricity-DESIGN.md Q11). |
 | A running child of a `use` | *(as measured against `cof` 0.1.0, before issue #634 fixed this.)* The `use` node showed `completed_at: null`, but its children appeared only afterwards, all at once. Both engines now show a running child's own effect the same way, whether the `use` has declared `outputs:` or not -- a declared-outputs child's effects still disappear from the *finished* state once its mapped value lands, exactly as before. |
 | A queued branch (under `max_concurrency`) | No. Nothing tells a queued branch from a running one. |
-| A retry in progress | Tool: yes, from state alone — `completed_at` going back to `null` (running again) with the same `created_at` as the attempt that just failed (§2.1 rule 6, §2.4). A leaf that *completes* again with the same `created_at` as an earlier failure, with no running sighting in between, gets the same `↻` retroactively alongside its own end line. Prompt: no. |
+| A retry in progress | Tool: yes, from state alone — `completed_at` going back to `null` (running again) with the same `created_at` as the attempt that just failed (§2.1 rule 6, §2.4). A leaf that *completes* again with the same `created_at` as an earlier failure, with no running sighting in between, gets the same `↻` retroactively alongside its own end line. So does each try that no look at the state has seen, because it failed at once: `meta.retries_used` says how many there were, a prompt's too, and `meta.attempts` when each one ended. |
 | A prompt in flight | *(as measured against `cof` 0.1.0, before issue #634 fixed this.)* Was only visible as a chain-flow node; a tree-flow or `use`-child prompt in flight is visible the same way now. `completed_at: null`, and `prompt_sent` is already set. Model, adapter and the rendered prompt are visible. Elapsed time is not. |
 | A branch cancelled by `stop_on_error`, or an effect after a failure | No node at all. Hooks do not fire for it either. |
 | An effect interrupted by SIGINT/SIGTERM | **It stays `completed_at: null`, `error: null` in the final state.** Its enclosing loop also stays `completed_at: null`. `prime.meta.error` is `"Interrupted (Ctrl-C/SIGINT)"` or `"Interrupted (SIGTERM)"`, and `finally` effects run and appear. |
@@ -230,6 +230,7 @@ both from here.
 | a running node's `created_at` moved | `↻ <path> retry` |
 | a non-running, failed node restarts running with the same `created_at` | `↻ <path> retry` |
 | a complete node completes again with the same `created_at` | `↻ <path> retry` for the earlier failure, then its own `✓`/`✗` |
+| a complete node has more `retries_used` than it had `↻` lines | `↻ <path> retry` for each that is missing, at the end of its try |
 | a complete unnamed-loop node's `created_at` moved | `▶`/`✓` lines for the new pass, numbered `#k` |
 | `meta.question` got an `id` and has no answer | `? <path> asks: <question>  ·  cof answer <run>` |
 | `completed_at` of a step that asked became set | `✓ <path>  answered <from where> after <how long>` |
@@ -393,10 +394,16 @@ front, before any state is written, with a message naming the preview
 marker (`is a preview and can't run this orchestration`,
 `electricity_bytecode::PREVIEW_MARKER`). osi shows that refusal the
 same way it shows an invalid document: a pre-execution failure,
-`■ run failed: ...`, exit 1 -- though only the refusal writes nothing
-at all under the run directory; an invalid document still gets its own
-`--out` (electricity's `fail!` macro saves state before returning the
-error).
+`■ run <name>  failed: ...`, exit 1. No engine writes `--out` for a run
+that never began, so that the state of an earlier run stays (#1275).
+osi's run directory has no earlier one, so osi leaves a state there
+itself: `runtime.last_run` with an id, the times and no effects
+(`oscilloscope_core::refused`). That way the history and Runs have the
+start that failed, too. Circuitry Studio does the same in its runs'
+folders, but not for a start that somebody stopped there before its
+first step. The state has the hash that the engine would have written, or,
+for a document that can't be loaded, that of its bytes, so that osi
+doesn't say that the document has changed.
 
 - `electricity run <orchestration.yml> --config <config.json> -e k=v...
   [--profile <path>] [--state <file>] --out <dir>/state.json [--events
@@ -421,12 +428,12 @@ error).
   `Error: <text>` on stderr; an invalid document or a refusal prints
   `cof`'s own `{"ok":false, "error":...,"warnings":[...],
   "state_out":...}` shape on stdout instead, which osi's existing
-  `read_stdout_json_error`/`failure_reason_fallback`/`run_status`
+  `refused::printed_error`/`failure_reason_fallback`/`run_status`
   (DESIGN.md §2.1 rule 7) already read engine-agnostically -- nothing
   engine-specific was needed there. (A missing orchestration file is
   the one exception, on both engines: a plain `Error: Orchestration
-  not found: ...` on stdout, not the JSON shape -- `read_stdout_json_
-  error` doesn't parse that line either, so the summary falls back to
+  not found: ...` on stdout, not the JSON shape -- `printed_error`
+  doesn't parse that line either, so the summary falls back to
   "aborted (no final state)" there, same as `cof`; this predates this
   PR.)
 - `--events`/`--live-state` are electricity's own, in `cof`'s exact

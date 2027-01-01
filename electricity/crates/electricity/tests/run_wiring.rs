@@ -1536,12 +1536,12 @@ async fn a_tool_naming_a_provider_that_is_not_a_cof_plugin_reaches_preflights_re
         format!(
             "Preflight failed: tool:nonexistent_tool: not ready — Unknown plugin: \
              'nonexistent_tool'. Supported plugins: {supported_plugins}. Check the \
-             'provider' field on your tool effect.. Re-run with --skip-preflight to bypass."
+             'provider' field on your tool effect. Re-run with --skip-preflight to bypass."
         )
     );
     let state = result
         .state
-        .expect("a real preflight failure still writes --out, unlike a walker refusal");
+        .expect("a real preflight failure still has a state, unlike a walker refusal");
     let dict = state.as_dict().unwrap();
     assert!(
         dict.get(&electricity_value::Value::Str("prime".to_string()))

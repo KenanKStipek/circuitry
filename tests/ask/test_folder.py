@@ -195,6 +195,83 @@ def test_a_run_that_stops_says_so_to_an_answer_that_has_just_come(
     assert list(questions.iterdir()) == []
 
 
+def test_a_question_that_closes_goes_before_its_answer_is_refused(run: QuestionsOfRun) -> None:
+    def is_there_once_refused(folder: Path, looks: threading.Barrier) -> bool:
+        deadline = time.monotonic() + 20
+        looks.wait(20)
+        while not os.path.exists(folder / "refused.json"):
+            assert time.monotonic() < deadline, "the answer was never refused"
+        return os.path.exists(folder / "question.json")
+
+    with ThreadPoolExecutor() as pool:
+        for turn in range(200):
+            question = run.ask({"path": "prime.go"})
+            assert question.send("yes", source="osi")
+            looks = threading.Barrier(2)
+            looking = pool.submit(is_there_once_refused, question.folder, looks)
+            looks.wait(20)
+            question.close()
+            assert not looking.result(), f"turn {turn}: it is still there"
+            assert _tree(question.folder) == ["refused.json"]
+
+
+def test_whoever_was_refused_before_leaves_it_to_the_last_one_to_clean_up(
+    run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = run.ask({"path": "prime.go"})
+    [waiting] = waiting_runs()
+    folder = question.folder
+    refused_before: list[folder_module.Sent] = []
+
+    def meanwhile(_seconds: float) -> None:
+        """The first one is refused, a second one comes, and the question closes: up to
+        where it has gone, and hasn't said yet why it doesn't take that one."""
+        first = question.answer()
+        assert first is not None
+        question.refuse(first, ["that is wrong"])
+        refused_before.append(first)
+        assert question.send("yes", source="studio")
+        (folder / "question.json").unlink()
+
+    monkeypatch.setattr(folder_module.time, "sleep", meanwhile)
+    outcome = send(waiting, waiting.questions[0], "no", source="osi")
+    assert (outcome.kind, outcome.errors) == ("refused", ("that is wrong",))
+    assert _tree(folder) == ["answer.json", "refused.json"]
+    second = question.answer()
+    assert second is not None and second.source == "studio"
+    question.refuse(second, ["it has gone"])
+    assert not any(folder_module._was_the_last(folder, first) for first in refused_before)
+    assert folder_module._was_the_last(folder, second) and len(refused_before) == 1
+
+
+@pytest.mark.parametrize("another_is_open", [True, False])
+def test_a_run_that_can_go_on_is_left_by_whoever_reads_that_their_answer_was_refused(
+    questions: Path, monkeypatch: pytest.MonkeyPatch, another_is_open: bool
+) -> None:
+    run = _run()
+    closes = run.ask({"path": "prime.go"})
+    if another_is_open:
+        run.ask({"path": "prime.b"})
+    [waiting] = waiting_runs()
+    _written(waiting.folder, {"state.json": {}})
+
+    def is_killed(_seconds: float) -> None:
+        """One of its questions closes while the answer is on its way, and then its lock
+        goes, and nothing else."""
+        closes.close()
+        assert run._lock is not None
+        run._lock.release()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(folder_module.time, "sleep", is_killed)
+        outcome = send(waiting, waiting.questions[0], "yes", source="osi")
+    assert outcome.errors == ("the run doesn't wait for this answer any more",)
+    # Before the runs are listed, which clears away as well.
+    assert waiting.folder.exists() == another_is_open
+    left = [(run.is_paused, [question.data["path"] for question in run.questions]) for run in all_runs()]
+    assert left == ([(True, ["prime.b"])] if another_is_open else [])
+
+
 def test_a_question_that_was_closed_takes_no_answer(run: QuestionsOfRun, questions: Path) -> None:
     question = run.ask({"path": "prime.go"})
     [waiting] = waiting_runs()
@@ -818,6 +895,52 @@ def test_of_many_that_go_on_with_a_run_one_does(questions: Path) -> None:
     assert {path.parent.name for path in questions.glob("*/*/question.json")} == {"1", "2"}
     for run in runs:
         run.close()
+
+
+def _somebody_has(paused: WaitingRun, *, shared: bool) -> int:
+    """The lock of a paused run in other hands, until this file is closed. *shared*: they only look."""
+    held = os.open(paused.folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+    assert folder_module._try_lock(held, shared=shared)
+    return held
+
+
+def test_whoever_lists_the_runs_keeps_none_from_going_on(run: QuestionsOfRun, questions: Path) -> None:
+    paused = _paused(questions)
+    threading.Timer(0.3, os.close, [_somebody_has(paused, shared=True)]).start()
+    run.take_over(paused)
+    assert [path.name for path in questions.iterdir()] == ["run-1"]
+    run.close()
+    paused = _paused(questions)
+    threading.Timer(0.3, os.close, [_somebody_has(paused, shared=True)]).start()
+    forget(paused)
+    assert _tree(questions) == []
+
+
+def test_a_run_that_somebody_else_has_is_not_taken(
+    run: QuestionsOfRun, questions: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paused = _paused(questions)
+    held = _somebody_has(paused, shared=False)
+    monkeypatch.setattr(folder_module, "_LOOKED_AT_S", 0.2)
+    with pytest.raises(GoesOnAlready):
+        run.take_over(paused)
+    os.close(held)
+    run.take_over(paused)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a folder in which a file is open gets no other name there")
+def test_whoever_was_faster_has_the_folder_and_nobody_waits_any_longer(
+    run: QuestionsOfRun, questions: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paused = _paused(questions)
+    held = _somebody_has(paused, shared=False)
+    monkeypatch.setattr(folder_module, "_LOOKED_AT_S", 60.0)
+    threading.Timer(0.3, paused.folder.rename, [questions / "run-7"]).start()
+    since = time.monotonic()
+    with pytest.raises(GoesOnAlready):
+        run.take_over(paused)
+    assert time.monotonic() - since < 30
+    os.close(held)
 
 
 def test_a_run_that_dies_while_it_takes_the_folder_over_loses_nothing(

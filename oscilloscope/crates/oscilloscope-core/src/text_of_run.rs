@@ -14,6 +14,7 @@ use electricity_compiler::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// Where the document of a run is looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,17 +88,24 @@ impl RunText {
         })
     }
 
+    fn hash_of_bytes(&self) -> Option<String> {
+        let file = self.read_from.as_ref().unwrap_or(&self.path);
+        let bytes = file_cache::read_cached(file).ok()?;
+        Some(format!("{:x}", Sha256::digest(bytes)))
+    }
+
     fn compared_with(&self, ran: &str, runtime: Option<&electricity_value::Value>) -> Compared {
         if file_cache::read_cached(self.read_from.as_ref().unwrap_or(&self.path)).is_err() {
             return Compared::Missing;
         }
-        // The run did load its text.
-        let Ok(loaded) = self.load(runtime) else {
-            return Compared::Another;
-        };
         let is_it = |digest: Option<String>| digest.as_deref() == Some(ran);
-        // An engine before #407 counted in another way.
-        match is_it(loaded.content_digest()) || is_it(loaded.legacy_sha256()) {
+        let is_same = match self.load(runtime) {
+            // An engine before #407 counted in another way.
+            Ok(loaded) => is_it(loaded.content_digest()) || is_it(loaded.legacy_sha256()),
+            // The run can have been refused for just that.
+            Err(_) => is_it(self.hash_of_bytes()),
+        };
+        match is_same {
             true => Compared::Same,
             false => Compared::Another,
         }
@@ -126,6 +134,23 @@ pub(crate) struct TextOfRun {
     /// What there is to say of the file that the plan would be from. The text
     /// can be at hand all the same.
     pub(crate) not_the_text: Option<NotTheText>,
+}
+
+/// The hash that an engine writes for *document*, whose text is in *copy*, if that is given. Of
+/// one that can't be loaded, and that no engine has a hash for, it is that of its bytes. *config*
+/// is the run's.
+pub fn hash_of(document: &Path, copy: Option<&Path>, config: Option<&Path>) -> Option<String> {
+    let text = RunText {
+        path: document.to_path_buf(),
+        read_from: copy.map(Path::to_path_buf),
+        is_kept: false,
+    };
+    let _files = file_cache::enter();
+    let runtime = crate::plan::config_runtime(config);
+    match text.load(runtime.as_ref()) {
+        Ok(loaded) => loaded.content_digest(),
+        Err(_) => text.hash_of_bytes(),
+    }
 }
 
 /// The hash of the text that ran. `None` in a state of an old engine.

@@ -67,7 +67,13 @@ from .doctor import register_doctor
 from .effective_settings import resolve_effective_settings
 from .explain_routing import make_explain_routing_observer
 from .interrupts import sigterm_as_interrupt
-from .last_run import LAST_RUN_PATH, read_last_run
+from .last_run import (
+    LAST_BEGUN,
+    LAST_RUN_PATH,
+    LastRun,
+    arguments_last_begun,
+    read_last_run,
+)
 from .library_sources import (
     Entry,
     LibraryFetchError,
@@ -630,8 +636,9 @@ def _current_cwd_or_none() -> str | None:
         return None
 
 
-def _save_last_run(args: dict[str, Any]) -> None:
-    """Stash the current run args for --last replay.
+def _save_last_run(args: dict[str, Any], *, began: bool = True) -> None:
+    """Stash the current run args for --last replay. For a run that never *began*, the
+    last one that did is kept beside them: that is the one that ``--resume last`` means.
 
     Written atomically (:func:`~circuitry.core.whole_file.replace_file`),
     0600 from creation, in a directory created 0700 whatever the umask. The
@@ -642,6 +649,8 @@ def _save_last_run(args: dict[str, Any]) -> None:
     try:
         stash_dir = _LAST_RUN_PATH.parent
         stash_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not began:
+            args = {**args, LAST_BEGUN: arguments_last_begun(read_last_run(_LAST_RUN_PATH))}
         replace_file(_LAST_RUN_PATH, json.dumps(args) + "\n")
     except Exception:
         pass  # Best-effort; don't fail the run
@@ -797,8 +806,8 @@ def _print_json_result(
     console.print_json(json.dumps(payload))
 
 
-def _load_last_run() -> dict[str, Any]:
-    """Load the stashed last-run args.
+def _load_last_run(*, begun: bool = False) -> LastRun:
+    """Load the stashed last run; with *begun*, the last one that began.
 
     A missing stash and an unparseable one both raise a one-line
     :class:`typer.BadParameter` — never a bare traceback from a half-read
@@ -806,13 +815,15 @@ def _load_last_run() -> dict[str, Any]:
     previous run", via :func:`read_last_run`'s own total read.
     """
     stash = read_last_run(_LAST_RUN_PATH)
+    if begun and stash is not None:
+        stash = stash.begun
     if stash is None:
         raise typer.BadParameter("No previous run found. Run an orchestration first.")
     if not stash.ok:
         raise typer.BadParameter(stash.error)
     if not stash.orchestration:
         raise typer.BadParameter(f"{stash.path} does not name an orchestration.")
-    return stash.args
+    return stash
 
 
 def _join_resolved_names(names: list[str]) -> str:
@@ -937,6 +948,7 @@ def _resolve_resume_state(
         resume_source_path = state_arg
     elif resume == "last":
         stash = read_last_run()
+        stash = stash and stash.begun
         if stash is None:
             raise typer.BadParameter(
                 "No previous run found — nothing to resume from."
@@ -1397,7 +1409,11 @@ def run_cmd(
         False, "--print", help="Print resulting state JSON to stdout."
     ),
     dry_run: bool = typer.Option(
-        False, "--dry-run", help="Skip adapter calls; validate/plan only."
+        False, "--dry-run",
+        help=(
+            "Go through the document without asking a model or running a tool. Saves nothing "
+            "but to an --out that is named with it, and is never the last run."
+        ),
     ),
     json_out: bool = typer.Option(
         False, "--json", help="Machine-readable output only (minimal logs)."
@@ -1662,13 +1678,15 @@ def run_cmd(
     stashed_service_profile: str | None = None
     stashed: dict[str, Any] = {}
     changed_beside_last: set[str] = set()
+    repeats_a_refused_one = False
     looks_at_last = False
     if last or goes_on_with is not None:
         given = _given_on_the_command_line(ctx)
         changed_beside_last = {*given} - {"last", "allow_capabilities"}
         if goes_on_with is None:
             _refuse_beside_last(given)
-            stashed = _load_last_run()
+            last_run = _load_last_run(begun=bool({"from_path", "set_pairs"} & given.keys()))
+            stashed, repeats_a_refused_one = last_run.command, last_run.never_began
         else:
             _refuse_beside_a_paused_run(given)
             out, live_state, events, decompose_out = (
@@ -1678,8 +1696,7 @@ def run_cmd(
                 stashed = arguments_of(goes_on_with)
                 _check_document_of(goes_on_with, orchestration)
                 work_in_its_folder(goes_on_with)
-        # A dry run of a real run must not write over what that one saved:
-        # `--resume last` would take its empty steps for finished ones.
+        # A dry run of a real run writes to none of that one's files.
         looks_at_last = "dry_run" in given and stashed.get("dry_run") is not True
 
         def replayed(name: str, own: Any, default: Any = None) -> Any:
@@ -1924,17 +1941,19 @@ def run_cmd(
     if starts_from_step:
         # The earlier run's file is never where this one is saved without being asked.
         resume_default_out = None
+    elif dry_run:
+        source_path = source_path or state
+    if starts_from_step or dry_run:
         problem = source_file_error(source_path, {"--out": out, "--live-state": live_state})
         if problem is not None:
             console.print(f"[red]Error:[/red] {escape(problem)}")
             raise typer.Exit(code=1)
+    if starts_from_step:
         try:
             set_values = parse_set(set_pairs, resumed_state or {})
         except ValueError as exc:
             console.print(f"[red]Error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=1) from exc
-    #: A look at a real run: nothing of it is saved but to a file that is named here.
-    only_looks = looks_at_last or (starts_from_step and dry_run)
 
     if profile and profile_from_state:
         console.print("[red]Error:[/red] --profile and --profile-from-state are mutually exclusive.")
@@ -2114,10 +2133,9 @@ def run_cmd(
         resume=bool(resume) and not starts_from_step,
         resume_default_out=resume_default_out,
         from_path=from_path,
-        starts_from_file=source_path if starts_from_step and not only_looks else None,
+        starts_from_file=source_path if starts_from_step and not dry_run else None,
         set_values=tuple(set_values.items()),
         until_path=until_path,
-        skip_persistence_save=only_looks,
         goes_on_with=goes_on_with,
     )
 
@@ -2196,8 +2214,9 @@ def run_cmd(
     says_at_once.print_the_rest(result.warnings)
 
     # Resolved --out path: the CLI flag if given, else the profile's `out:`
-    # (precedence cli > profile > default — see cli.effective_settings).
-    resolved_out = out if only_looks else result.out_path
+    # (precedence cli > profile > default — see cli.effective_settings). None for
+    # a run that never began, so that the file keeps what an earlier one saved.
+    resolved_out = result.out_path
 
     # Write --out for both success and failure (failure state still contains runtime metadata).
     if resolved_out:
@@ -2209,12 +2228,12 @@ def run_cmd(
     # Env-var values for credential-shaped keys are redacted before disk write
     # — see RUN_EPILOG and circuitry.cli.redaction.
     # A `--last` with an option of its own is another run to repeat, and its
-    # `--out` is where `--resume last` finds the state. A dry run beside `--last`
-    # replaces nothing.
-    if not (only_looks and starts_from_step) and (
-        not last or (changed_beside_last and "dry_run" not in changed_beside_last)
-    ):
-        _save_last_run(arguments)
+    # `--out` is where `--resume last` finds the state. So is one that begins now, after
+    # it was refused before. A dry run has done nothing that could be repeated or gone
+    # on with, so it is never the last run.
+    begins_at_last = repeats_a_refused_one and result.began
+    if not dry_run and (not last or changed_beside_last or begins_at_last):
+        _save_last_run(arguments, began=result.began)
 
     if not result.ok:
         if json_out:
@@ -2357,7 +2376,11 @@ def run_library_cmd(
         False, "--print", help="Print resulting state JSON to stdout."
     ),
     dry_run: bool = typer.Option(
-        False, "--dry-run", help="Skip adapter calls; validate/plan only."
+        False, "--dry-run",
+        help=(
+            "Go through the document without asking a model or running a tool. Saves nothing "
+            "but to an --out that is named with it, and is never the last run."
+        ),
     ),
     json_out: bool = typer.Option(
         False, "--json", help="Machine-readable output only (minimal logs)."
@@ -2731,7 +2754,8 @@ def run_library_cmd(
     # `shared_library_metadata`) into the replay, which otherwise has no
     # metadata of its own to signal it — a run-library replay skipping the
     # gate was on `main` before #335 (#337).
-    _save_last_run(arguments)
+    if not dry_run:
+        _save_last_run(arguments)
 
     if tail:
         val = _find_last_effect_value(result.state)

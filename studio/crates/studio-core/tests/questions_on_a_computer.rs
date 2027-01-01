@@ -3,6 +3,9 @@
 //! run need `STUDIO_TEST_ELECTRICITY=<its path>` or `STUDIO_TEST_COF=<its path>`, and do nothing
 //! without it.
 
+#[cfg(unix)]
+mod ending;
+
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -28,6 +31,14 @@ const RUN: &str = "0a1b2c3d-run";
 struct Desk {
     folder: tempfile::TempDir,
     places: Places,
+}
+
+/// No engine runs in these tests on Windows.
+#[cfg(unix)]
+impl Drop for Desk {
+    fn drop(&mut self) {
+        ending::end_runs(&self.places);
+    }
 }
 
 struct Page {
@@ -57,6 +68,8 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().canonicalize().unwrap().join("home");
         std::fs::create_dir(&home).unwrap();
+        #[cfg(unix)]
+        ending::also_from_outside(folder.path());
         Desk {
             places: Places::new(&home, |_| None),
             folder,
@@ -676,6 +689,7 @@ fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is
 
 #[cfg(unix)]
 mod after_a_restart {
+    use std::os::fd::AsRawFd;
     use std::path::Path;
 
     use studio_core::document::Step;
@@ -942,10 +956,13 @@ exit 1
         assert_eq!(of(&run).went_on_in.as_ref(), Some(&of("f1a57000-run").name));
     }
 
-    /// As `cof answer` does it, with the arguments that the run had.
+    /// As `cof answer` does it, with the arguments that the run had. Whoever goes on empties the
+    /// events of the run before its own first line is there, and the Studio can look just then.
     #[test]
     fn a_run_that_goes_on_in_a_terminal_in_the_same_files_stays_in_its_place() {
-        for (engine, path) in engines() {
+        let engines =
+            engines().flat_map(|(engine, path)| [false, true].map(|it| (engine, path.clone(), it)));
+        for (engine, path, is_slow) in engines {
             let desk = Desk::new();
             let document = ship(&desk);
             let mut page = desk.open();
@@ -960,6 +977,11 @@ exit 1
             let sent =
                 r#"{"v": 1, "answer": "now", "from": "terminal", "at": "2026-12-29T10:00:00Z"}"#;
             std::fs::write(answer, sent).unwrap();
+            if is_slow {
+                let folder = desk.places.studio_state.join("runs").join(&run);
+                std::fs::File::create(folder.join("events.jsonl")).unwrap();
+                std::thread::sleep(Duration::from_millis(1500));
+            }
             let run_id = there.folder.file_name().unwrap();
             let mut command = Command::new(&path);
             command
@@ -981,6 +1003,99 @@ exit 1
         }
     }
 
+    /// electricity takes the run over before it empties the file of the events, and `cof` after it.
+    #[test]
+    fn a_run_is_waited_for_that_has_taken_over_and_written_nothing_yet() {
+        for (engine, _) in engines() {
+            let desk = Desk::new();
+            let document = ship(&desk);
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.runs.show_list(true);
+            page.wait_for_a_question();
+            let there = asking(&desk);
+            end(&there, libc::SIGKILL);
+            page.wait_for_a_paused_question();
+            let folder = desk.places.studio_state.join("runs").join(&run);
+            let events = folder.join("events.jsonl");
+            let begun = std::fs::read_to_string(&events).unwrap();
+            let mut begun: serde_json::Value =
+                serde_json::from_str(begun.lines().next().unwrap()).unwrap();
+
+            // It has the arguments of the run before, and so the same files.
+            let mut about = there.data.clone();
+            about.shift_remove(&Value::from("run_id"));
+            let mut next = QuestionsOfRun::new("f1a57000-run", about);
+            next = next.within(desk.places.questions.clone());
+            next.take_over(&asking(&desk)).unwrap();
+            std::fs::File::create(&events).unwrap();
+            // The Studio looks into the folder of the questions once in a second.
+            std::thread::sleep(Duration::from_millis(2500));
+            begun["run_id"] = "f1a57000-run".into();
+            begun["pid"] = std::process::id().into();
+            let ended = serde_json::json!({"ev": "run_end", "ts": begun["ts"], "ok": true});
+            std::fs::write(&events, format!("{begun}\n{ended}\n")).unwrap();
+            page.wait("its end", |page| {
+                page.status_of(&run) == Some(RunStatus::Ended)
+            });
+            assert_eq!(page.list.lines.len(), 1, "{:?}", page.list.lines);
+        }
+    }
+
+    /// A process that dies has no command line any more before it gives back the lock on its questions.
+    /// A run that this Studio hasn't started itself is looked at in just that moment.
+    #[test]
+    fn a_run_that_dies_while_it_waits_is_paused_and_not_lost() {
+        for ((engine, _), is_stopped) in engines().flat_map(|it| [(it.clone(), false), (it, true)])
+        {
+            let desk = Desk::new();
+            let document = ship(&desk);
+            let mut page = desk.open();
+            let run = start(&page, &document, engine);
+            page.wait_for_a_question();
+            drop(page);
+            let there = asking(&desk);
+            end(&there, libc::SIGKILL);
+            wait_for("its end", || asking(&desk).is_paused.then_some(()));
+            let note = desk
+                .places
+                .studio_state
+                .join("runs")
+                .join(&run)
+                .join("run.json");
+            if is_stopped {
+                let text = std::fs::read_to_string(&note).unwrap();
+                let mut text: serde_json::Value = serde_json::from_str(&text).unwrap();
+                text["stop_asked"] = true.into();
+                std::fs::write(&note, text.to_string()).unwrap();
+            }
+
+            let mut lock = std::fs::OpenOptions::new();
+            let lock = lock.read(true).write(true).open(there.folder.join("lock"));
+            let lock = lock.unwrap();
+            // SAFETY: a plain `flock` on a descriptor that is open.
+            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+            let mut page = desk.open();
+            page.runs.show_list(true);
+            // The Studio looks after its runs once in a second.
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(lock);
+            let ends = if is_stopped {
+                RunStatus::Stopped
+            } else {
+                RunStatus::Paused
+            };
+            page.wait("what has become of it", |page| {
+                page.status_of(&run) == Some(ends)
+            });
+            // What somebody has stopped isn't meant to go on.
+            wait_for("what is left of it", || {
+                let left = look_at_all_runs_in(&desk.places.questions).unwrap();
+                (left.len() == usize::from(!is_stopped)).then_some(())
+            });
+        }
+    }
+
     /// osi starts a run and goes on with one with the commands of its own engines.
     #[test]
     fn a_run_goes_on_from_osi_to_the_studio_and_the_other_way_round() {
@@ -989,7 +1104,7 @@ exit 1
                 let desk = Desk::new();
                 let document = ship(&desk);
                 let osi = Osi::new(&desk, engine, &path, &document);
-                let mut started = Started(osi.start(|engine, spec| engine.command(spec).unwrap()));
+                let mut started = osi.start(|engine, spec| engine.command(spec).unwrap());
                 let mut page = desk.open();
                 page.runs.show_list(true);
                 page.wait_for_a_question();
@@ -1026,8 +1141,7 @@ exit 1
                 let run_id = there.folder.file_name().unwrap().to_string_lossy();
                 // The Studio can be closed meanwhile.
                 let mut page = (signal == libc::SIGKILL).then_some(page);
-                let mut next =
-                    Started(osi.start(|engine, spec| engine.go_on_command(&run_id, spec)));
+                let mut next = osi.start(|engine, spec| engine.go_on_command(&run_id, spec));
                 assert!(wait_for("its end", || next.0.try_wait().unwrap()).success());
                 let page = page.get_or_insert_with(|| desk.open());
                 page.runs.show_list(true);
@@ -1062,7 +1176,7 @@ exit 1
             }
         }
 
-        fn start(&self, command: impl FnOnce(&dyn Engine, &RunSpec) -> Command) -> Child {
+        fn start(&self, command: impl FnOnce(&dyn Engine, &RunSpec) -> Command) -> Started {
             std::fs::write(self.document.with_file_name("config.json"), "{}").unwrap();
             let spec = RunSpec {
                 orchestration: self.document.to_path_buf(),
@@ -1084,7 +1198,7 @@ exit 1
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            let child = command.spawn().unwrap();
+            let child = Started(command.spawn().unwrap());
             let text = |path: PathBuf| path.to_string_lossy().into_owned();
             let run_id = || {
                 let events = std::fs::read_to_string(spec.events_path()).ok()?;
@@ -1096,7 +1210,7 @@ exit 1
                 orchestration: text(self.document.to_path_buf()),
                 config: None,
                 engine: self.engine.name().to_string(),
-                pid: child.id(),
+                pid: child.0.id(),
                 launcher: "osi".to_string(),
                 run_dir: text(spec.run_dir.clone()),
                 events: text(spec.events_path()),
@@ -1278,7 +1392,11 @@ exit 1
                 ("ship", Done),
                 ("hold", Skipped),
             ];
-            assert_eq!(at_the_end(&page), with(&ended), "{engine:?}");
+            // What was left out is known once the engine has written its state, a moment after it has
+            // told of the end.
+            page.wait("the steps at the end", |page| {
+                at_the_end(page) == with(&ended)
+            });
 
             // A run starts from one only as long as the state has it, and else it is said where.
             let from = |step: &str| {
@@ -1296,6 +1414,11 @@ exit 1
             // It is the run of these texts, whatever becomes of the files. Of a run that somebody
             // else started nobody has the texts.
             let its = desk.places.studio_state.join("runs").join(&run);
+            // The engine tells the end of a run before it has written its state.
+            wait_for("its state", || {
+                let state = std::fs::read_to_string(its.join("state.json")).ok()?;
+                serde_json::from_str::<serde_json::Value>(&state).ok()
+            });
             let elsewhere = desk.folder.path().join("elsewhere");
             std::fs::create_dir_all(&elsewhere).unwrap();
             for name in ["state.json", "events.jsonl"] {

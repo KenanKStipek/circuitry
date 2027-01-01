@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ from circuitry.adapters.scripted import (
     LEFTOVER_REPLIES_EXPORT_ENV_VAR,
     total_replies_by_path,
 )
+from circuitry.ask.folder import _try_lock
 from circuitry.cli.registry import _curation_dir
 
 from .mock_http import MockHttpServer, RecordedRequest
@@ -51,6 +53,13 @@ ELECTRICITY_DIR = Path(__file__).resolve().parents[2] / "electricity"
 #: downloads the same binary instead of each building its own copy from a
 #: cold cache (issue #775).
 ELECTRICITY_BINARY_ENV_VAR = "ELECTRICITY_BINARY"
+
+#: A folder that all processes of one pytest session share, and that goes with
+#: it. `tests/conftest.py` makes it and sets this variable.
+SESSION_DIR_ENV_VAR = "PYTEST_SESSION_SHARED_DIR"
+
+#: Longer than a build from nothing on a slow machine.
+_BUILD_TIMEOUT_SECONDS = 1200
 
 #: Substituted, verbatim, for the mock HTTP server's real ephemeral port
 #: wherever a case's own `config` file content or `cli_args` need to name
@@ -588,10 +597,11 @@ def cargo_env() -> dict[str, str]:
 def resolve_electricity_binary() -> tuple[Path | None, str | None]:
     """The `electricity` binary to run against, for every pytest module
     that needs one: `ELECTRICITY_BINARY` when set (the shared binary
-    `quality.yml`'s matrix jobs download), else a `cargo build` from this
-    checkout. The one place this resolution happens, so every conformance
-    module shares the uploaded binary instead of each building its own
-    copy from a cold cache (issue #775).
+    `quality.yml`'s matrix jobs download), else one from this checkout, built
+    once for all processes of the session (`_build_for_session`). The one
+    place this resolution happens, so every conformance module shares the
+    uploaded binary instead of each building its own copy from a cold cache
+    (issue #775).
 
     Returns `(binary, failure_message)`. `failure_message` is `None` on
     success; otherwise it is always a hard failure when `ELECTRICITY_BINARY`
@@ -619,23 +629,56 @@ def resolve_electricity_binary() -> tuple[Path | None, str | None]:
                 f"({ELECTRICITY_BINARY_ENV_VAR}) and cargo is not available to build one"
             )
         return None, None
-    proc = subprocess.run(
-        ["cargo", "build", "-p", "electricity-cli", "--bin", "electricity"],
-        cwd=ELECTRICITY_DIR,
-        env=cargo_env(),
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
-    if proc.returncode != 0:
-        return None, (
-            "cargo build -p electricity-cli failed (if rustup reports no toolchain, set "
-            f"RUSTUP_HOME/CARGO_HOME):\n{proc.stdout}\n{proc.stderr}"
+    return _build_for_session(Path(os.environ[SESSION_DIR_ENV_VAR]))
+
+
+def _build_for_session(session_dir: Path) -> tuple[Path | None, str | None]:
+    """Builds `electricity` unless another process of this session has, and
+    returns a copy of it. `cargo build` removes `target/debug/electricity` and
+    writes it again even when nothing has changed (on macOS), so whoever starts
+    that one can find it gone, or half written (issue #1299)."""
+    name = f"electricity{'.exe' if os.name == 'nt' else ''}"
+    copy = session_dir / name
+    with _locked(session_dir / "electricity.lock"):
+        if copy.exists():
+            return copy, None
+        proc = subprocess.run(
+            ["cargo", "build", "-p", "electricity-cli", "--bin", "electricity"],
+            cwd=ELECTRICITY_DIR,
+            env=cargo_env(),
+            capture_output=True,
+            text=True,
+            timeout=_BUILD_TIMEOUT_SECONDS,
+            check=False,
         )
-    binary = ELECTRICITY_DIR / "target" / "debug" / f"electricity{'.exe' if os.name == 'nt' else ''}"
-    assert binary.exists(), f"cargo build succeeded but {binary} is missing"
-    return binary, None
+        if proc.returncode != 0:
+            return None, (
+                "cargo build -p electricity-cli failed (if rustup reports no toolchain, set "
+                f"RUSTUP_HOME/CARGO_HOME):\n{proc.stdout}\n{proc.stderr}"
+            )
+        built = ELECTRICITY_DIR / "target" / "debug" / name
+        # The lock that cargo itself holds while it builds: a build beside this
+        # session can't take the binary away while it is copied.
+        with _locked(built.parent / ".cargo-lock"):
+            assert built.exists(), f"cargo build succeeded but {built} is missing"
+            unfinished = copy.with_suffix(".unfinished")
+            shutil.copy2(built, unfinished)
+            unfinished.replace(copy)
+    return copy, None
+
+
+@contextlib.contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """Holds the lock on *path*, which ends with the process if not before."""
+    deadline = time.monotonic() + 2 * _BUILD_TIMEOUT_SECONDS
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        while not _try_lock(fd, shared=False):
+            assert time.monotonic() < deadline, f"another program never let go of {path}"
+            time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
 
 
 def make_windows_fakes(fakes_dir: Path) -> None:

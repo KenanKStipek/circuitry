@@ -228,6 +228,32 @@ fn a_run_that_stops_says_so_to_an_answer_that_has_just_come() {
 }
 
 #[test]
+fn a_question_that_closes_goes_before_its_answer_is_refused() {
+    let place = Place::new();
+    let mut run = place.run();
+    for turn in 0..200 {
+        let question = run.ask(go()).unwrap();
+        assert!(question.send(Value::from("yes"), "osi").unwrap());
+        let folder = question.folder.clone();
+        let looks = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let looking = scope.spawn(|| {
+                let deadline = Instant::now() + WAIT;
+                looks.wait();
+                while !folder.join("refused.json").exists() {
+                    assert!(Instant::now() < deadline, "the answer was never refused");
+                }
+                folder.join("question.json").exists()
+            });
+            looks.wait();
+            drop(question);
+            assert!(!looking.join().unwrap(), "turn {turn}: it is still there");
+        });
+        assert_eq!(tree(&folder), ["refused.json"]);
+    }
+}
+
+#[test]
 fn what_is_no_answer_has_a_reason() {
     let place = Place::new();
     let mut run = place.run();
@@ -702,6 +728,57 @@ fn an_answer_stays_beside_a_question_whose_run_is_not_there() {
     assert_eq!((leave(go), leave(b)), (Outcome::Another, Outcome::Another));
     std::fs::remove_dir_all(&go.folder).unwrap();
     assert_eq!(leave(go), Outcome::Gone);
+}
+
+/// The lock of a paused run in other hands, as long as the file is there.
+fn lock_of(run: &WaitingRun) -> std::fs::File {
+    let mut options = std::fs::File::options();
+    let options = options.read(true).write(true).create(true).truncate(false);
+    options.open(run.folder.join("lock")).unwrap()
+}
+
+#[test]
+fn whoever_lists_the_runs_keeps_none_from_going_on() {
+    for is_forgotten in [false, true] {
+        let (place, _) = made();
+        let before = paused(&place);
+        // To see whether the run is there.
+        let looks = lock_of(&before);
+        assert!(electricity_platform::private_files::try_share_lock(&looks).unwrap());
+        let looking = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(looks);
+        });
+        if is_forgotten {
+            forget(&before).unwrap();
+            assert!(place.is_empty());
+        } else {
+            place.run().take_over(&before).unwrap();
+            assert!(!before.folder.exists());
+        }
+        looking.join().unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)] // No folder in which a file is open gets another name elsewhere.
+fn whoever_was_faster_has_the_folder() {
+    let (place, questions) = made();
+    let before = paused(&place);
+    let held = lock_of(&before);
+    assert!(electricity_platform::private_files::try_lock(&held).unwrap());
+    let (from, to) = (before.folder.clone(), questions.join("run-7"));
+    let faster = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::rename(from, to).unwrap();
+    });
+    let since = Instant::now();
+    let taken = place.run().take_over(&before);
+    assert_eq!(taken, Err(goes_on_already()));
+    // It doesn't wait for the whole second that somebody may look.
+    assert!(since.elapsed() < Duration::from_millis(900));
+    faster.join().unwrap();
+    drop(held);
 }
 
 #[test]

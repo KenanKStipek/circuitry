@@ -206,3 +206,19 @@ def test_validate_only_rejects_a_use_cycle(tmp_path: Path) -> None:
     assert result.ok is False
     assert "cycle" in (result.error or "").lower()
     assert "a.yml" in (result.error or "") and "b.yml" in (result.error or "")
+
+
+def test_validate_only_leaves_a_saved_state_alone(tmp_path: Path) -> None:
+    """No step runs, so there is no state that could take the place of an earlier
+    run's (#1275)."""
+    path = _write(
+        tmp_path,
+        "valid.yml",
+        "effects:\n  - {type: tool, name: t, provider: json, params: {input: '1'}}\n",
+    )
+    out = tmp_path / "out.json"
+    run_orchestration(orchestration_path=path, out_path=out)
+    saved = out.read_bytes()
+    result = run_orchestration(orchestration_path=path, out_path=out, validate_only=True)
+    assert (result.ok, result.began, result.out_path) == (True, False, None)
+    assert out.read_bytes() == saved

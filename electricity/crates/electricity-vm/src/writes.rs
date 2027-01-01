@@ -17,7 +17,7 @@ const MAX_N: i64 = 1 << 53;
 /// without a name that hasn't ended.
 const FOR_LOOP: &str = "for_loop";
 
-fn key(name: &str) -> Value {
+pub(crate) fn key(name: &str) -> Value {
     Value::Str(name.to_string())
 }
 

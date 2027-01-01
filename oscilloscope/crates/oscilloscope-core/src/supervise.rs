@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::system;
 
@@ -37,6 +37,7 @@ pub enum ForwardSignal {
 pub struct SupervisedChild {
     child: Child,
     pid: u32,
+    started: SystemTime,
     stdout_thread: Option<thread::JoinHandle<()>>,
     stderr_thread: Option<thread::JoinHandle<()>>,
     /// One send per tee thread, right before it returns (EOF or a read
@@ -73,6 +74,7 @@ impl SupervisedChild {
         cmd.stderr(Stdio::piped());
         system::in_its_own_group(&mut cmd);
 
+        let started = SystemTime::now();
         let mut child = cmd.spawn()?;
         let pid = child.id();
 
@@ -91,12 +93,18 @@ impl SupervisedChild {
             SupervisedChild {
                 child,
                 pid,
+                started,
                 stdout_thread: Some(stdout_thread),
                 stderr_thread: Some(stderr_thread),
                 tee_done: tee_done_rx,
             },
             rx,
         ))
+    }
+
+    /// When the engine was started.
+    pub fn started(&self) -> SystemTime {
+        self.started
     }
 
     /// Non-blocking: `Ok(None)` while the engine is still running.

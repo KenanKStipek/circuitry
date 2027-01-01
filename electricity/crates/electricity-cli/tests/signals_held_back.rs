@@ -363,8 +363,8 @@ fn a_signal_while_a_secret_is_fetched_interrupts_the_step() {
     assert!(state["prime"]["a"]["meta"]["error"].is_null(), "{state}");
 }
 
-/// The signal comes while the first of two adapters is asked. As in cof, `--out`
-/// has what there is, and the events, which a document's first step begins, don't.
+/// The signal comes while the first of two adapters is asked. As in cof, the run never
+/// began then: `--out` stays as it was, and there are no events.
 #[cfg(unix)]
 #[test]
 fn no_further_check_before_the_run() {
@@ -398,8 +398,8 @@ fn no_further_check_before_the_run() {
     assert_eq!(summary["error"], "Interrupted (SIGTERM)");
     assert!(model.accept().is_err(), "the second adapter was asked");
     assert!(!run.folder.join("events.jsonl").exists());
-    let state: Value = serde_json::from_str(&run.text("out.json")).unwrap();
-    assert!(state["prime"].is_null() && state["runtime"]["last_run"]["completed_at"].is_string());
+    assert!(!run.folder.join("out.json").exists());
+    assert!(summary["state_out"].is_null(), "{summary}");
     assert_eq!(run.text("tries"), "");
 }
 

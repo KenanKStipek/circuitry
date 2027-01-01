@@ -25,6 +25,10 @@ pub fn last_run_path(home: &Path) -> PathBuf {
         .join("last-run.json")
 }
 
+/// `cli/last_run.py::LAST_BEGUN`: the arguments of the last run that began, or null, if
+/// the stashed one never did.
+const LAST_BEGUN: &str = "last_begun";
+
 /// `cli/last_run.py::REDACTED_REFUSAL`'s own trigger -- re-exported here
 /// so a caller that only needs the redaction check doesn't have to pull
 /// in `electricity_redaction` itself just to call [`redact_env_pairs`]
@@ -61,6 +65,27 @@ impl LastRun {
             Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,
         }
+    }
+
+    /// `LastRun.never_began`: whether this command was refused before its first step.
+    pub fn never_began(&self) -> bool {
+        self.args.contains_key(&Value::from(LAST_BEGUN))
+    }
+
+    /// `LastRun.begun`: the last run that got to its first step, the one that
+    /// `--resume last` means: this one, or the one that is kept in it.
+    pub fn begun(mut self) -> Option<LastRun> {
+        let Some(kept) = self.args.get_mut(&Value::from(LAST_BEGUN)) else {
+            return Some(self);
+        };
+        let args = std::mem::take(kept.as_dict_mut()?);
+        Some(LastRun { args, ..self })
+    }
+
+    /// `LastRun.command`: what was typed last, whether it began or not.
+    pub fn command(mut self) -> LastRun {
+        self.args.shift_remove(&Value::from(LAST_BEGUN));
+        self
     }
 
     /// `LastRun.orchestration` -- `""` when the stash names none (a
@@ -403,7 +428,17 @@ pub fn read_last_run(path: &Path) -> Option<LastRun> {
 /// with the process's own default mode, never `0700`, matching
 /// `Path.mkdir(parents=True)`'s own documented behaviour for parents it
 /// has to create along the way.
-pub fn write_last_run(path: &Path, args: Dict) {
+///
+/// If the run never *began*, the last one that did is kept beside it.
+pub fn write_last_run(path: &Path, mut args: Dict, began: bool) {
+    if !began {
+        let kept = read_last_run(path).filter(LastRun::ok);
+        let kept = kept.and_then(LastRun::begun);
+        args.insert(
+            Value::from(LAST_BEGUN),
+            kept.map_or(Value::None, |kept| Value::Dict(kept.args)),
+        );
+    }
     let Some(parent) = path.parent() else {
         return;
     };
@@ -508,7 +543,7 @@ mod tests {
             Value::Str("env_vars".to_string()),
             Value::List(vec![Value::Str("name=World".to_string())]),
         );
-        write_last_run(&path, args);
+        write_last_run(&path, args, true);
         let stash = read_last_run(&path).expect("just written");
         assert!(stash.ok());
         assert_eq!(stash.orchestration(), "/tmp/doc.yml");
@@ -629,6 +664,34 @@ mod tests {
                 .unwrap()
                 .contains("library name")
         );
+    }
+
+    #[test]
+    fn a_run_that_never_began_keeps_the_last_one_that_did_beside_it() {
+        let dir = std::env::temp_dir().join(format!("e-last-begun-{}", std::process::id()));
+        let path = dir.join("last-run.json");
+        let of = |out: &str| Dict::from([(Value::from("out"), Value::from(out))]);
+        let outs = |path: &Path| {
+            let last = read_last_run(path).unwrap();
+            let begun = last.clone().begun().and_then(|begun| begun.out_path());
+            (last.command().out_path(), begun)
+        };
+        let out = |name: &str| Some(PathBuf::from(name));
+
+        write_last_run(&path, of("refused.json"), false);
+        assert_eq!(outs(&path), (out("refused.json"), None));
+        write_last_run(&path, of("one.json"), true);
+        assert_eq!(outs(&path), (out("one.json"), out("one.json")));
+        for name in ["two.json", "three.json"] {
+            write_last_run(&path, of(name), false);
+            assert_eq!(outs(&path), (out(name), out("one.json")));
+        }
+        // What was typed is repeated without what stands beside it.
+        assert_eq!(
+            read_last_run(&path).unwrap().command().args,
+            of("three.json")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

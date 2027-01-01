@@ -26,6 +26,7 @@ pub use electricity_bytecode::adapter_names;
 pub mod complexity;
 pub mod compose;
 pub mod decompose;
+pub mod dry_steps;
 pub mod exec;
 pub use exec::resume::{Cursor, Level, Resume};
 pub use exec::stop::StopAfter;

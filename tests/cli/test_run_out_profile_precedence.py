@@ -34,7 +34,7 @@ def _write_orch(path: Path) -> Path:
         path,
         """
 effects:
-  - type: prompt
+  - type: yield
     name: greet
     template: "Hello, {{name}}."
 """.lstrip(),
@@ -64,7 +64,7 @@ def test_profile_out_is_used_when_no_cli_flag(
 
     result = runner.invoke(
         app,
-        ["run", str(orch), "--config", str(cfg), "--profile", "fast", "--dry-run"],
+        ["run", str(orch), "--config", str(cfg), "--profile", "fast"],
     )
     assert result.exit_code == 0, result.stdout
 
@@ -93,7 +93,6 @@ def test_cli_out_flag_beats_profile_out(
             str(cfg),
             "--profile",
             "fast",
-            "--dry-run",
             "--out",
             "runs/from-cli.json",
         ],
@@ -119,7 +118,7 @@ def test_no_cli_flag_and_no_profile_out_writes_nothing(
 
     result = runner.invoke(
         app,
-        ["run", str(orch), "--config", str(cfg), "--profile", "fast", "--dry-run"],
+        ["run", str(orch), "--config", str(cfg), "--profile", "fast"],
     )
     assert result.exit_code == 0, result.stdout
     assert not (tmp_path / "runs").exists()
@@ -146,7 +145,7 @@ def test_profile_out_relative_path_resolves_against_cwd_not_profile_dir(
     monkeypatch.chdir(project_dir)
     result = runner.invoke(
         app,
-        ["run", str(orch), "--config", str(cfg), "--profile", "fast", "--dry-run"],
+        ["run", str(orch), "--config", str(cfg), "--profile", "fast"],
     )
     assert result.exit_code == 0, result.stdout
 
@@ -170,7 +169,7 @@ def test_last_replay_respects_profile_out_not_a_stale_resolved_path(
 
     first = runner.invoke(
         app,
-        ["run", str(orch), "--config", str(cfg), "--profile", "fast", "--dry-run"],
+        ["run", str(orch), "--config", str(cfg), "--profile", "fast"],
     )
     assert first.exit_code == 0, first.stdout
     stash = json.loads((fake_home / "last-run.json").read_text(encoding="utf-8"))
@@ -185,3 +184,20 @@ def test_last_replay_respects_profile_out_not_a_stale_resolved_path(
     replay = runner.invoke(app, ["run", "--last"])
     assert replay.exit_code == 0, replay.stdout
     assert (tmp_path / "runs" / "edited.json").exists()
+
+
+def test_a_dry_run_leaves_the_file_of_the_profile_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What is saved there is of a real run (#1272)."""
+    monkeypatch.chdir(tmp_path)
+    orch = _write_orch(tmp_path / "recipe.yml")
+    saved = _write(tmp_path / "runs" / "from-profile.json", "{}")
+    _write(tmp_path / "profiles" / "fast.yml", "out: runs/from-profile.json\n")
+
+    result = runner.invoke(app, ["run", str(orch), "--profile", "fast", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert saved.read_text(encoding="utf-8") == "{}"
+    settings = json.loads(result.stdout)["runtime"]["effective_settings"]
+    assert (settings["out"], settings["sources"]["out"]) == (None, "default")

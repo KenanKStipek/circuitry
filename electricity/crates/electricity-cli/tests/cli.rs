@@ -709,15 +709,13 @@ fn a_config_warning_still_prints_before_a_malformed_e_value_error() {
 /// file's own `default_model` and `SANE_DEFAULTS` (issue #431's run-
 /// wiring step 1: `SANE_DEFAULTS`, the named file deep-merged on top,
 /// then `CIRCUITRY_*` env overlays) -- observed through `runtime.
-/// effective_settings.model` in `--out`, written even for this
-/// document's own structural failure (which happens after that field
-/// is set, run-wiring step 14).
+/// effective_settings.model` in `--out`.
 #[test]
 fn a_circuitry_env_overlay_outranks_the_config_files_own_default_model() {
     let home = TempHome::new("env-overlay");
     let config = home.config(r#"{"default_model": "from-config-file"}"#);
     let doc = home.path.join("doc.yml");
-    fs::write(&doc, "{}\n").unwrap();
+    fs::write(&doc, "effects: []\n").unwrap();
     let out = home.path.join("out.json");
     let mut cmd = Command::new(bin());
     only_home(&mut cmd, &home.path);
@@ -732,7 +730,7 @@ fn a_circuitry_env_overlay_outranks_the_config_files_own_default_model() {
         ])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(0));
     let state: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
     assert_eq!(
@@ -871,17 +869,11 @@ fn a_profiles_persistence_block_is_refused_with_no_files_written() {
     assert!(!persisted.exists());
 }
 
-/// A failure *before* effective settings is ever resolved (the
-/// document's own structural check, step 5 -- document loading, then
-/// the allowlist check, both run before a `--profile` is even parsed)
-/// reports only the plain `--out`: a loaded profile's own `out:`
-/// (DESIGN §6.11) is irrelevant here because the profile is never
-/// reached at all, matching DESIGN §6.11's "a profile failure's `--out`
-/// is the plain `--out` only" (`lib.rs`'s own `resolved_out_path` doc
-/// comment) -- this is the same rule one step earlier, for a failure
-/// that never even gets as far as loading the profile.
+/// A run that is refused before its first step writes neither the plain `--out`
+/// nor a profile's own `out:`, and says so (#1275): what is saved there is of an
+/// earlier run.
 #[test]
-fn a_failure_before_the_profile_is_ever_loaded_writes_only_the_plain_out_flag() {
+fn a_run_that_never_began_writes_no_state() {
     let (mut cmd, home) = command("failure-before-profile-load");
     let config = home.config("{}");
     let doc = home.path.join("doc.yml");
@@ -894,6 +886,7 @@ fn a_failure_before_the_profile_is_ever_loaded_writes_only_the_plain_out_flag() 
     )
     .unwrap();
     let plain_out = home.path.join("plain-out.json");
+    fs::write(&plain_out, "of an earlier run").unwrap();
     let output = cmd
         .args([
             config.to_str().unwrap(),
@@ -907,11 +900,9 @@ fn a_failure_before_the_profile_is_ever_loaded_writes_only_the_plain_out_flag() 
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        payload["state_out"].as_str().unwrap(),
-        plain_out.to_str().unwrap()
-    );
-    assert!(plain_out.exists());
+    assert!(payload["state_out"].is_null(), "{payload}");
+    let left = fs::read_to_string(&plain_out).unwrap();
+    assert_eq!(left, "of an earlier run");
     assert!(!profile_out.exists());
 }
 
@@ -980,7 +971,7 @@ fn a_ten_thousand_hop_ref_chain_in_a_prompt_schema_is_refused_at_compile_time() 
         "Prompt 'c0': schema is not a valid JSON Schema: \
          $ref chain is too long (limit 200 consecutive references)"
     );
-    assert!(out.exists());
+    assert!(!out.exists());
 }
 
 /// `electricity run <doc>` (issue #728): the same document the legacy
