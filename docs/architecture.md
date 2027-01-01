@@ -158,7 +158,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, commands, and local verific
 
 - **CI** — `.github/workflows/`: `quality.yml` builds the `electricity`
   binary once (`build-electricity`) for the pytest matrix across the
-  supported Python versions to share, and also runs `ruff`, `mypy`, the
+  supported Python versions to share (three jobs for each, with a third of
+  the tests), and also runs `ruff`, `mypy`, the
   doc-counts check (`scripts/sync-doc-counts.py --check`), the curation
   smoke test, a built-dist check and the man-page check, on every pull
   request and push to `main`; `electricity.yml` and `oscilloscope.yml` run

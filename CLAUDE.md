@@ -24,8 +24,8 @@ python scripts/generate-conformance-cases.py --check
 python scripts/generate-man-pages.py --check
 for g in electricity/scripts/generate_*.py; do python "$g" --check || echo "STALE: $g"; done
 ```
-CI is `.github/workflows/quality.yml` (pytest matrix 3.10–3.13, ruff, mypy,
-smoke). A PR is shippable when every check is green. A draft PR runs only the
+CI is `.github/workflows/quality.yml` (pytest for Python 3.10–3.13, each in three
+parts, `pytest --part 1/3`; ruff, mypy, smoke). A PR is shippable when every check is green. A draft PR runs only the
 quick jobs (ruff, mypy, smoke, the generated-files check); the pytest matrix,
 the man-page check, the Rust workflows and the integration workflows run once
 it is marked ready, and on every push after that.
