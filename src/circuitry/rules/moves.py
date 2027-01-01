@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
-from .graph import ENDED_FAILED, ENDED_STOPPED, LEFT_OUT, Graph, Node
+from .graph import ENDED_FAILED, ENDED_STOPPED, ENDED_WELL, LEFT_OUT, Graph, Node
 from .outline import STALE, UNKNOWN, UNSET, Answer, Loop, Open, Step, Use
 from .rule import BEGINS, FAILED, WELL
 
@@ -274,7 +274,11 @@ class Moves:
                 if joined is None:
                     return None
                 if joined[0] == "wait":
-                    return (at[0], tuple(branches), at[2]), self._alive(at[0], known)
+                    left = tuple(branches) if self.graph.follow_all else self._merged(at[0], branches)
+                    waiting = at[2] and frozenset(
+                        n for n in at[2] if self.ended(branches[n]) is None
+                    )
+                    return (at[0], left, waiting), self._alive(at[0], known)
                 at, known = joined
                 continue
             node = self.nodes[at]
@@ -300,6 +304,37 @@ class Moves:
         for slot in dead:
             then[slot] = None
         return tuple(then)
+
+    def _merged(self, at: int, branches: list[State]) -> tuple[State, ...]:
+        """*branches*, where only one of those that are over says how they have ended.
+        After the tree nobody asks which of them has failed, and each of them would
+        double the states."""
+        tree = self.nodes[at]
+        nothing = (None,) * self.graph.slots
+        ends = [self.ended(state) for state in branches]
+        over: list[tuple[int, tuple[int, int, int, int], bool]] = []
+        for n, (node, _) in enumerate(branches):
+            if ends[n] is None:
+                continue
+            own = tree.outs[min(n, len(tree.outs) - 1)]
+            written = tree.written[min(n, len(tree.written) - 1)]
+            is_read = not set(written) <= set(self.nodes[own[0]].dead)
+            # One that never began hasn't written what is read later.
+            if node in own or not is_read:
+                over.append((n, own, is_read))
+        if not over:
+            return tuple(branches)
+        ways = (ENDED_STOPPED, ENDED_FAILED, LEFT_OUT, ENDED_WELL)
+        worst = next(way for way in ways if way in ends)
+        merged = list(branches)
+        for n, own, is_read in over:
+            merged[n] = (own[0], merged[n][1] if is_read else nothing)
+        if all(self.ended(state) != worst for state in merged):
+            # None is left out of those whose results are read: they aren't merged.
+            n, own = next((n, own) for n, own, is_read in over if worst != LEFT_OUT or not is_read)
+            end = next(end for end in own if self.nodes[end].what == worst)
+            merged[n] = (end, merged[n][1])
+        return tuple(merged)
 
     def _join(self, at: int, branches: tuple[State, ...], known: Known) -> Any:
         """Where the run goes on after a tree, with what its branches wrote."""

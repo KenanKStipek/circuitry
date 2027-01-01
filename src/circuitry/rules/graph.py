@@ -56,6 +56,8 @@ class Node:
     condition: Condition | None = None
     other: int = 0
     branches: tuple[int, ...] = ()
+    #: The ends that each branch has for itself, in the order of ``Graph.ends``.
+    outs: tuple[tuple[int, int, int, int], ...] = ()
     #: The slots that each branch writes.
     written: tuple[tuple[int, ...], ...] = ()
     mixed: frozenset[int] = frozenset()
@@ -405,7 +407,7 @@ class Graph:
             Node(
                 "tree", loop.path, loop, ok=to.ok, stop=to.stop,
                 failed=to.failed if loop.on_error == "fail" else to.ok,
-                branches=(body,), at_once=loop.at_once,
+                branches=(body,), outs=(ends,), at_once=loop.at_once,
                 mixed=frozenset(range(most)) if self._has_order(own, other) else frozenset(),
                 written=((),), what="passes",
             )
@@ -438,10 +440,11 @@ class Graph:
         return self._begun(group, entry, roles, to.stop)
 
     def _tree(self, group: Group, to: _Exits) -> int:
-        entries, written, roles = [], [], []
+        entries, outs, written, roles = [], [], [], []
         for step in group.steps:
             ends = self._ends()
             entries.append(self._chain((step,), _Exits(ends[0], ends[1], ends[2])))
+            outs.append(ends)
             written.append(self.slots_of(_cells_in(step)))
             roles.append(self.roles(step))
         concerned = [n for n, has in enumerate(roles) if any(has)]
@@ -460,8 +463,8 @@ class Graph:
         return self._add(
             Node(
                 "tree", group.path, group, ok=to.ok, failed=to.failed, stop=to.stop,
-                branches=tuple(entries), written=tuple(written), mixed=frozenset(mixed),
-                at_once=group.at_once, skips=group.stop_on_error,
+                branches=tuple(entries), outs=tuple(outs), written=tuple(written),
+                mixed=frozenset(mixed), at_once=group.at_once, skips=group.stop_on_error,
             )
         )  # fmt: skip
 
@@ -535,7 +538,7 @@ class Graph:
         # The ends of a branch: what is read after the whole tree.
         for node in self.nodes:
             if node.kind == "tree":
-                for end in _ends_of(self.nodes, node):
+                for end in {end for ends in node.outs for end in ends}:
                     for goes_to in (node.ok, node.failed, node.stop):
                         if goes_to is not None:
                             before[goes_to].append(end)
@@ -573,21 +576,6 @@ def _next(node: Node) -> Iterable[int]:
         found.add(node.other)
     found.update(node.branches if node.kind == "tree" else ())
     return [*found, *(to for to in (node.stop, node.twin) if to is not None)]
-
-
-def _ends_of(nodes: list[Node], tree: Node) -> set[int]:
-    """The ends that the branches of *tree* come to."""
-    found, todo, seen = set(), list(tree.branches), set()
-    while todo:
-        n = todo.pop()
-        if n in seen:
-            continue
-        seen.add(n)
-        if nodes[n].kind == "end":
-            found.add(n)
-        else:
-            todo.extend(to for to in _next(nodes[n]))
-    return found
 
 
 def _children(effect: Effect) -> tuple[Effect, ...]:

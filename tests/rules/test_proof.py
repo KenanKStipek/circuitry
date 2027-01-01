@@ -318,6 +318,17 @@ def test_there_is_a_limit() -> None:
     assert found.reason.startswith("there are too many ways")
 
 
+def test_many_branches_don_t_multiply_the_ways() -> None:
+    branches = [group(f"g{n}", step(f"work{n}"), step("pay")) for n in range(40)]
+    for keys in ({}, {"stop_on_error": True}, {"stop_on_error": True, "max_concurrency": 3}):
+        steps = [step("approve"), tree("all", *branches, **keys), step("reply")]
+        found = say(steps, AFTER)
+        assert (found.result, found.unless_stopped) == (HOLDS, False)
+        assert found.states < 2000
+        found = say(steps, {"step": "reply", "always_after": "pay"})
+        assert found.result == BROKEN and found.states < 2000
+
+
 def test_a_way_through_many_steps_has_a_few_lines() -> None:
     steps = [step(f"s{n}", on_error="skip") for n in range(200)]
     steps.insert(150, when(None, step("approve"), name="sure"))
