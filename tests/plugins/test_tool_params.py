@@ -17,6 +17,7 @@ import gzip
 import io
 import itertools
 import json
+import os
 import random
 import re
 import shutil
@@ -426,6 +427,9 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
     monkeypatch.setattr(uuid, "uuid1", lambda: uuid.UUID(int=1, version=1))
     monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=4, version=4))
+    if hasattr(os, "getloadavg"):
+        # The load of this computer changes between two runs that are compared.
+        monkeypatch.setattr(os, "getloadavg", lambda: (1.5, 1.0, 0.5))
     for module in ("ask", "clock", "comfyui"):
         monkeypatch.setattr(f"circuitry.plugins.{module}.datetime", OneMoment)
     monkeypatch.setattr(
