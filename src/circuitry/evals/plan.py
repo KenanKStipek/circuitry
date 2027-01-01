@@ -67,6 +67,10 @@ class Plan:
     #: Whether a prompt can run at all.
     asks_a_model: bool
     fewest_prompts: int
+    #: What only a run knows, and with it where the prompts of that go.
+    only_runs_know: tuple[str, ...]
+    #: The steps that run the program of an agent, which sends prompts of its own.
+    agents: tuple[str, ...]
     #: The steps with a model of their own, which none of the columns changes.
     keep_their_model: tuple[str, ...]
     #: Prompts that run each time although the runs end before them, and that no case
@@ -94,6 +98,11 @@ class Plan:
             if place is not None
         }
 
+    @property
+    def may_leave(self) -> bool:
+        """Whether a prompt leaves this computer, or nobody can say that none does."""
+        return bool(self.leaves or self.only_runs_know or self.agents)
+
 
 def pick_models(
     given: Sequence[str], config: CircuitryConfig, orch: Mapping[str, Any]
@@ -105,7 +114,7 @@ def pick_models(
     runtime = _effective(config, orch, Column("", None, None)).runtime
     columns = []
     for name in dict.fromkeys(each.strip() for each in given):
-        adapter, slash, model = name.partition("/")
+        adapter, _, model = name.partition("/")
         if is_known_adapter(adapter, runtime):
             if not model:
                 raise CannotStart(f"{name!r} is an adapter: write {adapter}/<model>")
@@ -114,7 +123,6 @@ def pick_models(
             raise CannotStart("A model needs a name")
         else:
             columns.append(Column(name, None, name))
-        del slash
     if not columns:
         settings = _effective(config, orch, Column("", None, None))
         return (Column(settings.model or settings.adapter or "", None, None),)
@@ -136,8 +144,10 @@ def make_plan(
     when it is said."""
     asks = any(each.can_ask_a_model for each in checked.reaches)
     if not asks:
-        # The model makes no difference, and nor does a second time.
-        columns, repeat = columns[:1], 1
+        # The model makes no difference.
+        columns = columns[:1]
+    if not any(each.can_vary for each in checked.reaches):
+        repeat = 1
     prompts = {id(step): step for each in checked.reaches for step in each.prompts}
     if asks:
         columns = [_known(each, settings.config, checked.orch, prompts.values()) for each in columns]
@@ -158,6 +168,8 @@ def make_plan(
         at_once=at_once or (_AT_ONCE if leaves else 1),
         asks_a_model=asks,
         fewest_prompts=fewest,
+        only_runs_know=_only_runs_know(checked, settings.config, bool(prompts)),
+        agents=_agents(checked),
         keep_their_model=tuple(dict.fromkeys(f"{_label(s)} ({_own_model(s)})" for s in own)),
         nobody_measures=_nobody_measures(checked),
         no_adapters=tuple(_no_adapters(columns, settings.config, checked.orch)) if asks else (),
@@ -233,6 +245,23 @@ def _nobody_measures(checked: Checked) -> tuple[str, ...]:
 # Where the prompts go
 
 
+def _only_runs_know(
+    checked: Checked, config: CircuitryConfig, has_prompts: bool
+) -> tuple[str, ...]:
+    """Each as it goes on after "Only a run knows". A prompt in there can name any adapter."""
+    steps = dict.fromkeys(_label(step) for each in checked.reaches for step in each.open)
+    known = [f"all that is in {', '.join(steps)}"] if steps else []
+    settings = _effective(config, checked.orch, Column("", None, None)).complexity
+    if has_prompts and settings.decomposition.enabled:
+        known.append("how a model splits up a prompt (runtime.complexity.decomposition)")
+    return tuple(known)
+
+
+def _agents(checked: Checked) -> tuple[str, ...]:
+    steps = (step for each in checked.reaches for step in each.for_real if step.is_agent)
+    return tuple(dict.fromkeys(map(_label, steps)))
+
+
 def _known(
     column: Column, config: CircuitryConfig, orch: Mapping[str, Any], prompts: Iterable[Step]
 ) -> Column:
@@ -267,7 +296,8 @@ def _asks(step: Step) -> Iterator[tuple[str, str]]:
         yield "", "" if step.kind == "tool" else own
         return
     yield "", own
-    for token in [effect.get("provider"), *(effect.get("provider_fallbacks") or [])]:
+    fallbacks = effect.get("provider_fallbacks")
+    for token in [effect.get("provider"), *(fallbacks if isinstance(fallbacks, list) else ())]:
         if isinstance(token, str) and token.strip():
             adapter, _, model = token.partition(":")
             yield adapter, model.strip() or own

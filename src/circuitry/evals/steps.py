@@ -4,7 +4,7 @@ to, what each needs, and how many prompts there are at least.
 The documents that a ``use`` runs are part of it. Names are those of ``rules:`` and of
 ``core.stand_in``: steps of an ``if`` or a loop without a name are part of what is around
 it, and the passes of a loop aren't in a path. What a model plans, and a document that
-only the run knows, is "open": any step can be in there.
+only the run knows, is "open": any step can be in there, beside those that can be read.
 """
 
 from __future__ import annotations
@@ -40,6 +40,8 @@ _DOCUMENT = "document"
 #: What is in the state at a step, beside the steps in it.
 _OF_A_NODE = ("value", "meta")
 _PASS = re.compile(r"iter_\d+|last")
+#: A tag that can leave out what stands in the text after it.
+_LEAVES_OUT = re.compile(r"\{\{[#^!=]")
 
 
 @dataclass
@@ -55,6 +57,8 @@ class Step:
     state_path: str = "prime"
     parts: dict[str, list[Step]] = field(default_factory=dict)
     is_open: bool = False
+    #: Whether a run can be without some of the steps in it that can be read.
+    may_lack_steps: bool = False
     #: A ``use`` whose value is the outputs that are declared for it: the steps in it
     #: aren't in the state then.
     has_outputs: bool = False
@@ -123,6 +127,11 @@ class Step:
     @property
     def is_question(self) -> bool:
         return ASK in self.needs
+
+    @property
+    def is_agent(self) -> bool:
+        provider = str(self.effect.get("provider") or "")
+        return self.kind == "tool" and provider.strip().lower() == "agent"
 
     @property
     def what(self) -> str:
@@ -203,6 +212,8 @@ class Reach:
     stand_ins: list[Step] = field(default_factory=list)
     #: Those of *runs* that can do something outside, and nobody has said that they may.
     missing: list[Step] = field(default_factory=list)
+    #: Those of *runs* that can do something outside, and may.
+    for_real: list[Step] = field(default_factory=list)
     #: Those of *runs* that ask a model.
     prompts: list[Step] = field(default_factory=list)
     #: Those of *prompts* that are in a ``finally:``, which runs whatever a run ends after.
@@ -214,7 +225,18 @@ class Reach:
 
     @property
     def can_ask_a_model(self) -> bool:
-        return bool(self.prompts) or any(step.is_open for step in self.runs)
+        return bool(self.prompts) or bool(self.open)
+
+    @property
+    def open(self) -> list[Step]:
+        """Those of *runs* in which there can be steps that only a run knows."""
+        return [step for step in self.runs if step.is_open]
+
+    @property
+    def can_vary(self) -> bool:
+        """Whether a second run can end in another way than the first. A question doesn't
+        count: it takes its default each time."""
+        return self.can_ask_a_model or any(not step.is_question for step in self.for_real)
 
 
 def reach(root: Step, stand_ins: StandIns, until: str | None) -> Reach:
@@ -241,7 +263,10 @@ class _Walk:
             ways = _NOTHING
         else:
             own = self._own_prompts(step)
-            ways = self.inside(step).with_more(own)
+            ways = self.inside(step)
+            if step.may_lack_steps:
+                ways = _Ways(0, None if ways.ends is None else 0)
+            ways = ways.with_more(own)
             if step.is_tolerant and ways.on is None:
                 ways = _Ways(own, ways.ends)
         if ends_here:
@@ -258,7 +283,10 @@ class _Walk:
         """Notes the step as one that begins."""
         self.found.runs.append(step)
         may_run = step.name is not None and self.stand_ins.may_run(step.path)
-        if step.needs and not may_run:
+        if step.needs and may_run:
+            self.found.for_real.append(step)
+        elif step.needs and "{{" not in step.path:
+            # Nobody can name one whose name only the run knows. The run refuses that one.
             self.found.missing.append(step)
         prompts = step.own_prompts()
         if prompts:
@@ -379,11 +407,11 @@ class _Reader:
         effect = step.effect
         inline = effect.get("inline")
         if isinstance(inline, str):
+            child = _parse_inline(inline)
             # What a tag puts in can be a step, or the end of a quoted text.
-            child = None if "{{" in inline else _parse_inline(inline)
-            if child is None:
-                step.is_open = True
-            else:
+            step.is_open = child is None or "{{" in inline
+            step.may_lack_steps = _LEAVES_OUT.search(inline) is not None
+            if child is not None:
                 self._child(child, step, where)
             return
         for kind in ("ref", "path", "orchestration"):

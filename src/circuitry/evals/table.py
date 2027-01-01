@@ -36,22 +36,30 @@ def before_it_starts(plan: Plan) -> list[str]:
         prompts = f"At least {_count(plan.fewest_prompts, 'prompt')}"
         if not plan.fewest_prompts:
             prompts = "Only the runs know how many prompts there are"
+        lines = [f"{first} {prompts}{'' if plan.may_leave else ', all on this computer'}."]
         if plan.leaves:
-            lines = [f"{first} {prompts}.", *_where_they_go(plan)]
-        else:
-            lines = [f"{first} {prompts}, all on this computer."]
+            lines += _where_they_go(plan)
+        if plan.only_runs_know:
+            lines.append(
+                f"Only a run knows {' and '.join(plan.only_runs_know)}, and so where the "
+                "prompts of that go: they can leave this computer."
+            )
+    elif any(each.can_vary for each in plan.checked.reaches):
+        lines = [f"{first} No prompt can run in what is measured, but steps that run for real."]
     else:
         lines = [f"{first} No prompt can run in what is measured, so once is enough."]
+    if plan.agents:
+        one = len(plan.agents) == 1
+        lines.append(
+            f"{', '.join(plan.agents)} {'is an agent' if one else 'are agents'}: "
+            f"{'its program sends' if one else 'their programs send'} prompts wherever "
+            f"{'it is' if one else 'they are'} set up to."
+        )
     lines += plan.no_adapters
     stand_ins = {step.path: None for each in plan.checked.reaches for step in each.stand_ins}
     if stand_ins:
         lines.append(f"Stand-ins: {', '.join(stand_ins)}.")
-    real = {
-        step.path: None
-        for each in plan.checked.reaches
-        for step in each.runs
-        if step.needs and step.name is not None
-    }
+    real = {step.path: None for each in plan.checked.reaches for step in each.for_real}
     if real:
         lines.append(f"These steps run for real, each time: {', '.join(real)}.")
     if plan.keep_their_model:

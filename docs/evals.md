@@ -237,6 +237,10 @@ If prompts leave this computer, the output says where they go, and asks before t
 one. `--yes` answers that, for scripts. Then four runs go at the same time; otherwise one
 after the other. `--at-once` sets another number.
 
+It asks as well if nobody can say before where all prompts go: with a step whose prompts
+[only a run knows](#what-only-a-run-knows), and with an agent that you let run for real, as
+its program sends prompts of its own. Those don't count for the four at the same time.
+
 `--max-time`, `--max-tokens` and `--max-cost` are limits for all runs together here. Those in
 the document's own `runtime.limits` hold for each run. Ctrl-C, or a limit, ends the runs and
 shows the table of what there is. As every case runs once before any runs a second time, that
@@ -291,12 +295,24 @@ of a used document are in the path of its `use`. The passes of a loop aren't in 
 stand-in is the value of the step in each pass. In the state, a step with a stand-in has
 `meta.stand_in: true`.
 
-**What only a run knows**, such as the steps that a reflector plans, can't be looked at before.
-If such a step can do something outside and has no stand-in, it doesn't begin, and the run
-counts as failed.
-
 If no prompt can run in what is measured, each case runs once: a second time would give the
-same.
+same. Steps under `runs:` can end in another way each time, so with one of them, `repeat`
+holds. (An `ask` takes the same default each time.)
+
+### What only a run knows
+
+Some steps can't be looked at before: those that a reflector plans, those that a tag brings into
+an `inline:` document, and the parts of a prompt that a model splits up
+(`runtime.complexity.decomposition`).
+
+- If such a step can do something outside and has no stand-in, it doesn't begin, and the run
+  counts as failed.
+- Its prompts can go to any adapter. So the output names what only a run knows, and `cof eval`
+  asks before it starts, as if prompts left this computer. A stand-in for the whole `use` or
+  reflector makes that unnecessary.
+
+The steps that stand in the text of an `inline:` document are known, also if there are tags
+in it, as long as the text is YAML before those are filled in: put them in quotes.
 
 ## The command
 
@@ -308,7 +324,7 @@ same.
 | `--repeat` | How often each case runs. Instead of `repeat:`. |
 | `--case` | Only the case with this name. More than once for several. |
 | `--at-once` | How many runs at the same time. |
-| `--yes`, `-y` | Don't ask before prompts leave this computer. |
+| `--yes`, `-y` | Don't ask before prompts leave this computer, or can leave it. |
 | `--out`, `-o` | Write the results to a JSON file. |
 | `--against` | Compare with such a file. It can be the same one as `--out`: it is read first. |
 | `--json` | Print the results as JSON, and everything else on stderr. |

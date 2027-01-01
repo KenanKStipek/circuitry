@@ -404,6 +404,111 @@ def test_on_a_terminal_it_asks(here: Here, says: str) -> None:
     assert ("✓ 1/1" in terminal.screen) is (says == "y")
 
 
+def _inline(*effects: dict[str, Any]) -> dict[str, Any]:
+    """A child that is rendered for each run, as most are."""
+    return {"name": "child", "type": "use", "inline": json.dumps({"effects": list(effects)})}
+
+
+def test_a_child_with_a_tag_says_where_its_prompts_go(here: Here) -> None:
+    server = here.server()
+    config = json.loads((here.folder / "config.json").read_text())
+    far = {"adapter": "lmstudio", "base_url": "http://models.invalid/v1"}
+    config["runtime"]["adapters"]["far"] = far
+    write(here.folder, "config.json", json.dumps(config))
+    here.env["http_proxy"] = server.address
+    here.document({**DOCUMENT, "effects": [_inline(prompt("look", provider="far", template="{{input.text}}"))]})
+    here.cases("a", repeat=2, expect="state.prime.child.look.value == 'yes'")
+    ended = here.eval()
+    assert ended.code == 2
+    assert "At least 2 prompts." in ended.out
+    assert "They leave this computer: far sends them to models.invalid." in ended.out
+    assert "prompts would leave this computer" in ended.err
+    assert not server.asked
+    ended = here.eval("--yes")
+    assert ended.code == 0, ended.err
+    assert server.asked == [("a", "small")] * 2
+
+
+def test_a_child_with_a_tag_says_what_needs_a_stand_in(here: Here) -> None:
+    server = here.server()
+    pay = shell("pay", "touch", "{{input.text}}")
+    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], _inline(pay)]})
+    here.cases("paid")
+    ended = here.eval("--yes")
+    assert ended.code == 2
+    assert 'pay: ""' in ended.err
+    assert not server.asked and not (here.folder / "paid").exists()
+
+
+_PLANS = {"name": "plans", "type": "reflector", "effects": [prompt("propose_steps")]}
+
+
+@pytest.mark.parametrize(
+    ("step", "name"), [(_inline(prompt("look", template="{{input.text}}")), "child"), (_PLANS, "plans")]
+)
+def test_what_only_the_run_knows_can_leave(here: Here, step: dict[str, Any], name: str) -> None:
+    server = here.server()
+    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], step]})
+    here.cases("a", repeat=1)
+    ended = here.eval()
+    assert ended.code == 2
+    assert f"Only a run knows all that is in {name}, and so where the prompts of that go: they can" in ended.out
+    assert "all on this computer" not in ended.out
+    assert "prompts can leave this computer" in ended.err
+    assert not server.asked
+    # With a stand-in, nothing of it runs.
+    here.cases("a", repeat=1, stand_ins={name: 1})
+    ended = here.eval()
+    assert ended.code == 0, ended.err
+    assert "At least 1 prompt, all on this computer." in ended.out
+
+
+def test_on_a_terminal_it_asks_about_what_only_the_run_knows(here: Here) -> None:
+    server = here.server()
+    here.document({**DOCUMENT, "effects": [_inline(prompt("look", template="{{input.text}}"))]})
+    here.cases("a", repeat=1, expect="true")
+    terminal = here.on_terminal()
+    terminal.answer("Go on? [y/N]", "n")
+    assert terminal.ends() == 2
+    assert not server.asked
+
+
+def test_how_a_model_splits_a_prompt_is_only_known_by_the_run(here: Here) -> None:
+    server = here.server()
+    complexity = {"scoring": {"enabled": True}, "decomposition": {"enabled": True}}
+    here.config({"base_url": f"{server.address}/v1"}, complexity=complexity)
+    here.cases("a", repeat=1)
+    ended = here.eval()
+    assert ended.code == 2
+    assert "Only a run knows how a model splits up a prompt" in ended.out
+    assert "all on this computer" not in ended.out
+    assert not server.asked
+
+
+def test_an_agent_that_runs_for_real_sends_prompts_too(here: Here) -> None:
+    server = here.server()
+    review = {"name": "review", "type": "tool", "provider": "agent", "params": {"prompt": "Look."}}
+    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], review]})
+    here.cases("a", runs=["review"])
+    ended = here.eval("--skip-preflight")
+    assert ended.code == 2
+    assert "review is an agent: its program sends prompts wherever it is set up to." in ended.out
+    assert "all on this computer" not in ended.out
+    assert not server.asked
+
+
+def test_a_step_that_runs_for_real_runs_each_time(here: Here) -> None:
+    """Without a prompt, too: an agent doesn't always answer the same."""
+    here.server()
+    here.document({**DOCUMENT, "effects": [shell("made", "mktemp", "made.XXXXXX")]})
+    here.cases("a", runs=["made"], expect="true")
+    ended = here.eval("--repeat", "4")
+    assert ended.code == 0, ended.err
+    assert "1 case, 4 times each. No prompt can run in what is measured, but steps" in ended.out
+    assert ended.row("a") == ["✓ 4/4"]
+    assert len(list(here.folder.glob("made.*"))) == 4
+
+
 def test_a_model_that_ollama_hands_on_leaves(here: Here) -> None:
     here.server()
     here.cases("a")
@@ -563,14 +668,14 @@ def test_what_only_the_run_knows_doesnt_begin_either(here: Here) -> None:
     case = {"name": "a", "inputs": {"text": pay}, "expect": "true"}
     evals = {"of": "doc.yml", "repeat": 1, "stand_ins": {"other": 1}, "cases": [case]}
     here.evals(evals)
-    ended = here.eval()
-    assert "Only the runs know how many prompts there are" in ended.out
+    ended = here.eval("--yes")
+    assert "Only the runs know how many prompts there are." in ended.out
     assert ended.row("a") == ["✗ 1 failed"]
     assert "child.pay can do something outside of a run, and has no stand-in" in ended.out
     assert not (here.folder / "paid").exists()
     here.evals({**evals, "stand_ins": {"other": 1, "child.pay": 1}})
-    assert here.eval().row("a") == ["✓ 1/1"]
+    assert here.eval("--yes").row("a") == ["✓ 1/1"]
     assert not (here.folder / "paid").exists()
     here.evals({**evals, "runs": ["child.pay"]})
-    assert here.eval().row("a") == ["✓ 1/1"]
+    assert here.eval("--yes").row("a") == ["✓ 1/1"]
     assert (here.folder / "paid").exists()

@@ -18,7 +18,7 @@ from circuitry.core.stand_in import (
 )
 from circuitry.evals.steps import Reach, Step, reach, read_steps
 
-from .documents import branch, each, group, prompt, shell, text, write
+from .documents import ask, branch, each, group, prompt, shell, text, write
 
 CURATION = Path(__file__).resolve().parents[2] / "src" / "circuitry" / "curation"
 
@@ -113,6 +113,61 @@ def test_any_step_can_be_in_what_only_the_run_knows(tmp_path: Path) -> None:
     assert root.may_have("whatever") and root.may_have("child.whatever")
     assert not root.may_have("a.whatever") and not root.may_have("other.whatever")
     assert _reach(root).can_ask_a_model
+
+
+def _inline(text: str, **more: Any) -> dict[str, Any]:
+    return {"name": "child", "type": "use", "inline": text, **more}
+
+
+def test_the_steps_around_a_tag_are_known(tmp_path: Path) -> None:
+    child = yaml.safe_dump({"effects": [prompt("think", template="{{input.text}}"), shell("pay")]})
+    root = _root(tmp_path, _inline(child), prompt("b"))
+    found = _reach(root)
+    assert _paths(found.prompts) == ["child.think", "b"]
+    assert _paths(found.missing) == ["child.pay"]
+    assert found.fewest == 2
+    # The tag can bring others.
+    assert _paths(found.open) == ["child"] and root.may_have("child.whatever")
+    assert _paths(_reach(root, **{"child.pay": 1}).missing) == []
+
+
+def test_a_step_that_a_tag_can_leave_out_isnt_counted(tmp_path: Path) -> None:
+    child = "effects:\n- {name: a, type: yield, template: x}\n# {{#input.deep}}\n"
+    child += "- {name: think, type: prompt, template: x}\n# {{/input.deep}}\n"
+    root = _root(tmp_path, _inline(child), prompt("b"), shell("pay"))
+    found = _reach(root)
+    assert _paths(found.prompts) == ["child.think", "b"]
+    assert found.fewest == 1
+    # Without it, the run goes on to the end.
+    found = _reach(root, "child.think")
+    assert found.gets_to_until and found.fewest == 0
+    assert _paths(found.missing) == ["pay"]
+
+
+def test_a_step_whose_name_only_the_run_knows_isnt_asked_for(tmp_path: Path) -> None:
+    """Nobody could name it in the file. The run refuses it."""
+    child = yaml.safe_dump({"effects": [shell("{{input.who}}")]})
+    assert _paths(_reach(_root(tmp_path, _inline(child))).missing) == []
+
+
+@pytest.mark.parametrize("wrong", ["{{input.x}}", 5, ["{{input.x}}"], {"a": "{{input.x}}"}, None])
+def test_a_text_that_isnt_a_document_yet_is_read_all_the_same(tmp_path: Path, wrong: Any) -> None:
+    keys = ("name", "type", "provider", "params", "expect", "effects", "if", "while", "min_iterations")
+    steps = [
+        {**step, key: wrong}
+        for step in (prompt("a"), shell("b"), branch("c", [], []), each("d"), group("e"))
+        for key in keys
+    ]
+    _reach(_root(tmp_path, _inline(yaml.safe_dump({"effects": steps, "finally": wrong}))))
+    _reach(_root(tmp_path, _inline(yaml.safe_dump({"effects": wrong, "interface": wrong}))))
+
+
+@pytest.mark.parametrize(
+    ("step", "varies"), [(shell("a"), True), (ask("a", default="no"), False), (text("a"), False)]
+)
+def test_whether_a_second_run_can_differ(tmp_path: Path, step: Any, varies: bool) -> None:
+    found = reach(_root(tmp_path, step), StandIns(real=frozenset({"a"})), None)
+    assert found.can_vary is varies and not found.can_ask_a_model
 
 
 def test_where_a_step_is_in_the_state(tmp_path: Path) -> None:

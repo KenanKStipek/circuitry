@@ -61,10 +61,10 @@ def register_eval(app: typer.Typer) -> None:
         ),
         at_once: int | None = typer.Option(
             None, "--at-once", min=1,
-            help="How many runs at the same time: 1 without it if every prompt stays on this computer, otherwise 4.",
+            help="How many runs at the same time. Without it 4 if prompts are known to leave this computer, otherwise 1.",
         ),
         yes: bool = typer.Option(
-            False, "--yes", "-y", help="Don't ask before prompts are sent to another computer."
+            False, "--yes", "-y", help="Don't ask before prompts are sent to another computer, or can be."
         ),
         out: Path | None = typer.Option(
             None, "--out", "-o", dir_okay=False, readable=False,
@@ -224,11 +224,12 @@ def _ask(plan: Plan, yes: bool, json_out: bool) -> None:
     from ..core.cancellation import get_token
     from ..evals.plan import CannotStart
 
-    if yes or not plan.leaves:
+    if yes or not plan.may_leave:
         return
     if json_out or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        do = "would" if plan.leaves else "can"
         raise CannotStart(
-            "Nothing has run: prompts would leave this computer, and nobody can be asked "
+            f"Nothing has run: prompts {do} leave this computer, and nobody can be asked "
             "whether they may. --yes says that they may."
         )
     try:

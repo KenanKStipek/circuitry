@@ -274,8 +274,8 @@ Count how often an orchestration is right: run the cases of a file several times
 | `--model`, `-m` ADAPTER/MODEL | A model to try, more than once to compare several. Instead of 'models' of the file. |
 | `--repeat` REPEAT | How often each case runs. Instead of 'repeat' of the file, which is 5 without it. |
 | `--case` NAME | Only this case. More than once for several. |
-| `--at-once` AT_ONCE | How many runs at the same time: 1 without it if every prompt stays on this computer, otherwise 4. |
-| `--yes`, `-y` | Don't ask before prompts are sent to another computer. |
+| `--at-once` AT_ONCE | How many runs at the same time. Without it 4 if prompts are known to leave this computer, otherwise 1. |
+| `--yes`, `-y` | Don't ask before prompts are sent to another computer, or can be. |
 | `--out`, `-o` OUT | Write the counts and the answers to this JSON file. |
 | `--against` AGAINST | Show what is better or worse than in an earlier `--out`. |
 | `--json` | Output machine-readable JSON only. |
