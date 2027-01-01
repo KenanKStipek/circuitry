@@ -517,3 +517,27 @@ def test_a_config_that_cant_be_read(here: Here) -> None:
     here.cases("a")
     write(here.folder, "config.json", "{")
     assert here.eval().code == 2
+
+
+def test_nothing_runs_after_the_last_step(here: Here) -> None:
+    server = here.server()
+    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], prompt("later"), shell("pay")]})
+    here.cases("a", until="prime.look", repeat=2)
+    ended = here.eval()
+    assert ended.code == 0, ended.err
+    assert server.asked == [("a", "small")] * 2
+
+
+def test_what_only_the_run_knows_doesnt_begin_either(here: Here) -> None:
+    here.server()
+    pay = json.dumps({"effects": [shell("pay", "touch", "paid")]})
+    child = {"name": "child", "type": "use", "inline": "{{&input.text}}", "on_error": "skip"}
+    here.document({**DOCUMENT, "effects": [child]})
+    evals = {"of": "doc.yml", "repeat": 1, "cases": [{"name": "a", "inputs": {"text": pay}, "expect": "true"}]}
+    here.evals(evals)
+    ended = here.eval()
+    assert ended.row("a") == ["✗ 0/0, 1 failed"]
+    assert "child.pay can do something outside of a run, and has no stand-in" in ended.out
+    assert not (here.folder / "paid").exists()
+    here.evals({**evals, "stand_ins": {"child.pay": 1}})
+    assert here.eval().row("a") == ["✓ 1/1"]
