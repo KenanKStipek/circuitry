@@ -191,6 +191,30 @@ pub fn persistence_enabled(runtime: Option<&Value>) -> bool {
     is_truthy(get(persistence_cfg, "enabled"))
 }
 
+/// The recorders that the merged `runtime:` names in `record_to`, each by its kind, or by its
+/// module if it is somebody's own: what writes a run down, which only `cof` can. `None` where
+/// there is none: no list, or an empty one. What is no list at all is an error for `cof`, and
+/// has no names here.
+pub fn recorder_kinds(runtime: Option<&Value>) -> Option<Vec<String>> {
+    let wanted = get(runtime?.as_dict()?, "record_to")?;
+    if wanted.is_none() {
+        return None;
+    }
+    let Some(entries) = wanted.as_list() else {
+        return Some(Vec::new());
+    };
+    let name = |entry: &Value| {
+        let named = entry
+            .as_dict()
+            .and_then(|entry| get(entry, "kind").or_else(|| get(entry, "module")));
+        match named.unwrap_or(entry) {
+            Value::Str(name) => name.clone(),
+            _ => "?".to_string(),
+        }
+    };
+    (!entries.is_empty()).then(|| entries.iter().map(name).collect())
+}
+
 /// `build_persistence_backend(runtime)`'s own validation half: *runtime*
 /// is the already-merged, effective `runtime:` mapping. `Ok(())` when
 /// there is nothing to validate (`runtime.persistence` absent, not an

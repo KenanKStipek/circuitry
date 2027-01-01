@@ -76,10 +76,10 @@ pub fn format_refusal(refusal: &Refusal) -> String {
 }
 
 /// The preview-marker refusal for a document/config that configures
-/// persistence or runtime plugins (issue #431's "Out of scope"
+/// persistence or recorders (issue #431's "Out of scope"
 /// section: "refused with the preview marker, after the step-6/9
 /// validation" -- PR #441) -- *reason* names what was
-/// configured ("runtime.persistence"/"runtime plugins (...)"). No
+/// configured ("runtime.persistence"/"runtime.record_to (...)"). No
 /// `EffectPath` to report, unlike [`format_refusal`]'s own per-effect
 /// refusals: this is a run-level setting, not a node in the compiled
 /// tree.
@@ -93,7 +93,15 @@ pub fn format_config_refusal(reason: &str) -> String {
 /// What [`format_config_refusal`] is told about a document's `plugins:`.
 pub fn runtime_plugins_reason(plugins: &[Value]) -> String {
     let names: Vec<String> = plugins.iter().map(Value::py_str).collect();
-    format!("runtime plugins ({})", names.join(", "))
+    format!("plugins ({})", names.join(", "))
+}
+
+/// What [`format_config_refusal`] is told about `runtime.record_to`, with the kinds in it.
+pub fn recorders_reason(kinds: &[String]) -> String {
+    if kinds.is_empty() {
+        return "runtime.record_to".to_string();
+    }
+    format!("runtime.record_to ({})", kinds.join(", "))
 }
 
 /// The adapters Circuitry knows and electricity has no builder for, ever.

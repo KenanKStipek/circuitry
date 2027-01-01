@@ -155,9 +155,13 @@ const LIMITS: [&str; 8] = [
 /// `cli/config_trust.py::host_sensitive_reason`: why a setting reaches beyond
 /// the project, or `None` for an ordinary one.
 pub fn host_sensitive_reason(dotted_key: &str) -> Option<&'static str> {
-    let parts: Vec<&str> = dotted_key.split('.').collect();
+    // One of a list is `runtime.record_to[0]`.
+    let key = dotted_key.split('[').next().unwrap_or(dotted_key);
+    let parts: Vec<&str> = key.split('.').collect();
     let (section, rest) = match parts[..] {
-        ["plugins", ..] => return Some("imports Python modules as runtime plugins"),
+        ["plugins", ..] => {
+            return Some("recorder: imports Python modules, which are told of each run");
+        }
         ["trust_orchestration_runtime", ..] => {
             return Some("lets orchestration documents set host settings");
         }
@@ -185,7 +189,7 @@ pub fn host_sensitive_reason(dotted_key: &str) -> Option<&'static str> {
         "secrets" if has(&["command"]) => "secret: a command Circuitry starts to get it",
         "secrets" => "secret: what Circuitry reads from this computer and sends along",
         "persistence" => "persistence: where run state is written",
-        "runtime_plugins" => "persistence backend: where run state is sent",
+        "runtime_plugins" | "record_to" => "recorder: where each run is written down or sent",
         "library" => "library source: where orchestrations are fetched from",
         _ => return None,
     })

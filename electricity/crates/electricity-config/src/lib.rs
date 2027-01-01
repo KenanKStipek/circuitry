@@ -91,7 +91,7 @@ pub use last_run::{
 };
 pub use merge::merge_runtime;
 pub use parsed_stdout::{drops_parsed_stdout, parsed_stdout_errors};
-pub use persistence::persistence_enabled;
+pub use persistence::{persistence_enabled, recorder_kinds};
 pub use profile::{
     HOST_KEYS, ProfileError, ProfileSettings, collect_orchestration_condition_paths,
     collect_orchestration_effect_paths, condition_target_message, profile_name_from_path,

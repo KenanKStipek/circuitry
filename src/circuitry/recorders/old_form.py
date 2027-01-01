@@ -15,6 +15,10 @@ from .record_to import RECORD_TO, RecordTo, is_plain_secret
 from .settings import as_bool, of_old_form, variable_with
 
 
+#: What is in every sentence about the old form.
+OLD_WAY = "the old way to say what writes a run down"
+
+
 @dataclass(frozen=True)
 class _InNewForm:
     entries: tuple[Any, ...]
@@ -93,7 +97,7 @@ def old_form_warning(
         wanted["secrets"] = form.secrets
     old = "'plugins'" + (" and runtime.runtime_plugins are" if form.has_settings else " is")
     said = (
-        f"{file}: {old} the old way to say what writes a run down. In its place, write "
+        f"{file}: {old} {OLD_WAY}. In its place, write "
         f'{json.dumps({"runtime": wanted}, ensure_ascii=False)}'
     )
     said += f", beside what {RECORD_TO} has already." if there.entries else "."

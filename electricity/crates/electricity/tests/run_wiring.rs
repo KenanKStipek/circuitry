@@ -543,6 +543,46 @@ async fn a_declared_runtime_plugin_is_refused_with_no_state_written() {
     assert!(error.contains("my-plugin"));
 }
 
+/// So is one with `runtime.record_to`, and the sentence names the kinds. An empty list records
+/// nothing, here as in `cof`.
+#[tokio::test]
+async fn what_writes_a_run_down_is_refused_by_its_kinds() {
+    let dir = temp_dir("record-to-refusal");
+    let config = write(
+        &dir,
+        "config.json",
+        r#"{"runtime": {"record_to": ["jsonl"]}}"#,
+    );
+    let own =
+        "[sqlite, {kind: postgres, url: 'postgresql://u:hunter2@db/a'}, {module: 'my.recorder:R'}]";
+    for (settings, kinds) in [
+        ("", "runtime.record_to (jsonl) is not supported"),
+        (
+            own,
+            "runtime.record_to (sqlite, postgres, my.recorder:R) is not supported",
+        ),
+        ("jsonl", "runtime.record_to is not supported"),
+    ] {
+        let runtime = if settings.is_empty() {
+            String::new()
+        } else {
+            format!("runtime: {{record_to: {settings}}}\n")
+        };
+        let doc = write(&dir, "doc.yml", &format!("{runtime}effects: []\n"));
+        let result = run(&request(config.clone(), doc)).await;
+        assert!(!result.ok);
+        assert!(result.state.is_none());
+        let error = result.error.unwrap();
+        assert!(error.contains(electricity_bytecode::PREVIEW_MARKER));
+        assert!(error.contains(kinds), "{error}");
+        assert!(error.contains("use `cof run` instead"));
+        assert!(!error.contains("hunter2"));
+    }
+    let doc = write(&dir, "doc.yml", "runtime: {record_to: []}\neffects: []\n");
+    let result = run(&request(config, doc)).await;
+    assert!(result.ok, "{:?}", result.error);
+}
+
 /// The real interpreter has landed: a document that passes every
 /// check now really runs, through `execute_root`'s own real interpreter -- this
 /// exercises the full `--events`/`--live-state`/`--out` pipeline

@@ -69,7 +69,7 @@ Usage: electricity <config.json> <orchestration.yml> [-e key=value]... [--out st
        electricity man [run] [--roff]
 
 electricity is a preview: it runs tool/dynamic/if/finally/loop/use/yield/prompt/reflector documents
-only (persistence and runtime plugins are refused with a
+only (persistence and recorders are refused with a
 preview marker; use `cof run` for those). A prompt effect's model is
 reached for real through a document's `adapter:` or a prompt's
 `provider:`, including `ollama`, the OpenAI-compatible family, `openai`,

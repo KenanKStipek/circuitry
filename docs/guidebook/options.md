@@ -105,18 +105,18 @@ List available bundled orchestrations (compiled-in extensions with `--extensions
 | --- | --- |
 | `--category`, `-C` CATEGORY | Filter by category (agents, learn, patterns, recipes, utilities). |
 | `--json` | Output machine-readable JSON only. |
-| `--extensions`, `-x` | List compiled-in adapters / tool plugins / runtime plugins with allowlist status. |
+| `--extensions`, `-x` | List the adapters, the tools and the recorders, and whether the config allows each. |
 | `--models`, `-M` MODELS | List the models an adapter offers (e.g. `--models` ollama). Same data the TUI's model picker uses. |
 | `--source`, `-S` SOURCE | Only list entries from this library source. |
 | `--config`, `-c` CONFIG | Path to config JSON (or use `CIRCUITRY_CONFIG`). |
 
 ## `cof info`
 
-Show details for a bundled orchestration, or for a tool.
+Show details for a bundled orchestration, for a tool, or for a recorder.
 
 | Option | What it does |
 | --- | --- |
-| `NAME` | Name of the orchestration, or tool:\<name\> for a tool: what it needs, its parameters, and an example. |
+| `NAME` | Name of the orchestration. tool:\<name\> is for a tool, and recorder:\<kind\> for what writes a run down: what it needs, its settings, and an example. |
 | `--json` | Output machine-readable JSON only. |
 | `--config`, `-c` CONFIG | Path to config JSON (or use `CIRCUITRY_CONFIG`). |
 | `--profile` PROFILE | Named profile to layer in when resolving the complexity block, as `cof run --profile` would (see `cof run --help`). |

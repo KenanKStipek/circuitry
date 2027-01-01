@@ -39,6 +39,7 @@ from circuitry.default_models import CHOOSES_ITS_OWN_MODEL, DEFAULT_MODELS  # no
 from circuitry.plugins.capabilities import CAPABILITIES, capabilities_of  # noqa: E402
 from circuitry.plugins.tool_page import tool_brief  # noqa: E402
 from circuitry.plugins.tool_params import ToolParams, tools_by_group  # noqa: E402
+from circuitry.recorders.kinds import kinds_by_group  # noqa: E402
 
 ADAPTERS: dict[str, dict[str, str]] = {
     "On your computer": {
@@ -85,29 +86,13 @@ ADAPTERS: dict[str, dict[str, str]] = {
     },
 }
 
-RUNTIME_PLUGINS: dict[str, tuple[str, ...]] = {
-    "Store runs in SQL (one schema, seven dialects)": (
-        "sqlite", "postgres", "mysql", "mssql", "cockroachdb", "duckdb", "clickhouse",
-    ),
-    "Store runs as documents or objects": (
-        "mongodb", "couchdb", "firestore", "dynamodb", "elasticsearch", "opensearch",
-        "surrealdb", "redis", "memcached", "s3", "gcs", "azure_blob", "r2",
-    ),
-    "Append to a file": ("jsonl_file",),
-    "Publish each event": ("kafka", "nats", "rabbitmq"),
-    "Send to monitoring": (
-        "opentelemetry", "sentry", "datadog", "honeycomb", "prometheus", "loki",
-        "cloudwatch",
-    ),
-}  # fmt: skip
-
 GENERATED = (
     "<!-- Written by scripts/generate-guidebook-appendices.py. Edit it there. -->\n\n"
 )
 
 CATALOG_INTRO = """# Catalog
 
-Every tool, adapter and runtime plugin that comes with Circuitry. `cof list --extensions` prints the same lists for the version you have, and `cof doctor` says which of them are ready to use on your computer.
+Every tool, adapter and recorder that comes with Circuitry. `cof list --extensions` prints the same lists for the version you have, and `cof doctor` says which of them are ready to use on your computer.
 
 """
 
@@ -140,34 +125,20 @@ The last column is the model that is asked for [when nobody chooses one](11-conf
 
 """
 
-RUNTIME_PLUGINS_INTRO = """## Runtime plugins
+RECORDERS_INTRO = """## Recorders
 
-A runtime plugin observes a run and changes nothing about its semantics:
+A recorder writes down what every run does, or sends it somewhere. The configuration names the ones that you want, each by its kind, with its settings beside it:
 
-```python
-class MyPlugin:
-    name = "my-plugin"
-
-    def on_run_start(self, *, state, context): ...
-    def on_run_success(self, *, state, context): ...
-    def on_run_failure(self, *, state, context, error): ...
-
-    # The last three are optional.
-    def on_effect_start(
-        self, *, state, context, effect_path, effect_node
-    ): ...
-    def on_effect_complete(
-        self, *, state, context, effect_path, effect_result
-    ): ...
-    def on_report(self, *, state, context, report): ...
+```json
+{"runtime": {"record_to": ["jsonl", {"kind": "sqlite", "path": "runs.db"}]}}
 ```
 
-`context` carries `run_id`, `orchestration_path`, `dry_run`, `validate_only`, `runtime_config`, and `environment` (`CircuitryConfig.environment`, feeding the persistence plugins' `store_raw` default). The per-effect pair is balanced — an effect that fires one fires the other, failure included — and namespaced through `use` children. A `report` effect fires `on_report` instead of the pair. Plugins register in config (`"plugins": ["my_package.plugins:make_plugin"]`, a `module:attr` that may be a zero-argument factory); a plugin that raises is recorded under `runtime.plugins.events` and never fails the run. The contract version is reported at `runtime.plugins.contract_version`.
+[Recorders](../recorders.md) has the settings of each kind, and `cof info recorder:<kind>` prints them. A recorder changes nothing in a run, and one that fails doesn't stop it: what went wrong is in the state, under `runtime.plugins.events`.
 
 """
 
-RUNTIME_PLUGINS_END = """
-The exporters turn the per-effect pair into spans, events, or metrics; the stores turn the run record into rows. None of them touch control flow, which is the point of the protocol: you can add Datadog to a deployment without re-validating a single orchestration. The [Runtime Plugin Catalog](../runtime-plugins.md) has the settings of each, and the [Plugin Extension Guide](../plugins.md) says how to write one.
+RECORDERS_END = """
+For a place that isn't here, you can [write a recorder of your own](../plugins.md), and name its module: `{"module": "my_package.recorder:Recorder"}`.
 """
 
 OPTIONS_INTRO = """# Commands and options
@@ -199,15 +170,6 @@ def catalog() -> str:
     _same_names(
         "adapters", {n for g in ADAPTERS.values() for n in g}, set(ADAPTER_REGISTRY)
     )
-    shipped = {
-        path.stem
-        for path in (ROOT / "src" / "circuitry" / "runtime_plugins").glob("*.py")
-        if not path.stem.startswith("_")
-    }
-    _same_names(
-        "runtime plugins", {n for g in RUNTIME_PLUGINS.values() for n in g}, shipped
-    )
-
     out = [GENERATED, CATALOG_INTRO, TOOLS_INTRO]
     for group, tools in tools_by_group().items():
         rows = []
@@ -232,14 +194,11 @@ def catalog() -> str:
         out.append(
             f"### {group}\n\n{_table(('Adapter', 'Model from', 'Default'), rows)}\n"
         )
-    out.append(RUNTIME_PLUGINS_INTRO)
-    out.append(
-        _table(
-            ("What they do", "Plugins"),
-            [(k, ", ".join(f"`{n}`" for n in v)) for k, v in RUNTIME_PLUGINS.items()],
-        )
-    )
-    out.append(RUNTIME_PLUGINS_END)
+    out.append(RECORDERS_INTRO)
+    for group, kinds in kinds_by_group():
+        rows = [(f"`{kind.name}`", kind.about) for kind in kinds]
+        out.append(f"### {group}\n\n{_table(('Recorder', 'What it does'), rows)}\n")
+    out.append(RECORDERS_END.lstrip("\n"))
     return "".join(out)
 
 

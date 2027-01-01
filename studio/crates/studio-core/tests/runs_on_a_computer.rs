@@ -691,6 +691,13 @@ fn what_only_the_config_of_a_run_has_is_told_before_it() {
         told(&json!({"plugins": ["a.b"]}), QUICK),
         [of_config("plugins")]
     );
+    let records = json!({"runtime": {"record_to": ["jsonl"]}});
+    assert_eq!(told(&records, QUICK), [of_config("runtime.record_to")]);
+    let none = format!("runtime: {{record_to: []}}\n{QUICK}");
+    assert_eq!(told(&records, &none), []);
+    let own = format!("runtime: {{record_to: [{{kind: sqlite}}]}}\n{QUICK}");
+    let of_document = only_in_cof(UnsupportedKind::Field, "runtime.record_to", &[]);
+    assert_eq!(told(&json!({}), &own), [of_document]);
     // Those are only allowed.
     assert_eq!(told(&json!({"enabled_plugins": ["a.b"]}), QUICK), []);
 
