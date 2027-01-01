@@ -145,6 +145,8 @@ impl Own {
             return After::Another;
         }
         if self.put_aside.is_dying(places, &run_id) {
+            // Somebody can have emptied its file before the next look, to go on with it.
+            self.was_paused = Some(run_id);
             return After::Paused;
         }
         let is_paused = self.put_aside.is_paused(places, &run_id);
