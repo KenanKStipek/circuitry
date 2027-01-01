@@ -115,6 +115,7 @@ from ..core.runtime_plugins import (
 )
 from ..core.saved_state import compact_last_aliases, link_last_refs
 from ..core.scope import SeenFromBranches
+from ..core.stand_in import STAND_INS_KEY, StandIns, with_stand_ins
 from ..core.state_ns import migrate_legacy_state
 from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
 from ..core.stop_after import RunStopped, StopAfter
@@ -413,6 +414,11 @@ class RunRequest:
     # Gets what is to be said before the first step (#1267), in that moment.
     # `RunResult.warnings` has it as well.
     on_warning: Callable[[str], None] | None = None
+    # `cof eval`: the steps that don't begin, and the value that each has instead.
+    stand_ins: StandIns | None = None
+    # `cof eval`: nothing outside hears of the run or keeps it, whatever the settings say:
+    # no runtime plugin and no `runtime.persistence`.
+    leaves_no_trace: bool = False
 
 
 @dataclass(frozen=True)
@@ -730,7 +736,7 @@ def run(req: RunRequest) -> RunResult:
     plugins: list[RuntimePlugin] = []
     # Loaded, and told that the run started: a failure before either still
     # reaches them (see the except branch below).
-    plugins_loaded = plugins_started = False
+    plugins_loaded = plugins_started = req.leaves_no_trace
     run_label = _clean_label(req.label_override) or None if req.label_override else None
     run_id: str | None = None
     runtime_config: dict[str, Any] = {}
@@ -1070,7 +1076,10 @@ def run(req: RunRequest) -> RunResult:
             runtime_config["_decomposition_planner_path"] = str(
                 req.decomposition_planner_path
             )
-        persistence = build_persistence_backend(effective.runtime)
+        if req.leaves_no_trace:
+            effective = replace(effective, plugins=[])
+        else:
+            persistence = build_persistence_backend(effective.runtime)
         plugins, plugin_events = _initialize_plugins(
             effective.plugins, cfg=cfg, document=req.orchestration_path, warnings=warnings
         )
@@ -1463,6 +1472,10 @@ def run(req: RunRequest) -> RunResult:
                 host_pin=_shell_host_pin(runtime_config),
             )
         )
+
+        if req.stand_ins is not None:
+            runtime_config[STAND_INS_KEY] = req.stand_ins
+            root_def = with_stand_ins(root_def, runtime_config)
 
         adapter: Adapter
         timeout_seconds: int | None = None
