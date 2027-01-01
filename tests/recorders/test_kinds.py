@@ -7,6 +7,7 @@ import importlib.util
 import pkgutil
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -55,7 +56,7 @@ def no_variables(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, MagicMock]:
+def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[dict[str, MagicMock]]:
     """Every library that a recorder uses, and none of them does anything."""
     monkeypatch.chdir(tmp_path)
     fakes = {name: MagicMock(name=name) for name in DRIVERS}
@@ -86,7 +87,10 @@ def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, MagicM
             pass
 
     monkeypatch.setattr(sys, "meta_path", [Finder(), *sys.meta_path])
-    return fakes
+    yield fakes
+    # Or the next test would find them: pytest only brings back what was there before.
+    for name in [it for it in sys.modules if it.split(".")[0] in DRIVERS]:
+        del sys.modules[name]
 
 
 def _context(tmp_path: Path, runtime: dict[str, Any] | None = None) -> PluginContext:
