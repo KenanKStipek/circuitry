@@ -193,7 +193,7 @@ class Moves:
             if loop.items is not None:
                 return
         entry = self.nodes[node.ok].branches[0]
-        for passes in range(node.other, node.most + 1):
+        for passes in node.numbers:
             to = self._enter(node.ok, (entry,) * passes, known)
             yield Said(at, "passes", passes), (), to, known
 
@@ -275,6 +275,16 @@ class Moves:
                     return None
                 if joined[0] == "wait":
                     left = tuple(branches) if self.graph.follow_all else self._merged(at[0], branches)
+                    if len(left) > 1 and self.nodes[at[0]].what == "passes" and not (
+                        self.nodes[at[0]].mixed or self.graph.follow_all
+                    ):
+                        # One pass that is over says what there is to say of all.
+                        over = [n for n, state in enumerate(left) if self.ended(state)]
+                        over.sort(key=lambda n: self.ended(left[n]) == ENDED_WELL)
+                        keep = [n for n in range(len(left)) if n not in over[1:]]
+                        left = tuple(left[n] for n in keep)
+                        branches = [branches[n] for n in keep]
+                        at = (at[0], left, frozenset(keep.index(n) for n in at[2] if n in keep))
                     waiting = at[2] and frozenset(
                         n for n in at[2] if self.ended(branches[n]) is None
                     )

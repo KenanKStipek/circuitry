@@ -116,6 +116,7 @@ class _Search:
         start = (moves.start, rule.start)
         came_from: dict[tuple[State, int], tuple[tuple[State, int], Move] | None] = {start: None}
         todo = deque([start])
+        work = size = 0
         while todo:
             here = todo.popleft()
             state, now = here
@@ -126,8 +127,12 @@ class _Search:
             if rule.is_settled(now):
                 continue
             self.states += 1
-            if self.states % 256 == 0 and time.monotonic() > self.until:
-                raise _TooMuch
+            # One with hundreds of branches takes as much as many others.
+            work += 1 + (0 if isinstance(state[0], int) else len(state[0][1]))
+            if work >= 256:
+                size, work = size + work // 16, 0
+                if time.monotonic() > self.until or len(came_from) + size > self.limit:
+                    raise _TooMuch
             for move in moves.after(state):
                 then, is_broken, before = now, False, now
                 for event in move.events:

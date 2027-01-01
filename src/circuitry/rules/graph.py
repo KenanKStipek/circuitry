@@ -53,6 +53,8 @@ class Node:
     writes: tuple[tuple[int, int], ...] = ()
     slot: int | None = None
     most: int = 0
+    #: How many passes begin at the same time, each of which is another way.
+    numbers: tuple[int, ...] = ()
     condition: Condition | None = None
     other: int = 0
     branches: tuple[int, ...] = ()
@@ -401,6 +403,10 @@ class Graph:
             enough = self.rule.at_most + 2
         limit = loop.items if loop.items is not None else loop.most
         most = enough if limit is None else min(limit, enough)
+        numbers = list(range(0 if loop.items is None else most, most + 1))
+        if not self.follow_all and self.rule is not None and self.rule.at_most is not None:
+            # What breaks it with some passes does so with more of them, too.
+            numbers = [n for n in numbers if n in (0, most) or n == self.rule.at_most + 1]
         roles = [self.roles(step) for step in loop.body]
         own, other = any(role[0] for role in roles), any(role[1] for role in roles)
         tree = self._add(
@@ -415,8 +421,8 @@ class Graph:
         self.nodes[tree].ok = self._set(tuple((slot, UNKNOWN) for slot in cells), to.ok)
         return self._add(
             Node(
-                "passes", loop.path, loop, ok=tree, failed=too_long, stop=to.stop, most=most,
-                other=most if loop.items is not None else 0,
+                "passes", loop.path, loop, ok=tree, failed=too_long, stop=to.stop,
+                numbers=tuple(numbers),
             )
         )  # fmt: skip
 

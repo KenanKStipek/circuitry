@@ -329,6 +329,20 @@ def test_many_branches_don_t_multiply_the_ways() -> None:
         assert found.result == BROKEN and found.states < 2000
 
 
+def test_many_passes_at_the_same_time_are_counted() -> None:
+    each = {"each": {"in": "input.x", "as": "x"}, "flow": "tree"}
+    steps = [loop(step("pay"), max_iterations=50, **each)]
+    assert holds(steps, {"step": "pay", "at_most": 50}) == "always"
+    assert say(steps, {"step": "pay", "at_most": 50}).states < 20_000
+    found = way([loop(step("pay"), name="all", **each)], {"step": "pay", "at_most": 49})
+    assert found == [
+        "all 50 passes at the same time",
+        "all.pay runs",
+        "all.pay the same 48 more times",
+        "all.pay runs for the 50th time",
+    ]
+
+
 def test_a_way_through_many_steps_has_a_few_lines() -> None:
     steps = [step(f"s{n}", on_error="skip") for n in range(200)]
     steps.insert(150, when(None, step("approve"), name="sure"))
