@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -98,7 +99,11 @@ def rule_errors(
             if path is None or (steps.has(path) if "." in path else steps.has_name(path)):
                 continue
             meant = only_close_name(path, paths if "." in path else names)
-            hint = f" — did you mean {meant!r}?" if meant is not None else ""
+            rest = path.removeprefix("prime.")
+            hint = ""
+            if rest != path and (steps.has(rest) if "." in rest else steps.has_name(rest)):
+                meant, hint = rest, ": a path begins without 'prime.'"
+            hint += f" — did you mean {meant!r}?" if meant is not None else ""
             errors.append(
                 Finding(
                     f"rules[{index}].{key}: there is no step {path!r}{hint}",
@@ -108,22 +113,40 @@ def rule_errors(
                 )
             )
         if "when" in rule:
-            errors.extend(_when_errors(rule["when"], f"rules[{index}]"))
+            errors.extend(_when_errors(rule, f"rules[{index}].when"))
     return errors
 
 
-def _when_errors(expr: str, place: str) -> list[str]:
-    from .cel_eval import validate_cel_syntax
-    from .problems import finding_of
-    from .state_ns import validate_cel_expr
+#: The value of a step, as an ``if`` reads it.
+_VALUE_IN_STATE = re.compile(r"\bstate\.prime\.(?:[A-Za-z0-9_]+\.)+?value\b")
 
+
+def _when_errors(rule: Mapping[str, Any], place: str) -> list[str]:
+    from .cel_eval import free_identifiers, validate_cel_syntax
+    from .problems import finding_of
+    from .state_ns import _TYPE_NAMES
+
+    def others(expr: str) -> list[str]:
+        return [name for name in free_identifiers(expr) if name not in {"value", *_TYPE_NAMES}]
+
+    expr = rule["when"]
     try:
-        with in_step(f"{place}.when"):
-            validate_cel_expr(expr, effect_path=place, roots=frozenset({"value"}))
-            validate_cel_syntax(expr, effect_path=place, label="when CEL expression")
+        with in_step(place):
+            validate_cel_syntax(expr, effect_path=place.removesuffix(".when"), label="when CEL expression")
     except ValueError as exc:
         return [finding_of(exc)]
-    return []
+    unknown = others(expr)
+    if not unknown:
+        return []
+    sentence = (
+        f"{place}: it sees only 'value', the last result of {rule.get('only_after')!r}, and no "
+        f"{unknown[0]!r}"
+    )
+    meant = _VALUE_IN_STATE.sub("value", expr)
+    fix = Replace(meant) if not others(meant) else None
+    if fix is not None:
+        sentence += f': write "{meant}"'
+    return [Finding(sentence, "unknown-state-path", place, fix=fix)]
 
 
 @dataclass(frozen=True)

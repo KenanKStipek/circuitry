@@ -750,7 +750,18 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
             "step: pay, only_after: approve, when: 'value =='",
             "step: pay, only_after: approve, when: \"state.prime.approve.value == 'x'\"",
             "step: pay, only_after: approve, when: 'input == 1'",
+            "step: pay, only_after: approve, when: \"state.prime.leaving.approve.value.ok != state.input.x\"",
         ),
+        "a.yml",
+    ),
+    "rules that say nothing, or too much": (
+        ruled("step: pay", "at_most: 1, always: true, step: pay", "always: false, step: pay",
+              "step: pay, at_most: 1, always_after: look, always: false", "only_aftr: look, step: pay"),
+        "a.yml",
+    ),
+    "rules whose path begins with prime": (
+        ruled("step: prime.leaving.pay, at_most: 1", "step: prime.look, at_most: 1",
+              "step: prime.lok, at_most: 1"),
         "a.yml",
     ),
     "a used document with a rule that names no step": (

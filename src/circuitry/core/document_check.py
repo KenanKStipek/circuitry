@@ -162,13 +162,41 @@ def _describe_schema_error(err: Any) -> Finding:
     where = _error_where(err)
     path = "" if where == "top level" else where
     key = _unexpected_key(err) if err.validator == "additionalProperties" else None
-    message = f"{where}: {_error_message(err)}"
+    message = f"{where}: {_rule_sentence(err) or _error_message(err)}"
     meant = _meant(err)
     fix: Replace | Rename | None = None
     if meant is not None:
         message += f" — did you mean {meant!r}?"
         fix = Rename(meant) if key is not None else Replace(meant)
     return Finding(message, _schema_code(err, path), path, key=key, fix=fix)
+
+
+#: What an entry of ``rules:`` can say of its step.
+_RULE_KEYS = ("only_after", "at_most", "always", "always_after")
+
+
+def _rule_sentence(err: Any) -> str | None:
+    """What is wrong with an entry of ``rules:`` that says nothing, or too much, of a
+    step, or ``always: false``."""
+    place = list(err.absolute_path)
+    if place[:1] != ["rules"] or len(place) < 2:
+        return None
+    if place[2:] == ["always"] and err.validator == "const":
+        return "can only be true. Without the entry, nothing is asked of the step"
+    if place[2:] or not _chooses_between_keys(err) or not isinstance(err.instance, dict):
+        return None
+    *first, last = [repr(key) for key in _RULE_KEYS if key in err.instance] or [""]
+    if first:
+        return (
+            f"an entry says one thing about a step, and this one has {', '.join(first)} and "
+            f"{last}: write an entry for each"
+        )
+    step = err.instance.get("step")
+    of = f" for {step!r}" if isinstance(step, str) else ""
+    return (
+        f"it doesn't say what has to hold{of}: it needs 'only_after', 'at_most', 'always' or "
+        "'always_after'"
+    )
 
 
 def _meant(err: Any) -> str | None:

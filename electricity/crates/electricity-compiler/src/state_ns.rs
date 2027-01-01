@@ -255,7 +255,7 @@ fn loop_bindings_desc(loop_names: &BTreeSet<String>) -> String {
 /// separately, with the parser's own message). Ports
 /// `core/state_ns.py::validate_cel_expr`.
 /// CEL's own type names -- always legal bare, in every expression.
-const TYPE_NAMES: [&str; 10] = [
+pub(crate) const TYPE_NAMES: [&str; 10] = [
     "bool",
     "bytes",
     "double",

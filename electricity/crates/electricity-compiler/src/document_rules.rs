@@ -12,14 +12,16 @@ use crate::CompileError;
 use crate::document_text::Entry;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::library_sources::Registry;
-use crate::state_ns::{validate_cel_expr, validate_cel_syntax};
+use crate::state_ns::{TYPE_NAMES, validate_cel_syntax};
 use crate::use_children::{
     Kind, dict_get, follow_use, is_truthy, load_child, parse_inline, start, trimmed_str_field,
 };
 use electricity_value::difflib::only_close_name;
 use electricity_value::{Dict, Value};
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// What electricity says of a document that has rules.
 pub const NOT_PROVEN: &str =
@@ -124,17 +126,25 @@ pub(crate) fn rule_findings(
             } {
                 continue;
             }
-            let meant = only_close_name(path, if is_path { &paths } else { &names });
+            let mut meant = only_close_name(path, if is_path { &paths } else { &names });
             let shown = |name: &str| Value::Str(name.to_string()).py_repr();
-            let hint = meant
-                .as_ref()
-                .map(|meant| format!(" — did you mean {}?", shown(meant)));
+            let mut hint = String::new();
+            if let Some(rest) = path.strip_prefix("prime.") {
+                let is_there = if rest.contains('.') {
+                    steps.has(rest)
+                } else {
+                    steps.has_name(rest)
+                };
+                if is_there {
+                    meant = Some(rest.to_string());
+                    hint.push_str(": a path begins without 'prime.'");
+                }
+            }
+            if let Some(meant) = &meant {
+                hint.push_str(&format!(" — did you mean {}?", shown(meant)));
+            }
             let at = format!("rules[{index}].{key}");
-            let message = format!(
-                "{at}: there is no step {}{}",
-                shown(path),
-                hint.unwrap_or_default()
-            );
+            let message = format!("{at}: there is no step {}{hint}", shown(path));
             let found = Finding::at(at, Code::UnknownStep, message);
             errors.push(match meant {
                 Some(meant) => found.with_fix(Correction::Replace(meant)),
@@ -142,19 +152,80 @@ pub(crate) fn rule_findings(
             });
         }
         if let Some(when) = dict_get(rule, "when").and_then(Value::as_str) {
-            let place = format!("rules[{index}]");
-            let checked = check_when(when, &place);
-            errors.extend(checked.err().map(CompileError::into_finding));
+            let step = dict_get(rule, "only_after").map_or("None".to_string(), Value::py_repr);
+            errors.extend(check_when(when, &step, &format!("rules[{index}]")));
         }
     }
     errors
 }
 
-fn check_when(expr: &str, place: &str) -> Result<(), CompileError> {
-    let roots = BTreeSet::from(["value".to_string()]);
-    validate_cel_expr(expr, place, &BTreeSet::new(), &roots)
-        .and_then(|()| validate_cel_syntax(expr, place, None, "when CEL expression"))
-        .map_err(|err| err.in_step(&format!("{place}.when")))
+fn check_when(expr: &str, step: &str, place: &str) -> Option<Finding> {
+    let others = |expr: &str| -> Vec<String> {
+        let names = electricity_cel::state_paths_and_free_identifiers(expr);
+        let names = names.map(|(_, names)| names).unwrap_or_default();
+        let is_other = |name: &String| name != "value" && !TYPE_NAMES.contains(&name.as_str());
+        names.into_iter().filter(is_other).collect()
+    };
+    let at = format!("{place}.when");
+    if let Err(err) = validate_cel_syntax(expr, place, None, "when CEL expression") {
+        return Some(CompileError::into_finding(err.in_step(&at)));
+    }
+    let unknown = others(expr).into_iter().next()?;
+    let unknown = Value::Str(unknown).py_repr();
+    let mut message =
+        format!("{at}: it sees only 'value', the last result of {step}, and no {unknown}");
+    // The value of a step, as an `if` reads it.
+    static VALUE_IN_STATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bstate\.prime\.(?:[A-Za-z0-9_]+\.)+?value\b").expect("it is fixed")
+    });
+    let meant = VALUE_IN_STATE.replace_all(expr, "value").into_owned();
+    let is_all = others(&meant).is_empty();
+    if is_all {
+        message.push_str(&format!(": write \"{meant}\""));
+    }
+    let found = Finding::at(at, Code::UnknownStatePath, message);
+    Some(if is_all {
+        found.with_fix(Correction::Replace(meant))
+    } else {
+        found
+    })
+}
+
+/// What an entry of `rules:` can say of its step.
+const RULE_KEYS: [&str; 4] = ["only_after", "at_most", "always", "always_after"];
+
+/// What is wrong with an entry of `rules:` that says nothing, or too much, of a step, or
+/// `always: false`. Ports `core/document_check.py::_rule_sentence`.
+pub(crate) fn rule_sentence(document: &Value, place: &str, code: Code) -> Option<String> {
+    let (index, rest) = place.strip_prefix("rules[")?.split_once(']')?;
+    let Some(Value::List(rules)) = dict_get(document, "rules") else {
+        return None;
+    };
+    let rule = rules.get(index.parse::<usize>().ok()?)?;
+    if rest == ".always" && code == Code::InvalidValue {
+        let sentence = "can only be true. Without the entry, nothing is asked of the step";
+        return Some(format!("{place}: {sentence}"));
+    }
+    if !rest.is_empty() || code != Code::ConflictingKeys || !matches!(rule, Value::Dict(_)) {
+        return None;
+    }
+    let there = RULE_KEYS.iter().filter(|key| dict_get(rule, key).is_some());
+    let there: Vec<String> = there.map(|key| format!("'{key}'")).collect();
+    if let [first @ .., last] = there.as_slice() {
+        return Some(format!(
+            "{place}: an entry says one thing about a step, and this one has {} and {last}: \
+             write an entry for each",
+            first.join(", ")
+        ));
+    }
+    let of = match dict_get(rule, "step") {
+        Some(step @ Value::Str(_)) => format!(" for {}", step.py_repr()),
+        _ => String::new(),
+    };
+    Some(format!(
+        "{place}: it doesn't say what has to hold{of}: it needs 'only_after', 'at_most', \
+         'always' or 'always_after'"
+    ))
 }
 
 #[derive(Clone, Copy)]
