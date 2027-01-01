@@ -25,6 +25,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// How long it is waited for what becomes of a run that was paused until now: whoever goes on with it
 /// has taken it, and says so in a moment.
 const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
+/// How long a process may take to die. It has no command line any more before it gives back its locks.
+const DIES_WITHIN: Duration = Duration::from_secs(30);
 
 /// A run without a process that is known goes on while its state is written.
 const WRITTEN_LATELY: Duration = Duration::from_secs(60);
@@ -75,6 +77,8 @@ pub struct PutAside {
     looked: Option<Instant>,
     /// When it was last seen so.
     seen: Option<Instant>,
+    /// Since when its process seemed to be gone, with the lock on its questions still taken.
+    dies_since: Option<Instant>,
     /// The engine's id of the run that has gone on with it.
     pub went_on_in: Option<String>,
 }
@@ -83,6 +87,15 @@ impl PutAside {
     /// It was put aside, whatever has become of it.
     pub fn was_seen(&self) -> bool {
         self.seen.is_some()
+    }
+
+    /// Whether the process of the run is about to be gone. Only then its questions wait for somebody.
+    pub fn is_dying(&mut self, places: &Places, run_id: &str) -> bool {
+        if self.was_seen() || !electricity_ask::folder::has_its_lock(&places.questions, run_id) {
+            return false;
+        }
+        let since = *self.dies_since.get_or_insert_with(Instant::now);
+        since.elapsed() < DIES_WITHIN
     }
 
     /// Whether the run waits to go on, or somebody goes on with it just now.
@@ -204,6 +217,7 @@ impl Watched {
             }
             None => self.is_somebody_elses_there(),
         };
+        let is_there = is_there || self.is_dying();
         let is_new = self.reader.read(is_there);
         let status = self.status_now(is_there);
         let is_other = status != self.status;
@@ -240,16 +254,23 @@ impl Watched {
         }
     }
 
+    /// Whether its process is about to be gone. Until then it doesn't show what becomes of the run.
+    fn is_dying(&mut self) -> bool {
+        self.run_that_was_there()
+            .is_some_and(|run_id| self.put_aside.is_dying(&self.computer.places, &run_id))
+    }
+
     /// Whether it goes on as soon as somebody answers, for a run whose engine is gone.
     fn is_paused(&mut self) -> bool {
-        // Only a run that was there until now can be so.
+        self.run_that_was_there()
+            .is_some_and(|run_id| self.put_aside.is_paused(&self.computer.places, &run_id))
+    }
+
+    /// The engine's id of the run, if nobody knows that it has ended.
+    fn run_that_was_there(&self) -> Option<String> {
         let note = self.source.note.as_ref();
-        if self.source.end.is_some() || note.is_some_and(|note| note.ended_at.is_some()) {
-            return false;
-        }
-        let run_id = self.run_id().map(str::to_string);
-        let places = &self.computer.places;
-        run_id.is_some_and(|run_id| self.put_aside.is_paused(places, &run_id))
+        let has_ended = self.source.end.is_some() || note.is_some_and(|it| it.ended_at.is_some());
+        self.run_id().filter(|_| !has_ended).map(str::to_string)
     }
 
     /// The engine's id of the run that has gone on with this one.
