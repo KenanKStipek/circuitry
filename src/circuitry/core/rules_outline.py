@@ -338,7 +338,6 @@ class _Builder:
     ) -> tuple[Answer, ...]:
         """The kinds of results that a step can have, whose values are *values*, or
         any if that is None."""
-        cell.kind_of(None)
         candidates = cell.candidates() if values is None else list(values)
         found: dict[int, Answer] = {}
         for value in candidates:
@@ -377,6 +376,7 @@ class _Builder:
         )
         if name and is_leaf:
             cell = self.cell(cells)
+            cell.kind_of(None)  # What a step leaves that is switched off, or passed over.
             for rule in self.rules:
                 if rule.when is not None and rule.roles_of(StepOutline(path, shown))[1]:
                     self._ask_of(rule.when, cell)

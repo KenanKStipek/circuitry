@@ -76,7 +76,8 @@ class _Exits:
 
 @dataclass
 class Graph:
-    """*passes* is how far the passes of a loop are counted one by one."""
+    """*passes* is how far the passes of a loop are counted one by one. Without a rule,
+    everything that happens is to be seen."""
 
     root: Group
     rule: Rule | None
@@ -271,9 +272,9 @@ class Graph:
         return self._marked(effect, _Exits(to.ok, to.ok, None))[0].failed
 
     def _roles_as_numbers(self, effect: Effect) -> tuple[int, ...]:
-        if self.follow_all:
+        if self.rule is None:
             return (0,)
-        own = self.rule.roles_of(effect) if self.rule is not None else ()
+        own = self.rule.roles_of(effect)
         return tuple(role for role, is_it in enumerate(own) if is_it)
 
     def _begun(self, effect: Effect, entry: int, roles: tuple[int, ...], stop: int | None) -> int:
@@ -375,7 +376,10 @@ class Graph:
             stale = tuple((slot, STALE) for slot in self.slots_of(loop.stale))
             self.nodes[top].other = self._set(empty if loop.is_named else stale, body)
             before = ((count, 0),) if count is not None else ()
-            entry = self._set((*start, *before) if loop.is_named else before, top)
+            # Its first question finds nothing of its body by the short name, even if a
+            # step of that path ran before the loop.
+            first = start if loop.is_named else tuple((slot, STALE) for slot in cells)
+            entry = self._set((*first, *before), top)
         return self._begun(loop, entry, roles, to.stop)
 
     def _passes(self, loop: Loop, to: _Exits, too_long: int, cells: tuple[int, ...]) -> int:

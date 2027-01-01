@@ -56,19 +56,28 @@ class Case:
         self.with_models = with_models
         self.names = 0
         self.steps = 0
-        self.answers: dict[str, str] = {}
+        self.questions = 0
+        #: What the questions are answered with, by the path of the step.
+        self.answers: dict[str, Any] = {}
         self.files: dict[str, str] = {}
+        #: The inputs of the run: a list for each loop, and documents that are only known then.
+        self.inputs: dict[str, Any] = {}
+        #: The steps whose document is only known during the run.
+        self.unknown: set[str] = set()
+        #: The paths of all steps, in the order in which they stand there.
+        self.paths: list[str] = []
+        #: The lists that the document asks for that is being made, if it isn't the first one.
+        self.lists: list[str] | None = None
         effects = self._list(self.random.randint(2, 4), 0, (), [])
-        self.document: dict[str, Any] = {
-            "interface": {"inputs": {"items": {"type": "array"}}},
-            "effects": effects,
-        }
+        self.document: dict[str, Any] = {"interface": {"inputs": {}}, "effects": effects}
         if self.random.random() < 0.4:
             own = [each["name"] for each in effects if "name" in each]
             self.document["finally"] = self._list(
                 self.random.randint(1, 2), 1, (), [own], _all_of(effects)
             )
-        self.items = list(range(self.random.randint(0, 3)))
+        for name, value in self.inputs.items():
+            kind = "array" if isinstance(value, list) else "string"
+            self.document["interface"]["inputs"][name] = {"type": kind}
 
     def _one(self, chance: float) -> bool:
         return self.random.random() < chance
@@ -94,12 +103,15 @@ class Case:
     def _condition(self, seen: list[list[str]], own: Iterable[str] = ()) -> dict[str, Any]:
         pick = self.random
         if self.with_models and self._one(0.2):
-            return {"mode": "model", "template": "Yes?"}
+            self.questions += 1
+            return {"mode": "model", "template": f"Yes? {self.questions}"}
         paths = [*(name for names in seen for name in names), *own, "nothing"]
         parts = []
         for _ in range(pick.choice([1, 1, 2])):
             path = pick.choice(paths[-5:])
             part = f"state.prime.{path}.value {pick.choice(['==', '!='])} '{pick.choice('ab')}'"
+            if self._one(0.1):
+                part = f"has(state.prime.{path}.value)"
             parts.append(f"!({part})" if self._one(0.2) else part)
         return {
             "mode": "cel", "expr": pick.choice([" && ", " || "]).join(parts),
@@ -113,6 +125,7 @@ class Case:
             kinds += ["group", "group", "if", "if", "loop", "loop", "use"]
         kind = pick.choice(kinds)
         name = self._name(taken)
+        self.paths.append(".".join((*path, name)))
         if kind == "step":
             return self._step(name, path)
         on_error = {"on_error": pick.choice(["skip", "continue"])} if self._one(0.4) else {}
@@ -137,12 +150,22 @@ class Case:
             return node
         if kind == "use":
             file = f"child{self.names}.yml"
+            around, self.lists = self.lists, []
             inside = self._list(count, depth + 1, (*path, name), [])
             child: dict[str, Any] = {"effects": inside}
             if self._one(0.4):
                 child["finally"] = self._list(1, depth + 1, (*path, name), [], _all_of(inside))
             node = {"type": "use", "name": name, **on_error}
-            if self._one(0.5):
+            if self.lists:
+                child["interface"] = {"inputs": {each: {"type": "array"} for each in self.lists}}
+                node["inputs"] = {each: list(range(pick.randint(0, 3))) for each in self.lists}
+            self.lists = around
+            if depth == 0 and self._one(0.25):
+                # Nobody knows its steps before the run.
+                self.inputs[f"text_{name}"] = json.dumps(child)
+                node["inline"] = f"{{{{{{input.text_{name}}}}}}}"
+                self.unknown.add(name)
+            elif self._one(0.4):
                 node["inline"] = json.dumps(child)
             else:
                 self.files[file] = json.dumps(child)
@@ -170,7 +193,12 @@ class Case:
             if self._one(0.3):
                 node["min_iterations"] = 1
         else:
-            node["each"] = {"in": "input.items", "as": "item"}
+            items = f"items{self.names}_{self.steps}"
+            if self.lists is None:
+                self.inputs[items] = list(range(pick.randint(0, 3)))
+            else:
+                self.lists.append(items)
+            node["each"] = {"in": f"input.{items}", "as": "item"}
             node["max_iterations"] = pick.randint(2, 3)
             if self._one(0.5):
                 node["flow"] = "tree"
@@ -186,6 +214,23 @@ class Case:
         full = ".".join((*path, name))
         if self._one(0.1):
             return {"type": "yield", "name": name, "template": pick.choice("ab")}
+        if self._one(0.15):
+            options = pick.choice([["a", "b"], ["a", "b", "c"], ["a"]])
+            self.answers[f"prime.{full}"] = [pick.choice(options) for _ in range(60)]
+            node = {"type": "tool", "name": name, "provider": "ask"}
+            node["params"] = {"question": "Which?", "options": options}
+            if self._one(0.3):
+                node["params"]["default"] = options[0]
+            if self._one(0.3):
+                node["on_error"] = pick.choice(["skip", "continue"])
+            return node
+        if self.with_models and self._one(0.15):
+            self.questions += 1
+            node = {"type": "prompt", "name": name, "prompt_type": "boolean"}
+            node["template"] = f"Yes? {self.questions}"
+            if self._one(0.3):
+                node["on_error"] = pick.choice(["skip", "continue"])
+            return node
         node: dict[str, Any] = {"type": "tool", "name": name}
         node.update(
             provider="shell",
@@ -209,6 +254,12 @@ class Case:
         pick, names = self.random, ["p", "q", *(f"n{n}" for n in range(1, self.names + 1))]
         text = json.dumps([self.document, self.files]).replace("\\", "")
         names = [name for name in names if f'"name": "{name}"' in text]
+        # A path that has a dot stands for one step; but not one that nobody can know.
+        names += [
+            path for path in self.paths
+            if "." in path and not {*path.split(".")[:-1]} & self.unknown
+            and '"name": "' + path.rpartition(".")[2] + '"' in text
+        ][:len(names) // 2]  # fmt: skip
         made = []
         for _ in range(4):
             step, other = pick.choice(names), pick.choice(names)
@@ -277,7 +328,7 @@ def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
     result = run(
         RunRequest(
             orchestration_path=document, state_path=None, out_path=None, dry_run=False,
-            validate_only=False, initial_state={"input": {"items": case.items}},
+            validate_only=False, initial_state={"input": case.inputs}, answers=case.answers,
             effect_start_observer=lambda path, _node: seen.append(Seen(BEGINS, plain(path))),
             effect_observer=ended, adapter=_Model(case.seed),
             skip_preflight=True,
@@ -290,11 +341,15 @@ def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
 def run_in_electricity(binary: str, case: Case, document: Path) -> tuple[list[Seen], bool]:
     folder = document.parent
     events = folder / "events.jsonl"
+    (folder / "answers.json").write_text(json.dumps(case.answers))
+    given = [f"{name}={json.dumps(value) if isinstance(value, list) else value}"
+             for name, value in case.inputs.items()]
     done = subprocess.run(
-        [binary, "run", str(document), "--events", str(events), "--input",
-         f"items={json.dumps(case.items)}"],
+        [binary, "run", str(document), "--events", str(events), "--answers", "answers.json",
+         *(part for each in given for part in ("-e", each))],
         cwd=folder, env=dict(os.environ), capture_output=True, text=True, timeout=120, check=False,
     )  # fmt: skip
+    assert events.exists(), f"it didn't begin: {done.stderr}"
     seen = []
     for line in events.read_text().splitlines():
         event = json.loads(line)
@@ -317,7 +372,7 @@ def _is_hidden(event: Event) -> bool:
     return not event.step.path or event.again or (event.what == BEGINS and event.attempt > 1)
 
 
-def why_not_offered(document: Path, seen: list[Seen], is_ok: bool) -> str | None:
+def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool) -> str | None:
     """Where the model doesn't offer what the run did, or None if it always does."""
     root, _, builder = outline_of(document, [])
     cells = {cell.number: cell for cell in builder.cells.values()}
@@ -342,12 +397,15 @@ def why_not_offered(document: Path, seen: list[Seen], is_ok: bool) -> str | None
         if (event.what, event.step.path) != (each.what, each.path):
             return False
         cell = cells.get(getattr(event.step, "cell", None))
-        if each.what != WELL or not each.has_value or cell is None:
+        if each.what != WELL or not each.has_value or cell is None or event.value < 0:
             return True
         return cell.answers(each.value) == cell.answers(cell.values[event.value])
 
     states = closed({(moves.start, ())})
+    opens = tuple(f"{path}." for path in case.unknown)
     for n, each in enumerate(seen):
+        if each.path.startswith(opens):
+            continue
         offered = {events[0] for _, events in states if events and not _is_hidden(events[0])}
         states = closed(
             {(at, events[1:]) for at, events in states
@@ -362,17 +420,21 @@ def why_not_offered(document: Path, seen: list[Seen], is_ok: bool) -> str | None
     return None
 
 
+def is_step(path: str, name: str) -> bool:
+    return path == name if "." in name else path.rpartition(".")[2] == name
+
+
 def breaks(rule: Rule, seen: list[Seen], log: list[str], when: Any) -> bool:
     """Whether the run has broken *rule*."""
     if rule.at_most is not None:
         ran = [line[2:] for line in log if line.startswith("B ")]
-        programs = sum(path.rpartition(".")[2] == rule.step for path in ran)
-        begun = sum(e.what == BEGINS and e.path.rpartition(".")[2] == rule.step for e in seen)
+        programs = sum(is_step(path, rule.step) for path in ran)
+        begun = sum(e.what == BEGINS and is_step(e.path, rule.step) for e in seen)
         return max(programs, begun) > rule.at_most
     now = rule.start
     for each in seen:
         for role, name in enumerate((rule.step, rule.other)):
-            if each.path.rpartition(".")[2] == name:
+            if name is not None and is_step(each.path, name):
                 is_met = rule.when is None or not each.has_value or when(rule.when, each.value)
                 now, is_broken = rule.sees(now, role, each.what, is_met)
                 if is_broken:
@@ -405,7 +467,7 @@ def look_at(seed: int, folder: Path, electricity: str | None = None) -> str:
         os.chdir(there)
         for key, old in before.items():
             os.environ.pop(key) if old is None else os.environ.update({key: old})
-    problem = why_not_offered(document, seen, is_ok)
+    problem = why_not_offered(case, document, seen, is_ok)
     assert problem is None, f"seed {seed}: {problem}\n{json.dumps(case.document)}\n{case.files}"
     root, rules, _ = outline_of(document, case.rules())
     verdicts = prove(root, rules)

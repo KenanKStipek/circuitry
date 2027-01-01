@@ -78,7 +78,8 @@ def _why(rule: Rule, opens: list[str]) -> str:
 
 
 class _Search:
-    def __init__(self, root: Group, rule: Rule, passes: int, until: float, limit: int) -> None:
+    def __init__(self, root: Group, rule: Rule, passes: int, until: float, limit: int, follow_all: bool = False) -> None:
+        self.follow_all = follow_all
         self.root, self.rule, self.passes = root, rule, passes
         self.until, self.limit = until, limit
         self.states = 0
@@ -92,7 +93,7 @@ class _Search:
         by a way that there is for sure."""
         passes = self.passes
         while True:
-            graph = Graph(self.root, self.rule, passes, with_stops, with_open)
+            graph = Graph(self.root, self.rule, passes, with_stops, with_open, self.follow_all)
             moves = Moves(graph)
             found = self._look(moves, with_open)
             if found is None:
