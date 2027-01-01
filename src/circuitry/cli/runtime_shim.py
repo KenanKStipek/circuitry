@@ -420,6 +420,8 @@ class RunRequest:
     # `cof eval`: nothing outside hears of the run or keeps it, whatever the settings say:
     # no runtime plugin and no `runtime.persistence`.
     leaves_no_trace: bool = False
+    # `cof eval`: `validate` has proven the `rules:` of the document, once for all runs.
+    rules_are_proven: bool = False
 
 
 @dataclass(frozen=True)
@@ -1444,7 +1446,7 @@ def run(req: RunRequest) -> RunResult:
             ]
         # The profile may have switched steps off, so they are proven as it runs them.
         proven = prove_rules(
-            orch,
+            {} if req.rules_are_proven else orch,
             root_def,
             root_path=req.orchestration_path,
             runtime=effective.runtime,

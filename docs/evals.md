@@ -105,6 +105,9 @@ any model gets right tells you nothing.
 `cof check refund.evals.yml` says what is wrong in the file, with the line: a key that isn't
 there, a step or an input that the document doesn't have, a condition that can't be read.
 
+If the document has [rules](./rules.md), they are proven once, before the first run, and about
+the document as it is: a stand-in changes nothing in them. If a rule can be broken, nothing runs.
+
 ## Steps that don't run
 
 Nobody wants to be asked sixty times, and nothing should be paid. So a step that can do
