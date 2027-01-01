@@ -207,15 +207,35 @@ def test_an_answer_that_counts_is_removed_a_moment_after_its_question(
     question = run.ask({"path": "prime.go"})
     [waiting] = waiting_runs()
     away = question.folder.with_name(f".{question.folder.name}")
+    put_first = folder_module._put_first
 
-    def is_taken() -> None:
+    def and_is_taken_at_once(folder: Path, name: str, data: dict[str, object]) -> bool:
+        assert put_first(folder, name, data)
+        folder.rename(away)
+        (away / "question.json").unlink()
+        return True
+
+    monkeypatch.setattr(folder_module, "_put_first", and_is_taken_at_once)
+    monkeypatch.setattr(folder_module.time, "sleep", lambda _seconds: folder_module.remove_question(away))
+    assert send(waiting, waiting.questions[0], "yes", source="osi").kind == "taken"
+    assert not away.exists()
+
+
+def test_an_answer_that_was_there_in_time_counts_however_slowly_it_is_removed(
+    run: QuestionsOfRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = run.ask({"path": "prime.go"})
+    [waiting] = waiting_runs()
+    away = question.folder.with_name(f".{question.folder.name}")
+
+    def is_taken(_seconds: float) -> None:
+        """Somebody has its answer open, or the run is killed just then."""
         question.folder.rename(away)
         (away / "question.json").unlink()
 
-    steps = iter([is_taken, lambda: folder_module.remove_question(away)])
-    monkeypatch.setattr(folder_module.time, "sleep", lambda _seconds: next(steps)())
+    monkeypatch.setattr(folder_module.time, "sleep", is_taken)
     assert send(waiting, waiting.questions[0], "yes", source="osi").kind == "taken"
-    assert next(steps, None) is None
+    assert _tree(away) == ["answer.json"]
 
 
 def test_a_run_that_stops_says_so_to_an_answer_that_has_just_come(
