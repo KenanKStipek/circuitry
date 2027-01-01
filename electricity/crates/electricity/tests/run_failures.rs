@@ -1,12 +1,12 @@
-//! Exercises the golden `--out`/stdout corpus `electricity/scripts/
+//! Exercises the golden stdout corpus `electricity/scripts/
 //! generate_vm_run_failures.py` writes (PR #441):
 //! every one of `electricity::run_orchestration`'s own pre-execution
 //! failure paths (load, effective-settings shape, complexity,
 //! concurrency, persistence validation, a missing required input,
 //! structural, compile, an unknown concurrency group, two of PR #441's
 //! own -e-seeding corner cases), each compared
-//! against a real `cof run`'s own normalized `--out` state and full
-//! stdout bytes. Every case's own document (and config/`-e` inputs,
+//! against a real `cof run`'s own full stdout bytes. None of these runs gets
+//! to its first step, so none writes `--out` (#1275). Every case's own document (and config/`-e` inputs,
 //! for the two that have one) lives in the golden file itself
 //! (`CorpusCase::orchestration`/`config`/`inputs`) -- not copy-pasted
 //! into this file too, the one place either could ever drift from
@@ -20,7 +20,7 @@ use indexmap::IndexMap;
 use serde_json::Value as Json;
 use std::fs;
 use std::path::PathBuf;
-use support::normalize::{normalize, strip_invocation_shape_fields};
+use support::normalize::normalize;
 use support::run_corpus::{CorpusCase, load_corpus_at};
 
 const GOLDEN: &str = concat!(
@@ -42,20 +42,19 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 struct Ran {
-    state: Json,
+    /// Where the state is written: nowhere.
+    out_path: Option<PathBuf>,
     /// The full stdout payload (`{"ok": false, "error": ..., "warnings":
     /// [...], "state_out": ...}`), with *this test's own* temporary
     /// directory replaced by `<root>` -- the same placeholder the
-    /// golden corpus's own normalizer used, so `state_out`'s own path
-    /// compares byte for byte too (both sides write to a file named
-    /// `expected.out.json`, directly alongside the document).
+    /// golden corpus's own normalizer used.
     stdout: Json,
 }
 
 /// Runs *case*'s own document (and config/`-e` inputs, if it has one)
-/// through `electricity::run_orchestration` directly, writing `--out`
-/// and building the stdout failure payload exactly as `electricity-cli`'s
-/// own `run_action` does, so this test can compare both against a real
+/// through `electricity::run_orchestration` directly, building the
+/// stdout failure payload exactly as `electricity-cli`'s
+/// own `run_action` does, so this test can compare it with a real
 /// `cof run`'s own normalized output.
 async fn run_case(case: &CorpusCase) -> Ran {
     let dir = temp_dir(&case.name);
@@ -90,13 +89,12 @@ async fn run_case(case: &CorpusCase) -> Ran {
         })
         .unwrap_or_default();
 
-    let out_path = dir.join("expected.out.json");
     let req = RunRequest {
         config_path: Some(config_path),
         orchestration_path: doc_path,
         text: None,
         inputs,
-        out_path: Some(out_path.clone()),
+        out_path: Some(dir.join("expected.out.json")),
         pretty: false,
         live_state_path: None,
         events_path: None,
@@ -120,21 +118,13 @@ async fn run_case(case: &CorpusCase) -> Ran {
     };
     let token = CancellationToken::new();
     let result = electricity::run_orchestration(&req, &token).await;
-    let state = result
-        .state
-        .expect("every case in this corpus still writes state");
-    electricity::out::write_out(&out_path, &state, false).unwrap();
-    let state_text = electricity::out::render_state(&state, false).unwrap();
+    assert!(!result.began, "{}", case.name);
 
     let root = dir.to_str().unwrap();
-    let state_json: Json = serde_json::from_str(&state_text).unwrap();
-    let state_json = normalize(None, &state_json, root);
-    let state_json = strip_invocation_shape_fields(&state_json);
-
     let stdout_text = electricity::out::result_payload(
         Some(result.error.as_deref().unwrap_or("")),
         &result.warnings,
-        Some(&out_path),
+        result.out_path.as_deref(),
     );
     let stdout_json: Json = serde_json::from_str(&stdout_text).unwrap();
     let mut stdout_json = normalize(None, &stdout_json, root);
@@ -155,7 +145,7 @@ async fn run_case(case: &CorpusCase) -> Ran {
     }
 
     Ran {
-        state: state_json,
+        out_path: result.out_path,
         stdout: stdout_json,
     }
 }
@@ -170,15 +160,6 @@ fn corpus_case<'a>(cases: &'a [CorpusCase], name: &str) -> &'a CorpusCase {
 fn expected_stdout(case: &CorpusCase) -> Json {
     serde_json::from_str(&case.result.stdout)
         .unwrap_or_else(|err| panic!("{}: stdout isn't JSON: {err}", case.name))
-}
-
-fn expected_state(case: &CorpusCase) -> Json {
-    let state = case
-        .result
-        .state
-        .clone()
-        .unwrap_or_else(|| panic!("{}: corpus case has no state", case.name));
-    strip_invocation_shape_fields(&state)
 }
 
 /// Normalizes ASCII double quotes to single quotes -- the one
@@ -271,11 +252,8 @@ async fn electricity_matches_the_golden_run_failures_corpus() {
             actual_stdout, expected_stdout,
             "{name}: stdout diverges from the golden corpus"
         );
-        assert_eq!(
-            ran.state,
-            expected_state(case),
-            "{name}: state diverges from the golden corpus"
-        );
+        assert!(case.result.state.is_none(), "{name}: cof wrote a state");
+        assert_eq!(ran.out_path, None, "{name}");
     }
 }
 

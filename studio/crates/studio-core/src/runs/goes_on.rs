@@ -127,11 +127,12 @@ impl Runs {
 impl Own {
     pub(super) fn after_its_engine(&mut self, places: &Places) -> After {
         let events = self.folder.files().events;
-        let run_id = run_folder::run_id_in(&events);
+        let written_by = run_folder::run_id_in(&events);
         if self.folder.note.went_on_in.is_some() {
             return After::Over;
         }
-        let Some(run_id) = run_id else {
+        // Whoever goes on with a paused run empties the file before its own first line is there.
+        let Some(run_id) = written_by.or_else(|| self.was_paused.clone()) else {
             return After::Over;
         };
         let pid = run_folder::pid_in(&events);
@@ -142,6 +143,9 @@ impl Own {
         if let Some(pid) = pid.filter(|pid| is_another || is_there(*pid)) {
             self.goes_on_in_its_files(pid);
             return After::Another;
+        }
+        if self.put_aside.is_dying(places, &run_id) {
+            return After::Paused;
         }
         let is_paused = self.put_aside.is_paused(places, &run_id);
         if self.folder.note.stop_asked {
@@ -156,6 +160,10 @@ impl Own {
             return After::Paused;
         }
         if self.put_aside.went_on_in.is_some() && self.goes_on_here(places, &run_id) {
+            return After::Paused;
+        }
+        // It can have begun here and have ended since the file was read above.
+        if run_folder::run_id_in(&events).is_some_and(|now| now != run_id) {
             return After::Paused;
         }
         self.folder.note.went_on_in = self.put_aside.went_on_in.clone();

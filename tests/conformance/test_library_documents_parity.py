@@ -831,7 +831,7 @@ def no_such(ref: str, *, step: str = "u", libraries: str = " (shelf, hub, curati
 def refused(*missing: tuple[str, str]) -> str:
     """What a run says of a *missing* (ref, sentence) before its first step."""
     told = "; ".join(f"library_ref:{ref}: not ready — {why}" for ref, why in missing)
-    return f"Preflight failed: {told}. Re-run with --skip-preflight to bypass."
+    return f"Preflight failed: {told.removesuffix('.')}. Re-run with --skip-preflight to bypass."
 
 
 FIRST = says("before", "first")
@@ -843,7 +843,7 @@ def test_a_name_that_no_library_has(world: World) -> None:
     assert said.error == refused(
         ("nowhere", no_such("nowhere")), ("hub:gone", no_such("hub:gone", step="v"))
     )
-    assert "prime" not in said.state and "library_refs" not in said.state["runtime"]
+    assert said.state == {}
     said = world.run(FIRST, uses(orchestration="nowhere"))
     assert "orchestration 'nowhere' not found" in said.error and "first" in said.state["prime"]
     # A `ref:` is no path, whole or not, to a file that is there.

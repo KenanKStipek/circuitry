@@ -289,6 +289,11 @@ def _read(path: Path) -> dict[str, Any] | _Unread | None:
     return data if isinstance(data, dict) else _Unread("it isn't a JSON object")
 
 
+#: How long the run that goes on with a paused one waits for its lock. Whoever lists the runs has it
+#: for a moment, to see whether the run is there.
+_LOOKED_AT_S = 1.0
+
+
 class _Lock:
     """Held as long as this process lives, whatever it has started."""
 
@@ -298,6 +303,7 @@ class _Lock:
     def __init__(self, path: Path) -> None:
         self._fd: int | None = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         if not _try_lock(self._fd, shared=False):
+            self.release()
             raise _unusable(f"another program holds {path}.")
         _Lock._held.add(self)
 
@@ -386,10 +392,10 @@ class QuestionsOfRun:
         """Go on with *paused*: its folder is that of this run from now on, with the
         questions in it. Raises :class:`GoesOnAlready` if somebody was faster."""
         folder = paused.folder
-        lock = _lock_of(paused)
+        lock = _lock_of_paused(folder)
         own = folder.with_name(self.run_id)
         try:
-            if not _can_go_on(folder, _read(folder / "run.json")):
+            if not paused.can_go_on():
                 raise GoesOnAlready
             # Before the folder has its new name: `continues` says whose it is until then.
             put(folder, "run.json", {**self._run_json(), "continues": folder.name})
@@ -399,7 +405,7 @@ class QuestionsOfRun:
                 # Windows renames no folder in which a file is open.
                 lock.release()
                 patiently(lambda: folder.rename(own))
-                lock = _Lock(own / "lock")
+                lock = _lock_of_paused(own)
         except (OSError, FolderError) as exc:
             lock.release()
             raise _why_not_taken(folder, exc) from exc
@@ -687,9 +693,11 @@ class OpenQuestion:
                 self._goes(lambda question: remove_question(question.folder))
                 return
             sent = self.answer() or Sent(None, "", "")
+            # First: whoever reads why their answer wasn't taken removes what is left of a
+            # question that has gone, and nothing of one that is still open.
+            _unlink(self.folder / "question.json")
             self.refuse(sent, [_WAS_CLOSED])
             self._is_open = False
-            _unlink(self.folder / "question.json")
             self.on_closed()
         except OSError:
             self._goes(lambda question: remove_question(question.folder))
@@ -759,6 +767,11 @@ class WaitingRun:
 
     def is_there(self) -> bool:
         return _is_held(self.folder / "lock")
+
+    def can_go_on(self) -> bool:
+        """If it isn't there any more: whether another one can go on with what it has left,
+        as its files are now."""
+        return _can_go_on(self.folder, _read(self.folder / "run.json"))
 
 
 def _is_known(data: Mapping[str, Any]) -> bool:
@@ -853,11 +866,17 @@ def _runs() -> list[WaitingRun]:
     return runs
 
 
-def _lock_of(paused: WaitingRun) -> _Lock:
-    try:
-        return _Lock(paused.folder / "lock")
-    except (OSError, FolderError) as exc:
-        raise _why_not_taken(paused.folder, exc) from exc
+def _lock_of_paused(folder: Path) -> _Lock:
+    until = time.monotonic() + _LOOKED_AT_S
+    while True:
+        try:
+            return _Lock(folder / "lock")
+        except FolderError as exc:
+            if time.monotonic() >= until:
+                raise _why_not_taken(folder, exc) from exc
+        except OSError as exc:
+            raise _why_not_taken(folder, exc) from exc
+        time.sleep(0.01)
 
 
 def _why_not_taken(folder: Path, exc: OSError | FolderError) -> FolderError:
@@ -870,7 +889,7 @@ def _why_not_taken(folder: Path, exc: OSError | FolderError) -> FolderError:
 def forget(run: WaitingRun) -> None:
     """Remove a paused *run*, with its questions. Raises :class:`GoesOnAlready` if it is
     there again."""
-    lock = _lock_of(run)
+    lock = _lock_of_paused(run.folder)
     _unlink(run.folder / "state.json")
     for child in _children(run.folder):
         if _NUMBERED.fullmatch(child.name.removeprefix(".")):
@@ -931,6 +950,15 @@ def _has_been_refused(folder: Path) -> bool:
     )
 
 
+def _was_the_last(folder: Path, sent: Sent) -> bool:
+    """Whether *sent* is the answer that a question refused when it closed. If not, somebody
+    else has yet to read there why theirs wasn't taken."""
+    # In this order: the other one is in `refused.json` before it isn't in `answer.json`.
+    there = _read(folder / "answer.json")
+    is_alone = there is None or sent.is_in(there)
+    return is_alone and sent.is_in(_read(folder / "refused.json"))
+
+
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer. Raises
     :class:`FolderError` if the answer can't be written."""
@@ -952,14 +980,16 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
     while True:
         was_there = run.is_there()
         # In this order: a refused answer is in `refused.json` before it isn't in
-        # `answer.json` any more, and a question that has gone has taken it.
+        # `answer.json` any more, and a question that has gone has taken it. One that
+        # closes goes before it refuses the answer that is there.
         is_waiting = sent.is_in(_read(question.folder / "answer.json"))
-        is_open = os.path.exists(question.folder / "question.json")
         refused = _read(question.folder / "refused.json")
+        is_open = os.path.exists(question.folder / "question.json")
         if isinstance(refused, dict) and sent.is_in(refused):
-            if not is_open:
+            if not is_open and _was_the_last(question.folder, sent):
                 remove_question(question.folder)
-                if not run.is_there():
+                # One that was killed may have another question, and goes on with that.
+                if not run.is_there() and not run.can_go_on():
                     _remove_run(run.folder)
             errors = refused.get("errors")
             return Outcome("refused", tuple(map(str, errors)) if isinstance(errors, list) else ())

@@ -66,7 +66,7 @@ cof run title.yml -e issue="1h30m is refused" --tail --quiet
 
 A run that saves its state with `--out` prints the same when it succeeds, with `"ok": true` and the name of the file. With `--quiet`, it prints nothing then.
 
-So a script should look at the exit code first, and then at the values. What had been done before the failure is in the file, if you asked for one with `--out`.
+So a script should look at the exit code first, and then at the values. What had been done before the failure is in the file, if you asked for one with `--out`. If the run didn't even begin, as here, the file stays as it was, and `state_out` is `null`.
 
 "Succeeded" means that every step has done its work. It doesn't mean that you like the result. A run in which the agent has tried three times and not repaired the bug has succeeded too, and `prime.repair.value.passed` is `false`.
 

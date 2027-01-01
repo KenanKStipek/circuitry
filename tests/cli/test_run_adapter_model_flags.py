@@ -50,7 +50,7 @@ def _write_config(tmp_path: Path) -> Path:
             {
                 "default_adapter": "ollama",
                 "default_model": "cfg-model",
-                "runtime": {"adapters": {"ollama": {"base_url": "http://localhost:11434"}}},
+                "runtime": {"adapters": {"ollama": {"base_url": "http://127.0.0.1:9"}}},
             }
         ),
     )
@@ -70,6 +70,13 @@ def _run(tmp_path: Path, *args: str) -> dict:
     settings = state["runtime"]["effective_settings"]
     assert isinstance(settings, dict)
     return settings
+
+
+def _type(*args: str) -> None:
+    """A command for ``--last`` to repeat. Nobody answers at the adapter's address, so it is
+    refused before its first step."""
+    result = runner.invoke(app, ["run", *args])
+    assert result.exit_code == 1 and "ollama" in result.output, result.output
 
 
 def test_flags_win_over_env_vars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,8 +190,7 @@ def test_last_replays_the_flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     orch = _write_orch(tmp_path)
     cfg = _write_config(tmp_path)
 
-    _run(
-        tmp_path,
+    _type(
         str(orch),
         "--config",
         str(cfg),

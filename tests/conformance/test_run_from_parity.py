@@ -187,11 +187,13 @@ class Engines:
                 **how,
             )
         )
-        saved = json.loads(dumps_saved_state(result.state, pretty=False))
+        # What was refused before its first step saves nothing.
+        saved = json.loads(dumps_saved_state(result.state, pretty=False)) if result.began else {}
         return self._told(saved, result.error, result.warnings, events)
 
     def electricity(self, state: Any, *options: str) -> Any:
         events, out = self.folder / "electricity.jsonl", self.folder / "out.json"
+        out.unlink(missing_ok=True)
         (self.folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
         result = subprocess.run(
             [
@@ -207,12 +209,12 @@ class Engines:
         )
         self.stderr = result.stderr
         told = json.loads(result.stdout)
-        saved = json.loads(out.read_text(encoding="utf-8"))
+        saved = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
         return self._told(saved, told["error"], told["warnings"], events)
 
     @staticmethod
     def _told(state: Any, error: Any, warnings: list[str], events: Path) -> Any:
-        last_run = state["runtime"]["last_run"]
+        last_run = state["runtime"]["last_run"] if state else {}
         written = events.read_text(encoding="utf-8") if events.exists() else ""
         events.unlink(missing_ok=True)
         lines = [json.loads(line) for line in written.splitlines()]
@@ -224,7 +226,7 @@ class Engines:
         return {
             "prime": normalize(state.get("prime")),
             "last_run": {k: last_run.get(k) for k in ("from", "reused", "stopped_after")},
-            "spent": {k: v for k, v in last_run["totals"].items() if k != "wall_time_s"},
+            "spent": {k: v for k, v in last_run.get("totals", {}).items() if k != "wall_time_s"},
             "error": error,
             "warnings": warnings,
             # The branches of a tree end in any order.

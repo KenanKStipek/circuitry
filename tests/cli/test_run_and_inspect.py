@@ -45,18 +45,15 @@ effects:
 
 
 def test_run_writes_state_file_on_failure_when_out_is_set(tmp_path: Path) -> None:
-    # Duplicate sibling names fail validation/compile.
     orch = _write(
         tmp_path,
         "bad.yml",
         """
 effects:
-  - type: prompt
-    name: dup
-    template: "a"
-  - type: prompt
-    name: dup
-    template: "b"
+  - type: tool
+    name: parse
+    provider: json
+    params: {mode: parse, input: no JSON}
 """.strip()
         + "\n",
     )
@@ -72,7 +69,7 @@ effects:
     assert "last_run" in state["runtime"]
     assert state["runtime"]["last_run"]["completed_at"] is not None
     # CliRunner stdout is not a TTY, so auto-pipe detection produces JSON output.
-    assert "Duplicate effect name 'dup'" in result.stdout
+    assert "prime.parse" in result.stdout
     # In JSON mode, state_out is reported in the payload instead of "State written:".
     payload = json.loads(result.stdout)
     assert payload["ok"] is False

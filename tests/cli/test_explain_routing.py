@@ -137,7 +137,7 @@ SCORING_ONLY = {"scoring": {"enabled": True}}
 NEITHER = {"scoring": {"enabled": False}}
 
 
-def _invoke(tmp_path: Path, orch: Path, *extra: str) -> Any:
+def _invoke(tmp_path: Path, orch: Path, *extra: str, dry_run: bool = True) -> Any:
     out = tmp_path / "state.json"
     # ``--tail`` opts out of the CliRunner's non-tty auto-detection (which
     # otherwise forces --quiet/--json on every invocation — see run_cmd's
@@ -148,7 +148,7 @@ def _invoke(tmp_path: Path, orch: Path, *extra: str) -> Any:
         [
             "run",
             str(orch),
-            "--dry-run",
+            *(["--dry-run"] if dry_run else []),
             "--tail",
             "--adapter",
             "ollama",
@@ -263,11 +263,13 @@ def test_last_replays_the_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(app_module, "_LAST_RUN_PATH", fake_dir / "last-run.json")
 
     orch = _write_orch(tmp_path, complexity=SCORING_AND_ROUTING)
-    _invoke(tmp_path, orch, "--explain-routing")
+    # A dry run is never the last run. This one is refused: nobody answers there.
+    monkeypatch.setenv("CIRCUITRY_ADAPTER_URL", "http://127.0.0.1:9")
+    assert _invoke(tmp_path, orch, "--explain-routing", dry_run=False).exit_code == 1
 
     stashed = json.loads((fake_dir / "last-run.json").read_text(encoding="utf-8"))
     assert stashed["explain_routing"] is True
 
-    replayed = runner.invoke(app, ["run", "--last"])
+    replayed = runner.invoke(app, ["run", "--last", "--dry-run"])
     assert replayed.exit_code == 0, replayed.stdout
     assert "▸" in replayed.stderr

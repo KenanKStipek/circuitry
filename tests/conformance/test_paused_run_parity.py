@@ -814,6 +814,26 @@ def test_an_interrupt_ends_a_run_that_waits(runs: _Runs, engine: str) -> None:
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_run_goes_on_although_somebody_lists_the_runs_just_then(runs: _Runs, engine: str) -> None:
+    fcntl = pytest.importorskip("fcntl")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {_ASKS}\n  - {_writes('draft', 'draft')}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    runs.answer()
+    # What osi, the Studio and `cof answer` do to see whether the run is there, only longer.
+    looks = os.open(runs.folder() / "lock", os.O_RDWR)
+    fcntl.flock(looks, fcntl.LOCK_SH)
+    run = runs.start(engine, "--resume", runs.folder().name)
+    # `cof` takes that long to get there. electricity has tried in vain by then, and waits a second.
+    time.sleep(0.6 if engine == "cof" else 0.3)
+    os.close(looks)
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == ["draft"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_only_one_run_goes_on(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)
     run = runs.start(engine, "doc.yml")
@@ -1195,7 +1215,9 @@ effects:
     runs.answer()
     code, said = runs.end(runs.start(engine, "--resume", runs.folder().name))
     assert code == 0, said
-    assert sorted(runs.log()) == ["first", "x", "x", "y"]  # `x` and `y` run at the same time.
+    # The answer makes room for `y`, so the two run at the same time.
+    assert runs.log()[:2] == ["first", "x"]
+    assert sorted(runs.log()[2:]) == ["x", "y"]
 
 
 @pytest.mark.parametrize("cut_off", ["the first branch", "a step before", "a branch after a loop"])

@@ -44,7 +44,7 @@ effects:
 
 
 def _write_config(tmp_path: Path, *, complexity: dict | None = None) -> Path:
-    runtime: dict = {"adapters": {"ollama": {"base_url": "http://localhost:11434"}}}
+    runtime: dict = {"adapters": {"ollama": {"base_url": "http://127.0.0.1:9"}}}
     if complexity is not None:
         runtime["complexity"] = complexity
     return _write(
@@ -68,6 +68,13 @@ def _run(tmp_path: Path, *args: str) -> dict:
     settings = state["runtime"]["effective_settings"]
     assert isinstance(settings, dict)
     return settings
+
+
+def _type(*args: str) -> None:
+    """A command for ``--last`` to repeat. Nobody answers at the adapter's address, so it is
+    refused before its first step."""
+    result = runner.invoke(app, ["run", *args])
+    assert result.exit_code == 1 and "ollama" in result.output, result.output
 
 
 def _run_expect_failure(tmp_path: Path, *args: str) -> str:
@@ -300,9 +307,7 @@ def test_last_replays_the_complexity_flags(
         complexity={"scoring": {"enabled": True}, "routing": {"bands": _BANDS}},
     )
 
-    _run(
-        tmp_path, str(orch), "--config", str(cfg), "--routing", "--no-decompose", "--no-split"
-    )
+    _type(str(orch), "--config", str(cfg), "--routing", "--no-decompose", "--no-split")
 
     stashed = json.loads((fake_dir / "last-run.json").read_text(encoding="utf-8"))
     assert stashed["routing"] is True

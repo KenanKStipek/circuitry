@@ -38,6 +38,9 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// After that, a file that isn't whole stays so: whoever wrote it has died.
 const WRITTEN_WITHIN: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(50);
+/// How long the run that goes on with a paused one waits for its lock. Whoever lists the runs has
+/// it for a moment, to see whether the run is there.
+const LOOKED_AT: Duration = Duration::from_secs(1);
 const MAX_FROM: usize = 40;
 
 /// All that a run's folder has besides those of its questions. `run.json` goes last:
@@ -430,8 +433,15 @@ fn not_taken(folder: &Path, err: std::io::Error) -> FolderError {
 }
 
 fn lock_of_paused(folder: &Path) -> Result<File, FolderError> {
-    let held = try_to_lock(&folder.join("lock")).map_err(|err| not_taken(folder, err))?;
-    held.ok_or_else(goes_on_already)
+    let since = Instant::now();
+    loop {
+        let held = try_to_lock(&folder.join("lock")).map_err(|err| not_taken(folder, err))?;
+        match held {
+            Some(held) => return Ok(held),
+            None if since.elapsed() >= LOOKED_AT => return Err(goes_on_already()),
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 fn is_held(path: &Path) -> bool {
@@ -499,8 +509,7 @@ impl QuestionsOfRun {
         let own = folder.with_file_name(&self.run_id);
         let failed = |err| not_taken(folder, err);
         let mut held = lock_of_paused(folder)?;
-        let about = read(&folder.join("run.json")).file();
-        if !about.is_some_and(|about| can_go_on(folder, &about)) {
+        if !paused.can_go_on() {
             return Err(goes_on_already());
         }
         let mut about = self.run_json();
@@ -927,9 +936,11 @@ impl OpenQuestion {
             ..Sent::unread(String::new())
         };
         let sent = self.answer().unwrap_or_else(nobody);
+        // First: whoever reads why their answer wasn't taken removes what is left of a
+        // question that has gone, and nothing of one that is still open.
+        unlink(&self.folder.join("question.json"));
         self.refuse(&sent, vec![WAS_CLOSED.to_string()])?;
         self.is_open = false;
-        unlink(&self.folder.join("question.json"));
         Ok(())
     }
 
@@ -1050,6 +1061,13 @@ impl WaitingRun {
     pub fn is_there(&self) -> bool {
         is_held(&self.folder.join("lock"))
     }
+
+    /// If it isn't there any more: whether another one can go on with what it has left, as
+    /// its files are now.
+    fn can_go_on(&self) -> bool {
+        let about = read(&self.folder.join("run.json")).file();
+        about.is_some_and(|about| can_go_on(&self.folder, &about))
+    }
 }
 
 fn is_known(data: &Dict) -> bool {
@@ -1164,6 +1182,12 @@ pub fn look_at_all_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError
     runs_in(parent, |_| {})
 }
 
+/// Whether the run *run_id* has the lock on its folder, as it has until it is gone. On a disk without
+/// locks that isn't known, and then it is so.
+pub fn has_its_lock(parent: &Path, run_id: &str) -> bool {
+    is_held(&parent.join(run_id).join("lock"))
+}
+
 /// What the run has said of itself that goes on with the run *run_id*, or has begun to:
 /// its `run.json`, as long as it is there.
 pub fn went_on_in(parent: &Path, run_id: &str) -> Option<Dict> {
@@ -1270,6 +1294,19 @@ fn has_been_refused(folder: &Path) -> bool {
     ["from", "at"].map(|key| get(&there, key)) == ["from", "at"].map(|key| get(&refused, key))
 }
 
+/// Whether *sent* is the answer that a question refused when it closed. If not, somebody
+/// else has yet to read there why theirs wasn't taken.
+fn was_the_last(folder: &Path, sent: &Sent) -> bool {
+    // In this order: the other one is in `refused.json` before it isn't in `answer.json`.
+    let is_alone = match read(&folder.join("answer.json")) {
+        Found::Nothing => true,
+        Found::File(there) => sent.is_in(&there),
+        Found::Unread { .. } => false,
+    };
+    let refused = read(&folder.join("refused.json")).file();
+    is_alone && refused.is_some_and(|refused| sent.is_in(&refused))
+}
+
 /// Answers *question*, and waits, at most as long as *wait*, until its run has
 /// looked at the answer. It blocks the thread.
 ///
@@ -1312,13 +1349,16 @@ pub fn send(
     loop {
         let was_there = run.is_there();
         // In this order: a refused answer is in `refused.json` before it isn't in
-        // `answer.json` any more, and a question that has gone has taken it.
+        // `answer.json` any more, and a question that has gone has taken it. One that
+        // closes goes before it refuses the answer that is there.
         let is_waiting = is_in("answer.json").is_some();
+        let refused = is_in("refused.json");
         let is_open = question.folder.join("question.json").exists();
-        if let Some(refused) = is_in("refused.json") {
-            if !is_open {
+        if let Some(refused) = refused {
+            if !is_open && was_the_last(&question.folder, &sent) {
                 remove_question(&question.folder);
-                if !run.is_there() {
+                // One that was killed may have another question, and goes on with that.
+                if !run.is_there() && !run.can_go_on() {
                     remove_run(&run.folder);
                 }
             }
@@ -1420,5 +1460,74 @@ mod tests {
         std::fs::remove_dir(&folder).unwrap();
         assert!(has_gone(&folder, &odd));
         assert!(has_gone(&folder, &ErrorKind::NotFound.into()));
+    }
+
+    #[test]
+    fn what_somebody_else_has_yet_to_read_stays() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let folder = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let [first, second] = ["osi", "studio"].map(|from| Sent::new(Value::from("yes"), from));
+        let put = |name: &str, sent: &Sent| put(&folder, name, sent.as_file()).unwrap();
+        // The first one was refused while the question was open.
+        put("refused.json", &first);
+        assert!(was_the_last(&folder, &first));
+        put("answer.json", &first);
+        assert!(was_the_last(&folder, &first));
+        // The question has gone, and says next why it doesn't take the second one.
+        put("answer.json", &second);
+        assert!(!was_the_last(&folder, &first));
+        put("refused.json", &second);
+        assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
+        unlink(&folder.join("answer.json"));
+        assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// One of its questions closes while an answer to it is on its way, and then it is killed.
+    #[test]
+    fn a_run_that_can_go_on_is_left_by_whoever_reads_that_their_answer_was_refused() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let parent = electricity_platform::private_files::temp_dir(&base).unwrap();
+        for another_is_open in [true, false] {
+            let mut run = QuestionsOfRun::new("run-1", Dict::default()).within(parent.clone());
+            let mut ask = |path: &str| {
+                let path = (Value::from("path"), Value::from(path));
+                run.ask([path].into_iter().collect()).unwrap()
+            };
+            let closes = ask("prime.go");
+            let stays = another_is_open.then(|| ask("prime.b"));
+            let waiting = waiting_runs_in(&parent).unwrap().remove(0);
+            std::fs::write(waiting.folder.join(STATE), "{}").unwrap();
+            let outcome = std::thread::scope(|scope| {
+                let sending = scope.spawn(|| {
+                    let wait = Duration::from_secs(60);
+                    send(&waiting, &waiting.questions[0], "yes".into(), "osi", wait)
+                });
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while closes.answer().is_none() {
+                    assert!(Instant::now() < deadline, "the answer never came");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                drop(closes);
+                // Its lock goes, and nothing else.
+                drop(run.made.take());
+                sending.join().unwrap()
+            });
+            assert!(matches!(outcome, Ok(Outcome::Refused(_))), "{outcome:?}");
+            let left = all_runs_in(&parent).unwrap();
+            let asks = |run: &WaitingRun| {
+                run.questions
+                    .iter()
+                    .map(|it| text_of(&it.data, "path"))
+                    .collect()
+            };
+            let asks: Vec<Vec<String>> = left.iter().map(asks).collect();
+            assert_eq!(asks, vec![vec!["prime.b"]; usize::from(another_is_open)]);
+            assert!(left.iter().all(|run| run.is_paused));
+            assert_eq!(waiting.folder.exists(), another_is_open);
+            drop(stays);
+            let _ = std::fs::remove_dir_all(&waiting.folder);
+        }
+        std::fs::remove_dir_all(&parent).unwrap();
     }
 }

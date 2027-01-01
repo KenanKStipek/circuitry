@@ -90,6 +90,7 @@ __all__ = [
     "note_cut_off",
     "note_writer",
     "of_earlier_try",
+    "of_pass",
     "own_node",
     "place_order",
     "restarting",
@@ -461,7 +462,7 @@ def has_writes_for(
     places |= {(name, "finally") for name in region_effect_names(cleanup)}
 
     def fits(key: str, by: str) -> bool:
-        head = _of_pass(key)
+        head = of_pass(key)
         return by.startswith(head) and (key[len(head) :], by[len(head) :]) in places
 
     if not written_again(effects, cleanup) or not all(
@@ -506,7 +507,7 @@ def has_writes(node: Any) -> bool:
     return isinstance(meta, dict) and isinstance(meta.get("writes"), dict)
 
 
-def _of_pass(place: str) -> str:
+def of_pass(place: str) -> str:
     """What the names of the list that *place* is in begin with in ``meta.writes``. A
     loop has those of each pass, since a pass has no ``meta``."""
     first, dot, _ = place.partition(".")
@@ -517,7 +518,7 @@ def writes_of(node: Any, place: str) -> dict[str, dict[str, Any]]:
     """By name, what *node* says of who wrote the nodes of the list that *place* is in."""
     if not has_writes(node):
         return {}
-    head = _of_pass(place)
+    head = of_pass(place)
     return {
         key[len(head) :]: entry
         for key, entry in node["meta"]["writes"].items()
@@ -529,7 +530,7 @@ def last_write(node: Any, place: str, name: str) -> dict[str, Any] | None:
     """Who wrote *name* last in the list that *place* is in."""
     if not has_writes(node):
         return None
-    entry: dict[str, Any] | None = node["meta"]["writes"].get(_of_pass(place) + name)
+    entry: dict[str, Any] | None = node["meta"]["writes"].get(of_pass(place) + name)
     return entry
 
 
@@ -578,7 +579,7 @@ def _loop_n(node: Any, place: str) -> int:
 
 def next_number(store: Store, place: str) -> int:
     """That of the next step that begins in the list that *place* is in."""
-    writes, head = store.record_node["meta"]["writes"], _of_pass(place)
+    writes, head = store.record_node["meta"]["writes"], of_pass(place)
     names = (head + name for name in store.noted)  # A loop has those of each pass there.
     return 1 + max((writes[name]["n"] for name in names if name in writes), default=0)
 
@@ -686,7 +687,7 @@ def note_writer(store: Store, name: Any, place: str | None, *, goes_on: bool = F
     with store._lock:
         node = store.record_node
         writes = node["meta"]["writes"]
-        head = _of_pass(place)
+        head = of_pass(place)
         last = writes.get(head + name)
         if store.noted_at is not None:
             goes_on = last is not None and not began_again(node, last)
@@ -756,7 +757,7 @@ def take_back(
     entry = last_write(node, place, name)
     if entry is None or not is_later(entry):
         return True
-    writes, key = node["meta"]["writes"], _of_pass(place) + name
+    writes, key = node["meta"]["writes"], of_pass(place) + name
     versions = list(entry.get("before", ()))
     while versions and versions[0]["by"] is not None and is_later(versions[0]):
         versions.pop(0)
@@ -961,7 +962,7 @@ def forget_ends(effects: Sequence[Any], first: int, *, store: Store, prefix: str
                 take_back(node, store.state, place, name, is_later)
                 continue
             else:
-                del node["meta"]["writes"][_of_pass(place) + name]
+                del node["meta"]["writes"][of_pass(place) + name]
             forget_ends_below(store, {name: store.state.get(name)})
         for index in range(first, len(effects)):
             forget_unnamed_record(node, f"{prefix}{index}")

@@ -65,10 +65,8 @@ def test_persistence_round_trip_hydrates_and_persists_state(
         tmp_path,
         "orch.yml",
         """
-adapter: openai
-model: gpt-4o-mini
 effects:
-  - type: prompt
+  - type: yield
     name: greet
     template: "hello {{input.user}}"
 """.strip()
@@ -82,7 +80,7 @@ effects:
             orchestration_path=orch,
             state_path=None,
             out_path=None,
-            dry_run=True,
+            dry_run=False,
             validate_only=False,
             initial_state={"input": {"user": "Ada"}},
             config=cfg,
@@ -97,7 +95,7 @@ effects:
             orchestration_path=orch,
             state_path=None,
             out_path=None,
-            dry_run=True,
+            dry_run=False,
             validate_only=False,
             initial_state=None,
             config=cfg,
@@ -107,6 +105,22 @@ effects:
     assert second.state["input"]["user"] == "Ada"
     assert second.state["runtime"]["persistence"]["loaded_from_persistence"] is True
     assert second.state["runtime"]["persistence"]["status"] == "persisted"
+
+    # The next run would begin with the empty values of a dry one.
+    before = deepcopy(backend.store_by_orchestration)
+    look = run(
+        RunRequest(
+            orchestration_path=orch,
+            state_path=None,
+            out_path=None,
+            dry_run=True,
+            validate_only=False,
+            config=cfg,
+        )
+    )
+    assert look.ok is True
+    assert look.state["runtime"]["persistence"]["persisted"] is False
+    assert backend.store_by_orchestration == before
 
 
 def test_persistence_load_failure_is_reported_with_metadata(
@@ -161,10 +175,8 @@ def test_persistence_save_failure_is_reported_with_metadata(
         tmp_path,
         "orch.yml",
         """
-adapter: openai
-model: gpt-4o-mini
 effects:
-  - type: prompt
+  - type: yield
     name: greet
     template: "hello"
 """.strip()
@@ -177,7 +189,7 @@ effects:
             orchestration_path=orch,
             state_path=None,
             out_path=None,
-            dry_run=True,
+            dry_run=False,
             validate_only=False,
             initial_state={"input": {"user": "Ada"}},
             config=cfg,

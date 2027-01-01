@@ -469,12 +469,18 @@ def test_env_values_never_reach_state_events_or_error_text(
     assert snapshot["claude_ok"]["binary"] == str(ok_fake)
 
 
-def test_a_failed_run_does_not_echo_env_values(tmp_path: Path) -> None:
-    runtime = _runtime(a={"adapter": "pi", "binary": "/nonexistent/pi", "env": {"V": MARKER}})
-    result = _run(_doc(tmp_path, [_prompt("a", "a")]), runtime, out_path=tmp_path / "o.json")
+@pytest.mark.parametrize("begins", [False, True])
+def test_a_failed_run_does_not_echo_env_values(tmp_path: Path, begins: bool) -> None:
+    # Without its program a run can't begin, and then there is no file either (#1275).
+    fake = write_fake_cli(tmp_path, "fake-pi", stderr="no", exit_code=1)
+    binary = str(fake) if begins else "/nonexistent/pi"
+    runtime = _runtime(a={"adapter": "pi", "binary": binary, "env": {"V": MARKER}})
+    out = tmp_path / "o.json"
+    result = _run(_doc(tmp_path, [_prompt("a", "a")]), runtime, out_path=out)
     assert not result.ok
-    assert MARKER not in str(result.error)
-    assert MARKER not in (tmp_path / "o.json").read_text(encoding="utf-8")
+    assert (result.began, out.exists()) == (begins, begins)
+    saved = out.read_text(encoding="utf-8") if begins else ""
+    assert MARKER not in str(result.error) + json.dumps(result.state, default=str) + saved
 
 
 def test_redact_blanks_env_values_under_adapters_and_keeps_the_names() -> None:
@@ -492,14 +498,14 @@ def test_redact_replaces_an_env_that_is_not_a_mapping_whole() -> None:
 
 def test_a_malformed_env_is_not_saved_in_the_out_file(tmp_path: Path) -> None:
     # The alias build fails before the first effect (#656), before
-    # `effective_settings` is ever embedded in state — so this just checks
-    # the marker never reaches the --out file or the error text.
+    # `effective_settings` is ever embedded in state, and a run that never
+    # began writes no --out file (#1275) — so this just checks the marker
+    # never reaches the state or the error text.
     runtime = _runtime(a={"adapter": "pi", "env": f"A={MARKER}"})
     out = tmp_path / "o.json"
     result = _run(_doc(tmp_path, [_prompt("a", "a")]), runtime, out_path=out)
-    assert not result.ok
-    text = out.read_text(encoding="utf-8")
-    assert MARKER not in text and MARKER not in str(result.error)
+    assert not result.ok and not out.exists()
+    assert MARKER not in str(result.error) + json.dumps(result.state, default=str)
     assert str(result.error) == (
         "Invalid adapter aliases:\n"
         "  - runtime.adapters.a.env must be a mapping of variable names to strings, got str"
