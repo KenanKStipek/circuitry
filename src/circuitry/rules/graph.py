@@ -63,8 +63,8 @@ class Node:
     skips: bool = False
     reads: tuple[int, ...] = ()
     dead: tuple[int, ...] = ()
-    #: What the step at a choice is called that fails there.
-    fails: str = ""
+    #: The step at a choice that fails there, and what happens to it.
+    fails: tuple[str, str] = ("", "")
 
 
 @dataclass
@@ -96,7 +96,7 @@ class Graph:
     def __post_init__(self) -> None:
         self._cells: dict[int, int] = {}
         self._inside: dict[int, tuple[bool, bool]] = {}
-        self._fails: dict[int, str | None] = {}
+        self._fails: dict[int, tuple[str, str] | None] = {}
         self._needed: set[int] = set()
         self._kept: dict[int, bool] = {}
         self._find_needed()
@@ -158,19 +158,19 @@ class Graph:
             self._kept[id(effect)] = kept
         return kept
 
-    def first_failure(self, effect: Effect) -> str | None:
-        """What is called the first step that can make *effect* fail, if it can."""
+    def first_failure(self, effect: Effect) -> tuple[str, str] | None:
+        """The first step that can make *effect* fail, and how, if there is one."""
         if id(effect) not in self._fails:
             self._fails[id(effect)] = self._first_failure(effect)
         return self._fails[id(effect)]
 
-    def _first_failure(self, effect: Effect) -> str | None:
+    def _first_failure(self, effect: Effect) -> tuple[str, str] | None:
         if isinstance(effect, Off):
             return None
         if isinstance(effect, Step):
-            return effect.shown if effect.can_fail and not effect.absorbs else None
+            return (effect.shown, "fails") if effect.can_fail and not effect.absorbs else None
         if isinstance(effect, (Use, Open)):
-            return None if effect.absorbs else effect.shown
+            return None if effect.absorbs else (effect.shown, "fails")
         if isinstance(effect, Group):
             if effect.absorbs:
                 return None
@@ -178,8 +178,11 @@ class Graph:
             # An `if` takes only the failure of its question, a loop all of them.
             if isinstance(effect, Loop):
                 return None
-        elif (isinstance(effect, Loop) and effect.too_long) or _can_fail(effect.condition):
-            return effect.shown
+        elif isinstance(effect, Loop) and effect.too_long:
+            return effect.shown, "its list is longer than max_iterations"
+        elif effect.condition is not None and _can_fail(effect.condition):
+            what = "question" if effect.condition.by_model else "condition"
+            return effect.shown, f"the {what} fails"
         return next((name for c in _children(effect) if (name := self.first_failure(c))), None)
 
     # -- nodes ---------------------------------------------------------------------
@@ -228,7 +231,7 @@ class Graph:
                 ok = self._choice(name, here)
         return ok
 
-    def _choice(self, fails: str | None, to: _Exits) -> int:
+    def _choice(self, fails: tuple[str, str] | None, to: _Exits) -> int:
         if fails is None:
             return to.ok
         return self._add(Node("choice", ok=to.ok, failed=to.failed, stop=to.stop, fails=fails))

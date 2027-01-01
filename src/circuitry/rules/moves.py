@@ -96,7 +96,7 @@ class Moves:
 
     def _at_choice(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         yield Said(at, "goes well"), (), node.ok, known
-        yield Said(at, "fails", node.fails), (), node.failed, known
+        yield Said(at, "fails"), (), node.failed, known
 
     def _at_mark(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         yield Said(at, node.what), (Event(node.step, node.what, node.roles),), node.ok, known
@@ -235,11 +235,17 @@ class Moves:
 
     def _after_in_tree(self, at: At, known: Known) -> Iterator[Move]:
         tree = self.nodes[at[0]]
+        has_failed = tree.skips and any(self.ended(each) == ENDED_FAILED for each in at[1])
+        # With one worker, nothing can begin between a failure and the word of it.
+        is_over = has_failed and tree.at_once == 1
         for n in self._may_move(tree, at):
             before = at[1][n]
-            for said, events, to in self._after(before):
+            for said, events, to in () if is_over else self._after(before):
                 yield from self._with(at, known, n, said, events, to)
-            if tree.skips and n in at[2]:
+            # A branch that isn't mixed with the others can be left out because of one that
+            # only comes later here. Without any, the run never comes out of the tree.
+            is_in_order = tree.at_once == 1 or n in tree.mixed
+            if tree.skips and n in at[2] and (has_failed or not is_in_order):
                 out = (self.graph.ends[3], before[1])
                 yield from self._with(at, known, n, Said(at[0], LEFT_OUT, n), (), out)
 

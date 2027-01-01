@@ -1444,7 +1444,7 @@ def run(req: RunRequest) -> RunResult:
                 "Orchestration validation failed:\n"
                 + "\n".join(f"  - {each.finding(label)}" for each in proven.broken)
             )
-        undecided = [str(each.finding(label)) for each in proven.undecided]
+        undecided = [each.finding(label) for each in proven.undecided]
         misspelled = [*misspelled, *undecided]
         if not req.validate_only and req.on_warning is not None:
             for name in misspelled:

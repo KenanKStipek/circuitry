@@ -1,0 +1,327 @@
+"""What the proof says of the rules of a document (#1318), in the words that people see."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from circuitry.core.compiler import apply_effect_overrides, compile_orchestration
+from circuitry.core.rules_outline import document_outline
+from circuitry.rules.proof import BROKEN, HOLDS, UNDECIDED, prove
+
+MODEL = "{mode: model, template: Leave?}"
+
+
+def step(name: str, **keys: Any) -> dict[str, Any]:
+    params = {"command": name, "allowed_commands": [name]}
+    return {"type": "tool", "name": name, "provider": "shell", "params": params, **keys}
+
+
+def group(name: str | None, *steps: Any, **keys: Any) -> dict[str, Any]:
+    named = {} if name is None else {"name": name}
+    return {"type": "dynamic", **named, "effects": list(steps), **keys}
+
+
+def ask(name: str, *options: Any, **keys: Any) -> dict[str, Any]:
+    params = {"question": "Well?", "options": list(options)}
+    return {"type": "tool", "name": name, "provider": "ask", "params": params, **keys}
+
+
+def when(expr: str | None, *then: Any, **keys: Any) -> dict[str, Any]:
+    asks = {"mode": "model", "template": "Yes?"} if expr is None else {"mode": "cel", "expr": expr}
+    return {"type": "if", "if": asks, "then": list(then), **keys}
+
+
+def loop(*body: Any, **keys: Any) -> dict[str, Any]:
+    return {"type": "loop", "body": list(body), **keys}
+
+
+def tree(name: str, *steps: Any, **keys: Any) -> dict[str, Any]:
+    return group(name, *steps, flow="tree", **keys)
+
+
+def say(
+    effects: list[Any],
+    rule: dict[str, Any],
+    *,
+    folder: Path | None = None,
+    overrides: dict[str, Any] | None = None,
+    runtime: dict[str, Any] | None = None,
+    **keys: Any,
+) -> Any:
+    orch = {"effects": effects, "rules": [rule], **keys}
+    root = compile_orchestration(
+        orch=orch, document_dir=folder, confinement_root=folder, trusted=True
+    )
+    if overrides:
+        root, _ = apply_effect_overrides(root, overrides, profile_name="p")
+    path = folder / "doc.yml" if folder is not None else None
+    outline, rules = document_outline(root, orch["rules"], root_path=path, runtime=runtime)
+    return prove(outline, rules)[0]
+
+
+def way(*args: Any, **keys: Any) -> list[str]:
+    found = say(*args, **keys)
+    assert found.result == BROKEN, found
+    return [" ".join(line) for line in found.way]
+
+
+def holds(*args: Any, **keys: Any) -> str:
+    """ "always", or "unless stopped"."""
+    found = say(*args, **keys)
+    assert found.result == HOLDS, found
+    return "unless stopped" if found.unless_stopped else "always"
+
+
+AFTER = {"step": "pay", "only_after": "approve"}
+AFTER_YES = {**AFTER, "when": "value == 'yes'"}
+IS_YES = "state.prime.approve.value == 'yes'"
+
+
+def test_a_step_that_a_model_s_yes_leads_to() -> None:
+    steps = [when(None, step("pay"), name="leaving", **{"else": [step("approve")]})]
+    assert way(steps, AFTER) == [
+        "leaving the model says yes",
+        "leaving.pay runs, and approve hasn't ended before",
+    ]
+
+
+def test_an_answer_is_followed_into_the_question_about_it() -> None:
+    steps = [ask("approve", "yes", "no"), when(IS_YES, step("pay"))]
+    assert holds(steps, AFTER_YES) == "always"
+    assert way([steps[0], step("pay")], AFTER_YES) == [
+        "approve somebody answers: no",
+        "pay runs, and the last result of approve wasn't so",
+    ]
+    other = when("state.prime.approve.value != 'no'", step("pay"))
+    assert holds([ask("approve", "yes", "no"), other], AFTER_YES) == "always"
+    # Here, somebody can say something else.
+    asks = ask("approve", "yes", "no")
+    asks["params"]["other"] = True
+    assert way([asks, other], AFTER_YES)[0] == "approve gives something else"
+
+
+def test_a_field_of_an_answer_is_followed() -> None:
+    rule = {**AFTER, "when": "value.what == 'yes'"}
+    approve = step("approve")
+    approve["params"]["parse"] = "json"
+    asks = when("state.prime.approve.value.what == 'yes'", step("pay"))
+    assert holds([approve, asks], rule) == "always"
+    rest = when("state.prime.approve.value.what != 'no'", step("pay"))
+    assert way([approve, rest], rule)[-1] == "pay runs, and the last result of approve wasn't so"
+
+
+def test_it_is_the_last_result_that_counts() -> None:
+    body = [ask("approve", "yes", "no"), when("state.prime.approve.value == 'no'", step("other"))]
+    steps = [loop(*body, max_iterations=3, **{"while": {"mode": "model", "template": "?"}}), step("pay")]
+    assert way(steps, AFTER_YES)[-1] == "pay runs, and approve hasn't ended before"
+    steps = [ask("approve", "yes", "no"), step("other"), step("pay")]
+    steps[1]["name"] = "approve2"
+    assert way([step("approve"), step("approve", on_error="skip") | {"name": "again"}, step("pay")],
+               {"step": "pay", "only_after": "again"})[-1] == "pay runs, and again has failed"  # fmt: skip
+
+
+def test_a_step_that_failed_allows_nothing() -> None:
+    steps = [step("approve", on_error="continue"), step("pay")]
+    assert way(steps, AFTER) == ["approve fails", "pay runs, and approve has failed"]
+    assert holds([step("approve"), step("pay")], AFTER) == "always"
+
+
+def test_each_attempt_counts() -> None:
+    again = {"retries": {"max_attempts": 2}}
+    assert way([step("pay", **again)], {"step": "pay", "at_most": 1}) == [
+        "pay fails",
+        "pay runs for the second time",
+    ]
+    assert holds([step("pay", **again)], {"step": "pay", "at_most": 2}) == "always"
+    # A question is asked once, whatever happens.
+    assert holds([ask("pay", "a")], {"step": "pay", "at_most": 1}) == "always"
+
+
+def test_an_expectation_can_fail_a_step_that_has_done_its_work() -> None:
+    pay = step("pay", expect="value == 'ok'", retries={"max_attempts": 2})
+    assert way([pay], {"step": "pay", "at_most": 1})[-1] == "pay runs for the second time"
+
+
+@pytest.mark.parametrize(
+    ("keys", "most"),
+    [
+        ({"each": {"in": "input.x", "as": "x"}, "max_iterations": 3}, 3),
+        ({"while": {"mode": "model", "template": "?"}, "max_iterations": 2}, 2),
+        ({"each": {"in": "input.x", "as": "x"}, "max_iterations": 2, "flow": "tree"}, 2),
+        ({"each": {"in": "input.x", "as": "x"}, "max_iterations": 40}, 40),
+    ],
+)
+def test_the_passes_of_a_loop_are_counted(keys: dict[str, Any], most: int) -> None:
+    steps = [loop(step("pay"), **keys)]
+    assert holds(steps, {"step": "pay", "at_most": most}) == "always"
+    assert say(steps, {"step": "pay", "at_most": most - 1}).result == BROKEN
+
+
+def test_a_loop_without_a_limit_ends_for_the_proof() -> None:
+    steps = [loop(step("pay"), each={"in": "input.x", "as": "x"})]
+    assert way(steps, {"step": "pay", "at_most": 1})[-1] == "pay runs for the second time"
+
+
+def test_a_list_that_is_written_out_is_counted(tmp_path: Path) -> None:
+    child = {
+        "interface": {"inputs": {"who": {"type": "array"}}},
+        "effects": [loop(step("pay"), each={"in": "input.who", "as": "x"})],
+    }
+    (tmp_path / "child.yml").write_text(yaml.safe_dump(child))
+    steps = [{"type": "use", "name": "all", "path": "child.yml", "inputs": {"who": ["a", "b"]}}]
+    assert holds(steps, {"step": "pay", "at_most": 2}, folder=tmp_path) == "always"
+    assert way(steps, {"step": "pay", "at_most": 1}, folder=tmp_path)[-1] == (
+        "all.pay runs for the second time"
+    )
+
+
+def test_what_runs_at_the_end_runs_always() -> None:
+    always = {"step": "reply", "always": True}
+    assert way([step("work"), step("reply")], always) == ["work fails", "the end reply never ran"]
+    assert holds([step("work")], always, **{"finally": [step("reply")]}) == "unless stopped"
+    assert way([step("work")], always, **{"finally": [step("log"), step("reply")]}) == [
+        "log fails",
+        "the end reply never ran",
+    ]
+
+
+def test_what_takes_over_a_failure() -> None:
+    always = {"step": "reply", "always": True}
+    for how in ("skip", "continue"):
+        assert holds([step("work", on_error=how), step("reply")], always) == "unless stopped"
+        assert holds([group("g", step("work"), on_error=how), step("reply")], always)
+        # An `if` only does so for its question.
+        asks = when(None, step("work"), on_error=how)
+        assert way([asks, step("reply")], always) == ["work fails", "the end reply never ran"] or (
+            way([asks, step("reply")], always)[-1] == "the end reply never ran"
+        )
+    body = loop(step("work"), each={"in": "input.x", "as": "x"}, max_iterations=2)
+    assert holds([{**body, "on_error": "break"}, step("reply")], always)
+    assert way([body, step("reply")], always)[-1] == "the end reply never ran"
+
+
+def test_a_lock_is_released_after_it_was_taken() -> None:
+    rule = {"step": "unlock", "always_after": "lock"}
+    assert way([step("lock"), step("work"), step("unlock")], rule) == [
+        "lock fails",
+        "the end unlock never ran after lock",
+    ]
+    inside = group("all", step("lock"), step("work"), **{"finally": [step("unlock")]})
+    assert holds([inside], rule) == "always"
+    after = [step("lock", on_error="skip"), step("unlock")]
+    assert holds(after, rule) == "unless stopped"
+
+
+def test_branches_run_at_the_same_time() -> None:
+    both = [step("approve"), step("pay")]
+    assert way([tree("both", *both)], AFTER) == [
+        "both.pay runs, and approve hasn't ended before",
+    ]
+    # One after the other, in their order.
+    assert holds([tree("both", *both, max_concurrency=1, stop_on_error=True)], AFTER) == "always"
+    assert way([tree("both", *both, max_concurrency=1)], AFTER) == [
+        "both.approve fails",
+        "both.pay runs, and approve has failed",
+    ]
+
+
+def test_a_branch_is_left_out_after_a_failure() -> None:
+    always = {"step": "reply", "always": True}
+    branches = [step("work"), step("reply")]
+    found = way([tree("both", *branches, stop_on_error=True)], always)
+    assert found == [
+        "both.work fails",
+        "both.reply is left out, because another branch has failed",
+        "the end reply never ran",
+    ]
+    assert holds([tree("both", *branches)], always) == "unless stopped"
+
+
+def test_a_step_that_is_switched_off_doesn_t_run() -> None:
+    rule = {"step": "reply", "always": True}
+    off = {"reply": {"enabled": False}}
+    assert holds([step("reply")], rule) == "unless stopped"
+    assert way([step("reply")], rule, overrides=off) == ["the end reply never ran"]
+    allowed = {"approve": {"enabled": False}}
+    assert way([step("approve"), step("pay")], AFTER, overrides=allowed)
+
+
+def test_a_name_stands_for_every_step_of_it_and_a_path_for_one(tmp_path: Path) -> None:
+    (tmp_path / "child.yml").write_text(yaml.safe_dump({"effects": [step("pay")]}))
+    steps = [
+        {"type": "use", "name": "early", "path": "child.yml", "on_error": "skip"},
+        step("approve"),
+        step("pay"),
+    ]
+    assert way(steps, AFTER, folder=tmp_path)[-1] == (
+        "early.pay runs, and approve hasn't ended before"
+    )
+    assert holds(steps, {**AFTER, "step": "approve.pay"}, folder=tmp_path)
+    assert way(steps, {**AFTER, "step": "early.pay"}, folder=tmp_path)
+
+
+def test_what_a_model_writes_can_have_a_step_of_that_name() -> None:
+    plan = {"type": "reflector", "name": "plan", "prompt": "Write a plan."}
+    found = say([plan, step("approve"), step("pay")], AFTER)
+    assert found.result == UNDECIDED
+    assert found.reason == "plan: a model writes its steps during the run"
+    # Not one of that path.
+    assert holds([plan, group("g", step("approve"), step("pay"))], {**AFTER, "step": "g.pay"})
+    # A way without the plan breaks the rule all the same.
+    assert say([plan, step("pay")], AFTER).result == BROKEN
+
+
+def test_a_document_that_is_only_known_during_the_run() -> None:
+    steps = [{"type": "use", "name": "more", "inline": "{{{input.text}}}"}, step("pay")]
+    found = say(steps, {"step": "pay", "at_most": 1})
+    assert (found.result, found.reason) == (
+        UNDECIDED,
+        "more: what it runs is only known during the run",
+    )
+
+
+def test_a_prompt_that_a_model_may_take_apart() -> None:
+    steps = [{"type": "prompt", "name": "big", "template": "Do it."}, step("pay")]
+    rule = {"step": "pay", "at_most": 1}
+    runtime = {"complexity": {"decomposition": {"enabled": True}}}
+    assert holds(steps, rule) == "always"
+    assert say(steps, rule, runtime=runtime).result == UNDECIDED
+
+
+def test_a_condition_that_can_t_be_followed_goes_both_ways() -> None:
+    big = when("size(state.prime.approve.value) > 2", step("pay"))
+    assert way([ask("approve", "yes", "no"), big], AFTER_YES)[-1] == (
+        "pay runs, and the last result of approve wasn't so"
+    )
+    odd = {**AFTER, "when": "value.size() > 2"}
+    found = say([ask("approve", "yes", "no"), step("pay")], odd)
+    assert found.result == UNDECIDED
+    assert "value.size() > 2" in found.reason
+
+
+def test_there_is_a_limit() -> None:
+    steps = [
+        tree(f"t{n}", *(group(f"g{m}", step("a"), step("pay")) for m in range(6))) for n in range(3)
+    ]
+    root = compile_orchestration(orch={"effects": steps}, trusted=True)
+    outline, rules = document_outline(root, [{"step": "pay", "only_after": "a"}], root_path=None)
+    found = prove(outline, rules, states=10)[0]
+    assert found.result in (UNDECIDED, BROKEN)
+    rule = [{"step": "pay", "always_after": "a"}]
+    outline, rules = document_outline(root, rule, root_path=None)
+    found = prove(outline, rules, states=10)[0]
+    assert found.result == UNDECIDED
+    assert found.reason.startswith("there are too many ways")
+
+
+def test_a_way_through_many_steps_has_a_few_lines() -> None:
+    steps = [step(f"s{n}", on_error="skip") for n in range(200)]
+    steps.insert(150, when(None, step("approve"), name="sure"))
+    assert way([*steps, step("pay")], AFTER) == [
+        "sure the model says no",
+        "pay runs, and approve hasn't ended before",
+    ]
