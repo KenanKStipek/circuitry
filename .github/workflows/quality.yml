@@ -147,7 +147,7 @@ jobs:
       - name: Put them together
         run: |
           pip install -r requirements-dev.txt
-          coverage combine parts
+          coverage combine parts/coverage-part-*
           coverage xml -o coverage.xml
           coverage report --show-missing
 
