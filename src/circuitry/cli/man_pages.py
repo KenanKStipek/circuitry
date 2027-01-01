@@ -65,6 +65,7 @@ COMMAND_ORDER: tuple[str, ...] = (
     "init",
     "doctor",
     "score",
+    "eval",
     "setup",
     "trust",
     "untrust",
@@ -481,6 +482,40 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
         environment=CONFIG_ENVIRONMENT,
         files=CONFIG_FILES,
         see_also=(*SEE_ALSO_CORE, "cof-run(1)"),
+    ),
+    "eval": PageExtra(
+        description=(
+            "Counts how often an orchestration is right. EVALS is a file with the "
+            "orchestration (of:) and its cases (cases:), each with its inputs and "
+            "a condition on the state (expect:). Every case runs several times, "
+            "with each model, and a table says how often the condition held, and "
+            "in which range the true share lies. A step that can do something "
+            "outside of a run needs a stand-in (stand_ins:), the value that it "
+            "has instead, or has to be named under runs:. If prompts leave this "
+            "computer, it asks first."
+        ),
+        examples=(
+            ("cof eval refund.evals.yml", "Runs the cases with the model that the document has."),
+            (
+                "cof eval refund.evals.yml -m ollama/qwen2.5:7b-instruct -m ollama/molmo3:8b",
+                "Compares two models.",
+            ),
+            (
+                "cof eval refund.evals.yml --against before.json --out after.json",
+                "Shows what is better or worse than in an earlier --out.",
+            ),
+        ),
+        environment=CONFIG_ENVIRONMENT,
+        files=CONFIG_FILES,
+        exit_status=(
+            ("0", "Every model is right often enough, and no run has failed."),
+            ("1", "One isn't, a run has failed, or a limit has ended it early."),
+            ("2", "Nothing has run: a mistake in the file, or something isn't ready."),
+            ("129", "It was interrupted by SIGHUP."),
+            ("130", "It was interrupted by SIGINT (Ctrl-C)."),
+            ("143", "It was interrupted by SIGTERM."),
+        ),
+        see_also=(*SEE_ALSO_CORE, "cof-run(1)", "cof-validate(1)"),
     ),
     "setup": PageExtra(
         description=(

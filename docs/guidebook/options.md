@@ -264,6 +264,28 @@ Preview per-effect complexity scores for an orchestration without running it.
 | `--profile` PROFILE | Named profile to preview under (profiles/\<name\>.yml). Applies the same model/provider overrides and disabled effects a run would. |
 | `--json` | Output machine-readable JSON only. |
 
+## `cof eval`
+
+Count how often an orchestration is right: run the cases of a file several times, with each model, and compare.
+
+| Option | What it does |
+| --- | --- |
+| `EVALS` | The file with the cases (of:, cases:, ...). |
+| `--model`, `-m` ADAPTER/MODEL | A model to try, more than once to compare several. Instead of 'models' of the file. |
+| `--repeat` REPEAT | How often each case runs. Instead of 'repeat' of the file, which is 5 without it. |
+| `--case` NAME | Only this case. More than once for several. |
+| `--at-once` AT_ONCE | How many runs at the same time: 1 without it if every prompt stays on this computer, otherwise 4. |
+| `--yes`, `-y` | Don't ask before prompts are sent to another computer. |
+| `--out`, `-o` OUT | Write the counts and the answers to this JSON file. |
+| `--against` AGAINST | Show what is better or worse than in an earlier `--out`. |
+| `--json` | Output machine-readable JSON only. |
+| `--max-time` MAX_TIME | Stop all of it after this time, as 90s, 30m or 1h30m. |
+| `--max-tokens` MAX_TOKENS | Stop all of it once the models have used this many tokens, sent and received. |
+| `--max-cost` MAX_COST | Stop all of it once it has cost this much, in US dollars. |
+| `--config`, `-c` CONFIG | Path to config JSON (or use `CIRCUITRY_CONFIG`). |
+| `--skip-preflight` | Don't check first whether the adapters and tools are ready. |
+| `--allow-capabilities` ALLOW_CAPABILITIES | Comma-separated capabilities to approve for the library documents that it uses. |
+
 ## `cof setup`
 
 Interactive setup wizard — detect backends, configure model, and create config.

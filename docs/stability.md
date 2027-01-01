@@ -118,6 +118,14 @@ is the canonical contract for named profile files (`profiles/<name>.yml`,
 see [Named Profiles](./profiles.md)). Same backwards-compatibility rules as
 the orchestration schema above.
 
+### 3b. Evals JSON Schema
+
+The schema at
+[`src/circuitry/schema/evals.schema.json`](../src/circuitry/schema/evals.schema.json)
+is the canonical contract for the cases of [`cof eval`](./evals.md). Same
+backwards-compatibility rules as the orchestration schema above, also for
+what `--json` and `--out` write.
+
 ### 4. State path conventions
 
 The deterministic state-path layout is part of the contract because

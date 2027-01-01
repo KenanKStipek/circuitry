@@ -1,0 +1,154 @@
+.TH COF-EVAL 1 "2026-11-13" "cof 0.5.0" "User Commands"
+.SH NAME
+cof-eval \- Count how often an orchestration is right: run the cases of a file
+several times, with each model, and compare
+.SH SYNOPSIS
+.nf
+cof eval [OPTIONS] {EVALS}
+.fi
+.SH DESCRIPTION
+Counts how often an orchestration is right. EVALS is a file with the
+orchestration (of:) and its cases (cases:), each with its inputs and a
+condition on the state (expect:). Every case runs several times, with each
+model, and a table says how often the condition held, and in which range the
+true share lies. A step that can do something outside of a run needs a
+stand-in (stand_ins:), the value that it has instead, or has to be named under
+runs:. If prompts leave this computer, it asks first.
+.SH OPTIONS
+.TP
+.B EVALS
+The file with the cases (of:, cases:, ...).
+.TP
+.B --model, -m
+\fIADAPTER/MODEL\fR A model to try, more than once to compare several. Instead
+of 'models' of the file.
+.TP
+.B --repeat
+\fIREPEAT\fR How often each case runs. Instead of 'repeat' of the file, which
+is 5 without it.
+.TP
+.B --case
+\fINAME\fR Only this case. More than once for several.
+.TP
+.B --at-once
+\fIAT_ONCE\fR How many runs at the same time: 1 without it if every prompt
+stays on this computer, otherwise 4.
+.TP
+.B --yes, -y
+Don't ask before prompts are sent to another computer.
+.TP
+.B --out, -o
+\fIOUT\fR Write the counts and the answers to this JSON file.
+.TP
+.B --against
+\fIAGAINST\fR Show what is better or worse than in an earlier --out.
+.TP
+.B --json
+Output machine-readable JSON only.
+.TP
+.B --max-time
+\fIMAX_TIME\fR Stop all of it after this time, as 90s, 30m or 1h30m.
+.TP
+.B --max-tokens
+\fIMAX_TOKENS\fR Stop all of it once the models have used this many tokens,
+sent and received.
+.TP
+.B --max-cost
+\fIMAX_COST\fR Stop all of it once it has cost this much, in US dollars.
+.TP
+.B --config, -c
+\fICONFIG\fR Path to config JSON (or use CIRCUITRY_CONFIG).
+.TP
+.B --skip-preflight
+Don't check first whether the adapters and tools are ready.
+.TP
+.B --allow-capabilities
+\fIALLOW_CAPABILITIES\fR Comma-separated capabilities to approve for the
+library documents that it uses.
+.SH EXAMPLES
+.TP
+.B cof eval refund.evals.yml
+Runs the cases with the model that the document has.
+.TP
+.B cof eval refund.evals.yml -m ollama/qwen2.5:7b-instruct -m ollama/molmo3:8b
+Compares two models.
+.TP
+.B cof eval refund.evals.yml --against before.json --out after.json
+Shows what is better or worse than in an earlier --out.
+.SH ENVIRONMENT
+.TP
+.B CIRCUITRY_CONFIG
+An explicit config JSON path (same as --config). When set, replaces the global
+config and any project config entirely, rather than layering on top of them.
+.TP
+.B CIRCUITRY_MODEL
+Overrides the resolved config's default_model.
+.TP
+.B CIRCUITRY_ADAPTER
+Overrides the resolved config's default_adapter.
+.TP
+.B CIRCUITRY_ADAPTER_URL
+Overrides the resolved default adapter's base_url.
+.TP
+.B CIRCUITRY_COMFYUI_URL
+Overrides the comfyui plugin's base_url.
+.TP
+.B CIRCUITRY_SYSTEMONE_URL
+Overrides the systemone plugin's base_url.
+.TP
+.B CIRCUITRY_ENABLED_ADAPTERS
+Comma-separated allowlist, narrowing (never widening) the resolved config's
+enabled_adapters.
+.TP
+.B CIRCUITRY_ENABLED_PLUGINS
+Comma-separated allowlist, narrowing (never widening) the resolved config's
+enabled_plugins.
+.TP
+.B CIRCUITRY_ENABLED_TOOLS
+Comma-separated allowlist, narrowing (never widening) the resolved config's
+enabled_tools.
+.TP
+.B CIRCUITRY_ENVIRONMENT
+Overrides the resolved config's environment (dev, prod, or test).
+.TP
+.B CIRCUITRY_TRUST_PROJECT_CONFIG
+Trusts a project config in the current directory without running cof trust
+first.
+.SH FILES
+.TP
+.I ~/.config/circuitry/config.json
+The global config, applied first; a trusted project config layers on top of
+it.
+.TP
+.I ~/.config/circuitry/.env
+Private environment variables, loaded before config resolution (written by cof
+setup).
+.TP
+.I ~/.config/circuitry/trusted.json
+Project configs trusted by cof trust; config resolution consults it before
+applying a discovered project config.
+.TP
+.I ./circuitry.config.json, ./config.json
+A project config in the working directory, layered on top of the global config
+once trusted.
+.SH EXIT STATUS
+.TP
+.B 0
+Every model is right often enough, and no run has failed.
+.TP
+.B 1
+One isn't, a run has failed, or a limit has ended it early.
+.TP
+.B 2
+Nothing has run: a mistake in the file, or something isn't ready.
+.TP
+.B 129
+It was interrupted by SIGHUP.
+.TP
+.B 130
+It was interrupted by SIGINT (Ctrl-C).
+.TP
+.B 143
+It was interrupted by SIGTERM.
+.SH SEE ALSO
+\fBcof(1)\fR, \fBcof-run(1)\fR, \fBcof-validate(1)\fR
