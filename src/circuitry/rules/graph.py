@@ -266,13 +266,14 @@ class Graph:
         if not roles:
             return to, roles
 
-        def mark(goes_to: int, what: str, stop: int | None = to.stop) -> int:
+        def mark(goes_to: int, what: str, stop: int | None) -> int:
             return self._add(
                 Node("mark", effect.path, effect, ok=goes_to, stop=stop, roles=roles, what=what)
             )
 
-        stop = mark(to.stop, "failed") if to.stop is not None else None
-        return _Exits(mark(to.ok, "well"), mark(to.failed, "failed"), stop), roles
+        # If somebody stops the run while it ends, it has failed.
+        stop = mark(to.stop, "failed", to.stop) if to.stop is not None else None
+        return _Exits(mark(to.ok, "well", stop), mark(to.failed, "failed", stop), stop), roles
 
     def _passed_over(self, effect: Effect, to: _Exits) -> int:
         """Its question has failed, and the run goes on all the same."""
