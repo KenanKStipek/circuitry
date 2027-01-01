@@ -842,3 +842,29 @@ def test_a_compiled_document_keeps_its_secrets_out(here: Path, monkeypatch: pyte
     ToolRuntime(effect).execute(store=store, ctx={})
     assert "cannot connect" in store.state["step_0"]["meta"]["error"]
     assert SECRET not in json.dumps(store.state)
+
+
+# Its page
+
+
+PAGE = Path(__file__).resolve().parents[2] / "docs" / "plugins" / "sql.md"
+
+
+def test_the_steps_on_its_page_are_ones_that_cof_check_takes(here: Path) -> None:
+    blocks = re.findall(r"```yaml\n(- .*?)```", PAGE.read_text(encoding="utf-8"), re.DOTALL)
+    assert len(blocks) >= 4
+    for block in blocks:
+        steps = yaml.safe_load(block)
+        inputs = {name: {"type": "string"} for name in re.findall(r"input\.(\w+)", block)}
+        Path("step.yml").write_text(yaml.safe_dump({"interface": {"inputs": inputs}, "effects": steps}))
+        report = validate(Path("step.yml"), skip_preflight=True, trust_document=True)
+        assert (report["errors"], report["warnings"]) == ([], []), block
+
+
+def test_its_page_has_each_kind_with_its_driver_and_its_settings() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    for name, kind in KINDS.items():
+        assert f"\n## {name}\n" in page
+        assert not kind.package or f'pip install "{kind.package}"' in page
+        assert all(f"`{setting}`" in page for setting in kind.settings), name
+        assert not kind.variables or f"`{kind.variables[0]}`" in page
