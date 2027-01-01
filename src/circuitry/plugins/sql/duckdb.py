@@ -42,6 +42,8 @@ _SETTINGS = {
     "allow_extension_repositories": "'forbidden'",
     # A name that is no table would be looked for among the variables of this module.
     "python_enable_replacements": "false",
+    # In a program without a file, such as a notebook, it would draw a bar on stdout.
+    "enable_progress_bar": "false",
 }
 
 

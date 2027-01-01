@@ -129,7 +129,8 @@ PLACES: dict[str, Here] = {
         "duckdb",
         gives_back=RETURNING,
         slow="SELECT count(*) FROM range(1000000000000) a, range(1000) b",
-        endless="SELECT repeat('x', 2000) AS t FROM range(1000000000000000) a WHERE a.range % 2500000 = 0",
+        # It gives the first ones when it has about 2000 of them.
+        endless="SELECT repeat('x', 2000) AS t FROM range(1000000000000000) a WHERE a.range % 100000 = 0",
         row=POSTGRES_ROW + "CAST('ab' AS BLOB) AS b, {'k': [1.50]} AS j",
         comes_as=ROW | {"j": {"k": ["1.50"]}},
         json_entry="(%(j)s::JSON)->'$.k[1]'",

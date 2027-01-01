@@ -977,6 +977,21 @@ def test_an_older_duckdb_that_lacks_a_setting_is_fine(
     assert execute({"kind": "duckdb", "sql": "SELECT 1 AS a"}).value == [{"a": 1}]
 
 
+def test_duckdb_draws_nothing_on_stdout(here: Path, duckdb: Any) -> None:
+    """In a program without a file of its own (a notebook, ``python -c``), it takes the
+    session for an interactive one, and draws a bar when a statement takes long."""
+    ask = "SELECT current_setting('enable_progress_bar') AS a"
+    program = f"""
+import duckdb
+from circuitry.plugins.sql import SqlPlugin
+print(duckdb.sql("{ask}").fetchall(), SqlPlugin().execute(params={{"kind": "duckdb", "sql": "{ask}"}}).value)
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert done.stdout == "[(True,)] [{'a': False}]\n", done.stderr
+
+
 def test_a_name_that_is_no_table_isnt_looked_for_in_this_program(here: Path, duckdb: Any) -> None:
     result = execute({"kind": "duckdb", "sql": "SELECT * FROM values"})
     assert "values" in (result.stderr or "")
