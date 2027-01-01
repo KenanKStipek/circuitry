@@ -1307,6 +1307,26 @@ fn was_the_last(folder: &Path, sent: &Sent) -> bool {
     is_alone && refused.is_some_and(|refused| sent.is_in(&refused))
 }
 
+/// Whether another answer had been taken when *sent* got there: the system had found the
+/// folder before that was put away, and so *sent* is in there, without the question.
+fn came_too_late(folder: &Path, sent: &Sent) -> bool {
+    let away = folder.with_file_name(format!(".{}", name_of(folder)));
+    let is_left_over = || {
+        let answer = read(&away.join("answer.json")).file();
+        answer.is_some_and(|it| sent.is_in(&it)) && !away.join("question.json").exists()
+    };
+    if !is_left_over() {
+        return false;
+    }
+    // An answer that counts can look so for a moment, when it is removed after its question.
+    std::thread::sleep(POLL);
+    let is_late = is_left_over();
+    if is_late {
+        remove_question(&away);
+    }
+    is_late
+}
+
 /// Answers *question*, and waits, at most as long as *wait*, until its run has
 /// looked at the answer. It blocks the thread.
 ///
@@ -1368,9 +1388,10 @@ pub fn send(
             return Ok(Outcome::Refused(errors.collect()));
         }
         if !is_waiting {
-            // Still open: another one was refused since, and its reasons are there.
             return Ok(match is_open {
+                // Another one was refused since, and its reasons are there.
                 true => Outcome::Refused(Vec::new()),
+                false if came_too_late(&question.folder, &sent) => Outcome::Another,
                 false => Outcome::Taken,
             });
         }
@@ -1481,6 +1502,36 @@ mod tests {
         unlink(&folder.join("answer.json"));
         assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_comes_just_after_another_one_was_taken_is_too_late() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let run = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let (folder, away) = (run.join("1"), run.join(".1"));
+        let [late, other] = ["osi", "studio"].map(|from| Sent::new(Value::from("yes"), from));
+        let puts = |sent: &Sent| {
+            std::fs::create_dir_all(&away).unwrap();
+            put(&away, "answer.json", sent.as_file()).unwrap();
+        };
+        assert!(!came_too_late(&folder, &late));
+        // The answer that counts has its question beside it.
+        puts(&late);
+        put(&away, "question.json", Dict::default()).unwrap();
+        assert!(!came_too_late(&folder, &late));
+        unlink(&away.join("question.json"));
+        assert!(!came_too_late(&folder, &other));
+        // It goes right after that question, or it is one that came too late.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(POLL / 2);
+                remove_question(&away);
+            });
+            assert!(!came_too_late(&folder, &late));
+        });
+        puts(&late);
+        assert!(came_too_late(&folder, &late) && !away.exists());
+        std::fs::remove_dir_all(&run).unwrap();
     }
 
     /// One of its questions closes while an answer to it is on its way, and then it is killed.

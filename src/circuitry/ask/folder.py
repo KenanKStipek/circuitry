@@ -959,6 +959,24 @@ def _was_the_last(folder: Path, sent: Sent) -> bool:
     return is_alone and sent.is_in(_read(folder / "refused.json"))
 
 
+def _came_too_late(folder: Path, sent: Sent) -> bool:
+    """Whether another answer had been taken when *sent* got there: the system had found the
+    folder before that was put away, and so *sent* is in there, without the question."""
+    away = folder.with_name(f".{folder.name}")
+
+    def is_left_over() -> bool:
+        return sent.is_in(_read(away / "answer.json")) and not os.path.exists(away / "question.json")
+
+    if not is_left_over():
+        return False
+    # An answer that counts can look so for a moment, when it is removed after its question.
+    time.sleep(_POLL_S)
+    if not is_left_over():
+        return False
+    remove_question(away)
+    return True
+
+
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer. Raises
     :class:`FolderError` if the answer can't be written."""
@@ -993,9 +1011,11 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
                     _remove_run(run.folder)
             errors = refused.get("errors")
             return Outcome("refused", tuple(map(str, errors)) if isinstance(errors, list) else ())
+        if not is_waiting and is_open:
+            # Another one was refused since, and its reasons are there.
+            return Outcome("refused")
         if not is_waiting:
-            # Still open: another one was refused since, and its reasons are there.
-            return Outcome("refused" if is_open else "taken")
+            return Outcome("another" if _came_too_late(question.folder, sent) else "taken")
         if not was_there:
             return Outcome("gone")
         if time.monotonic() >= deadline:
