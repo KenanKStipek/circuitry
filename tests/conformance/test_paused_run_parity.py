@@ -1083,13 +1083,15 @@ def _uses_a_library(runs: _Runs, *, is_named_by_a_template: bool = False) -> Pat
     entry.write_text(f"effects:\n  - {_ASKS}\n  - {_writes('sent', 'sent')}\n")
     sources = [{"type": "folder", "name": "own", "path": str(library)}]
     (runs.work / "config.json").write_text(json.dumps({"runtime": {"library": {"sources": sources}}}))
-    plan = "effects: [{type: use, name: helper, ref: helper}]"
-    (runs.work / "doc.yml").write_text(
-        f"effects:\n  - {{type: yield, name: plan, template: '{plan}'}}\n"
-        "  - {type: use, name: part, inline: '{{{prime.plan.value}}}'}\n"
-        if is_named_by_a_template
-        else "effects:\n  - {type: use, name: part, ref: helper}\n"
-    )
+    (runs.work / "doc.yml").write_text(f"""
+effects:
+  - {_writes("first", "first")}
+  - {{type: yield, name: entry, template: helper}}
+  - type: use
+    name: part
+    allow_tools: [ask, shell]
+    inline: "effects: [{{type: use, name: in, ref: '{{{{prime.entry.value}}}}', allow_tools: [ask, shell]}}]"
+""" if is_named_by_a_template else f"effects:\n  - {_writes('first', 'first')}\n  - {{type: use, name: part, ref: helper}}\n")
     return entry
 
 
@@ -1112,7 +1114,7 @@ def test_what_a_run_was_allowed_counts_when_it_goes_on(
     runs.answer()
     code, said = runs.end(run)
     assert code == 0, said
-    assert runs.log() == ["sent"]
+    assert runs.log() == ["first", "sent"]
 
 
 @pytest.mark.parametrize("is_named_by_a_template", [False, True])
@@ -1133,11 +1135,14 @@ def test_a_library_document_that_has_changed_needs_consent_again(
     assert f"or go on with `{second} run {allow}`." in said
     assert runs.folder().name == run_id
     run = runs.start(second, *allow.split())
-    runs.asked()
+    until = time.monotonic() + _DEADLINE_S
+    while [it.name for it in runs.questions.iterdir()] == [run_id] or not runs.waiting():
+        assert time.monotonic() < until and run.poll() is None, "it never asked again"
+        time.sleep(0.02)
     runs.answer()
     code, said = runs.end(run)
     assert code == 0, said
-    assert runs.log() == ["sent"]
+    assert runs.log() == ["first", "sent"]
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
