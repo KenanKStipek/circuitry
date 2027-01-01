@@ -274,7 +274,8 @@ fn begun_and_changed(run: &WaitingRun, runtime: Option<&Value>) -> Vec<(PathBuf,
         .as_dict()
         .and_then(|state| state.get(&name)?.as_dict())
     {
-        crate::kept_steps::begun_and_changed(root, runtime, None, None, &mut found);
+        let folder = Path::new(text_of(run, "cwd"));
+        crate::kept_steps::begun_and_changed(root, folder, runtime, None, None, &mut found);
     }
     found
 }

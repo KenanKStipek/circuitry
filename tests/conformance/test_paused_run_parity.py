@@ -1146,7 +1146,7 @@ def test_a_library_document_that_has_changed_needs_consent_again(
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
-def test_the_list_says_which_document_begins_again(runs: _Runs, engine: str) -> None:
+def test_the_list_says_which_document_begins_again(runs: _Runs, engine: str, tmp_path: Path) -> None:
     (runs.work / "doc.yml").write_text(
         "effects:\n"
         "  - {type: use, name: done, path: done.yml}\n"
@@ -1160,17 +1160,22 @@ def test_the_list_says_which_document_begins_again(runs: _Runs, engine: str) -> 
     run = runs.start(engine, "doc.yml")
     runs.asked()
     runs.dies(run)
-    _code, said = runs.answering("--json", cwd=runs.work)
+    # The state has the names as the run found them, from its own folder. Here they are others.
+    for name in ("part", "asks"):
+        (tmp_path / f"{name}.yml").write_text("effects: []\n")
+    _code, said = runs.answering("--json", cwd=tmp_path)
     assert "begins_again" not in said
     for name in ("done", "later", "asks"):
         file = runs.work / f"{name}.yml"
         file.write_text(file.read_text() + "# Another one.\n")
-    [asked] = json.loads(runs.answering("--json", cwd=runs.work)[1])
-    [again] = asked["begins_again"]
-    assert again.endswith("asks.yml has changed since. It begins again, and asks its questions again.")
-    assert "cannot_go_on" not in asked
-    assert again in runs.answering(cwd=runs.work)[1]
-    assert again in runs.answering(runs.folder().name, "go", "--no-start", cwd=runs.work)[1]
+    changed = runs.work.resolve() / "asks.yml"
+    again = f"{changed} has changed since. It begins again, and asks its questions again."
+    for folder in (tmp_path, runs.work):
+        [asked] = json.loads(runs.answering("--json", cwd=folder)[1])
+        assert asked["begins_again"] == [again]
+        assert "cannot_go_on" not in asked
+        assert again in runs.answering(cwd=folder)[1]
+    assert again in runs.answering(runs.folder().name, "go", "--no-start", cwd=tmp_path)[1]
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])

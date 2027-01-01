@@ -85,11 +85,15 @@ def changed_documents(
 
 
 def begun_and_changed(
-    node: Any, runtime: dict[str, Any] | None = None, came_in: Path | None = None, entry: Path | None = None
+    node: Any,
+    folder: Path,
+    runtime: dict[str, Any] | None = None,
+    came_in: Path | None = None,
+    entry: Path | None = None,
 ) -> Iterator[tuple[Path, Path | None]]:
     """The document of each ``use`` in *node* that had begun, hasn't ended, and would run
     another text now, and the library entry that it is or belongs to. What is inside of one
-    begins again with it."""
+    begins again with it. The run worked in *folder*, and can have noted a path from there."""
     if not isinstance(node, Mapping):
         return
     meta = node.get("meta")
@@ -99,18 +103,18 @@ def begun_and_changed(
     ):
         if meta.get("completed_at"):
             return
-        own = Path(document)
+        own = folder / document
         cached = cached_library_root(own, runtime=runtime)
         if entry is None and (meta.get("library_ref") or cached is not None):
             entry = own
-        if _is_another(meta, runtime, came_in):
+        if _is_another(meta, runtime, came_in, folder):
             yield own, entry
             return
         came_in = library_root(own, runtime=runtime) if meta.get("library_ref") else came_in or cached
     others = {"value", "meta", *(("last",) if "completed_passes" in meta else ())}
     for name, below in node.items():
         if name not in others:
-            yield from begun_and_changed(below, runtime, came_in, entry)
+            yield from begun_and_changed(below, folder, runtime, came_in, entry)
 
 
 def _kept_uses(
@@ -139,16 +143,16 @@ def _kept_uses(
 
 
 def _is_another(
-    meta: Mapping[str, Any], runtime: dict[str, Any] | None, came_in: Path | None
+    meta: Mapping[str, Any], runtime: dict[str, Any] | None, came_in: Path | None, folder: Path = Path()
 ) -> bool:
-    """Whether the document isn't the one any more that the ``use`` of *meta* ran. False if
-    it can't be read: then there is none to compare."""
-    document = Path(meta["resolved_path"])
+    """Whether the document isn't the one any more that the ``use`` of *meta* ran, in *folder*.
+    False if it can't be read: then there is none to compare."""
+    document = folder / meta["resolved_path"]
     pin = meta.get("library_ref")
     fetched = pin.get("cache_path") if isinstance(pin, Mapping) else None
     try:
         confinement_root = (
-            Path(str(fetched))
+            folder / str(fetched)
             if fetched
             else child_confinement_root(
                 document_folder(document),

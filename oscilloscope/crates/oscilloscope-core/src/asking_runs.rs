@@ -708,6 +708,24 @@ mod tests {
         assert!(folder.forget("run-1").is_err());
     }
 
+    /// osi itself works in another folder than the run did.
+    #[test]
+    fn a_document_that_begins_again_is_found_from_the_folder_of_its_run() {
+        let around = tempfile::tempdir().unwrap();
+        let (place, works_in) = (around.path().join("questions"), around.path().join("work"));
+        std::fs::create_dir(&works_in).unwrap();
+        std::fs::write(works_in.join("part.yml"), "effects: []\n").unwrap();
+        paused_in(&place);
+        let about = serde_json::json!({"v": 1, "run_id": "run-1", "cwd": works_in});
+        std::fs::write(place.join("run-1/run.json"), about.to_string()).unwrap();
+        let state = r#"{"prime": {"part": {"meta": {"created_at": "2099-01-01T00:00:00+00:00",
+            "resolved_path": "part.yml", "orchestration_sha256": "of another text"}}}}"#;
+        std::fs::write(place.join("run-1/state.json"), state).unwrap();
+        let mut folder = QuestionsFolder::at(place);
+        folder.look();
+        assert_eq!(folder.runs[0].begins_again, [works_in.join("part.yml")]);
+    }
+
     /// As long as it goes, its folder says so, and then the state that the registry knows of.
     #[test]
     fn who_has_gone_on_with_a_run_is_known_while_that_goes_and_after_it() {

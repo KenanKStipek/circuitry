@@ -189,7 +189,8 @@ def _begun_and_changed(run: WaitingRun, runtime: dict[str, Any] | None = None) -
         state = state_of(run)
     except CannotGoOn:
         return []
-    return list(begun_and_changed(state.get(run.data.get("name") or "prime"), runtime))
+    root = state.get(run.data.get("name") or "prime")
+    return list(begun_and_changed(root, Path(str(run.data.get("cwd", ""))), runtime))
 
 
 def allowed_in_run_json(capabilities: Collection[str], documents: dict[str, str]) -> dict[str, Any]:
