@@ -17,7 +17,15 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 from .document_check import near_miss
-from .finding import BareInput, Finding, Rename, Replace, Rewrite, StateName
+from .finding import (
+    BareInput,
+    Finding,
+    Rename,
+    Replace,
+    Rewrite,
+    StateName,
+    ToolOfAKind,
+)
 from .positions import (
     Document,
     Node,
@@ -248,6 +256,8 @@ def _placed(
     pair = at.get(found.key) if found.key is not None else None
     if pair is not None:
         key, value = pair
+        if isinstance(found.fix, ToolOfAKind):
+            return value.path, document.span_of(key.start, key.end), _kind_fix(document, at, found.fix)
         fix = _key_fix(document, at, key, found)
         if fix is None and not isinstance(found.fix, Rename):
             fix = _value_fix(document, value, found, read)
@@ -267,6 +277,31 @@ def _key_fix(
     if not isinstance(found.fix, Rename) or mapping.get(found.fix.text) is not None:
         return None
     return _edit(document, key, 0, len(key.node.text), found.fix.text)
+
+
+def _kind_fix(document: Document, step: _At, fix: ToolOfAKind) -> _Edit | None:
+    """One edit for both places, with all that is between them."""
+    provider, params = step.get("provider"), step.get("params")
+    if provider is None or params is None or params[1].node.kind != "mapping":
+        return None
+    name, given = provider[1], params[1].node
+    written = _written_at(document, name, 0, len(name.node.text))
+    if written is None or params[1].through_alias or not given.pairs or params[1].get("kind"):
+        return None
+    first = given.pairs[0][0].start
+    before = document.text[document.text.rfind("\n", 0, first) + 1 : first]
+    if document.text[given.start] == "{":
+        quote = '"' if document.text[first] == '"' else ""
+        kind = f"{quote}kind{quote}: {quote}{fix.kind}{quote}, "
+    elif not before.strip():
+        kind = f"kind: {fix.kind}\n{before}"
+    else:
+        return None
+    (start, end, text), (again, last, more) = sorted(
+        [(*written, fix.tool), (first, first, kind)]
+    )
+    between = document.text[end:again]
+    return document.span_of(start, last), text + between + more
 
 
 def _value_fix(
@@ -295,12 +330,15 @@ def _value_fix(
 def _edit(document: Document, at: _At, start: int, end: int, text: str) -> _Edit | None:
     """*text* in place of the scalar's characters ``start:end``, if they are
     written in the file as they are read, at this place alone."""
+    written = _written_at(document, at, start, end)
+    return (document.span_of(*written), text) if written is not None else None
+
+
+def _written_at(document: Document, at: _At, start: int, end: int) -> tuple[int, int] | None:
     if at.through_alias or start >= end:
         return None
     first, last = document.text_map(at.node).source(start, end)
-    if document.text[first:last] != at.node.text[start:end]:
-        return None
-    return document.span_of(first, last), text
+    return (first, last) if document.text[first:last] == at.node.text[start:end] else None
 
 
 _CEL_WORD = re.compile(

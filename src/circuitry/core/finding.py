@@ -20,6 +20,7 @@ __all__ = [
     "Replace",
     "Rewrite",
     "StateName",
+    "ToolOfAKind",
     "in_field",
     "in_step",
     "mistake",
@@ -121,7 +122,16 @@ class Rewrite:
     text: str
 
 
-Fix = Replace | Rename | StateName | BareInput | Rewrite
+@dataclass(frozen=True)
+class ToolOfAKind:
+    """The tool of the step, written as ``tool``, with ``kind`` as the first of its
+    ``params``."""
+
+    tool: str
+    kind: str
+
+
+Fix = Replace | Rename | StateName | BareInput | Rewrite | ToolOfAKind
 
 
 class Finding(str):

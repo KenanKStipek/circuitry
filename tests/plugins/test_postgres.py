@@ -106,6 +106,11 @@ class FakeConnection:
         self.read_only: bool | None = None
         self.committed = False
         self.rolled_back = False
+        # A text without values is shown to the server before it is run.
+        self.info = types.SimpleNamespace(encoding="utf-8")
+        self.pgconn = types.SimpleNamespace(
+            prepare=lambda _name, _text: types.SimpleNamespace(status="COMMAND_OK")
+        )
 
     def transaction(self) -> FakeTransaction:
         return FakeTransaction(self)
@@ -141,6 +146,9 @@ def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     module.connect = db.connect  # type: ignore[attr-defined]
     module.Error = FakeDbError  # type: ignore[attr-defined]
     module.rows = types.SimpleNamespace(dict_row=object())  # type: ignore[attr-defined]
+    module.pq = types.SimpleNamespace(  # type: ignore[attr-defined]
+        ExecStatus=types.SimpleNamespace(FATAL_ERROR="FATAL_ERROR")
+    )
     module.types = types.SimpleNamespace(  # type: ignore[attr-defined]
         json=types.SimpleNamespace(Jsonb=FakeJsonb)
     )

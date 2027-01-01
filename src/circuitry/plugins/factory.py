@@ -110,8 +110,6 @@ from .notion import NotionPlugin
 from .pdf_extract import PdfExtractPlugin
 from .playwright import PlaywrightPlugin
 from .port_check import PortCheckPlugin
-from .postgres import DEFAULT_SSLMODE as _POSTGRES_DEFAULT_SSLMODE
-from .postgres import INSECURE_SSLMODES as _POSTGRES_INSECURE_SSLMODES
 from .postgres import PostgresPlugin
 from .process_list import ProcessListPlugin
 from .python_eval import PythonEvalPlugin
@@ -123,6 +121,9 @@ from .screenshot import ScreenshotPlugin
 from .service import ServicePlugin
 from .shell import ShellPlugin
 from .slack import SlackPlugin
+from .sql import make_plugin as _make_sql
+from .sql.postgres import DEFAULT_SSLMODE as _POSTGRES_DEFAULT_SSLMODE
+from .sql.postgres import INSECURE_SSLMODES as _POSTGRES_INSECURE_SSLMODES
 from .surrealdb import DEFAULT_URL as _SURREALDB_DEFAULT_URL
 from .surrealdb import SurrealDBPlugin
 from .system_info import SystemInfoPlugin
@@ -515,7 +516,14 @@ def _build_surrealdb(cfg: dict[str, Any]) -> ToolPlugin:
     )
 
 
-# postgres (tool plugin, #851) reads host/port/dbname/sslmode/
+# sql reads the settings of each kind from runtime.plugins.sql.<kind>, and for
+# `kind: postgres` those of runtime.plugins.postgres as well, so build_plugin
+# hands it all of runtime.plugins.
+def _build_sql(cfg: dict[str, Any]) -> ToolPlugin:
+    return _make_sql({"sql": cfg})
+
+
+# postgres (the old name of `sql` with `kind: postgres`, #851) reads host/port/dbname/sslmode/
 # connect_timeout_s/statement_timeout_ms from runtime.plugins.postgres --
 # all non-secret. Credentials are deliberately absent here: the plugin
 # takes them from DATABASE_URL / the libpq env vars only, never from this
@@ -657,6 +665,7 @@ PLUGIN_REGISTRY: dict[str, PluginBuilder] = {
     "gdrive": _build_gdrive,
     "s3": _build_s3_tool,
     "surrealdb": _build_surrealdb,
+    "sql": _build_sql,
     "postgres": _build_postgres,
     "systemone": _build_systemone,
     "playwright": _build_playwright,
@@ -704,7 +713,7 @@ def build_plugin(
     states: limited with a project (reads only inside it), limited with no
     project (``confine_to`` is ``None``: refuses every read), and not limited
     (the default: a trusted document, unconfined). ``mcp`` reads *limited*
-    too, for what an error of its says.
+    too, for what an error of its says, and ``sql``, for its ``url``.
 
     Plugins register themselves in PLUGIN_REGISTRY: a dict from canonical
     lower-case name to a builder callable that takes the per-plugin config
@@ -721,6 +730,8 @@ def build_plugin(
     if plugin_name == "systemone":
         # The one plugin that reads a path the document names.
         return _systemone_mod.build(cfg, limited=limited, confine_to=confine_to)
+    if plugin_name == "sql":
+        return _make_sql(plugins_cfg, limited=limited)
     if plugin_name == "mcp":
         return _build_mcp(cfg, limited=limited)
     if plugin_name == "validate_yaml":

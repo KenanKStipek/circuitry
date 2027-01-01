@@ -116,6 +116,8 @@ class Param:
     #: For a text, an empty list or mapping, ``false`` and 0 are what they are, too:
     #: only an empty text counts as if the parameter weren't there.
     strict: bool = False
+    #: How it is written, for the sentence about a value of another kind.
+    written: str = ""
     #: Whether a list or a mapping can be meant as JSON text here.
     or_json: bool = False
     #: Whether what is in a list can be of any kind.
@@ -177,6 +179,17 @@ class OneOf:
 
 
 @dataclass(frozen=True)
+class Refusal:
+    """Values that the tool takes, but not in the same step."""
+
+    #: Each of them with the values that it is about. The last one is the one
+    #: that the step has to change.
+    when: tuple[When, ...]
+    #: Why, and what to do instead: one or two whole sentences.
+    says: str
+
+
+@dataclass(frozen=True)
 class ToolParams:
     """A tool, and all that a step can give it."""
 
@@ -194,6 +207,7 @@ class ToolParams:
     #: The parameter that chooses the mode.
     mode_param: str = "mode"
     one_of: tuple[OneOf, ...] = ()
+    refusals: tuple[Refusal, ...] = ()
     #: The extra of ``circuitry-cof`` to install.
     extra: str = ""
     #: The programs it runs: the first one that is there.

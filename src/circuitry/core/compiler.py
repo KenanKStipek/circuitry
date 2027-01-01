@@ -2085,6 +2085,21 @@ def _compile_tool(
                 "params",
             )
 
+    if provider.strip().lower() == "sql":
+        from ..plugins.sql import static_param_errors as sql_param_errors
+
+        problems = sql_param_errors(
+            params,
+            has_params_json=params_json is not None,
+            trusted=_current_document_trusted(),
+        )
+        if problems:
+            raise mistake(
+                f"Tool effect '{name}' (sql) at '{effect_path}': " + "; ".join(problems),
+                "invalid-params",
+                "params",
+            )
+
     # The document's trust, whatever the provider: a profile may switch a
     # tool to `http`/`comfyui`/`s3` after this, and a limited document's
     # effect never saves a file that way (#602, #604).

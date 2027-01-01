@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
-from .tool_params import KINDS, NO_DEFAULT, OneOf, Param, ToolParams, When
+from .tool_params import KINDS, NO_DEFAULT, OneOf, Param, Refusal, ToolParams, When
 
 
 def _plain(value: Any) -> Any:
@@ -49,6 +49,8 @@ def _param_json(param: Param) -> dict[str, Any]:
         shown["leaves_out"] = True
     if param.strict:
         shown["strict"] = True
+    if param.written:
+        shown["written"] = param.written
     if param.or_json:
         shown["or_json"] = True
     if param.any_entries:
@@ -76,6 +78,10 @@ def _one_of_json(group: OneOf) -> dict[str, Any]:
     return shown
 
 
+def _refusal_json(refusal: Refusal) -> dict[str, Any]:
+    return {"when": [_when_json(when) for when in refusal.when], "says": refusal.says}
+
+
 def tool_json(table: ToolParams) -> dict[str, Any]:
     """*table* for programs: one tool of ``schema/tool-params.json``."""
     shown: dict[str, Any] = {
@@ -97,6 +103,8 @@ def tool_json(table: ToolParams) -> dict[str, Any]:
     shown["params"] = [_param_json(param) for param in table.params]
     if table.one_of:
         shown["one_of"] = [_one_of_json(group) for group in table.one_of]
+    if table.refusals:
+        shown["refusals"] = [_refusal_json(refusal) for refusal in table.refusals]
     shown["example"] = table.example.strip("\n") + "\n"
     return shown
 
@@ -239,6 +247,8 @@ def together(table: ToolParams) -> list[str]:
                 "all": f"{names} can stand in the same step.",
             }[group.more]
         said.append(where + (text if where else text[0].upper() + text[1:]))
+    # Each sentence says itself what it is about.
+    said += [refusal.says for refusal in table.refusals]
     return said
 
 

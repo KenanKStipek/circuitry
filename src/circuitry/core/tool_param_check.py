@@ -26,7 +26,7 @@ from .document_check import near_miss, only_close_name
 from .document_text import Document
 from .finding import Finding, Rename, Replace
 from .output_limit import MAX_OUTPUT_MB
-from .provider_names import PlacedEffect, placed_effects
+from .provider_names import PlacedEffect, old_tool_names, placed_effects
 
 if TYPE_CHECKING:
     from ..plugins.tool_params import OneOf, Param, ToolParams, When
@@ -136,7 +136,7 @@ def misspelled_params_of_used_documents(
     is_left_out: Callable[[PlacedEffect], bool] = lambda _: False,
 ) -> list[Finding]:
     """The same of every document that *document* uses, itself or through
-    another, each once and with its path. The place is that of the step of
+    another, and the tools there that have another name now, each once and with its path. The place is that of the step of
     *document* that leads there. What a template names isn't known yet. *came_in*
     as in :func:`circuitry.core.cycle_check.iter_use_children`."""
     from ..cli.library_sources import LibraryRegistry, LibrarySourceError
@@ -171,7 +171,8 @@ def misspelled_params_of_used_documents(
             shown = there.path
             if root_folder is not None and shown.is_relative_to(root_folder):
                 shown = shown.relative_to(root_folder)
-            for sentence in misspelled_params(tool_param_findings(child).warnings):
+            said = misspelled_params(tool_param_findings(child).warnings)
+            for sentence in [*said, *old_tool_names(child)]:
                 finding = Finding(f"{shown}: {sentence}", "child-document", own_step)
                 if finding not in found:
                     found.append(finding)
@@ -305,6 +306,8 @@ class _Step:
         for group in self.table.one_of:
             if not self.has_params_json and group.counts_in(mode.name):
                 self._more_than_one(group)
+        if not self.has_params_json:
+            self._not_together(mode)
         return self.found
 
     # The mode
@@ -484,6 +487,17 @@ class _Step:
                 name,
             )
 
+    def _not_together(self, mode: _Mode) -> None:
+        for refusal in self.table.refusals:
+            if all(
+                mode.name in when.values
+                if when.param == self.table.mode_param
+                else self._holds(when)
+                for when in refusal.when
+            ):
+                last = refusal.when[-1].param
+                self._add(f"the tool {self.tool!r}: {refusal.says}", "conflicting-keys", True, last)
+
     # Values
 
     def _value(self, param: Param, value: Any) -> None:
@@ -580,7 +594,10 @@ def _a_kind(param: Param) -> str:
 
 
 def _how_to_write_it(param: Param, kind: str) -> str:
-    """What makes a text of a value of *kind*, for a *param* that takes nothing else."""
+    """What makes a text of a value of *kind*, for a *param* that takes nothing else;
+    or how *param* is written, where its table says it."""
+    if param.written:
+        return f" Write it as {param.written}."
     if kind in ("list", "mapping"):
         return " {from: <path>, as: json} passes it as JSON text." if param.or_json else ""
     if param.takes_only_text:

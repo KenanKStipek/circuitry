@@ -1,0 +1,251 @@
+"""What a step asks of a database, read and looked at before anything is sent,
+and how it is done: the same for every kind, and for the tool ``postgres``."""
+
+from __future__ import annotations
+
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from typing import Any, NamedTuple
+
+from ... import http_conventions
+from ...core.cancellation import get_token
+from ..base import ToolResult, _as_bool
+from .statement import Dialect, Statement, code_alone, read
+
+MODES = ("query", "execute", "transaction")
+
+#: With ``read_only``, a statement begins with one of these, whatever the kind.
+ASKING_WORDS = ("SELECT", "WITH", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN")
+
+#: The tool begins and ends the transaction itself: a statement that does, too,
+#: would end it in the middle, and ``read_only`` with it.
+_TRANSACTION = re.compile(
+    r"""BEGIN(?:;|$|\ (?:TRAN|TRANSACTION|WORK|DEFERRED|IMMEDIATE|EXCLUSIVE|CONCURRENT
+                        |DISTRIBUTED|ISOLATION|READ|NOT|PRIORITY)\b)
+      | (?:COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|XA)\b
+      | (?:START|PREPARE)\ TRANSACTION\b
+      | SAVE\ TRAN
+      | (?:UN)?LOCK\ TABLES\b
+      | SET\ (?:@@)?(?:(?:SESSION|LOCAL|GLOBAL)[ .]\ ?(?:@@)?)?TRANSACTION
+      | SET\ SESSION\ CHARACTERISTICS\b
+      | SET\ [^;]*\b(?:AUTOCOMMIT|IMPLICIT_TRANSACTIONS|(?:DEFAULT_)?TRANSACTION_(?:READ_ONLY|ISOLATION))\b
+    """,
+    re.VERBOSE,
+)
+
+
+class Step(NamedTuple):
+    """One statement of a step, with its values by name."""
+
+    sql: str
+    statement: Statement
+    values: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Job:
+    mode: str
+    steps: tuple[Step, ...]
+    read_only: bool
+    timeout_seconds: int = 300
+
+
+class Ran(NamedTuple):
+    """What one statement gave."""
+
+    rows: list[dict[str, Any]]
+    rowcount: int
+    #: ``None`` for a statement that gives no rows at all.
+    columns: list[str] | None
+
+
+class Session(ABC):
+    """An open connection to a database."""
+
+    @abstractmethod
+    def run(self, step: Step) -> Ran: ...
+
+    @abstractmethod
+    def close(self) -> None: ...
+
+    def begin(self) -> None:  # noqa: B027 - not every database has transactions
+        pass
+
+    def commit(self) -> None:  # noqa: B027
+        pass
+
+    def rollback(self) -> None:  # noqa: B027
+        pass
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self.begin()
+        try:
+            yield
+        except BaseException:
+            with suppress(Exception):
+                self.rollback()
+            raise
+        self.commit()
+
+
+class Failure(NamedTuple):
+    """What a driver's error says."""
+
+    message: str
+    sqlstate: str | None = None
+
+
+def failure_of(exc: BaseException) -> Failure:
+    sqlstate = getattr(exc, "sqlstate", None)
+    said = http_conventions.scrub_embedded_urls(str(exc))
+    return Failure(said, sqlstate if isinstance(sqlstate, str) else None)
+
+
+def mode_of(tool: str, params: Mapping[str, Any]) -> str:
+    mode = str(params.get("mode") or "query").lower()
+    if mode not in MODES:
+        raise ValueError(f"{tool}: unknown mode {mode!r}. Expected one of: {', '.join(MODES)}.")
+    return mode
+
+
+def _statements(
+    tool: str, mode: str, params: Mapping[str, Any]
+) -> list[tuple[str, dict[str, Any] | None]]:
+    """Each statement of the step as it is written, with its values."""
+    if mode != "transaction":
+        sql, bound = params.get("sql"), params.get("params")
+        if not isinstance(sql, str) or not sql.strip():
+            raise ValueError(f"{tool} {mode} requires params['sql'] as a non-empty string.")
+        if bound is not None and not isinstance(bound, dict):
+            raise ValueError(f"{tool} {mode}: params['params'] must be a dict of bound values.")
+        return [(sql, bound)]
+    statements = params.get("statements")
+    if not isinstance(statements, list) or not statements:
+        raise ValueError(f"{tool} transaction requires params['statements'] as a non-empty list.")
+    found = []
+    for index, statement in enumerate(statements):
+        where = f"{tool} transaction: statements[{index}]"
+        if not isinstance(statement, dict):
+            raise ValueError(f"{where} must be an object with 'sql'.")
+        sql, bound = statement.get("sql"), statement.get("params")
+        if not isinstance(sql, str) or not sql.strip():
+            raise ValueError(f"{where} requires 'sql' as a non-empty string.")
+        if bound is not None and not isinstance(bound, dict):
+            raise ValueError(f"{where}['params'] must be a dict.")
+        found.append((sql, bound))
+    return found
+
+
+def refusal_of(
+    statement: Statement, mode: str, *, read_only: bool, asking_words: Sequence[str] = ASKING_WORDS
+) -> str | None:
+    """Why *statement* can't be sent, whatever the database would say to it."""
+    if statement.is_several:
+        return (
+            "there are several statements in one `sql`. Write each one as an entry of "
+            "`statements`, with `mode: transaction`."
+            if mode != "transaction"
+            else "there are several statements in one `sql`. Write an entry for each."
+        )
+    words = statement.words
+    if not words:
+        return "there is no statement in it."
+    if ends := _TRANSACTION.match(words):
+        return (
+            f"`{ends[0].rstrip(';')}` can't be a statement here: the tool begins and ends the "
+            "transaction itself. All statements of `mode: transaction` count, or none does."
+        )
+    first = re.match(r"\w*", words)
+    if read_only and first is not None and first[0] not in asking_words:
+        return (
+            f"with `read_only`, a statement has to begin with a word that asks, and this one "
+            f"begins with `{first[0] or words[:10]}`. It can be one of {', '.join(asking_words)}."
+        )
+    return None
+
+
+def job_of(
+    tool: str,
+    params: Mapping[str, Any],
+    dialect: Dialect,
+    *,
+    refusal: Callable[..., str | None] = refusal_of,
+    reads_names: bool = True,
+    timeout_seconds: int = 300,
+) -> Job:
+    """What the step asks for. Raises ``ValueError`` for what is never sent.
+    Without *reads_names*, the driver looks for the names itself."""
+    mode = mode_of(tool, params)
+    read_only = _as_bool(params.get("read_only"), default=False)
+    steps = []
+    for index, (sql, bound) in enumerate(_statements(tool, mode, params)):
+        where = f"{tool} {mode}: "
+        if mode == "transaction":
+            where += f"statements[{index}]: "
+        try:
+            statement = read(sql, dialect, bound) if reads_names else code_alone(sql, dialect)
+        except ValueError as exc:
+            raise ValueError(where + str(exc)) from None
+        why_not = refusal(statement, mode, read_only=read_only)
+        if why_not is not None:
+            raise ValueError(where + why_not)
+        values = {name: (bound or {})[name] for name in statement.names} if reads_names else bound
+        steps.append(Step(sql, statement, values or {}))
+    return Job(mode, tuple(steps), read_only, timeout_seconds)
+
+
+def run_job(
+    tool: str,
+    job: Job,
+    connect: Callable[[], Session],
+    *,
+    failure: Callable[[BaseException], Failure] = failure_of,
+) -> ToolResult:
+    """Does *job* in one transaction. What the database refuses is a result that
+    isn't ``ok``."""
+
+    def failed(what: str, exc: Exception, *, retryable: bool) -> ToolResult:
+        # A signal that ends the run also ends the statement, as an error.
+        get_token().check()
+        said = failure(exc)
+        return ToolResult(
+            value=None,
+            raw={
+                "mode": job.mode,
+                "sqlstate": said.sqlstate,
+                "retryable": retryable,
+            },
+            stderr=what.format(said.message),
+            ok=False,
+        )
+
+    try:
+        session = connect()
+    except Exception as exc:
+        return failed(cannot_connect(tool) + " ({}).", exc, retryable=True)
+    try:
+        with session.transaction():
+            ran = [session.run(step) for step in job.steps]
+    except Exception as exc:
+        return failed(f"{tool} {job.mode} failed: {{}}", exc, retryable=False)
+    finally:
+        with suppress(Exception):
+            session.close()
+
+    rowcount: Any = [one.rowcount for one in ran]
+    columns: Any = [one.columns for one in ran]
+    value: Any = [one.rows for one in ran]
+    if job.mode != "transaction":
+        [rowcount], [columns], [value] = rowcount, columns, value
+        if job.mode == "execute":
+            value = rowcount
+    return ToolResult(value=value, raw={"mode": job.mode, "rowcount": rowcount, "columns": columns})
+
+
+def cannot_connect(tool: str) -> str:
+    """How an error of *tool* starts when it isn't about the SQL."""
+    return f"{tool}: cannot connect"
