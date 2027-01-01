@@ -35,7 +35,7 @@ from circuitry.adapters.cyberdiner import CyberdinerAdapter
 from circuitry.adapters.scripted import ScriptedAdapter
 from circuitry.api import run_orchestration
 from circuitry.cli.config import CircuitryConfig
-from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.cli.runtime_shim import RunRequest, run, validate
 from circuitry.core.effect_identity import current_call_path
 
 CURATION_DIR = Path("src/circuitry/curation").resolve()
@@ -654,6 +654,47 @@ def test_http_fails_a_404_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "HTTP 404" in fetch["meta"]["error"]
     assert "retries_used" not in fetch["meta"]
     assert "response" not in state["prime"]
+
+
+@pytest.mark.parametrize("answer", ["refund", "refuse"])
+def test_rules_are_proven_and_a_run_keeps_them(tmp_path: Path, answer: str) -> None:
+    document = CURATION_DIR / "learn" / "rules.yml"
+    checked = validate(document)
+    assert checked["ok"] is True, checked["errors"]
+    assert [
+        (rule["rule"], rule["result"], rule["unless_stopped"]) for rule in checked["rules"]
+    ] == [
+        ("pay runs only after approve (value == 'refund')", "holds", False),
+        ("pay runs at most once", "holds", False),
+        ("reply always runs", "holds", True),
+    ]
+    request = RunRequest(
+        orchestration_path=document,
+        state_path=None,
+        out_path=tmp_path / "out.json",
+        dry_run=False,
+        validate_only=False,
+        initial_state={"input": {"order": "A-7"}},
+        answers={"prime.approve": answer},
+    )
+    result = run(request)
+    assert result.ok, result.error
+    prime = result.state["prime"]
+    assert ("pay" in prime["decision"]) is (answer == "refund")
+    assert prime["reply"]["value"] == (
+        f"Your request about order A-7 has been answered: {answer}."
+    )
+
+
+def test_the_rule_of_learn_rules_breaks_as_its_comment_says(tmp_path: Path) -> None:
+    text = (CURATION_DIR / "learn" / "rules.yml").read_text(encoding="utf-8")
+    assert text.count("\nfinally:\n") == 1
+    moved = tmp_path / "rules.yml"
+    moved.write_text(text.replace("\nfinally:\n", "\n"), encoding="utf-8")
+    checked = validate(moved)
+    assert checked["ok"] is False
+    (error,) = checked["errors"]
+    assert "reply always runs" in error and "reply never ran" in error
 
 
 #: A marker in the argv of every server ``learn/service`` starts in these

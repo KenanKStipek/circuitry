@@ -1,0 +1,66 @@
+# Learn: rules
+# What must always or never happen in a run, whatever a model, a person or a
+# program answers. `cof check` proves it: it goes through every way that the
+# document leaves open, and runs nothing.
+#
+#   only_after — pay runs only after approve has ended; with `when`, only if its
+#                last answer was so
+#   at_most    — pay runs so often in a run, and not more, with every attempt of
+#                `retries` counted
+#   always     — reply has run whenever the run ends, also after a failure
+#
+# (The fourth one, `always_after`, is for a lock that has to be released.)
+#
+# `pay` only writes a text here. In a real document it is the tool that sends
+# the money.
+#
+# See what is proven, and run it:
+#   cof check learn/rules
+#   cof run learn/rules -e order=A-1042
+#
+# Break a rule, in a copy (`cof eject learn/rules`): move `reply` from `finally:` to the
+# end of `effects:`, and `cof check` shows the way on which nobody gets a reply.
+#
+# State paths:
+#   prime.approve.value      — refund or refuse
+#   prime.decision.pay.value — what was paid; only there after a refund
+#   prime.reply.value        — the answer to the customer
+
+name: rules
+description: "Three rules that cof check proves before the first run: pay only after somebody has approved it, at most once, and always a reply."
+
+interface:
+  inputs:
+    order:
+      type: string
+      default: A-1042
+      description: The order that somebody wants a refund for.
+
+effects:
+  - type: tool
+    name: approve
+    provider: ask
+    params:
+      question: "Refund order {{input.order}}?"
+      options: [refund, refuse]
+      default: refuse
+
+  - type: if
+    name: decision
+    if:
+      mode: cel
+      expr: "state.prime.approve.value == 'refund'"
+    then:
+      - type: yield
+        name: pay
+        template: "Paid back the money for order {{input.order}}."
+
+finally:
+  - type: yield
+    name: reply
+    template: "Your request about order {{input.order}} has been answered: {{prime.approve.value}}."
+
+rules:
+  - {step: pay, only_after: approve, when: "value == 'refund'"}
+  - {step: pay, at_most: 1}
+  - {step: reply, always: true}

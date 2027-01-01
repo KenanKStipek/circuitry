@@ -169,7 +169,7 @@ subset of the language:
   and the four complexity switches `--scoring`/`--routing`/`--decompose`/
   `--split` (each with its own `--no-...` form). `.toon` documents are
   refused.
-- **The bundled orchestrations.** 26 of the 28 that come with Circuitry use
+- **The bundled orchestrations.** 27 of the 29 that come with Circuitry use
   only what electricity has. `recipes/comic_strip` needs `comfyui`, and
   `learn/surrealdb_roundtrip` needs `surrealdb`.
 - **Library sources.** Fetching a repository (`cof library refresh`), listing

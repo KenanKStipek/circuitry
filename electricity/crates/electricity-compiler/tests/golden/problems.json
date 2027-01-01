@@ -100,6 +100,10 @@
     "problems": []
   },
   {
+    "file": "src/circuitry/curation/learn/rules.yml",
+    "problems": []
+  },
+  {
     "file": "src/circuitry/curation/learn/service.yml",
     "problems": []
   },

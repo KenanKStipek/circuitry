@@ -191,6 +191,14 @@ effects:
         effects:     REQUIRED. A list of effects, executed in order.
         finally:     OPTIONAL. A list of cleanup effects. They run after `effects`
                      ends — on success, failure or cancellation alike.
+        rules:       OPTIONAL. What must always or never happen in a run, whatever the
+                     models and people answer. `cof check` proves each rule, or shows by
+                     which way a run can break it. Each has a step and one of four keys:
+                     - {step: pay, only_after: approve, when: "value == 'yes'"}
+                     - {step: pay, at_most: 1}
+                     - {step: reply, always: true}
+                     - {step: unlock, always_after: lock}
+                     Write one when the human says what must never happen, or always.
         flow:        chain (default, sequential — each effect sees prior outputs)
                      | tree (parallel — all effects see the same input snapshot).
         version:     OPTIONAL. The file's own version, e.g. "1.2.0". Omit it unless the
