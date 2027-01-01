@@ -97,6 +97,8 @@ class _Plan:
             elif node.kind == "run" and not isinstance(step, Step):
                 if what != WELL and node.what != "failed":
                     raise CantBeMade("the outputs of a use")
+                if what != WELL and move.events[0].attempt < step.attempts:
+                    self.unsure.add("a use that is tried again")
             elif node.kind == "open":
                 raise CantBeMade("steps that nobody knows")
             elif node.kind == "begin" and self._is_program(definition):
