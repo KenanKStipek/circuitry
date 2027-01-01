@@ -1182,6 +1182,12 @@ pub fn look_at_all_runs_in(parent: &Path) -> Result<Vec<WaitingRun>, FolderError
     runs_in(parent, |_| {})
 }
 
+/// Whether the run *run_id* has the lock on its folder, as it has until it is gone. On a disk without
+/// locks that isn't known, and then it is so.
+pub fn has_its_lock(parent: &Path, run_id: &str) -> bool {
+    is_held(&parent.join(run_id).join("lock"))
+}
+
 /// What the run has said of itself that goes on with the run *run_id*, or has begun to:
 /// its `run.json`, as long as it is there.
 pub fn went_on_in(parent: &Path, run_id: &str) -> Option<Dict> {
