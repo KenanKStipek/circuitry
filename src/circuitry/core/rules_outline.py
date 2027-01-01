@@ -239,6 +239,8 @@ class _Builder:
         self.rules, self.runtime, self.registry = rules, runtime, registry
         self.file_cache = file_cache
         self.cells: dict[tuple[str, ...], _Cell] = {}
+        #: Where a group or a loop leaves something of its own.
+        self.containers: set[tuple[str, ...]] = set()
         self._children: dict[Any, Any] = {}
         self._expressions: dict[str, _Expression] = {}
         complexity = (runtime or {}).get("complexity")
@@ -270,7 +272,7 @@ class _Builder:
         for loop in place.open_loops:
             if whole[: len(loop)] == loop and all(len(before) < len(loop) for before in direct):
                 return None
-        cell = self.cells.get(whole)
+        cell = self.cells.get(whole) if whole not in self.containers else None
         return None if cell is None or not cell.is_followed else (cell, fields)
 
     def condition(self, expr: str, strict: bool, place: _Place) -> Condition:
@@ -378,6 +380,8 @@ class _Builder:
             for rule in self.rules:
                 if rule.when is not None and rule.roles_of(StepOutline(path, shown))[1]:
                     self._ask_of(rule.when, cell)
+        elif name:
+            self.containers.add(cells)
         number = cell.number if cell is not None else None
         if not getattr(effect, "enabled", True):
             return Off(path, shown, number)
@@ -529,7 +533,7 @@ class _Builder:
             if doc is None or "{{" in (text or ""):
                 return during
             where: tuple[Path | None, Path | None, tuple[Path, ...]] = (
-                None, place.came_in, place.around,
+                place.folder, place.came_in, place.around,
             )  # fmt: skip
             key: Any = id(effect)
         else:
@@ -549,12 +553,14 @@ class _Builder:
         if key not in self._children:
             from ..cli.library_sources import child_confinement_root
 
+            # A document in another one has no folder of its own for the file of a prompt.
+            folder = where[0] if effect.inline is None and effect.inline_document is None else None
             try:
-                root = where[0] and child_confinement_root(
-                    where[0], runtime=self.runtime, came_in=where[1]
+                root = folder and child_confinement_root(
+                    folder, runtime=self.runtime, came_in=where[1]
                 )
                 self._children[key] = compile_orchestration(
-                    orch=doc or {}, document_dir=where[0], confinement_root=root,
+                    orch=doc or {}, document_dir=folder, confinement_root=root,
                     trusted=True, file_cache=self.file_cache,
                 )  # fmt: skip
             except Exception:
@@ -578,7 +584,7 @@ def _options(effect: ToolDefinition) -> list[Any] | None:
     return values
 
 
-def document_outline(
+def _outline(
     root: DynamicDefinition,
     rules: Sequence[Mapping[str, Any]],
     *,
@@ -587,7 +593,7 @@ def document_outline(
     came_in: Path | None = None,
     registry: LibraryRegistry | None = None,
     file_cache: dict[Path, bytes] | None = None,
-) -> tuple[Group, list[Rule]]:
+) -> tuple[Group, list[Rule], _Builder]:
     """The outline of the compiled document *root*, and its *rules*, which are
     those of ``rules:`` and name steps that are there."""
     from .cycle_check import _start
@@ -627,4 +633,10 @@ def document_outline(
         if r.when is not None
         else r
         for r in made
-    ]
+    ], builder
+
+
+def document_outline(
+    root: DynamicDefinition, rules: Sequence[Mapping[str, Any]], **where: Any
+) -> tuple[Group, list[Rule]]:
+    return _outline(root, rules, **where)[:2]

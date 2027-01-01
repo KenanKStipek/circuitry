@@ -258,13 +258,17 @@ class Graph:
         if not roles:
             return to, roles
 
-        def mark(goes_to: int, what: str) -> int:
+        def mark(goes_to: int, what: str, stop: int | None = to.stop) -> int:
             return self._add(
-                Node("mark", effect.path, effect, ok=goes_to, stop=to.stop, roles=roles, what=what)
+                Node("mark", effect.path, effect, ok=goes_to, stop=stop, roles=roles, what=what)
             )
 
         stop = mark(to.stop, "failed") if to.stop is not None else None
         return _Exits(mark(to.ok, "well"), mark(to.failed, "failed"), stop), roles
+
+    def _passed_over(self, effect: Effect, to: _Exits) -> int:
+        """Its question has failed, and the run goes on all the same."""
+        return self._marked(effect, _Exits(to.ok, to.ok, None))[0].failed
 
     def _roles_as_numbers(self, effect: Effect) -> tuple[int, ...]:
         if self.follow_all:
@@ -320,11 +324,13 @@ class Graph:
     def _if(self, effect: If, to: _Exits) -> int:
         inner, roles = self._marked(effect, to)
         other = self._chain(effect.other, inner)
+        failed = inner.failed if effect.on_error == "fail" else self._passed_over(effect, to)
+        if effect.on_error == "continue":
+            failed = self._chain(effect.other, _Exits(failed, inner.failed, inner.stop))
         entry = self._add(
             Node(
                 "if", effect.path, effect, stop=inner.stop,
-                ok=self._chain(effect.then, inner), other=other,
-                failed={"fail": inner.failed, "continue": other}.get(effect.on_error, inner.ok),
+                ok=self._chain(effect.then, inner), other=other, failed=failed,
                 condition=effect.condition,
             )
         )  # fmt: skip
@@ -344,9 +350,10 @@ class Graph:
         empty = tuple((slot, UNSET) for slot in cells)
         unknown = tuple((slot, UNKNOWN) for slot in cells)
         start = unknown if loop.again else empty
-        failed = inner.failed if loop.on_error == "fail" else inner.ok
+        # A pass that fails is no failure of the loop then, but its condition is one.
+        failed = inner.failed if loop.on_error == "fail" else self._passed_over(loop, to)
         if loop.at_once:
-            entry = self._passes(loop, _Exits(inner.ok, failed, inner.stop), cells)
+            entry = self._passes(loop, inner, failed, cells)
             entry = self._set(start, entry)
         else:
             limit = loop.items if loop.items is not None else loop.most
@@ -371,7 +378,7 @@ class Graph:
             entry = self._set((*start, *before) if loop.is_named else before, top)
         return self._begun(loop, entry, roles, to.stop)
 
-    def _passes(self, loop: Loop, to: _Exits, cells: tuple[int, ...]) -> int:
+    def _passes(self, loop: Loop, to: _Exits, too_long: int, cells: tuple[int, ...]) -> int:
         """Passes that run at the same time. They don't see what the others do, so a
         few of them are enough to break a rule in every way that many can: the one
         that runs the step, the one that had ended last before it, and one that
@@ -389,7 +396,8 @@ class Graph:
         own, other = any(role[0] for role in roles), any(role[1] for role in roles)
         tree = self._add(
             Node(
-                "tree", loop.path, loop, ok=to.ok, failed=to.failed, stop=to.stop,
+                "tree", loop.path, loop, ok=to.ok, stop=to.stop,
+                failed=to.failed if loop.on_error == "fail" else to.ok,
                 branches=(body,), at_once=loop.at_once,
                 mixed=frozenset(range(most)) if self._has_order(own, other) else frozenset(),
                 written=((),), what="passes",
@@ -398,7 +406,7 @@ class Graph:
         self.nodes[tree].ok = self._set(tuple((slot, UNKNOWN) for slot in cells), to.ok)
         return self._add(
             Node(
-                "passes", loop.path, loop, ok=tree, failed=to.failed, stop=to.stop, most=most,
+                "passes", loop.path, loop, ok=tree, failed=too_long, stop=to.stop, most=most,
                 other=most if loop.items is not None else 0,
             )
         )  # fmt: skip
@@ -500,7 +508,7 @@ class Graph:
             kills = 0
             used = _bits(node.reads)
             if node.kind == "set":
-                kills = _bits(slot for slot, _ in node.writes)
+                kills = _bits(slot for slot, value in node.writes if value != STALE)
             elif node.writes:  # How often it was tried.
                 used |= _bits(slot for slot, _ in node.writes)
             if node.kind == "loop" and node.slot is not None:

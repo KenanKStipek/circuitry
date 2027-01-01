@@ -31,6 +31,8 @@ class Event(NamedTuple):
     roles: tuple[int, ...]
     value: int = 0
     attempt: int = 1
+    #: Another attempt follows.
+    again: bool = False
 
 
 class Said(NamedTuple):
@@ -133,6 +135,7 @@ class Moves:
         yield Said(at, FAILED, fails.said), (event,), node.failed, then
         if attempt < step.attempts:
             tries = node.writes[0][0]
+            event = event._replace(again=True)
             yield Said(at, FAILED, fails.said), (event,), node.other, _put(known, tries, attempt + 1)
 
     def _outcomes(self, node: Node, known: Known) -> frozenset[str]:
@@ -307,7 +310,8 @@ class Moves:
         if tree.what != "passes":
             wrote: dict[int, set[Any]] = {}
             for n, slots in enumerate(tree.written):
-                if ends[n] != LEFT_OUT:
+                # Those that never began have the ends of the whole run.
+                if branches[n][0] not in self.graph.ends:
                     for slot in slots:
                         wrote.setdefault(slot, set()).add(branches[n][1][slot])
             for slot, values in wrote.items():

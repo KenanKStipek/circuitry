@@ -1,0 +1,435 @@
+"""Made-up documents for the proof of ``rules:`` (#1318), and a run of one of them as a
+way through the model.
+
+Each step is a program that fails or answers by the seed, so a document can be run in
+both engines. What the model has to offer at every moment is what the run did there:
+if it doesn't, the model is wrong, whatever the rules say.
+
+``python -m tests.rules.made_up <first seed> <how many> [<electricity>]`` runs more of them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from circuitry.adapters.base import GenerateResult
+from circuitry.core.compiler import compile_orchestration
+from circuitry.core.rules_outline import _outline
+from circuitry.rules.graph import Graph
+from circuitry.rules.moves import Event, Moves
+from circuitry.rules.proof import BROKEN, HOLDS, prove
+from circuitry.rules.rule import BEGINS, FAILED, WELL, Rule
+
+#: `sh step.sh <step> <how often it fails, of ten>`: what it says, and whether it
+#: fails, depends on the seed and on how often it has run.
+STEP = """\
+echo "B $1" >> "$LOG"
+n=$(grep -cx "B $1" "$LOG")
+h=$(printf '%s' "$SEED $1 $n" | cksum | cut -d ' ' -f 1)
+test $((h % 10)) -ge "$2" || { echo "F $1" >> "$LOG"; exit 1; }
+case $((h / 10 % 3)) in 0) printf a;; 1) printf b;; *) printf c;; esac
+"""
+
+
+class Seen(NamedTuple):
+    """What a run has done: a step has begun, or ended."""
+
+    what: str
+    path: str
+    value: Any = None
+    has_value: bool = False
+
+
+class Case:
+    def __init__(self, seed: int, *, with_models: bool = True) -> None:
+        self.seed = seed
+        self.random = random.Random(seed)
+        self.with_models = with_models
+        self.names = 0
+        self.steps = 0
+        self.answers: dict[str, str] = {}
+        self.files: dict[str, str] = {}
+        effects = self._list(self.random.randint(2, 4), 0, (), [])
+        self.document: dict[str, Any] = {
+            "interface": {"inputs": {"items": {"type": "array"}}},
+            "effects": effects,
+        }
+        if self.random.random() < 0.4:
+            own = [each["name"] for each in effects if "name" in each]
+            self.document["finally"] = self._list(
+                self.random.randint(1, 2), 1, (), [own], _all_of(effects)
+            )
+        self.items = list(range(self.random.randint(0, 3)))
+
+    def _one(self, chance: float) -> bool:
+        return self.random.random() < chance
+
+    def _list(
+        self, count: int, depth: int, path: tuple[str, ...], seen: list[list[str]], body: Any = ()
+    ) -> list[Any]:
+        """*seen*: paths, as an expression reads them there, of steps that came before."""
+        found: list[Any] = []
+        here: list[str] = []
+        for _ in range(count):
+            found.append(self._effect(depth, path, [*seen, here], taken={e.get("name") for e in [*body, *found]}))
+            if "name" in found[-1]:
+                here.append(found[-1]["name"])
+        return found
+
+    def _name(self, taken: set[Any]) -> str:
+        self.names += 1
+        if self._one(0.35) and (free := [n for n in ("p", "q") if n not in taken]):
+            return self.random.choice(free)
+        return f"n{self.names}"
+
+    def _condition(self, seen: list[list[str]], own: Iterable[str] = ()) -> dict[str, Any]:
+        pick = self.random
+        if self.with_models and self._one(0.2):
+            return {"mode": "model", "template": "Yes?"}
+        paths = [*(name for names in seen for name in names), *own, "nothing"]
+        parts = []
+        for _ in range(pick.choice([1, 1, 2])):
+            path = pick.choice(paths[-5:])
+            part = f"state.prime.{path}.value {pick.choice(['==', '!='])} '{pick.choice('ab')}'"
+            parts.append(f"!({part})" if self._one(0.2) else part)
+        return {
+            "mode": "cel", "expr": pick.choice([" && ", " || "]).join(parts),
+            **({"strict": True} if self._one(0.2) else {}),
+        }  # fmt: skip
+
+    def _effect(self, depth: int, path: tuple[str, ...], seen: list[list[str]], taken: set[Any]) -> Any:
+        pick = self.random
+        kinds = ["step"] * (3 + 2 * depth)
+        if depth < 3 and self.steps < 9:
+            kinds += ["group", "group", "if", "if", "loop", "loop", "use"]
+        kind = pick.choice(kinds)
+        name = self._name(taken)
+        if kind == "step":
+            return self._step(name, path)
+        on_error = {"on_error": pick.choice(["skip", "continue"])} if self._one(0.4) else {}
+        count = pick.randint(1, 3 if depth == 0 else 2)
+        if kind == "group":
+            full = ".".join((*path, name))
+            node = {"type": "dynamic", "name": name, **on_error}
+            if self._one(0.5):
+                node["flow"] = "tree"
+                if self._one(0.4):
+                    node["stop_on_error"] = True
+                if self._one(0.4):
+                    node["max_concurrency"] = pick.randint(1, 2)
+            node["effects"] = self._list(count, depth + 1, (*path, name), seen)
+            if self._one(0.4):
+                own = [f"{full}.{each['name']}" for each in node["effects"] if "name" in each]
+                node["finally"] = self._list(
+                    1, depth + 1, (*path, name), [*seen, own], _all_of(node["effects"])
+                )
+            if self._one(0.1):
+                node["enabled"] = False
+            return node
+        if kind == "use":
+            file = f"child{self.names}.yml"
+            inside = self._list(count, depth + 1, (*path, name), [])
+            child: dict[str, Any] = {"effects": inside}
+            if self._one(0.4):
+                child["finally"] = self._list(1, depth + 1, (*path, name), [], _all_of(inside))
+            node = {"type": "use", "name": name, **on_error}
+            if self._one(0.5):
+                node["inline"] = json.dumps(child)
+            else:
+                self.files[file] = json.dumps(child)
+                node["path"] = file
+            if self._one(0.4):
+                node["retries"] = {"max_attempts": 2, "backoff_ms": 0}
+            return node
+        has_name = self._one(0.5)
+        named = {"name": name} if has_name else {}
+        inner = (*path, name) if has_name else path
+        if kind == "if":
+            return {
+                "type": "if", **named, **on_error, "if": self._condition(seen),
+                "then": self._list(count, depth + 1, inner, seen),
+                **({"else": self._list(1, depth + 1, inner, seen)} if self._one(0.6) else {}),
+            }  # fmt: skip
+        body = self._list(count, depth + 1, inner, seen)
+        node = {"type": "loop", **named, "body": body}
+        if self._one(0.5):
+            node["on_error"] = pick.choice(["break", "continue"])
+        if self._one(0.5):
+            own = [each["name"] for each in body if "name" in each]
+            node["while"] = self._condition(seen, [*own, *own, *own])
+            node["max_iterations"] = pick.randint(1, 3)
+            if self._one(0.3):
+                node["min_iterations"] = 1
+        else:
+            node["each"] = {"in": "input.items", "as": "item"}
+            node["max_iterations"] = pick.randint(2, 3)
+            if self._one(0.5):
+                node["flow"] = "tree"
+                if self._one(0.3):
+                    node["max_concurrency"] = pick.randint(1, 2)
+            if self._one(0.3):
+                node["each"]["truncate"] = True
+        return node
+
+    def _step(self, name: str, path: tuple[str, ...]) -> Any:
+        pick = self.random
+        self.steps += 1
+        full = ".".join((*path, name))
+        if self._one(0.1):
+            return {"type": "yield", "name": name, "template": pick.choice("ab")}
+        node: dict[str, Any] = {"type": "tool", "name": name}
+        node.update(
+            provider="shell",
+            params={
+                "command": "sh", "args": ["step.sh", full, str(pick.choice([0, 1, 2, 4, 9]))],
+                "allowed_commands": ["sh"],
+            },
+        )
+        if self._one(0.3):
+            node["retries"] = {"max_attempts": pick.randint(2, 3), "backoff_ms": 0}
+        if self._one(0.3):
+            node["on_error"] = pick.choice(["skip", "continue"])
+        if self._one(0.25):
+            node["expect"] = f"value {pick.choice(['==', '!='])} '{pick.choice('ab')}'"
+        if self._one(0.07):
+            node["enabled"] = False
+        return node
+
+    def rules(self) -> list[dict[str, Any]]:
+        """Rules about the steps that the document has most of."""
+        pick, names = self.random, ["p", "q", *(f"n{n}" for n in range(1, self.names + 1))]
+        text = json.dumps([self.document, self.files]).replace("\\", "")
+        names = [name for name in names if f'"name": "{name}"' in text]
+        made = []
+        for _ in range(4):
+            step, other = pick.choice(names), pick.choice(names)
+            made.append(
+                {"step": step}
+                | pick.choice(
+                    [
+                        {"only_after": other},
+                        {"only_after": other, "when": f"value {pick.choice(['==', '!='])} 'a'"},
+                        {"at_most": pick.randint(1, 3)},
+                        {"always": True},
+                        {"always_after": other},
+                    ]
+                )
+            )
+        return made
+
+    def write(self, folder: Path) -> Path:
+        (folder / "step.sh").write_text(STEP)
+        for name, text in self.files.items():
+            (folder / name).write_text(text)
+        (folder / "doc.yml").write_text(json.dumps(self.document))
+        (folder / "log").write_text("")
+        return folder / "doc.yml"
+
+
+def _all_of(effects: list[Any]) -> list[Any]:
+    """*effects* with those of containers without a name, whose names count with theirs."""
+    found = []
+    for effect in effects:
+        found.append(effect)
+        if "name" not in effect:
+            for key in ("then", "else", "body"):
+                found += _all_of(effect.get(key, []))
+    return found
+
+
+class _Model:
+    """Says yes or no, or nothing that can be read, by the seed."""
+
+    name = "ollama"
+
+    def __init__(self, seed: int) -> None:
+        self.random = random.Random(seed)
+
+    def generate(self, *args: Any, **kwargs: Any) -> GenerateResult:
+        text = self.random.choice(["yes", "no", "yes", "no", "perhaps"])
+        return GenerateResult(text=text, raw={}, tokens_sent=1, tokens_received=1)
+
+
+def plain(path: str) -> str:
+    return ".".join(
+        name for name in path.split(".")[1:] if re.fullmatch(r"iter_\d+", name) is None
+    )
+
+
+def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
+    from circuitry.cli.runtime_shim import RunRequest, run
+
+    seen: list[Seen] = []
+
+    def ended(path: str, node: dict[str, Any]) -> None:
+        is_ok = not (node.get("meta") or {}).get("error")
+        seen.append(Seen(WELL if is_ok else FAILED, plain(path), node.get("value"), True))
+
+    result = run(
+        RunRequest(
+            orchestration_path=document, state_path=None, out_path=None, dry_run=False,
+            validate_only=False, initial_state={"input": {"items": case.items}},
+            effect_start_observer=lambda path, _node: seen.append(Seen(BEGINS, plain(path))),
+            effect_observer=ended, adapter=_Model(case.seed),
+            skip_preflight=True,
+        )
+    )
+    assert result.began, f"it didn't begin: {result.error}"
+    return [each for each in seen if each.path], result.ok
+
+
+def run_in_electricity(binary: str, case: Case, document: Path) -> tuple[list[Seen], bool]:
+    folder = document.parent
+    events = folder / "events.jsonl"
+    done = subprocess.run(
+        [binary, "run", str(document), "--events", str(events), "--input",
+         f"items={json.dumps(case.items)}"],
+        cwd=folder, env=dict(os.environ), capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+    seen = []
+    for line in events.read_text().splitlines():
+        event = json.loads(line)
+        if event["ev"] == "start":
+            seen.append(Seen(BEGINS, plain(event["path"])))
+        elif event["ev"] == "end":
+            seen.append(Seen(WELL if event["ok"] else FAILED, plain(event["path"])))
+    return [each for each in seen if each.path], done.returncode == 0
+
+
+def outline_of(document: Path, rules: list[dict[str, Any]]) -> Any:
+    orch = json.loads(document.read_text())
+    root = compile_orchestration(
+        orch=orch, document_dir=document.parent, confinement_root=document.parent, trusted=True
+    )
+    return _outline(root, rules, root_path=document)
+
+
+def _is_hidden(event: Event) -> bool:
+    return not event.step.path or event.again or (event.what == BEGINS and event.attempt > 1)
+
+
+def why_not_offered(document: Path, seen: list[Seen], is_ok: bool) -> str | None:
+    """Where the model doesn't offer what the run did, or None if it always does."""
+    root, _, builder = outline_of(document, [])
+    cells = {cell.number: cell for cell in builder.cells.values()}
+    moves = Moves(Graph(root, None, passes=8, follow_all=True))
+
+    def closed(states: set[Any]) -> set[Any]:
+        """With all that can come of them without anything to be seen."""
+        found, todo = set(states), list(states)
+        while todo:
+            state, events = todo.pop()
+            if events and not _is_hidden(events[0]):
+                continue
+            after = [(state, events[1:])] if events else [(m.to, m.events) for m in moves.after(state)]
+            for each in after:
+                if each not in found:
+                    found.add(each)
+                    todo.append(each)
+            assert len(found) < 200_000, "too many states"
+        return found
+
+    def fits(event: Event, each: Seen) -> bool:
+        if (event.what, event.step.path) != (each.what, each.path):
+            return False
+        cell = cells.get(getattr(event.step, "cell", None))
+        if each.what != WELL or not each.has_value or cell is None:
+            return True
+        return cell.answers(each.value) == cell.answers(cell.values[event.value])
+
+    states = closed({(moves.start, ())})
+    for n, each in enumerate(seen):
+        offered = {events[0] for _, events in states if events and not _is_hidden(events[0])}
+        states = closed(
+            {(at, events[1:]) for at, events in states
+             if events and not _is_hidden(events[0]) and fits(events[0], each)}
+        )  # fmt: skip
+        if not states:
+            could = sorted({(event.what, event.step.path) for event in offered})
+            return f"event {n}, {each}, isn't among {could} after {seen[:n]}"
+    end = "well" if is_ok else "failed"
+    if not any(moves.ended(state) == end and not events for state, events in states):
+        return f"it can't end {end} after {seen}"
+    return None
+
+
+def breaks(rule: Rule, seen: list[Seen], log: list[str], when: Any) -> bool:
+    """Whether the run has broken *rule*."""
+    if rule.at_most is not None:
+        ran = [line[2:] for line in log if line.startswith("B ")]
+        programs = sum(path.rpartition(".")[2] == rule.step for path in ran)
+        begun = sum(e.what == BEGINS and e.path.rpartition(".")[2] == rule.step for e in seen)
+        return max(programs, begun) > rule.at_most
+    now = rule.start
+    for each in seen:
+        for role, name in enumerate((rule.step, rule.other)):
+            if each.path.rpartition(".")[2] == name:
+                is_met = rule.when is None or not each.has_value or when(rule.when, each.value)
+                now, is_broken = rule.sees(now, role, each.what, is_met)
+                if is_broken:
+                    return True
+    return rule.is_broken_at_the_end(now)
+
+
+def _when(expr: str, value: Any) -> bool:
+    from circuitry.core.cel_eval import evaluate_cel_names
+
+    return evaluate_cel_names(expr, {"value": value}) is True
+
+
+def look_at(seed: int, folder: Path, electricity: str | None = None) -> str:
+    """Runs the document of *seed*. What the run did has to be a way through the
+    model, and no rule that holds can be broken by it."""
+    case = Case(seed, with_models=electricity is None)
+    document = case.write(folder)
+    log = folder / "log"
+    before = {key: os.environ.get(key) for key in ("SEED", "LOG")}
+    os.environ.update(SEED=str(seed), LOG=str(log))
+    there = os.getcwd()
+    os.chdir(folder)
+    try:
+        if electricity is None:
+            seen, is_ok = run_in_cof(case, document)
+        else:
+            seen, is_ok = run_in_electricity(electricity, case, document)
+    finally:
+        os.chdir(there)
+        for key, old in before.items():
+            os.environ.pop(key) if old is None else os.environ.update({key: old})
+    problem = why_not_offered(document, seen, is_ok)
+    assert problem is None, f"seed {seed}: {problem}\n{json.dumps(case.document)}\n{case.files}"
+    root, rules, _ = outline_of(document, case.rules())
+    verdicts = prove(root, rules)
+    for verdict in verdicts:
+        if verdict.result == HOLDS:
+            assert not breaks(verdict.rule, seen, log.read_text().splitlines(), _when), (
+                f"seed {seed}: {verdict.rule} is broken\n{seen}\n{json.dumps(case.document)}\n{case.files}"
+            )
+    return "".join({HOLDS: "h", BROKEN: "b"}.get(verdict.result, "u") for verdict in verdicts) + (
+        "+" if seen else "-"
+    )
+
+
+if __name__ == "__main__":
+    first, count = int(sys.argv[1]), int(sys.argv[2])
+    results = ""
+    bad = 0
+    for number in range(first, first + count):
+        with tempfile.TemporaryDirectory() as made:
+            try:
+                results += look_at(number, Path(made).resolve(), *sys.argv[3:4])
+            except AssertionError as problem:
+                bad += 1
+                print(str(problem)[:2500], "\n")
+                if bad > 4:
+                    break
+    print({each: results.count(each) for each in sorted(set(results))}, bad, "bad")
