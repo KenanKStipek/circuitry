@@ -7,6 +7,7 @@ import datetime
 import decimal
 import json
 import uuid
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 
@@ -33,9 +34,15 @@ def jsonable(value: Any) -> Any:
     return str(value)
 
 
-def rows_of(columns: list[str], rows: Any) -> list[dict[str, Any]]:
+def named(columns: list[str], rows: Iterable[Any]) -> Iterator[dict[str, Any]]:
     """*rows*, each of them by the names of its *columns*."""
-    return [dict(zip(columns, map(jsonable, row), strict=True)) for row in rows]
+    for row in rows:
+        yield dict(zip(columns, map(jsonable, row), strict=True))
+
+
+def size_of(row: dict[str, Any]) -> int:
+    """The bytes of *row* in a list of rows, as JSON text in UTF-8."""
+    return len(json.dumps(row, ensure_ascii=False).encode("utf-8", "replace")) + len(", ")
 
 
 def json_text(value: dict[Any, Any] | list[Any]) -> str:

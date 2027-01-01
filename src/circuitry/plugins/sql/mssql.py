@@ -24,7 +24,7 @@ from .job import (
 )
 from .kind import Address, Place, ServerKind, milliseconds_for, refuse_unencrypted
 from .statement import Dialect, Statement
-from .values import rows_of, without_mappings
+from .values import without_mappings
 
 #: One ``key=value`` of an address in Microsoft's own form.
 _PAIR = re.compile(r"\s*([^=;]+?)\s*=\s*(?:\{((?:[^}]|\}\})*)\}|([^;]*?))\s*(?:;|$)")
@@ -87,7 +87,7 @@ class _Session(Session):
             return Ran([], cursor.rowcount, None)
         columns = [str(column[0]) for column in cursor.description]
         at_once = max(1, min(ROWS_AT_ONCE, _VALUES_AT_ONCE // len(columns)))
-        rows = rows_of(columns, in_parts(cursor.fetchmany, self._deadline, at_once))
+        rows = self.rows_of(columns, in_parts(cursor.fetchmany, self._deadline, at_once))
         return Ran(rows, len(rows), columns)
 
     def close(self) -> None:

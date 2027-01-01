@@ -24,7 +24,7 @@ from .job import (
 )
 from .kind import Kind, Place, file_to_open
 from .statement import Dialect, Statement
-from .values import rows_of, without_mappings
+from .values import without_mappings
 
 #: What ``PRAGMA`` can ask for. The first ones take the name of a table; the
 #: others would set something if they had a value.
@@ -101,7 +101,7 @@ class _Session(Session):
         if cursor.description is None:
             return Ran([], cursor.rowcount, None)
         columns = [str(column[0]) for column in cursor.description]
-        rows = rows_of(columns, cursor.fetchall())
+        rows = self.rows_of(columns, cursor)
         return Ran(rows, cursor.rowcount if cursor.rowcount >= 0 else len(rows), columns)
 
     def commit(self) -> None:

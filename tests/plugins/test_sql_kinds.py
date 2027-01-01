@@ -33,6 +33,12 @@ from urllib.parse import urlsplit
 import pytest
 
 from circuitry.core.cancellation import RunCancelledBySignal, get_token
+from circuitry.core.output_limit import (
+    BYTES_PER_MB,
+    OutputLimit,
+    OutputLimitExceeded,
+    output_limited_to,
+)
 from circuitry.plugins.base import ToolResult
 from circuitry.plugins.factory import build_plugin
 from circuitry.plugins.sql import KINDS, make_plugin
@@ -59,6 +65,8 @@ class Here:
     #: are wide, so that they are sent, and few, so that they never fill the memory, not
     #: even where nothing ends the statement.
     endless: str = ""
+    #: What an INSERT has in the middle and at its end to give back what it wrote.
+    gives_back: tuple[str, str] | None = None
     #: What can be in a row beside texts and numbers, and how it has to come.
     row: str = ""
     comes_as: dict[str, Any] = field(default_factory=dict)
@@ -68,6 +76,7 @@ class Here:
     text: str = "VARCHAR(200)"
 
 
+RETURNING = ("", " RETURNING id, name")
 POSTGRES_ROW = (
     "SELECT CAST('10.10' AS DECIMAL(9,2)) AS n, DATE '2026-01-02' AS d, "
     "TIMESTAMP '2026-01-02 03:04:05' AS t, TIMESTAMPTZ '2026-01-02 03:04:05+01' AS z, "
@@ -97,6 +106,7 @@ PLACES: dict[str, Here] = {
         {"sslmode": "prefer", "allow_insecure": True},
         sees_itself="SELECT query AS seen, %(v)s::text AS v FROM pg_stat_activity WHERE pid = pg_backend_pid()",
         slow="SELECT pg_sleep(5)",
+        gives_back=RETURNING,
         endless="SELECT repeat('x', 2000) AS t, pg_sleep(0.01)::text AS s FROM generate_series(1, 1000000)",
         row=POSTGRES_ROW + "CAST('ab' AS BYTEA) AS b, '{\"k\": [1.50]}'::jsonb AS j",
         comes_as=ROW | {"j": {"k": [1.5]}},
@@ -104,6 +114,7 @@ PLACES: dict[str, Here] = {
     ),
     "sqlite": Here(
         "sqlite",
+        gives_back=RETURNING,
         slow="WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) SELECT count(*) FROM a",
         endless=(
             "WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) "
@@ -115,14 +126,15 @@ PLACES: dict[str, Here] = {
     ),
     "duckdb": Here(
         "duckdb",
+        gives_back=RETURNING,
         slow="SELECT count(*) FROM range(1000000000000) a, range(1000) b",
-        endless="SELECT repeat('x', 2000) AS t FROM range(1000000000000000) a WHERE a.range % 10000000 = 0",
+        endless="SELECT repeat('x', 2000) AS t FROM range(1000000000000000) a WHERE a.range % 2500000 = 0",
         row=POSTGRES_ROW + "CAST('ab' AS BLOB) AS b, {'k': [1.50]} AS j",
         comes_as=ROW | {"j": {"k": ["1.50"]}},
         json_entry="(%(j)s::JSON)->'$.k[1]'",
     ),
     "mysql": MYSQL,
-    "mariadb": Here(**{**MYSQL.__dict__, "variable": "MARIADB_URL"}),
+    "mariadb": Here(**{**MYSQL.__dict__, "variable": "MARIADB_URL", "gives_back": RETURNING}),
     "mssql": Here(
         "mssql",
         "MSSQL_URL",
@@ -144,6 +156,7 @@ PLACES: dict[str, Here] = {
         comes_as=ROW,
         json_entry="JSON_VALUE(%(j)s, '$.k[1]')",
         text="NVARCHAR(200)",
+        gives_back=(" OUTPUT inserted.id, inserted.name", ""),
     ),
     "clickhouse": Here(
         "clickhouse",
@@ -518,6 +531,59 @@ def test_the_rows_of_a_statement_have_the_limit_of_the_step_too(database: Databa
     assert time.monotonic() - before < 15
     assert not result.ok
     assert "timeout" in (result.stderr or "")
+
+
+def _of(what: int) -> OutputLimit:
+    return OutputLimit(what / BYTES_PER_MB)
+
+
+@pytest.fixture
+def full_table(database: Database, table: str) -> str:
+    """With more rows than a driver is asked for at once."""
+    rows = ", ".join(f"({number}, 'ü{'x' * 150}')" for number in range(250))
+    added = database.run(f"INSERT INTO {table} (id, name) VALUES {rows}", mode="execute")
+    assert added.ok, added.stderr
+    return table
+
+
+def test_rows_have_the_limit_for_one_step(database: Database, full_table: str) -> None:
+    ask = f"SELECT id, name FROM {full_table} ORDER BY id"
+    rows = database.run(ask).value
+    size = len(json.dumps(rows, ensure_ascii=False).encode())
+    assert len(rows) == 250
+    with output_limited_to(_of(size)):
+        assert database.run(ask).value == rows
+    with output_limited_to(_of(size - 1)):
+        with pytest.raises(OutputLimitExceeded, match=r"^the rows have more than .* MB, the limit for one step"):
+            database.run(ask)
+        assert database.run(ask, mode="execute").ok, "it brings no rows back"
+    if _has_transactions(database):
+        with output_limited_to(_of(2 * size - 1)), pytest.raises(OutputLimitExceeded):
+            database.run(mode="transaction", statements=[{"sql": ask}, {"sql": ask}])
+        with output_limited_to(_of(2 * size)):
+            assert database.run(mode="transaction", statements=[{"sql": ask}, {"sql": ask}]).value == [rows, rows]
+
+
+def test_rows_that_never_end_stop_at_the_limit_for_one_step(database: Database) -> None:
+    if database.here.kind in ("postgres", "clickhouse"):
+        pytest.skip("its driver reads all rows before it gives the first one")
+    before = time.monotonic()
+    with output_limited_to(_of(10_000)), pytest.raises(OutputLimitExceeded):
+        database.run(database.here.endless, timeout=40)
+    assert time.monotonic() - before < 30
+
+
+def test_a_write_that_gives_back_too_much_doesnt_count(database: Database, full_table: str) -> None:
+    if database.here.gives_back is None:
+        pytest.skip("a write gives nothing back there")
+    middle, end = database.here.gives_back
+    add = f"INSERT INTO {full_table} (id, name){middle} SELECT id + 1000, name FROM {full_table}{end}"
+    for how in ({"sql": add}, {"mode": "transaction", "statements": [{"sql": add}]}):
+        with output_limited_to(_of(10_000)), pytest.raises(OutputLimitExceeded):
+            database.run(**how)
+        assert database.ask(f"SELECT COUNT(*) AS n FROM {full_table}") == 250
+    assert database.run(add).raw["rowcount"] == 250
+    assert database.ask(f"SELECT COUNT(*) AS n FROM {full_table}") == 500
 
 
 def test_an_error_after_the_first_rows_is_one(database: Database) -> None:

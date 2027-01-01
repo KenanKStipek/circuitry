@@ -197,7 +197,10 @@ class PostgresSession(Session):
             cursor.execute(text, values)
             if cursor.description is None:
                 return Ran([], cursor.rowcount, None)
-            rows = [{str(k): jsonable(v) for k, v in row.items()} for row in cursor.fetchall()]
+            rows = [
+                self.counted({str(k): jsonable(v) for k, v in row.items()})
+                for row in cursor.fetchall()
+            ]
             return Ran(rows, cursor.rowcount, [column.name for column in cursor.description])
 
     def _refuse_several(self, text: str) -> None:

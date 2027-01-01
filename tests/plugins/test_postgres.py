@@ -21,6 +21,7 @@ import pytest
 
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.core.output_limit import OutputLimit, output_limited_to
 from circuitry.plugins import build_plugin
 from circuitry.plugins.postgres import PostgresPlugin
 
@@ -264,6 +265,14 @@ def test_transaction_rolls_back_on_its_second_statement(fake_db: FakeDb) -> None
 # --------------------------------------------------------------------------
 # Type conversion
 # --------------------------------------------------------------------------
+
+
+def test_its_rows_have_no_limit(fake_db: FakeDb) -> None:
+    """As before. `sql`, its new name, has the one for a step."""
+    fake_db.script = [([{"a": "x" * 1000}], 1, ["a"])]
+    with output_limited_to(OutputLimit(0.0001)):
+        result = _plugin().execute(params={"sql": "SELECT a FROM t"})
+    assert result.value == [{"a": "x" * 1000}]
 
 
 def test_row_values_are_converted_to_json_safe_types(fake_db: FakeDb) -> None:

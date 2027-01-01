@@ -18,6 +18,7 @@ from contextlib import suppress
 from functools import partial
 from typing import Any, ClassVar
 
+from ...core.output_limit import OutputLimitExceeded
 from .job import (
     TOOK_TOO_LONG,
     Failure,
@@ -32,7 +33,7 @@ from .job import (
 )
 from .kind import Place, ServerKind, milliseconds_for, refuse_unencrypted
 from .statement import RUNS_WHAT_IT_EXPLAINS, Dialect, Statement
-from .values import rows_of, without_mappings
+from .values import without_mappings
 
 #: The number that MySQL has for its type JSON.
 _JSON = 245
@@ -145,6 +146,8 @@ class _Session(Session):
         try:
             with interrupted_in_time(self._end_the_statement, deadline):
                 ran = self._run(text, values, deadline)
+        except OutputLimitExceeded:
+            raise
         except Exception as exc:
             if self._was_ended:
                 raise TimeoutError(TOOK_TOO_LONG) from exc
@@ -195,7 +198,7 @@ class _Session(Session):
         read = [_from_json if column[1] == _JSON else _value for column in cursor.description]
         # Not `fetchall`: an error after the first row is one more row to it, and then it
         # waits for an end that never comes.
-        rows = rows_of(
+        rows = self.rows_of(
             columns,
             (
                 [take(value) for take, value in zip(read, row, strict=True)]

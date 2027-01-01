@@ -22,6 +22,7 @@ This is the old name of [`sql`](sql.md) with `kind: postgres`. It goes on workin
 | a `%` that is only a sign, as in `LIKE 'a%'` | has to be written `%%` | is a `%` |
 | `%%` in a step without `params` | is one `%` | stays as it is |
 | how long a statement may take | as long as it wants, without `statement_timeout_ms` | as long as the step, without `statement_timeout_ms` |
+| how much the rows may have | as much as they want | [10 MB](sql.md#results), without `max_output_mb` |
 | a second database | no | `url: {env: SHOP_DB}` |
 | an error begins with | `postgres:` | `sql:` |
 

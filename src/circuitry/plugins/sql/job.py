@@ -7,15 +7,17 @@ import re
 import threading
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from ... import http_conventions
 from ...core.cancellation import get_token
+from ...core.output_limit import OutputLimit, OutputLimitExceeded, step_output_limit
 from ..base import ToolResult, _as_bool
 from .statement import Dialect, Statement, code_alone, read
+from .values import named, size_of
 
 MODES = ("query", "execute", "transaction")
 
@@ -70,6 +72,22 @@ class Ran(NamedTuple):
 
 class Session(ABC):
     """An open connection to a database."""
+
+    #: What the rows of the whole step may have, as JSON text, and what they have so far.
+    limit: OutputLimit | None = None
+    _brought_back = 0
+
+    def rows_of(self, columns: list[str], rows: Iterable[Any]) -> list[dict[str, Any]]:
+        """*rows*, each of them by the names of its *columns*. Ends with the one that goes
+        over the limit, so hand them over as they come."""
+        return [self.counted(row) for row in named(columns, rows)]
+
+    def counted(self, row: dict[str, Any]) -> dict[str, Any]:
+        if self.limit is not None:
+            self._brought_back += size_of(row)
+            if self._brought_back > self.limit.max_bytes:
+                raise OutputLimitExceeded("the rows have", self.limit)
+        return row
 
     @abstractmethod
     def run(self, step: Step) -> Ran: ...
@@ -258,9 +276,11 @@ def run_job(
     connect: Callable[[], Session],
     *,
     failure: Callable[[BaseException], Failure] = failure_of,
+    has_limit: bool = True,
 ) -> ToolResult:
     """Does *job* in one transaction. What the database refuses is a result that
-    isn't ``ok``."""
+    isn't ``ok``. With *has_limit*, rows over the limit for one step are an error, and
+    nothing of the transaction counts."""
 
     def failed(what: str, exc: Exception, *, retryable: bool) -> ToolResult:
         # A signal that ends the run also ends the statement, as an error.
@@ -281,9 +301,13 @@ def run_job(
         session = connect()
     except Exception as exc:
         return failed(cannot_connect(tool) + " ({}).", exc, retryable=True)
+    if has_limit and job.mode != "execute":  # Which brings no rows back.
+        session.limit = step_output_limit()
     try:
         with session.transaction():
             ran = [session.run(step) for step in job.steps]
+    except OutputLimitExceeded:
+        raise
     except Exception as exc:
         return failed(f"{tool} {job.mode} failed: {{}}", exc, retryable=False)
     finally:

@@ -29,6 +29,7 @@ from circuitry.cli.allowlist import document_capabilities
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import RunRequest, run, validate
 from circuitry.core.compiler import compile_orchestration
+from circuitry.core.prompt import RetryPolicyDef
 from circuitry.core.store.store import Store
 from circuitry.core.tool import ToolDefinition, ToolRuntime
 from circuitry.plugins.base import ToolResult
@@ -808,6 +809,37 @@ def test_a_write_waits_for_a_step_that_still_reads(shop: Path) -> None:
     reader.close()
     assert "something else has the file" in (result.stderr or "")
     assert execute({**SHOP, "sql": "SELECT count(*) AS n FROM o"}).value == [{"n": 3}]
+
+
+# The limit for one step
+
+
+@pytest.mark.parametrize(
+    ("params", "config"), [({"max_output_mb": 0.5}, {}), ({}, {"sql": {"max_output_mb": 0.5}})]
+)
+def test_a_step_with_too_many_rows_fails_and_isnt_tried_again(
+    params: dict[str, Any], config: dict[str, Any], shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    kind = type(KINDS["sqlite"])
+    connect = kind.connect
+    monkeypatch.setattr(kind, "connect", lambda *given: calls.append(1) or connect(*given))
+    store = Store(state={})
+    sql = "INSERT INTO o (who) VALUES (printf('%.*c', %(n)s, 'x')) RETURNING who"
+    definition = ToolDefinition(
+        name="a",
+        provider="sql",
+        params={**SHOP, "sql": sql, "params": {"n": 600_000}, **params},
+        on_error="continue",
+        retries=RetryPolicyDef(max_attempts=3, backoff_ms=1),
+    )
+    ToolRuntime(definition, runtime_config={"plugins": config}).execute(store=store, ctx={})
+    step = store.state["a"]
+    assert step["value"] is None
+    assert step["meta"]["error"].startswith("the rows have more than 0.5 MB, the limit for one step. ")
+    assert step["meta"]["error"].endswith("raise the limit with params.max_output_mb.")
+    assert calls == [1]
+    assert execute({**SHOP, "sql": "SELECT count(*) AS n FROM o"}).value == [{"n": 2}]
 
 
 # DuckDB

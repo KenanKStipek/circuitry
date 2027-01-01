@@ -32,7 +32,7 @@ from .kind import (
     refuse_unencrypted,
 )
 from .statement import Dialect
-from .values import rows_of, without_mappings
+from .values import without_mappings
 
 #: The number of an error of the server.
 _TIMEOUT_EXCEEDED = 159
@@ -91,7 +91,7 @@ class _Session(Session):
                 # Without a row it doesn't say how they are called.
                 described = self._client.query(f"DESCRIBE ({text.rstrip().rstrip(';')}\n)", **given)
                 columns = [str(row[0]) for row in described.result_rows]
-            return Ran(rows_of(columns, rows), len(rows), columns)
+            return Ran(self.rows_of(columns, rows), len(rows), columns)
         done = self._client.command(text, **given)
         summary = getattr(done, "summary", None)
         written = summary.get("written_rows") if isinstance(summary, Mapping) else None

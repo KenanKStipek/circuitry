@@ -140,7 +140,7 @@ class PostgresPlugin:
                 psycopg, connection, read_only=job.read_only, passes_names_on=True
             )
 
-        return run_job(self.name, job, connect)
+        return run_job(self.name, job, connect, has_limit=False)
 
     def _probe_host_port(self) -> tuple[str, int]:
         """The ``(host, port)`` ``check()`` probes — resolved the same way

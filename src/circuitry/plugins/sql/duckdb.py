@@ -20,11 +20,12 @@ from .job import (
     Session,
     Step,
     failure_of,
+    in_parts,
     interrupted_in_time,
 )
 from .kind import Kind, Place, file_to_open
 from .statement import RUNS_WHAT_IT_EXPLAINS, Dialect, Statement
-from .values import rows_of, without_mappings
+from .values import without_mappings
 
 #: DuckDB opens a file once in a process: a step that only reads it and one that
 #: writes, at the same time, would fail. So the steps on one file take turns.
@@ -98,19 +99,23 @@ class _Session(Session):
         if self._read_only and any(one.type not in (types.SELECT, types.EXPLAIN) for one in found):
             # A connection that only reads still writes files: `COPY ... TO`.
             raise ValueError("with `read_only`, a statement can only ask, and this one does something else")
+        expected = {kind for one in found for kind in one.expected_result_type}
+        results = self._duckdb.ExpectedResultType
         connection = self._connection
         with interrupted_in_time(connection.interrupt, self._deadline):
             connection.execute(text, values) if values else connection.execute(text)
             columns = [str(column[0]) for column in connection.description or ()]
-            rows = connection.fetchall() if columns else []
-        expected = {kind for one in found for kind in one.expected_result_type}
-        results = self._duckdb.ExpectedResultType
-        if expected == {results.NOTHING}:
-            return Ran([], -1, None)
-        changes = results.CHANGED_ROWS in expected
-        if changes and columns == ["Count"] and "RETURNING" not in step.statement.words:
-            return Ran([], rows[0][0] if rows else -1, None)
-        return Ran(rows_of(columns, rows), len(rows), columns)
+            is_count = (
+                results.CHANGED_ROWS in expected
+                and columns == ["Count"]
+                and "RETURNING" not in step.statement.words
+            )
+            if is_count or expected == {results.NOTHING}:
+                told = connection.fetchall() if columns else []
+                return Ran([], told[0][0] if is_count and told else -1, None)
+            parts = in_parts(connection.fetchmany, self._deadline) if columns else ()
+            rows = self.rows_of(columns, parts)
+        return Ran(rows, len(rows), columns)
 
     def close(self) -> None:
         try:
