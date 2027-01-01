@@ -23,6 +23,7 @@ from circuitry.core.store import (
     build_persistence_backend,
 )
 from circuitry.core.store.mongodb import sanitize_uri
+from circuitry.python_libraries import how_to_add
 
 # ----------------------------------------------------------------------
 # Fake pymongo
@@ -293,7 +294,7 @@ def test_mongodb_missing_pymongo_reports_install_hint(
 ) -> None:
     monkeypatch.setitem(sys.modules, "pymongo", None)
     backend = MongodbStatePersistence.from_config({"uri": "mongodb://host:27017"})
-    with pytest.raises(RuntimeError, match="pip install pymongo"):
+    with pytest.raises(RuntimeError, match=re.escape(how_to_add("pymongo"))):
         backend.load_latest_state(orchestration_path="orch.yml")
 
 

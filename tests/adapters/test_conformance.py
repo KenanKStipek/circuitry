@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from circuitry.adapters import (
 )
 from circuitry.adapters.base import GenerateResult
 from circuitry.adapters.conformance import validate_generate_result
+from circuitry.python_libraries import how_to_add
 
 
 @dataclass(frozen=True)
@@ -859,5 +861,5 @@ def test_litellm_import_error_gives_actionable_message(
     monkeypatch.setattr(builtins, "__import__", failing_import)
 
     adapter = LiteLLMAdapter(default_model="openai/gpt-4o-mini")
-    with pytest.raises(RuntimeError, match="pip install litellm"):
+    with pytest.raises(RuntimeError, match=re.escape(how_to_add("litellm"))):
         adapter.generate(model="", prompt="ping")

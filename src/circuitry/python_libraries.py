@@ -36,8 +36,6 @@ _WINDOWS = os.name == "nt"
 #: Modules that a ``library:...`` names, and whose package is called differently.
 _PACKAGE_OF_MODULE = {"mysql-connector": "mysql-connector-python"}
 
-#: What is the same with and without quotes in sh, zsh, PowerShell and cmd.
-_PLAIN = re.compile(r"[\w.:/\\~+@-]+" if _WINDOWS else r"[\w.:/+@-]+")
 _NAME = re.compile(r"[A-Za-z0-9][\w.-]*")
 _HAS_VERSION = re.compile(r"[<>=!~@]")
 
@@ -85,6 +83,11 @@ def command_to_get_browser(browser: str = "chromium") -> str:
     """For the library ``playwright``. pipx and uv put no ``playwright`` on the
     PATH, so the Python that has the library runs it."""
     return _line(sys.executable, "-m", "playwright", "install", browser)
+
+
+def has_command(text: str) -> bool:
+    """Whether *text* has a command that adds a library."""
+    return re.search(r"\bpip'? install |\bpipx inject |\buv tool install ", text) is not None
 
 
 def libraries_of(extra: str) -> tuple[str, ...]:
@@ -221,8 +224,13 @@ def _as_it_was_asked(entry: Mapping[str, Any], editable: str, *option: str) -> l
     return [*option, text]
 
 
+def _is_plain(word: str) -> bool:
+    """Whether *word* is the same with and without quotes in every shell."""
+    return re.fullmatch(r"[\w.:/\\~+@-]+" if _WINDOWS else r"[\w.:/+@-]+", word) is not None
+
+
 def _quoted(word: str) -> str:
-    if _PLAIN.fullmatch(word):
+    if _is_plain(word):
         return word
     if _WINDOWS or not re.search(r'[$`"\\!]', word):
         return f'"{word}"'
@@ -231,11 +239,11 @@ def _quoted(word: str) -> str:
 
 def _line(program: str, *arguments: str) -> str:
     """One line for sh and zsh, or for PowerShell and cmd."""
-    if _WINDOWS and not _PLAIN.fullmatch(program):
+    if _WINDOWS and not _is_plain(program):
         # A program in quotes needs an `&` before it in PowerShell, which cmd doesn't
         # know. This works in both.
         words = [
-            word if _PLAIN.fullmatch(word) else "'" + word.replace("'", "''") + "'"
+            word if _is_plain(word) else "'" + word.replace("'", "''") + "'"
             for word in (program, *arguments)
         ]
         return f'powershell -Command "& {" ".join(words)}"'

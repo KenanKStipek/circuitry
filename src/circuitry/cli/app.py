@@ -3054,8 +3054,8 @@ def _print_tool(name: str, *, json_out: bool) -> None:
         return
     console.print(Markdown(tool_markdown(tool, table)))
     for line in adding(table):
-        # Not in the page, which would break a long command in two.
-        console.print(line, markup=False, highlight=False, soft_wrap=True)
+        # (In the page, a long command would be broken into lines.)
+        console.print(line, markup=False, highlight=False)
 
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
@@ -4015,7 +4015,7 @@ def tui_cmd():
     from ..tui import how_to_get_textual, run_tui, textual_available
 
     if not textual_available():
-        console.print(how_to_get_textual(), markup=False, highlight=False, soft_wrap=True)
+        console.print(how_to_get_textual(), markup=False, highlight=False)
         raise typer.Exit(1)
     run_tui()
 
