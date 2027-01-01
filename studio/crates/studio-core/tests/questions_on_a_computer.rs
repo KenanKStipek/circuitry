@@ -710,6 +710,22 @@ fn a_run_that_was_put_aside_names_a_variable_that_is_not_set() {
     assert!(!why_not().contains("PAY_TOKEN"));
 }
 
+#[test]
+fn a_question_says_which_document_its_run_begins_again() {
+    let desk = Desk::new();
+    put_aside(&desk, FORM);
+    let home = &desk.places.home;
+    std::fs::write(home.join("notes.yml"), "effects: []\n").unwrap();
+    std::fs::write(home.join("part.yml"), "effects: []\n").unwrap();
+    let state = r#"{"prime": {"part": {"meta": {"created_at": "2099-01-01T00:00:00+00:00",
+        "resolved_path": "part.yml", "orchestration_sha256": "of another text"}}}}"#;
+    let state = state.replace("part.yml", &home.join("part.yml").to_string_lossy().replace('\\', "/"));
+    let kept = desk.places.questions.join(RUN).join("state.json");
+    std::fs::write(kept, state).unwrap();
+    let paused = desk.open().wait_for_a_question().paused.unwrap();
+    assert_eq!(paused.begins_again, ["part.yml"]);
+}
+
 #[cfg(unix)]
 mod after_a_restart {
     use std::os::fd::AsRawFd;

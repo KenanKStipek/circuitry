@@ -43,6 +43,8 @@ pub struct AskingRun {
     pub is_paused: bool,
     /// Why a paused one can't.
     pub cannot_go_on: Option<CannotGoOn>,
+    /// The documents that a paused one begins again, because they have changed since.
+    pub begins_again: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -109,6 +111,7 @@ impl AskingRun {
                 .collect(),
             is_paused: run.is_paused,
             cannot_go_on: None,
+            begins_again: Vec::new(),
             works_in,
         }
     }
@@ -302,6 +305,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// How long it counts what was found out about the document of a paused run.
 const LOAD_AGAIN: Duration = Duration::from_secs(10);
 
+pub use electricity::paused_run::begins_again;
+
 /// Why a paused run can't go on, as far as that shows without starting it. Its environment is the one
 /// of the place that this thread is in (`electricity_platform::run_place`).
 pub fn why_not_of(run: &WaitingRun) -> Option<CannotGoOn> {
@@ -314,6 +319,16 @@ pub fn why_not_here(run: &WaitingRun) -> Option<CannotGoOn> {
     let engine = || engine_that_goes_on(engine.as_deref(), is_installed);
     let _place = run_place_here().enter();
     why_not_of(run).or_else(|| engine().err().map(CannotGoOn::Engine))
+}
+
+/// `part.yml has changed and begins again`, for the documents that a paused run begins again.
+pub fn begins_again_text(files: &[PathBuf]) -> Option<String> {
+    let name = files.first()?.file_name()?.to_string_lossy();
+    let name = one_line(&name);
+    Some(match files.len() - 1 {
+        0 => format!("{name} has changed and begins again"),
+        more => format!("{name} and {more} more have changed and begin again"),
+    })
 }
 
 /// The folder of questions, for whoever only shows them: nothing in it is written or
@@ -331,9 +346,9 @@ pub struct QuestionsFolder {
     asked: Vec<String>,
     /// osi's registry of runs: it knows who has gone on with a paused one.
     pub registry: Option<PathBuf>,
-    /// Why each paused run can't go on, and when that was looked up: its document is loaded
-    /// for it.
-    why_not: BTreeMap<String, (Instant, Option<CannotGoOn>)>,
+    /// Why each paused run can't go on, what it begins again, and when that was looked up: its
+    /// documents are loaded for it.
+    why_not: BTreeMap<String, (Instant, Option<CannotGoOn>, Vec<PathBuf>)>,
     /// Who has gone on with the run that is shown, and when that was looked up: the states of
     /// all runs are read for it.
     went_on: Option<(String, Instant, Option<String>)>,
@@ -365,9 +380,13 @@ impl QuestionsFolder {
             let mut asking = AskingRun::of(run);
             if run.is_paused {
                 let known = why_not.remove(&asking.run_id);
-                let known = known.filter(|(at, _)| at.elapsed() < LOAD_AGAIN);
-                let known = known.unwrap_or_else(|| (Instant::now(), why_not_here(run)));
+                let known = known.filter(|(at, ..)| at.elapsed() < LOAD_AGAIN);
+                let known = known.unwrap_or_else(|| {
+                    let _place = run_place_here().enter();
+                    (Instant::now(), why_not_here(run), begins_again(run))
+                });
                 asking.cannot_go_on.clone_from(&known.1);
+                asking.begins_again.clone_from(&known.2);
                 self.why_not.insert(asking.run_id.clone(), known);
             }
             asking

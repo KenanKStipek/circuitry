@@ -1728,6 +1728,11 @@ export type PausedRun_Deserialize = {
 	run_id: string,
 	/**  Why it can't go on, whoever answers. */
 	cannot_go_on?: string | null,
+	/**
+	 *  The names of the documents that it begins again, with their questions, because they have
+	 *  changed since.
+	 */
+	begins_again: string[],
 };
 
 /**  A run that was put aside while it waited for a person, by a restart of the computer for example. */
@@ -1736,6 +1741,11 @@ export type PausedRun_Serialize = {
 	run_id: string,
 	/**  Why it can't go on, whoever answers. */
 	cannot_go_on: string | null,
+	/**
+	 *  The names of the documents that it begins again, with their questions, because they have
+	 *  changed since.
+	 */
+	begins_again: string[],
 };
 
 /**  The time in which a question was open and nothing else ran. */

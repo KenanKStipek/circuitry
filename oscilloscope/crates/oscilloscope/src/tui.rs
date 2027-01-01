@@ -475,13 +475,16 @@ pub(crate) fn question_spans(
     use oscilloscope_core::{format::format_duration, questions};
     let paused = header.status == RunStatus::Paused;
     let why_not = header.waits.cannot_go_on.as_ref().filter(|_| paused);
+    let begins_again =
+        oscilloscope_core::asking_runs::begins_again_text(&header.waits.begins_again);
     if why_not.is_some() || paused && header.waits.open.is_empty() {
         let room = (width as usize).saturating_sub(" ? ".len());
         let says = match why_not {
             Some(why) => why.line(run.unwrap_or_default(), room),
             None => {
                 let run = run.map_or(String::new(), |run| format!("{run} "));
-                format!("{run}has its answer, and can go on")
+                let again = begins_again.map_or(String::new(), |again| format!(": {again}"));
+                format!("{run}has its answer, and can go on{again}")
             }
         };
         return Some(vec![
@@ -500,6 +503,10 @@ pub(crate) fn question_spans(
     let mut ago = format!(" · {} ago", format_duration(question.waited_s));
     if header.waits.open.len() > 1 {
         ago.push_str(&format!(" · {} more", header.waits.open.len() - 1));
+    }
+    if let Some(again) = begins_again {
+        // It is more than how long somebody has waited.
+        ago = format!(" · {again}");
     }
     let command = header.run_id.as_deref().map(questions::answer_command);
     let command = command.map_or(String::new(), |command| format!(" · {command}"));
@@ -15446,6 +15453,42 @@ mod tape_frame_goldens {
             let name = format!("flow--cannot-go-on--{size}");
             assert_lanes_frame(&name, ("cannot-go-on", Some("prime")));
         }
+    }
+
+    #[test]
+    fn a_paused_run_says_which_document_begins_again() {
+        let mut run = run_that_only_asks();
+        run.is_paused = true;
+        run.begins_again = vec!["/home/ada/site/part.yml".into()];
+        let theme = Theme::for_name(ThemeName::CatppuccinMocha);
+        let zone = frame_zone();
+        let ctx = DrawCtx {
+            theme: &theme,
+            theme_banner: None,
+            zone: &zone,
+            no_animation: true,
+        };
+        let says = |run: &oscilloscope_core::asking_runs::AskingRun| {
+            let name = "Release notes".to_string();
+            let block = oscilloscope_core::runs::asking_block(run, name, RUNS_NOW);
+            let spans = question_spans(&block.header, None, 120, &ctx).unwrap();
+            spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        let again = " · part.yml has changed and begins again";
+        assert!(
+            says(&run).contains(&format!("approve asks{again}")),
+            "{}",
+            says(&run)
+        );
+        run.begins_again.push("/home/ada/site/b.yml".into());
+        let again = "part.yml and 1 more have changed and begin again";
+        assert!(says(&run).contains(again), "{}", says(&run));
+        run.questions.clear();
+        let whole = format!(" ? has its answer, and can go on: {again}");
+        assert_eq!(says(&run), whole);
     }
 
     /// Nobody can read a command that is cut.

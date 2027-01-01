@@ -147,6 +147,7 @@ export type QuestionLine = QuestionLine_Serialize;
 /** A run that isn't there any more: an answer starts it again. */
 export type PausedRun = NonNullable<QuestionLine["paused"]>;
 /** One that has all its answers, and only has to be started. */
+export type PausedRun = AnsweredRun["paused"];
 export type AnsweredRun = Questions["answered"][number];
 /** The form of a question, as it is shown. */
 export type Form = Form_Serialize;

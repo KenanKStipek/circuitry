@@ -103,6 +103,7 @@ pub fn asking_block(run: &AskingRun, name: String, now: &str) -> RunBlock {
         false => RunStatus::Waits,
     };
     header.waits.cannot_go_on.clone_from(&run.cannot_go_on);
+    header.waits.begins_again.clone_from(&run.begins_again);
     let open = run.questions.iter().map(|question| {
         let asked_at = question.asked_at.clone().unwrap_or_default();
         Unanswered {

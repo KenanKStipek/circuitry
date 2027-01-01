@@ -9,7 +9,7 @@ use electricity_ask::folder::{self, Clock, FolderError, WaitingQuestion, Waiting
 use electricity_ask::{PlaceKind, default_answer};
 use electricity_value::Value;
 use oscilloscope_core::asking_runs::{
-    self, AskingRun, OpenQuestion, engine_that_goes_on, text, why_not_of,
+    self, AskingRun, OpenQuestion, begins_again, engine_that_goes_on, text, why_not_of,
 };
 use oscilloscope_core::cannot_go_on::CannotGoOn;
 use oscilloscope_core::diff::parse_instant;
@@ -68,6 +68,9 @@ pub struct PausedRun {
     pub run_id: String,
     /// Why it can't go on, whoever answers.
     pub cannot_go_on: Option<String>,
+    /// The names of the documents that it begins again, with their questions, because they have
+    /// changed since.
+    pub begins_again: Vec<String>,
 }
 
 /// A paused run that only has to be started: it was answered, and then it didn't start.
@@ -287,9 +290,13 @@ fn line_of(
 
 impl PausedRun {
     fn of(run: &AskingRun) -> Self {
+        let names = run.begins_again.iter().filter_map(|file| file.file_name());
         PausedRun {
             run_id: run.run_id.clone(),
             cannot_go_on: run.cannot_go_on.as_ref().map(CannotGoOn::to_string),
+            begins_again: names
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect(),
         }
     }
 }
@@ -432,8 +439,9 @@ pub(crate) struct Asking {
     runs: Vec<WaitingRun>,
     /// Of every run that has asked something, by the engine's id of it.
     sources: HashMap<String, Source>,
-    /// Why each paused run can't go on, and when that was looked up: its document is loaded for it.
-    why_not: HashMap<String, (Instant, Option<CannotGoOn>)>,
+    /// Why each paused run can't go on, what it begins again, and when that was looked up: its
+    /// documents are loaded for it.
+    why_not: HashMap<String, (Instant, Option<CannotGoOn>, Vec<PathBuf>)>,
     /// What the page has.
     pub sent: Questions,
 }
@@ -485,10 +493,15 @@ impl Asking {
             let mut run = AskingRun::of(waiting);
             if run.is_paused {
                 let known = why_not.remove(&run.run_id);
-                let known = known.filter(|(at, _)| at.elapsed() < LOAD_AGAIN);
-                let look = || (Instant::now(), self::why_not(waiting, computer, chosen));
+                let known = known.filter(|(at, ..)| at.elapsed() < LOAD_AGAIN);
+                let look = || {
+                    let why_not = self::why_not(waiting, computer, chosen);
+                    let _place = run_place(computer, &run.works_in).enter();
+                    (Instant::now(), why_not, begins_again(waiting))
+                };
                 let known = known.unwrap_or_else(look);
                 run.cannot_go_on.clone_from(&known.1);
+                run.begins_again.clone_from(&known.2);
                 self.why_not.insert(run.run_id.clone(), known);
             }
             let source = source_of(&run, places);

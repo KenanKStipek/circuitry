@@ -250,7 +250,7 @@ pub fn why_not(run: &WaitingRun) -> Option<WhyNot> {
 }
 
 /// What a person has to know about a *run* that goes on: which documents that it uses, and
-/// had begun, have changed since.
+/// had begun, have changed since. Each begins again then, with its questions.
 pub fn begins_again(run: &WaitingRun) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     for (file, _) in begun_and_changed(run, None) {
