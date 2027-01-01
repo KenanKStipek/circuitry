@@ -196,8 +196,8 @@ CONFIG_ENVIRONMENT: tuple[tuple[str, str], ...] = (
         "CIRCUITRY_ADAPTER_URL",
         "Overrides the resolved default adapter's base_url.",
     ),
-    ("CIRCUITRY_COMFYUI_URL", "Overrides the comfyui plugin's base_url."),
-    ("CIRCUITRY_SYSTEMONE_URL", "Overrides the systemone plugin's base_url."),
+    ("CIRCUITRY_COMFYUI_URL", "Overrides the comfyui tool's base_url."),
+    ("CIRCUITRY_SYSTEMONE_URL", "Overrides the systemone tool's base_url."),
     (
         "CIRCUITRY_ENABLED_ADAPTERS",
         ("Comma-separated allowlist, narrowing (never widening) the "

@@ -798,11 +798,11 @@ const ELECTRICITY_ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "CIRCUITRY_COMFYUI_URL",
-        "Overrides the comfyui plugin's base_url.",
+        "Overrides the comfyui tool's base_url.",
     ),
     (
         "CIRCUITRY_SYSTEMONE_URL",
-        "Overrides the systemone plugin's base_url.",
+        "Overrides the systemone tool's base_url.",
     ),
     (
         "CIRCUITRY_ENABLED_ADAPTERS",

@@ -279,7 +279,7 @@ def run_check(target: CheckTarget, config: CircuitryConfig) -> ExtensionCheck:
         if load_result.plugin is None:
             return ExtensionCheck(target, "error", (), f"load failed: {load_result.error}")
         return _from_result(target, call_check(load_result.plugin))
-    return ExtensionCheck(target, "error", (), "plugin was not loaded (not allowlisted?)")
+    return ExtensionCheck(target, "error", (), "the recorder was not loaded")
 
 
 def run_checks(config: CircuitryConfig) -> tuple[ExtensionCheck, ...]:
