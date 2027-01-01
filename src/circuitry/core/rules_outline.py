@@ -69,7 +69,7 @@ _TOO_LARGE = 2**70
 _EITHER = frozenset({True, False})
 _MOST_VALUES = 1000
 #: A number that no condition compares with.
-_SOME_NUMBER = 0.123456789
+_SOME_NUMBER, _SOME_WHOLE = 0.123456789, 1_234_567
 #: Lists and texts of more aren't tried.
 _LONGEST = 5000
 
@@ -451,7 +451,10 @@ class _Cell:
         while text in literals:
             text += "!"
         number = next(it for it in (0.5, 7.5, _SOME_NUMBER) if it not in literals)
-        found = [*literals, text, number, True, False, None, [], {}, _TOO_LARGE]
+        same = [one for it in literals if _is_number(it) for one in (float(it), int(it)) if one == it]
+        if any(isinstance(it, bool) for it in literals):
+            same += [0, 1, 0.0, 1.0]  # For `in`, they are the same as false and true.
+        found = [*literals, *same, text, number, _SOME_WHOLE, True, False, None, [], {}, _TOO_LARGE]
         numbers = {it for asks in asked for it in asks.numbers}
         sizes = {max(0, it + near) for asks in asked for it in asks.sizes for near in (-1, 0, 1)}
         if numbers:

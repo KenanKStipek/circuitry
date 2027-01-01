@@ -8,7 +8,14 @@ from typing import Any
 import pytest
 
 from circuitry.core import cel_eval
-from circuitry.core.rules_outline import _Cell, _Expression, _Question
+from circuitry.core.rules_outline import (
+    _ABSENT,
+    _as_decimal,
+    _Cell,
+    _Expression,
+    _Question,
+    _replaced,
+)
 
 VALUES: list[Any] = [
     None, True, False, 0, 1, 1.0, 0.5, -3, 2**60, 2**70, "", "a", "b", "true", "1", [], ["a"], {},
@@ -16,7 +23,20 @@ VALUES: list[Any] = [
     {"k": {"m": None}}, {"k": ["a"]}, {"j": "a"}, {"k": 2**70}, {"k": "a", "j": None},
 ]  # fmt: skip
 LITERALS = ["'a'", '"b"', "''", "0", "1", "1.0", "0.5", "-3", "true", "false", "null", "'true'"]
-FIELDS: list[tuple[str, ...]] = [(), (), ("k",), ("k",), ("k", "m"), ("j",)]
+FIELDS = ["", "", ".k", ".k", ".k.m", ".j"]
+#: Questions about a value, and about a field in it. {} is the path of it.
+FORMS = [
+    *(f"{{}} {sign} {literal}" for sign in ("==", "!=") for literal in LITERALS),
+    *(f"{{}} {sign} {number}" for sign in ("<", "<=", ">", ">=") for number in ("0", "1", "0.5", "7", "-3")),
+    "{}", "has({}.k)", "1 < {}", "{} in ['a', 'b', 1]", "{} in [true, null]", "{} == ['a']",
+    "{} == {{'k': 'a'}}", "size({}) > 0", "size({}) == 1", "{}.size() <= 3", "size({})",
+]
+#: Those whose answers nobody can list.
+OPEN = [
+    "{}.startsWith('a')", "{}.matches('^[a-z]')", "{}.contains('ru')", "{} < 'b'", "{}['k'] == 'a'",
+    "{}.all(x, x == 'a')", "'a' in {}", "{} + 1 == 2", "{}.exists(x, x == null)", "{} == 'a' ? {} : 1",
+    "string({}) == '1'", "{}.k == {}.j", "has({}.k) ? {}.k == 'a' : true",
+]
 
 
 def _in_state(expr: str, state: dict[str, Any]) -> bool | str:
@@ -51,10 +71,10 @@ def test_a_whole_comes_from_its_parts_as_in_the_engine() -> None:
         expression = _Expression(expr)
         parts = []
         for part in expression.parts:
-            name = part.path[1] if part.path else ""
+            name = part.reads[0].path[1] if part.reads else ""
             there = {True: True, False: False}.get(state.get(name) == 1)
-            result: bool | str = "fails" if not part.path else there  # type: ignore[assignment]
-            parts.append(frozenset({"unset" if part.path and state.get(name) is None else result}))
+            result: bool | str = "fails" if not part.reads else there  # type: ignore[assignment]
+            parts.append(frozenset({"unset" if part.reads and state.get(name) is None else result}))
         (found,) = expression.results(parts)
         assert found == _in_state(expr, state), (expr, state)
         words[found] = words.get(found, 0) + 1
@@ -70,45 +90,93 @@ def test_a_value_that_can_t_be_read_fails_the_whole() -> None:
         cel_eval.evaluate_cel("true || state.a == 1", {"a": 2**70})
 
 
-@pytest.mark.parametrize("root", ["state", "value"])
-def test_a_comparison_is_answered_as_at_its_place(root: str) -> None:
-    for value in VALUES:
-        for fields in dict.fromkeys(FIELDS):
-            for literal in LITERALS:
-                for sign in ("==", "!="):
-                    found = _Cell(0).answer(_Question(root, fields, f"{sign} {literal}"), value)
-                    if root == "state":
-                        text = ".".join(("state", "step", "value", *fields))
-                        said = _in_state(f"{text} {sign} {literal}", {"step": {"value": value}})
-                    else:
-                        said = _of_expect(f"{'.'.join(('value', *fields))} {sign} {literal}", value)
-                    found = "fails" if found == "raises" else found
-                    if root == "value" and repr(2**70) in repr(value):
-                        # Here the engine reads all of the value. A rule is about the
-                        # field, and a step can fail in any case.
-                        continue
-                    assert found == said, (value, fields, sign, literal)
+ROOTS = {"state": "state.step.value", "value": "value", "when": "value"}
 
 
-def _of_expect(expr: str, value: Any) -> bool | str:
+def _ask(cell: _Cell, root: str, expr: str) -> list[_Question]:
+    """Gives *cell* the questions of *expr*, as the outline does."""
+    expression = _Expression(expr)
+    asked = []
+    for part in expression.parts:
+        text, reads = part.text, []
+        for read in reversed(part.reads):
+            fields = read.path[3:] if root == "state" else read.path[1:]
+            reads.append(fields)
+            text = _replaced(text, part, read, fields)
+        side = not isinstance(expression.tree, int)
+        asked.append(_Question(root, text, tuple(reads[::-1]), side))
+        cell.questions.setdefault(asked[-1], part.asks)
+    return asked
+
+
+def _said(root: str, expr: str, value: Any) -> bool | str:
+    """What the engine makes of it."""
+    if root == "state":
+        return _in_state(expr, {} if value is _ABSENT else {"step": {"value": value}})
     try:
-        return cel_eval.evaluate_cel_expect(expr, value=value, meta={}, state={})
+        if root == "value":
+            return cel_eval.evaluate_cel_expect(expr, value=value, meta={}, state={})
+        return bool(cel_eval.evaluate_cel_names(expr, {"value": _as_decimal(value)}))
     except (cel_eval.CelEvaluationError, ValueError):
         return "fails"
 
 
-def test_there_is_a_candidate_for_every_value() -> None:
-    """Whatever a step gives, one of the values that the proof looks at is answered
-    alike by every comparison of the document."""
-    rnd = random.Random(7)
-    for _ in range(400):
+@pytest.mark.parametrize("root", list(ROOTS))
+def test_a_question_is_answered_as_at_its_place(root: str) -> None:
+    for form in (*FORMS, *OPEN):
+        for field in dict.fromkeys(FIELDS):
+            path = ROOTS[root] + field
+            expr = form.format(*[path] * 4)
+            cell = _Cell(0)
+            (question,) = _ask(cell, root, expr)
+            for value in (*VALUES, _ABSENT) if root == "state" else VALUES:
+                found = cell.answer(question, value)
+                assert ("fails" if found == "raises" else found) == _said(root, expr, value), (
+                    expr, value,
+                )  # fmt: skip
+
+
+def test_true_and_false_don_t_hide_where_something_is() -> None:
+    for expr in (
+        "value == true", "true == value", "value.k == 'true' && !(value == false)", "!value || false",
+        "value == r'\\' || value == true", "value == 'it\\'s true' || value == false", "(true) != value.k",
+    ):  # fmt: skip
         cell = _Cell(0)
-        for _ in range(rnd.randint(1, 5)):
-            text = rnd.choice(LITERALS)
-            question = _Question(
-                rnd.choice(["state", "value"]), rnd.choice(FIELDS), f"{rnd.choice(['==', '!='])} {text}"
-            )
-            cell.questions[question] = cel_eval.evaluate_cel_names(text, {})
-        known = {cell.answers(value) for value in cell.candidates()}
+        for question, value in ((q, v) for q in _ask(cell, "value", expr) for v in VALUES):
+            cell.answer(question, value)
+        expression = _Expression(expr)
         for value in VALUES:
-            assert cell.answers(value) in known, (value, list(cell.questions))
+            parts = [
+                frozenset({cell.answer(q, value) if part.always is None else part.always})
+                for part, q in zip(expression.parts, _ask(cell, "value", expr), strict=True)
+            ]
+            assert expression.results(parts) == {_said("value", expr, value)}, (expr, value)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_there_is_a_candidate_for_every_value(seed: int) -> None:
+    """Whatever a step gives, one of the values that the proof looks at is answered
+    alike by every question of the document."""
+    rnd = random.Random(seed)
+    numbers = [rnd.choice([n, n + 0.5]) for n in range(-5, 10)]
+    for nth in range(60):
+        cell = _Cell(0)
+        for _ in range(rnd.randint(1, 4)):
+            root, form = rnd.choice(list(ROOTS)), rnd.choice(FORMS)
+            _ask(cell, root, form.format(ROOTS[root] + rnd.choice(FIELDS)))
+        if nth % 2:
+            form, field = rnd.choice(OPEN), rnd.choice(FIELDS)
+            for root in rnd.sample(list(ROOTS), 2):
+                _ask(cell, root, form.format(*[ROOTS[root] + field] * 4))
+        candidates = cell.candidates()
+        if not cell.is_followed:
+            continue
+        known = {cell.answers(value) for value in candidates}
+        others = [*numbers, "abc", "truth", [1, 2], ["a", "b", "c"], {"k": "abc"}, {"k": 0.7, "j": 3}]
+        for value in (*VALUES, *others, *({"k": number} for number in numbers)):
+            answers = cell.answers(value)
+            if "raises" in answers and isinstance(value, dict):
+                # An `expect` reads the whole value, and fails for a number in it that is too
+                # large. A step can fail in any case.
+                continue
+            assert answers in known, (value, list(cell.questions))
