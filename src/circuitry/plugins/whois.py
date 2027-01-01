@@ -1,7 +1,6 @@
 """Whois lookup tool plugin via python-whois.
 
-Optional dep: ``python-whois``. Install with
-``pip install circuitry-cof[whois]``.
+Optional dep: ``python-whois``. Its extra is ``whois``.
 
 Returns ``value`` = a dict of whois fields (registrar, creation_date,
 expiration_date, name_servers, etc). Date fields are normalised to
@@ -20,6 +19,7 @@ from datetime import date, datetime
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import Param, ToolParams
 
@@ -69,8 +69,7 @@ class WhoisPlugin:
             import whois  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "whois: python-whois not installed. "
-                "Install with: pip install python-whois"
+                f"whois: python-whois not installed. {how_to_add('python-whois')}"
             ) from exc
 
         domain = params.get("domain")
@@ -94,6 +93,5 @@ class WhoisPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:python-whois"],
-                message="pip install python-whois",
             )
         return CheckResult(ok=True, missing=[])

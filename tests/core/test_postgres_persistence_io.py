@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import sys
 import types
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from typing import Any
 import pytest
 
 from circuitry.core.store.postgres import PostgresStatePersistence
+from circuitry.python_libraries import how_to_add
 
 
 class FakeIdentifier:
@@ -347,7 +349,7 @@ def test_connect_raises_actionable_error_when_psycopg_missing(
     monkeypatch.setitem(sys.modules, "psycopg", None)
     backend = _backend()
 
-    with pytest.raises(RuntimeError, match="pip install psycopg\\[binary\\]"):
+    with pytest.raises(RuntimeError, match=re.escape(how_to_add("psycopg[binary]"))):
         backend.save_run_snapshot(
             orchestration_path="orch.yml", run_id="run-1", ok=True, error=None, state={}
         )

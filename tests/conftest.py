@@ -20,6 +20,8 @@ if str(SRC) not in sys.path:
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
+from parts import divided  # noqa: E402 - needs the path above
+
 # On Linux, GNU readline (which pytest loads) writes the terminal's size into the
 # environment that child processes inherit, the workers of `pytest -n` among
 # them. A console keeps the width it finds there when it is made, and a test
@@ -39,6 +41,22 @@ def pytest_addoption(parser: Any) -> None:
         default=False,
         help="Print Store state mutations during tests.",
     )
+    parser.addoption(
+        "--part",
+        metavar="N/OF",
+        default=None,
+        help="Run only one of several parts: 2/3 is the second of three. CI runs them side by side.",
+    )
+
+
+def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
+    if (part := config.getoption("--part")) is None:
+        return
+    try:
+        items[:], others = divided(items, part, lambda item: str(item.nodeid))
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from None
+    config.hook.pytest_deselected(items=others)
 
 
 def pytest_runtest_setup(item: Any) -> None:

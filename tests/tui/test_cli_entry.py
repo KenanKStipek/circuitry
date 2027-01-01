@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from circuitry import tui
 from circuitry.cli.app import app
+from circuitry.python_libraries import how_to_add
 
 runner = CliRunner()
 
@@ -74,7 +75,7 @@ def test_tui_command_without_extra_prints_install_hint(
     result = runner.invoke(app, ["tui"])
 
     assert result.exit_code == 1
-    assert "circuitry-cof[tui]" in result.output
+    assert how_to_add("textual") in result.output
 
 
 def test_tui_command_is_listed_in_help() -> None:

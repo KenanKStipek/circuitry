@@ -1,7 +1,6 @@
 """Vector search tool plugin via chromadb.
 
-Optional dep: ``chromadb``. Install with
-``pip install circuitry-cof[vector_search]``.
+Optional dep: ``chromadb``. Its extra is ``vector_search``.
 
 Persistent storage is on by default — collections survive across runs.
 Override ``persist_path`` to share the store across orchestrations or
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, OneOf, Param, ToolParams
 
@@ -150,8 +150,7 @@ class VectorSearchPlugin:
             del chromadb
         except ImportError as exc:
             raise RuntimeError(
-                "vector_search: chromadb not installed. "
-                "Install with: pip install chromadb"
+                f"vector_search: chromadb not installed. {how_to_add('chromadb')}"
             ) from exc
 
         collection_name = params.get("collection")
@@ -204,6 +203,5 @@ class VectorSearchPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:chromadb"],
-                message="pip install chromadb",
             )
         return CheckResult(ok=True, missing=[])

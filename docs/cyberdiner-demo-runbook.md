@@ -28,7 +28,7 @@ integration tests are marked `integration` and CI runs
 | A reachable **expo** deployment (the job broker) | `curl -sS -o /dev/null -w '%{http_code}\n' "$CYBERDINER_EXPO_URL/beta/jobs"` — any HTTP status means the host answered |
 | At least one **cook** serving the tier you ask for | otherwise jobs sit in `pending` until the adapter's timeout fires |
 | A CyberDiner **API key** (`ck_…`), minted via expo's `api_keys` routes or the web app | |
-| Circuitry installed | `pip install -e ".[tools]"` from a checkout, or `pip install circuitry-cof` |
+| Circuitry installed | `pip install -e ".[tools]"` from a checkout, or [the installer](../README.md#install-and-run) |
 
 Tiers are the adapter's model names. The network owns the vocabulary — the
 adapter sends whatever you write and expo's tier validation is the authority,

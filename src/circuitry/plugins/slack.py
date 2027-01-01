@@ -1,6 +1,6 @@
 """Slack tool plugin via slack-sdk.
 
-Optional dep: ``slack-sdk``. Install with ``pip install circuitry-cof[slack]``.
+Optional dep: ``slack-sdk``. Its extra is ``slack``.
 
 Auth: ``SLACK_BOT_TOKEN`` (xoxb-...) — bot tokens have stable scopes;
 xoxp user tokens also work.
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int, _of_kind
 from .tool_params import Mode, Param, ToolParams
 
@@ -61,8 +62,7 @@ class SlackPlugin:
             from slack_sdk import WebClient  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "slack: slack-sdk not installed. "
-                "Install with: pip install slack-sdk"
+                f"slack: slack-sdk not installed. {how_to_add('slack-sdk')}"
             ) from exc
 
         token = os.environ.get("SLACK_BOT_TOKEN", "")

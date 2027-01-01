@@ -1,7 +1,6 @@
 """ClickHouse B-prime persistence runtime plugin.
 
-Optional dep: ``clickhouse-connect``. Install with
-``pip install circuitry-cof[clickhouse]``.
+Optional dep: ``clickhouse-connect``. Its extra is ``clickhouse``.
 
 ClickHouse uses MergeTree engines and lacks DBAPI cursor semantics —
 ``clickhouse-connect`` exposes a ``Client`` with ``command()`` / ``insert()`` /
@@ -246,7 +245,6 @@ class ClickhousePlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:clickhouse-connect"],
-                message="pip install clickhouse-connect",
             )
         return CheckResult(ok=True, missing=[])
 

@@ -166,7 +166,10 @@ class _Plan:
             if isinstance(value, _Assumed):
                 raise CantBeMade("a value that nobody knows")
             self.given[node.path.partition(".")[2]] = value
-        elif node.given.cell not in self.passing and ":" not in node.path:
+        elif ":" in node.path:
+            # It is made of something else, which would have to be looked up.
+            self.unsure.add("an input of a used document")
+        elif node.given.cell not in self.passing:
             raise CantBeMade("a pass among others")
         elif node.given.cell in self.passing:
             where = self.passing[node.given.cell]

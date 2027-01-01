@@ -158,7 +158,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, commands, and local verific
 
 - **CI** — `.github/workflows/`: `quality.yml` builds the `electricity`
   binary once (`build-electricity`) for the pytest matrix across the
-  supported Python versions to share, and also runs `ruff`, `mypy`, the
+  supported Python versions to share (three jobs for each, with a third of
+  the tests), and also runs `ruff`, `mypy`, the
   doc-counts check (`scripts/sync-doc-counts.py --check`), the curation
   smoke test, a built-dist check and the man-page check, on every pull
   request and push to `main`; `electricity.yml` and `oscilloscope.yml` run
@@ -170,7 +171,8 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, commands, and local verific
   `postgres-integration.yml`, `sql-tool-integration.yml` and
   `surrealdb-integration.yml` run the integration suite against those
   backends on push to `main` and on a pull request that touches their own
-  paths; `release.yml` publishes a tagged
+  paths; `adding-a-library.yml` installs `cof` with pipx, uv and pip on Linux
+  and Windows, and runs the command that it gives for a missing library; `release.yml` publishes a tagged
   release to GitHub Releases, electricity's image to ghcr.io and, when
   `PUBLISH_PYPI` is set, the wheel to PyPI; `accept.yml` and `rollup.yml` handle
   issue/PR bookkeeping.

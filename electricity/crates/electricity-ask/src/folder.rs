@@ -50,14 +50,6 @@ const FILES_OF_RUN: &[&str] = &["lock", STATE, "run.json"];
 pub(crate) const STATE: &str = "state.json";
 /// A power cut leaves the others whole, or as they were.
 const NOT_NEEDED_AFTER_A_RESTART: &[&str] = &["refused.json", "clock.json", "hold.json"];
-/// `question.json` goes first: without it, nobody waits for an answer.
-const FILES_OF_QUESTION: &[&str] = &[
-    "question.json",
-    "answer.json",
-    "refused.json",
-    "clock.json",
-    "hold.json",
-];
 /// For so long, whoever has sent an answer may still look what has become of it.
 const IS_READ_WITHIN: Duration = Duration::from_secs(60);
 
@@ -186,6 +178,19 @@ fn remove(folder: &Path, names: &[&str]) {
     let _ = std::fs::remove_dir(folder);
 }
 
+/// All that the folder of a *question* has, in the order in which it goes. As long as
+/// somebody can see it, `question.json` goes first: without it, nobody waits for an answer.
+/// Once it is put away, the answer does: one that is there without its question has come
+/// too late, then, and isn't the one that counts ([`came_too_late`]).
+fn files_of(question: &Path) -> [&'static str; 5] {
+    let (first, second) = if is_put_away(name_of(question)) {
+        ("answer.json", "question.json")
+    } else {
+        ("question.json", "answer.json")
+    };
+    [first, second, "refused.json", "clock.json", "hold.json"]
+}
+
 /// It is put away first. If the run is killed in between, or somebody answers just then,
 /// nothing is left that looks like an open question and has only half of its files. What
 /// somebody else has put there stays where it was.
@@ -194,7 +199,7 @@ pub(crate) fn remove_question(folder: &Path) {
         return;
     }
     let away = put_away(folder);
-    remove(&away, FILES_OF_QUESTION);
+    remove(&away, &files_of(&away));
     if away != folder && is_folder(&away) {
         let _ = std::fs::rename(&away, folder);
     }
@@ -1318,8 +1323,8 @@ fn came_too_late(folder: &Path, sent: &Sent, wait: impl FnOnce()) -> bool {
     if !is_left_over() {
         return false;
     }
-    // One that counts can look so for a moment, when it is removed after its question. It
-    // isn't opened until that is over, as in `cof`.
+    // A run of 0.5.0 or earlier removes the one that counts right after its question, so that
+    // can look so for a moment. It isn't opened until that is over, as in `cof`.
     wait();
     let is_late = is_left_over() && read(&answer).file().is_some_and(|it| sent.is_in(&it));
     if is_late {
@@ -1508,6 +1513,29 @@ mod tests {
         unlink(&folder.join("answer.json"));
         assert!(!was_the_last(&folder, &first) && was_the_last(&folder, &second));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// However slowly it is removed, and whoever looks in between.
+    #[test]
+    fn an_answer_that_counts_never_looks_like_one_that_came_too_late() {
+        let base = std::env::temp_dir().join("e-ask-");
+        let run = electricity_platform::private_files::temp_dir(&base).unwrap();
+        let (folder, away) = (run.join("1"), run.join(".1"));
+        let counts = Sent::new(Value::from("yes"), "osi");
+        for gone in 0..=files_of(&away).len() {
+            std::fs::create_dir(&away).unwrap();
+            put(&away, "question.json", Dict::default()).unwrap();
+            put(&away, "answer.json", counts.as_file()).unwrap();
+            for name in &files_of(&away)[..gone] {
+                unlink(&away.join(name));
+            }
+            assert!(!came_too_late(&folder, &counts, || {}), "{gone} are gone");
+            remove_question(&away);
+            assert!(!away.exists());
+        }
+        // As long as it is open, nobody finds a question without its answer.
+        assert_eq!(files_of(&folder)[0], "question.json");
+        std::fs::remove_dir(&run).unwrap();
     }
 
     #[test]

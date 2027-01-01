@@ -8,12 +8,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
 
+from circuitry import python_libraries
 from circuitry.plugins.factory import PLUGIN_REGISTRY
 from circuitry.plugins.tool_page import (
+    adding,
     params_table,
     together,
     tool_brief,
@@ -28,6 +31,7 @@ from circuitry.plugins.tool_params import (
     When,
     params_of,
 )
+from circuitry.python_libraries import how_to_add, libraries_of
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "src" / "circuitry" / "schema"
@@ -44,6 +48,18 @@ def test_the_generated_files_are_up_to_date() -> None:
         cwd=ROOT, capture_output=True, text=True, timeout=120, check=False,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("version", [(3, 10), (3, 11), (3, 14)])
+def test_the_files_are_the_same_whichever_python_writes_them(
+    version: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DuckDB needs one library more on Python 3.10: that is for the command that adds
+    what is missing there, and not for a page that everybody reads."""
+    monkeypatch.setattr(python_libraries, "sys", SimpleNamespace(version_info=version))
+
+    assert tool_json(params_of("sql")) == _load("tool-params.json")["tools"]["sql"]
+    assert ("pytz" in " ".join(libraries_of("sql"))) is (version < (3, 11))
 
 
 def test_the_file_for_programs_is_what_its_schema_says() -> None:
@@ -95,7 +111,7 @@ TABLE = ToolParams(
         Param("screws", "int", "How many.", trusted_only="Not for a guest.", text_too=False),
     ),
     one_of=(OneOf(("nails", "screws"), modes=("glue",)),),
-    extra="wood",
+    libraries=("oak[dry]>=2", "ash"),
     programs=("saw", "axe"),
     keys=("SHED_KEY",),
     electricity=True,
@@ -106,7 +122,9 @@ TABLE = ToolParams(
 def test_a_tools_page_says_all_that_its_table_does() -> None:
     page = tool_markdown("wood", TABLE, level=2, more="There is more.")
     assert page.startswith("## wood\n\nCuts wood.\n\n")
-    assert 'pip install "circuitry-cof[wood]"' in page
+    assert "It needs the libraries `oak[dry]` and `ash`. It runs" in page
+    assert "`ash` ([here](#how))." in tool_markdown("wood", TABLE, where=" ([here](#how))")
+    assert adding(TABLE) == ["", how_to_add("oak[dry]>=2", "ash")]
     assert "It runs `saw` or `axe`: the first one that is on your computer." in page
     assert "It reads `SHED_KEY` from the environment." in page
     assert "Both `cof` and electricity run it. There is more." in page

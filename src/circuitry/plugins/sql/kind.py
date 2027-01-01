@@ -20,6 +20,7 @@ from typing import Any, ClassVar
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ...preflight import CheckResult
+from ...python_libraries import how_to_add
 from .job import ASKING_WORDS, Failure, Job, Session, failure_of, refusal_of
 from .statement import Dialect, Statement
 
@@ -48,7 +49,7 @@ class Kind(ABC):
     #: What it is for people: "Postgres, and CockroachDB".
     title: ClassVar[str]
     dialect: ClassVar[Dialect]
-    #: The driver: what Python imports, and what pip installs. Empty without one.
+    #: The driver: what Python imports, and its package on PyPI. Empty without one.
     module: ClassVar[str] = ""
     package: ClassVar[str] = ""
     #: Its database is a file, which ``path`` names, and not a server.
@@ -76,7 +77,7 @@ class Kind(ABC):
             raise RuntimeError(f"sql: {self._install_hint()}") from exc
 
     def _install_hint(self) -> str:
-        return f"kind {self.name} needs a driver. Install it with: pip install \"{self.package}\""
+        return f"kind {self.name} needs a driver. {how_to_add(self.package)}"
 
     def is_installed(self) -> bool:
         if not self.module or sys.modules.get(self.module) is not None:

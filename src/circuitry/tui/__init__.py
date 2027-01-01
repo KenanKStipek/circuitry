@@ -12,20 +12,19 @@ import importlib.util
 import sys
 from typing import IO, Any
 
+from ..python_libraries import how_to_add
+
 __all__ = [
-    "INSTALL_HINT",
-    "MISSING_EXTRA_MESSAGE",
+    "how_to_get_textual",
     "run_tui",
     "should_launch_tui",
     "textual_available",
 ]
 
-INSTALL_HINT = 'pip install "circuitry-cof[tui]"'
 
-MISSING_EXTRA_MESSAGE = (
-    "The Circuitry TUI requires the optional 'tui' extra (textual).\n"
-    f"Install it with:\n\n    {INSTALL_HINT}\n"
-)
+def how_to_get_textual() -> str:
+    """What ``cof tui`` says where the library isn't installed."""
+    return f"The Circuitry TUI needs the library textual.\n\n{how_to_add('textual')}"
 
 
 def textual_available() -> bool:

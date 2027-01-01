@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
+from ..python_libraries import command_to_add, how_to_add, libraries_of, without_version
 from .tool_params import KINDS, NO_DEFAULT, OneOf, Param, Refusal, ToolParams, When
 
 
@@ -93,6 +94,8 @@ def tool_json(table: ToolParams) -> dict[str, Any]:
         shown["old_name_of"] = table.old_name_of
     if table.extra:
         shown["extra"] = table.extra
+    if libraries := _named(table):
+        shown["libraries"] = libraries
     if table.programs:
         shown["programs"] = list(table.programs)
     if table.keys:
@@ -254,12 +257,38 @@ def together(table: ToolParams) -> list[str]:
     return said
 
 
-def needs(table: ToolParams) -> list[str]:
+def _libraries(table: ToolParams) -> tuple[str, ...]:
+    """Those that this Python needs for the tool."""
+    return table.libraries or libraries_of(table.extra)
+
+
+def _named(table: ToolParams) -> list[str]:
+    """The same for a text or a file, which any Python may write."""
+    return [without_version(it) for it in table.libraries or libraries_of(table.extra, for_a_text=True)]
+
+
+def adding(table: ToolParams) -> list[str]:
+    """The lines that say how to add the libraries of *table* to the environment
+    that this runs in."""
+    if not _libraries(table):
+        return []
+    lines = ["", how_to_add(*_libraries(table))]
+    if table.library_for and command_to_add(*_libraries(table)) is not None:
+        lines += ["", "Or only what one of them needs:", ""]
+        lines += [f"{one}: {command_to_add(library)}" for one, library in table.library_for]
+    return lines
+
+
+def needs(table: ToolParams, where: str = "") -> list[str]:
     """What the tool needs on the computer that it runs on, and which of the
-    two runners has it: whole sentences."""
+    two runners has it: whole sentences. *where* leads to how to add a library."""
     said = []
-    if table.extra:
-        said.append(f'Install it with `pip install "circuitry-cof[{table.extra}]"`.')
+    if table.library_for:
+        each = [f"`{one}` needs `{library}`" for one, library in table.library_for]
+        said.append(f"{', '.join(each[:-1])} and {each[-1]}{where}.")
+    elif libraries := _named(table):
+        noun = "library" if len(libraries) == 1 else "libraries"
+        said.append(f"It needs the {noun} {_listed(libraries)}{where}.")
     if len(table.programs) == 1:
         said.append(f"It runs the program `{table.programs[0]}`, which has to be on your computer.")
     elif table.programs:
@@ -278,9 +307,12 @@ def needs(table: ToolParams) -> list[str]:
     return said
 
 
-def tool_markdown(tool: str, table: ToolParams, *, level: int = 1, more: str = "") -> str:
-    """The page of *tool*. *more* is a sentence that says where there is more."""
-    parts = [f"{'#' * level} {tool}", table.about, " ".join([*needs(table), *filter(None, [more])])]
+def tool_markdown(
+    tool: str, table: ToolParams, *, level: int = 1, more: str = "", where: str = ""
+) -> str:
+    """The page of *tool*. *more* is a sentence that says where there is more, and
+    *where* as for :func:`needs`."""
+    parts = [f"{'#' * level} {tool}", table.about, " ".join([*needs(table, where), *filter(None, [more])])]
     if table.modes:
         rows: list[tuple[str, ...]] = [(f"`{mode.name}`", mode.about) for mode in table.modes]
         parts.append(_table((f"`{table.mode_param}`", "What it does"), rows).rstrip("\n"))

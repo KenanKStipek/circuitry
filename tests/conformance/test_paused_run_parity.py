@@ -166,10 +166,17 @@ class _Runs:
         raise AssertionError(f"no question came; the steps that ran: {self.log()}")
 
     def answer(self, answer: Any = "go", at: str = "2099-01-01T00:00:00+00:00") -> None:
-        question = self.asked()
-        written = question / ("." + "0" * 16)
-        written.write_text(json.dumps({"v": 1, "answer": answer, "from": "cof answer", "at": at}))
-        written.rename(question / "answer.json")
+        until = time.monotonic() + _DEADLINE_S
+        while True:
+            question = self.asked()
+            written = question / ("." + "0" * 16)
+            try:
+                written.write_text(json.dumps({"v": 1, "answer": answer, "from": "cof answer", "at": at}))
+                written.rename(question / "answer.json")
+                return
+            except FileNotFoundError:
+                # The run that goes on with this one has just taken the folder, under a name of its own.
+                assert time.monotonic() < until, f"{question} was gone each time"
 
     def wait_for(self, entry: str) -> None:
         until = time.monotonic() + _DEADLINE_S

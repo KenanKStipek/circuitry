@@ -1,7 +1,7 @@
 """Google Calendar tool plugin via google-api-python-client.
 
-Optional deps: ``google-api-python-client``, ``google-auth``. Install
-with ``pip install circuitry-cof[gcalendar]``.
+Optional deps: ``google-api-python-client``, ``google-auth``.
+Their extra is ``gcalendar``.
 
 Auth: ``GOOGLE_APPLICATION_CREDENTIALS`` pointing to a service-account
 JSON file with calendar scope (``https://www.googleapis.com/auth/calendar``).
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
@@ -99,8 +100,7 @@ class GCalendarPlugin:
             del googleapiclient
         except ImportError as exc:
             raise RuntimeError(
-                "gcalendar: google-api-python-client not installed. "
-                "Install with: pip install google-api-python-client google-auth"
+                f"gcalendar: google-api-python-client not installed. {how_to_add('google-api-python-client', 'google-auth')}"
             ) from exc
 
         service = _service(int(timeout_seconds))

@@ -38,8 +38,8 @@ cof check my_orch.yml
 Pass `--reply answers.txt` (one reply per line) instead of a terminal — that is
 how the transcript below is reproduced — or redirect stdin; either way no TTY
 is required. `--name`/`--category` set the filename and, with `--library`,
-the manifest entry; `--goal` is the only thing you must supply. Run it from a
-`pip install circuitry-cof` with no repository checkout anywhere and it works
+the manifest entry; `--goal` is the only thing you must supply. Run it from an
+installed `cof` with no repository checkout anywhere and it works
 the same way: the wizard is resolved from the installed package, the same way
 `cof check` resolves everything else in `curation/`.
 

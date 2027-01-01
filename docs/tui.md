@@ -1,11 +1,8 @@
 # Terminal UI — app chrome
 
 The TUI is the Textual app behind `cof tui` (and a bare `cof` on a TTY). It
-ships in the optional `tui` extra:
-
-```sh
-pip install "circuitry-cof[tui]"
-```
+needs the library `textual`, which doesn't come with Circuitry: `cof tui` says
+how to add it, and so does [How to add a library](tools.md#how-to-add-a-library).
 
 This page documents the shell — navigation, keys, layout breakpoints, logging
 and the test harness — and the views that have landed. Views still to come
@@ -522,7 +519,7 @@ Missing items are translated out of the `CheckResult` grammar into next steps:
 | --- | --- |
 | `env:OPENAI_API_KEY` | Set the OPENAI_API_KEY environment variable, then re-run the check. |
 | `binary:ffmpeg` | Install ffmpeg and make sure it is on your PATH. |
-| `library:pymongo` | Install the Python package: pip install pymongo |
+| `library:pymongo` | Install it with: pipx inject circuitry-cof "pymongo>=4.0" ([for the way that `cof` is installed](tools.md#how-to-add-a-library)) |
 | `host:http://localhost:11434` | Start the service at http://localhost:11434, or point the config at a host that is up. |
 
 The bottom panel — and the Settings view on its own — is

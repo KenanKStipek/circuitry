@@ -53,8 +53,6 @@ _MAX_FROM = 40
 #: All that a run's folder has besides those of its questions. `run.json` goes last: as
 #: long as it is there, somebody else removes what one that has died has left.
 _FILES_OF_RUN = ("lock", "state.json", "run.json")
-#: `question.json` goes first: without it, nobody waits for an answer.
-_FILES_OF_QUESTION = ("question.json", "answer.json", "refused.json", "clock.json", "hold.json")
 #: A power cut leaves the others whole, or as they were.
 _NOT_NEEDED_AFTER_A_RESTART = frozenset({"refused.json", "clock.json", "hold.json"})
 #: The other name under which a file is written.
@@ -171,6 +169,17 @@ def _remove(folder: Path, names: Sequence[str]) -> None:
         folder.rmdir()
 
 
+def _files_of(question: Path) -> tuple[str, ...]:
+    """All that the folder of a *question* has, in the order in which it goes. As long as
+    somebody can see it, ``question.json`` goes first: without it, nobody waits for an
+    answer. Once it is put away, the answer does: one that is there without its question has
+    come too late, then, and isn't the one that counts (:func:`_came_too_late`)."""
+    rest = ("refused.json", "clock.json", "hold.json")
+    if _PUT_AWAY.fullmatch(question.name):
+        return ("answer.json", "question.json", *rest)
+    return ("question.json", "answer.json", *rest)
+
+
 def remove_question(folder: Path) -> None:
     """It is put away first. If the run is killed in between, or somebody answers just then,
     nothing is left that looks like an open question and has only half of its files. What
@@ -178,7 +187,7 @@ def remove_question(folder: Path) -> None:
     if not _is_folder(folder):
         return
     away = _put_away(folder)
-    _remove(away, _FILES_OF_QUESTION)
+    _remove(away, _files_of(away))
     if away != folder and _is_folder(away):
         with contextlib.suppress(OSError):
             away.rename(folder)
@@ -971,8 +980,9 @@ def _came_too_late(folder: Path, sent: Sent) -> bool:
 
     if not is_left_over():
         return False
-    # One that counts can look so for a moment, when it is removed after its question. It
-    # isn't opened until that is over: Windows removes no file that is open here.
+    # A run of Circuitry 0.5.0 or earlier removes the one that counts right after its question,
+    # so that can look so for a moment. It isn't opened until that is over: Windows removes no
+    # file that is open here.
     time.sleep(_POLL_S)
     if not is_left_over() or not sent.is_in(_read(answer)):
         return False

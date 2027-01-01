@@ -13,10 +13,11 @@ if TYPE_CHECKING:
     from ..adapters.factory import ADAPTER_REGISTRY
     from ..core.runtime_plugins import load_plugins
     from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
-    from ..preflight import call_check
+    from ..preflight import CheckResult, call_check
 from ..allowlist_gate import require_adapter
 from ..default_models import UNCHOSEN_MODEL_KEY, model_argument
 from ..output import ResilientConsole
+from ..python_libraries import has_command
 from .config import (
     GLOBAL_CONFIG_DIR,
     GLOBAL_CONFIG_PATH,
@@ -264,6 +265,26 @@ def _insecure_mode_warning(path: Path) -> str | None:
     return None
 
 
+def _add_result(table: Table, name: str, result: CheckResult, below: list[str]) -> None:
+    """One row. A message with a command goes to *below*: a cell would break it up,
+    and nobody could copy it."""
+    message = result.message
+    if message and has_command(message):
+        below.append(f"{name}: {message}")
+        message = "see below"
+    if result.ok:
+        table.add_row(escape(name), "[green]ok[/green]", escape(message or "—"))
+        return
+    said = " — ".join([str(result.missing), *([message] if message else [])])
+    table.add_row(escape(name), "[red]missing deps[/red]", escape(said))
+
+
+def _print_with_commands(table: Table, below: list[str]) -> None:
+    console.print(table)
+    for line in below:
+        console.print(line, markup=False, highlight=False)
+
+
 def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
     """Render adapter / tool / runtime-plugin check() results.
 
@@ -271,6 +292,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
     """
     runtime_cfg = cfg.runtime or {}
     any_failed = False
+    below: list[str]
 
     def select(allowed, compiled):  # type: ignore[no-untyped-def]
         if allowed is None:
@@ -287,6 +309,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
         table = Table(
             title=f"Adapters ({adapter_mode})", show_header=True, header_style="bold cyan"
         )
+        below = []
         table.add_column("Name")
         table.add_column("Status")
         table.add_column("Missing / message")
@@ -301,16 +324,9 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
                 any_failed = True
                 continue
             r = call_check(adapter)
-            if r.ok:
-                table.add_row(escape(name), "[green]ok[/green]", escape(r.message or "—"))
-            else:
-                table.add_row(
-                    escape(name),
-                    "[red]missing deps[/red]",
-                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
-                )
-                any_failed = True
-        console.print(table)
+            _add_result(table, name, r, below)
+            any_failed = any_failed or not r.ok
+        _print_with_commands(table, below)
 
     # Tool plugins
     tool_names, tool_mode = select(cfg.enabled_tools, PLUGIN_REGISTRY.keys())
@@ -318,6 +334,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
         table = Table(
             title=f"Tool plugins ({tool_mode})", show_header=True, header_style="bold cyan"
         )
+        below = []
         table.add_column("Name")
         table.add_column("Status")
         table.add_column("Missing / message")
@@ -329,16 +346,9 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
                 any_failed = True
                 continue
             r = call_check(tool)
-            if r.ok:
-                table.add_row(escape(name), "[green]ok[/green]", escape(r.message or "—"))
-            else:
-                table.add_row(
-                    escape(name),
-                    "[red]missing deps[/red]",
-                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
-                )
-                any_failed = True
-        console.print(table)
+            _add_result(table, name, r, below)
+            any_failed = any_failed or not r.ok
+        _print_with_commands(table, below)
 
     # Runtime plugins (only those configured for this project)
     if cfg.plugins:
@@ -346,6 +356,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
             title="Runtime plugins (configured)",
             show_header=True, header_style="bold cyan",
         )
+        below = []
         table.add_column("Name")
         table.add_column("Status")
         table.add_column("Missing / message")
@@ -363,15 +374,8 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
                 continue
             r = call_check(load_result.plugin)
             display = getattr(load_result.plugin, "name", display)
-            if r.ok:
-                table.add_row(escape(display), "[green]ok[/green]", escape(r.message or "—"))
-            else:
-                table.add_row(
-                    escape(display),
-                    "[red]missing deps[/red]",
-                    f"{escape(str(r.missing))}" + (f" — {escape(str(r.message))}" if r.message else ""),
-                )
-                any_failed = True
-        console.print(table)
+            _add_result(table, display, r, below)
+            any_failed = any_failed or not r.ok
+        _print_with_commands(table, below)
 
     return any_failed

@@ -3,9 +3,7 @@
 Reads and writes SurrealDB from an orchestration: raw SurrealQL plus the four
 record operations (`select`, `create`, `upsert`, `delete`).
 
-```bash
-pip install "circuitry-cof[surrealdb]"
-```
+It needs the library `surrealdb`: [how to add a library](../tools.md#how-to-add-a-library).
 
 ## When to use
 

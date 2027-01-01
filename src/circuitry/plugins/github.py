@@ -1,6 +1,6 @@
 """GitHub API tool plugin via PyGithub.
 
-Optional dep: ``PyGithub``. Install with ``pip install circuitry-cof[github]``.
+Optional dep: ``PyGithub``. Its extra is ``github``.
 
 Auth: ``GITHUB_TOKEN`` (PAT or fine-grained token). For unauthenticated
 public-repo reads, the env var can be omitted (with reduced rate limits).
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int, _of_kind
 from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
@@ -131,8 +132,7 @@ class GitHubPlugin:
             from github import Github  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "github: PyGithub not installed. "
-                "Install with: pip install PyGithub"
+                f"github: PyGithub not installed. {how_to_add('PyGithub')}"
             ) from exc
 
         token = os.environ.get("GITHUB_TOKEN", "")
@@ -171,6 +171,5 @@ class GitHubPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:PyGithub"],
-                message="pip install PyGithub",
             )
         return CheckResult(ok=True, missing=[])
