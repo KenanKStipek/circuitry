@@ -1051,6 +1051,31 @@ def test_a_secret_that_is_not_set_any_more_is_named_before_the_first_step(
 
 
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_run_notes_the_names_of_the_variables_that_it_can_not_do_without(runs: _Runs, engine: str) -> None:
+    """Those of a used document and of a tool, too. An adapter that the run can do without isn't one."""
+    secrets = ", ".join(f"{name}: {{env: {name.upper()}}}" for name in ("web", "tool", "unused"))
+    runtime = f"runtime: {{secrets: {{{secrets}}}, plugins: {{shell: {{env: {{T: {{secret: tool}}}}}}}}}}\n"
+    (runs.work / "doc.yml").write_text(f"""{runtime}adapter: groq
+model: m
+effects:
+  - {_ASKS}
+  - {{type: prompt, name: a, template: Hi}}
+  - {{type: prompt, name: b, provider: mistral, template: Hi, on_error: skip}}
+  - {{type: use, name: c, path: part.yml}}
+""")
+    (runs.work / "part.yml").write_text(f"""{runtime}effects:
+  - {_writes("log", "part")}
+  - {{type: tool, name: get, provider: http, params: {{url: "http://127.0.0.1:9/", headers: {{A: {{secret: web}}}}}}}}
+""")
+    keys = dict.fromkeys(("WEB", "TOOL", "UNUSED", "GROQ_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY"), "abc-123")
+    run = runs.start(engine, "doc.yml", **keys)
+    runs.asked()
+    about = json.loads((runs.folder() / "run.json").read_text())
+    assert about["variables"] == ["GROQ_API_KEY", "TOOL", "WEB"]
+    runs.dies(run)
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)
     run = runs.start(engine, "doc.yml")

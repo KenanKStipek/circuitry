@@ -687,6 +687,29 @@ fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is
     assert!(page.runs.forget(RUN).is_err());
 }
 
+/// The engines read the person's own `.env`, so what is in it is there.
+#[test]
+fn a_run_that_was_put_aside_names_a_variable_that_is_not_set() {
+    let desk = Desk::new();
+    put_aside(&desk, FORM);
+    std::fs::write(desk.places.home.join("notes.yml"), "effects: []\n").unwrap();
+    let about = desk.places.questions.join(RUN).join("run.json");
+    let text = std::fs::read_to_string(&about).unwrap();
+    let text = text.replacen('{', r#"{"variables": ["PAY_TOKEN"], "#, 1);
+    std::fs::write(&about, text).unwrap();
+    let lacks = "It needs the environment variable PAY_TOKEN, which isn't set here.";
+    let why_not = || {
+        let paused = desk.open().wait_for_a_question().paused.unwrap();
+        paused.cannot_go_on.unwrap_or_default()
+    };
+    assert_eq!(why_not(), lacks);
+    let folder = desk.places.home.join(".config/circuitry");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(".env"), "PAY_TOKEN=abc\n").unwrap();
+    // Whether an engine is there is another thing.
+    assert!(!why_not().contains("PAY_TOKEN"));
+}
+
 #[cfg(unix)]
 mod after_a_restart {
     use std::os::fd::AsRawFd;
