@@ -42,6 +42,7 @@ def before_it_starts(plan: Plan) -> list[str]:
             lines = [f"{first} {prompts}, all on this computer."]
     else:
         lines = [f"{first} No prompt can run in what is measured, so once is enough."]
+    lines += plan.no_adapters
     stand_ins = {step.path: None for each in plan.checked.reaches for step in each.stand_ins}
     if stand_ins:
         lines.append(f"Stand-ins: {', '.join(stand_ins)}.")
@@ -144,6 +145,9 @@ def _cell(cell: Cell, change: Change | None, results: Results) -> Text:
     is_enough = cell.ended > 0 and cell.right / cell.ended >= enough
     text = Text("✓ " if is_enough else "✗ ", style="green" if is_enough else "red")
     text = Text.assemble(text, "")
+    if change is None and not cell.ended:
+        text.append(f"{cell.failed} failed")
+        return text
     if change is None:
         text.append(f"{cell.right}/{cell.ended}")
     else:

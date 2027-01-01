@@ -68,8 +68,8 @@ def _schema() -> dict[str, Any]:
 
 
 def read_evals(path: Path, data: Any) -> tuple[Evals | None, list[Finding]]:
-    """What *data*, the content of the file *path*, says, or all that is wrong in it, but
-    for what needs the document (``evals.check``)."""
+    """What *data*, the content of the file *path*, says, and all that is wrong in it, but
+    for what needs the document (``evals.check``). None if it can't be read as one."""
     wrong = _schema_mistakes(data)
     if wrong:
         return None, wrong
@@ -105,11 +105,12 @@ def read_evals(path: Path, data: Any) -> tuple[Evals | None, list[Finding]]:
         enough=float(enough),
         models=tuple(dict.fromkeys(data.get("models", ()))),
     )
-    return (None if wrong else evals), wrong
+    return evals, wrong
 
 
 def with_lines(found: Iterable[str], document: Document) -> list[Finding]:
-    """Each of *found* with the file and the line in front, as far as it has one."""
+    """Each of *found* with the file and the line in front, as far as it has one, in the
+    order of the lines."""
     from ..core.problems import problems
 
     findings = [each if isinstance(each, Finding) else Finding(each, "other") for each in found]
@@ -118,9 +119,9 @@ def with_lines(found: Iterable[str], document: Document) -> list[Finding]:
     label = place_of(document).name
     said = []
     for each, its in zip(findings, placed, strict=True):
-        line = f":{its['span']['start']['line'] + 1}" if its["span"] else ""
-        said.append(each.saying(f"{label}{line}: {each}"))
-    return said
+        line = its["span"]["start"]["line"] + 1 if its["span"] else 0
+        said.append((line, each.saying(f"{label}{f':{line}' if line else ''}: {each}")))
+    return [each for _, each in sorted(said, key=lambda pair: pair[0])]
 
 
 def _schema_mistakes(data: Any) -> list[Finding]:

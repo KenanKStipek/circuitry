@@ -66,16 +66,18 @@ class Step:
                 yield step
                 yield from step.inside()
 
-    def named(self, name: str) -> list[Step]:
-        """The steps of this name right in it, as the state has them."""
-        found = []
+    def right_inside(self) -> Iterator[Step]:
+        """The steps with a name that are right in it in the state: not in another one."""
         for part in self.parts.values():
             for step in part:
-                if step.name == name:
-                    found.append(step)
-                elif step.name is None:
-                    found += step.named(name)
-        return found
+                if step.name is None:
+                    yield from step.right_inside()
+                else:
+                    yield step
+
+    def named(self, name: str) -> list[Step]:
+        """The steps of this name right in it."""
+        return [step for step in self.right_inside() if step.name == name]
 
     def has_open(self) -> bool:
         """Whether a step right in it can be one that nobody knows."""
@@ -413,10 +415,14 @@ class _Reader:
         step.parts["effects"] = [document]
 
 
-def wrong_place(root: Step, path: str, stands_in: set[int], ended: set[int] | None) -> str | None:
+def wrong_place(
+    root: Step, path: str, stands_in: set[int], ended: set[int] | None
+) -> str | None:
     """What is wrong with *path* in a condition on the state (``state.prime.a.value``), if no
     run has anything there. *stands_in* are the ``id``s of the steps with a stand-in, and
     *ended* those of all that a run can get to."""
+    from ..core.document_check import only_close_name
+
     names = path.split(".")[2:]
     here, so_far = [root], ""
     for name in names:
@@ -432,7 +438,11 @@ def wrong_place(root: Step, path: str, stands_in: set[int], ended: set[int] | No
             return f"{so_far} has a stand-in, so there is nothing else in it"
         found = [step for each in here for step in each.named(name)]
         if not found:
-            return f"there is no step {so_far + '.' * bool(so_far) + name!r}"
+            known = {step.name for each in here for step in each.right_inside() if step.name}
+            meant = only_close_name(name, known | set(_OF_A_NODE))
+            before = f"{so_far}." if so_far else ""
+            hint = f" — did you mean {before + meant!r}?" if meant is not None else ""
+            return f"there is no step {before + name!r}{hint}"
         here, so_far = found, f"{so_far}.{name}" if so_far else name
         if ended is not None and not any(id(step) in ended for step in here):
             return f"the runs end before {so_far!r}"

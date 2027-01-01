@@ -62,6 +62,9 @@ def test_a_good_file(tmp_path: Path) -> None:
         (('"true"', '["true", "state.prime. =="]'), 6, "expression does not parse"),
         (('"true"', '"prime.note.value == 1"'), 6, "write 'state.prime'"),
         (('"true"', '"state.prime.nothing.value == 1"'), 6, "there is no step 'nothing'"),
+        (('"true"', '"state.prime.later.nott.value == 1"'), 6, "there is no step 'later.nott'"),
+        (('"true"', '"state.prime.leavin.value == 1"'), 6, "'leavin' — did you mean 'leaving'?"),
+        (('"true"', '"state.prime.note.valeu == 1"'), 6, "did you mean 'note.value'?"),
         (('"true"', '"has(state.prime.later.nothing)"'), 6, "there is no step 'later.nothing'"),
         (('"true"', '"state.prime.later.pay.sum == 1"'), 6, "later.pay has a stand-in"),
         (('"true"', '"state.prime.child.result.value == 1"'), 6, "child has outputs"),
@@ -89,6 +92,42 @@ def test_a_mistake_is_said_at_its_line(
     assert says in found
     if change[1] != "cases:\ncases:":
         assert re.search(rf"^doc\.evals\.yml:{line}: ", found, re.MULTILINE), found
+
+
+def test_an_input_that_the_document_doesnt_have(tmp_path: Path) -> None:
+    evals = GOOD + "    inputs: {male: x}\n"
+    found = _mistakes(tmp_path, evals)
+    assert found == (
+        "doc.evals.yml:7: cases[0].inputs: doc.yml has no input 'male' — did you mean 'mail'?"
+    )
+    assert _mistakes(tmp_path, GOOD + "    inputs: {mail: x}\n") == ""
+
+
+@pytest.mark.parametrize(
+    ("template", "is_wrong"),
+    [("{{input.text}}", True), ("{{input.txt}} {{input.text}}", False), ("{{#input}}x{{/input}}", False)],
+)  # fmt: skip
+def test_an_input_of_a_document_that_declares_none(
+    tmp_path: Path, template: str, is_wrong: bool
+) -> None:
+    document = {"effects": [prompt("leaving", template=template), shell("pay")]}
+    found = _mistakes(tmp_path, GOOD + "    inputs: {txt: x}\n", document)
+    assert ("has no input 'txt' — did you mean 'text'?" in found) is is_wrong, found
+
+
+def test_mistakes_that_dont_depend_on_each_other_are_said_together(tmp_path: Path) -> None:
+    evals = """\
+of: doc.yml
+until: leavin
+stand_ins: {paid: 1}
+cases:
+  - name: one
+    inputs: {male: x}
+    expect: ["state.prime.nothing.value == 1", "1 =="]
+"""
+    lines = _mistakes(tmp_path, evals).splitlines()
+    numbers = [line.split(":")[1] for line in lines if line.startswith("doc.evals.yml:")]
+    assert numbers == ["2", "3", "6", "7", "7"], lines
 
 
 def test_a_condition_on_what_comes_after_the_end(tmp_path: Path) -> None:

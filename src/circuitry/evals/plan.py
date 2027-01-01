@@ -72,6 +72,9 @@ class Plan:
     #: Prompts that run each time although the runs end before them, and that no case
     #: looks at.
     nobody_measures: tuple[str, ...]
+    #: What is taken for a model of the adapter that is set, although it looks like one of
+    #: another.
+    no_adapters: tuple[str, ...]
     #: What can't be had, and isn't needed.
     warnings: tuple[str, ...]
     #: As the runs have it: its secrets must not be shown.
@@ -157,6 +160,7 @@ def make_plan(
         fewest_prompts=fewest,
         keep_their_model=tuple(dict.fromkeys(f"{_label(s)} ({_own_model(s)})" for s in own)),
         nobody_measures=_nobody_measures(checked),
+        no_adapters=tuple(_no_adapters(columns, settings.config, checked.orch)) if asks else (),
         warnings=tuple(dict.fromkeys(warnings)),
         runtime=_effective(settings.config, checked.orch, columns[0]).runtime or {},
     )
@@ -192,6 +196,18 @@ def _own_model(step: Step) -> str | None:
             if named and step.kind != "tool":
                 return "/".join(named)
     return None
+
+
+def _no_adapters(
+    columns: Iterable[Column], config: CircuitryConfig, orch: Mapping[str, Any]
+) -> Iterator[str]:
+    for column in columns:
+        before, slash, _ = (column.model or "").partition("/")
+        if column.adapter is None and slash:
+            taken_by = _effective(config, orch, column).adapter
+            yield (
+                f"{before!r} is no adapter, so {column.model} is taken as a model of {taken_by}."
+            )
 
 
 def _nobody_measures(checked: Checked) -> tuple[str, ...]:

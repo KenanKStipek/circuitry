@@ -103,7 +103,7 @@ Take cases from what has really come in, and above all those that went wrong. A 
 any model gets right tells you nothing.
 
 `cof check refund.evals.yml` says what is wrong in the file, with the line: a key that isn't
-there, a step that the document doesn't have, a condition that can't be read.
+there, a step or an input that the document doesn't have, a condition that can't be read.
 
 ## Steps that don't run
 
@@ -229,7 +229,7 @@ cof eval refund.evals.yml --model ollama/qwen2.5:7b-instruct --model openai/gpt-
 ```
 
 What stands before the first `/` is the adapter. Without one, it is a model of the adapter
-that is set. It works like `cof run --adapter … --model …`, so a step that names a model of
+that is set; if there is a `/` all the same, the output says so, as it can be a slip. It works like `cof run --adapter … --model …`, so a step that names a model of
 its own keeps it, and the output says which ones do. Without `--model`, and without `models:`
 in the file, the document runs with the model that it has anyway.
 

@@ -34,7 +34,7 @@ def _results(*columns: list[str], repeat: int = 4, **case: Any) -> Results:
     models = tuple(
         Column(f"m{at}", "a", f"m{at}", full_name=f"a/m{at}") for at in range(len(columns))
     )
-    plan = Plan(checked, models, repeat, 1, True, 0, (), (), (), {})
+    plan = Plan(checked, models, repeat, 1, True, 0, (), (), (), (), {})
     ran = [
         Ran(at, number, turn, {"+": True, "-": False, "!": None}[what], "broken" if what == "!" else None,
             {"state.x": turn} if what == "-" else {})
@@ -55,7 +55,7 @@ def test_it_counts_what_there_is() -> None:
         "case 0          ✓ 4/4",
         "case 1          ✓ 3/3",
         "case 2          ✗ 0/2",
-        "case 3          ✗ 0/0, 2 failed",
+        "case 3          ✗ 2 failed",
         "case 4          – not run",
     ]
     assert not results.is_good

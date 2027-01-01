@@ -4,6 +4,10 @@ condition on something that no run has."""
 
 from __future__ import annotations
 
+import copy
+import difflib
+import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +17,7 @@ from ..core.document_text import Document, place_of
 from ..core.finding import Finding, Replace
 from ..core.stand_in import StandIns
 from .file import Case, Evals, read_evals
+from .secrets import Secrets
 from .steps import Reach, Step, reach, read_steps, wrong_place
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -55,22 +60,22 @@ def check_evals(
     try:
         orch = load_orchestration_file(evals.document, file_cache=file_cache)
         if "effects" not in orch and "steps" not in orch:
-            return None, [Finding(f"of: {label} is no orchestration", "other", "of")], []
+            return None, [*wrong, Finding(f"of: {label} is no orchestration", "other", "of")], []
         report = validate(evals.document, config=config, skip_preflight=True, trust_document=True)
     except (OSError, ValueError) as exc:
         why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-        return None, [Finding(f"of: {evals.of} can't be read: {why}", "other", "of")], []
+        return None, [*wrong, Finding(f"of: {evals.of} can't be read: {why}", "other", "of")], []
     if not report["ok"]:
         says = "\n".join(f"  - {error}" for error in report["errors"])
-        return None, [Finding(f"of: {label} has mistakes:\n{says}", "child-document", "of")], []
+        found = Finding(f"of: {label} has mistakes:\n{says}", "child-document", "of")
+        return None, [*wrong, found], []
     runtime, _own = runtime_of_a_run(orch, config, trusted=True, document_name=label)
     root = read_steps(orch, root_path=evals.document, runtime=runtime, file_cache=file_cache)
-    until, wrong = _until(evals, root)
-    wrong += _unknown_names(evals, root)
-    if wrong:
-        return None, wrong, []
+    until, wrong_until = _until(evals, root)
+    unknown = _unknown_names(evals, root)
+    wrong += [*wrong_until, *unknown, *_wrong_inputs(evals, orch, root, label, wrong)]
     until_path = until.path if until is not None else None
-    if until is None and evals.until is not None:
+    if until is None and evals.until is not None and not wrong_until:
         until_path = evals.until.removeprefix("prime.")
     reaches = tuple(reach(root, stand_ins_of(evals, case), until_path) for case in evals.cases)
     if until is not None and not all(each.gets_to_until for each in reaches):
@@ -78,11 +83,14 @@ def check_evals(
             f"until: no run ends after {evals.until!r}, as it is in a finally:, or in a step "
             "that has a stand-in"
         )
-        return None, [Finding(message, "invalid-value", "until")], []
-    wrong = _missing_stand_ins(root, label, reaches)
-    wrong += _questions_without_default(evals, reaches)
+        wrong_until = [Finding(message, "invalid-value", "until")]
+        wrong += wrong_until
+    if not wrong_until and not unknown:
+        # Otherwise it can be one of those that is meant.
+        wrong += _missing_stand_ins(root, label, reaches)
+        wrong += _questions_without_default(evals, reaches)
     for case, its in zip(evals.cases, reaches, strict=True):
-        wrong += _wrong_places(case, root, its, ends=until is not None)
+        wrong += _wrong_places(case, root, its, ends=until is not None and not wrong_until)
     if wrong:
         return None, wrong, []
     ends_after = until.state_path if until is not None else until_path and f"prime.{until_path}"
@@ -127,6 +135,47 @@ def _unknown_names(evals: Evals, root: Step) -> list[Finding]:
         if name in evals.stand_ins:
             message = f"runs[{index}]: {name!r} has a stand-in, so it doesn't run"
             wrong.append(Finding(message, "invalid-value", f"runs[{index}]"))
+    return wrong
+
+
+def _wrong_inputs(
+    evals: Evals, orch: Mapping[str, Any], root: Step, label: str, known: Iterable[Finding]
+) -> list[Finding]:
+    """Inputs that the document doesn't have, so that a slip doesn't measure something
+    else; and those that it needs, or needs to be of another kind."""
+    from ..core.document_check import only_close_name
+    from ..core.interface_inputs import check_interface_inputs
+
+    interface = orch.get("interface")
+    declared = interface.get("inputs") if isinstance(interface, Mapping) else None
+    names = set(declared) if isinstance(declared, Mapping) else set()
+    text = json.dumps(orch, default=str, ensure_ascii=False)
+    names |= set(re.findall(r"\binput\.([A-Za-z_]\w*)", text))
+    # Without an interface, something may take all of them, whatever they are called.
+    takes_any = not declared and (
+        re.search(r"\binput\b(?!\.\w)", text) is not None
+        or any(step.kind in ("use", "reflector") for step in root.inside())
+    )
+    not_read = {finding.path for finding in known}
+    wrong = []
+    for case in evals.cases:
+        place = f"{case.place}.inputs"
+        unknown = [] if takes_any else [name for name in case.inputs if name not in names]
+        left = names - set(case.inputs)
+        for name in unknown:
+            # A short name is less like the one that was meant.
+            looks_like = difflib.get_close_matches(name, left, n=2, cutoff=0.7)
+            meant = looks_like[0] if len(looks_like) == 1 else only_close_name(name, left)
+            hint = f" — did you mean {meant!r}?" if meant is not None else ""
+            message = f"{place}: {label} has no input {name!r}{hint}"
+            wrong.append(Finding(message, "other", place, key=name))
+        if unknown or place in not_read:
+            continue
+        try:
+            check_interface_inputs(interface, copy.deepcopy(dict(case.inputs)), label="")
+        except ValueError as exc:
+            message = f"{place}: {Secrets(case.inputs).hidden(str(exc))}"
+            wrong.append(Finding(message, "invalid-value", place if case.inputs else case.place))
     return wrong
 
 
@@ -214,14 +263,18 @@ def _key_of(path: str, root: Step) -> str:
 
 
 def _wrong_places(case: Case, root: Step, its: Reach, *, ends: bool) -> list[Finding]:
-    from ..core.cel_eval import state_paths
+    from ..core.cel_eval import CelError, state_paths
 
     stands_in = {id(step) for step in its.stand_ins}
     can_begin = stands_in | {id(step) for step in its.runs}
     wrong = []
     for index, expr in enumerate(case.expect):
         place = case.place_of_expect(index)
-        for path in dict.fromkeys(state_paths(expr)):
+        try:
+            paths = state_paths(expr)
+        except CelError:
+            continue  # That has been said.
+        for path in dict.fromkeys(paths):
             if path.split(".")[1] != "prime":
                 continue
             why = wrong_place(root, path, stands_in, can_begin if ends else None)

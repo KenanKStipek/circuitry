@@ -207,7 +207,7 @@ def test_a_condition_that_cant_be_answered_is_a_failure(here: Here) -> None:
     here.server()
     here.cases("a", expect="int(state.prime.look.value) == 1", repeat=1)
     ended = here.eval()
-    assert ended.row("a") == ["✗ 0/0, 1 failed"]
+    assert ended.row("a") == ["✗ 1 failed"]
     assert "CEL evaluation failed" in ended.out
 
 
@@ -265,7 +265,7 @@ def test_a_wrong_input_is_said_with_its_case(here: Here) -> None:
     here.evals({"of": "doc.yml", "cases": [{"name": "empty", "expect": "true"}]})
     ended = here.eval()
     assert ended.code == 2
-    assert "The case 'empty' can't run:" in ended.err and "text" in ended.err
+    assert "doc.evals.yml:3: cases[0].inputs: missing required input 'text'" in ended.err
     assert not server.asked
 
 
@@ -301,6 +301,17 @@ def test_a_step_with_a_model_of_its_own_keeps_it(here: Here) -> None:
     ended = here.eval("--model", "lmstudio/one")
     assert "With a model of their own, whatever is compared: judge (own)." in ended.out
     assert server.asked == [("a", "one"), ("judge?", "own")]
+
+
+def test_an_adapter_that_isnt_one_is_said(here: Here) -> None:
+    server = here.server()
+    here.cases("a", repeat=1)
+    ended = here.eval("--model", "opnai/gpt")
+    line = "'opnai' is no adapter, so opnai/gpt is taken as a model of lmstudio."
+    assert line in ended.out.splitlines()
+    assert server.asked == [("a", "opnai/gpt")]
+    assert "is no adapter" not in here.eval("--model", "lmstudio/opnai/gpt").out
+    assert "is no adapter" not in here.eval("--model", "gpt").out
 
 
 def test_only_some_cases(here: Here) -> None:
@@ -442,7 +453,7 @@ def test_a_limit_of_the_document_is_for_each_run(here: Here) -> None:
         *DOCUMENT["effects"], prompt("again"), prompt("never")]})  # fmt: skip
     here.cases("a", repeat=2)
     ended = here.eval()
-    assert ended.row("a") == ["✗ 0/0, 2 failed"]
+    assert ended.row("a") == ["✗ 2 failed"]
 
 
 def test_no_secret_is_shown(here: Here) -> None:
@@ -477,7 +488,7 @@ def test_no_secret_is_in_an_error(here: Here) -> None:
     here.document(document)
     here.evals({"of": "doc.yml", "cases": [{"name": "a", "inputs": {"password": secret}, "expect": "true"}]})
     ended = here.eval()
-    assert ended.code == 2 and "can't run" in ended.err
+    assert ended.code == 2 and "cases[0].inputs: " in ended.err
     assert secret not in ended.out + ended.err
 
 
@@ -554,7 +565,7 @@ def test_what_only_the_run_knows_doesnt_begin_either(here: Here) -> None:
     here.evals(evals)
     ended = here.eval()
     assert "Only the runs know how many prompts there are" in ended.out
-    assert ended.row("a") == ["✗ 0/0, 1 failed"]
+    assert ended.row("a") == ["✗ 1 failed"]
     assert "child.pay can do something outside of a run, and has no stand-in" in ended.out
     assert not (here.folder / "paid").exists()
     here.evals({**evals, "stand_ins": {"other": 1, "child.pay": 1}})
