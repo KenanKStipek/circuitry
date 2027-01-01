@@ -719,7 +719,10 @@ fn a_question_says_which_document_its_run_begins_again() {
     std::fs::write(home.join("part.yml"), "effects: []\n").unwrap();
     let state = r#"{"prime": {"part": {"meta": {"created_at": "2099-01-01T00:00:00+00:00",
         "resolved_path": "part.yml", "orchestration_sha256": "of another text"}}}}"#;
-    let state = state.replace("part.yml", &home.join("part.yml").to_string_lossy().replace('\\', "/"));
+    let state = state.replace(
+        "part.yml",
+        &home.join("part.yml").to_string_lossy().replace('\\', "/"),
+    );
     let kept = desk.places.questions.join(RUN).join("state.json");
     std::fs::write(kept, state).unwrap();
     let paused = desk.open().wait_for_a_question().paused.unwrap();
