@@ -5,7 +5,7 @@ CloudWatch Logs log group / stream. The plugin lazily creates the log
 stream within the existing log group; the group itself must be
 pre-created (group lifecycle is an infrastructure concern).
 
-Optional dep: ``boto3``. Install with ``pip install circuitry-cof[cloudwatch]``.
+Optional dep: ``boto3``. Its extra is ``cloudwatch``.
 
 Auth: standard AWS credentials chain.
 

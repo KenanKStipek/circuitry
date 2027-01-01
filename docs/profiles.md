@@ -247,8 +247,8 @@ Backends and their keys:
 | ------------ | ------------------- | ---------------------------------------------- | ---------- |
 | `jsonl-file` | `path`              | —                                              | stdlib     |
 | `sqlite`     | `path` / `db_path`  | `table` (default `circuitry_runs`)             | stdlib     |
-| `mongodb`    | `uri`               | `database` (`circuitry`), `collection` (`circuitry_runs`) | `pip install circuitry-cof[mongodb]` |
-| `postgres`   | `dsn`               | `table`, `sslmode`, `allow_insecure`           | `pip install psycopg[binary]` |
+| `mongodb`    | `uri`               | `database` (`circuitry`), `collection` (`circuitry_runs`) | [`pymongo`](tools.md#how-to-add-a-library) |
+| `postgres`   | `dsn`               | `table`, `sslmode`, `allow_insecure`           | [`psycopg[binary]`](tools.md#how-to-add-a-library) |
 
 `jsonl-file` appends one record per run to a local file and reads the last
 record for the orchestration back on load — no server required, and the log

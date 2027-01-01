@@ -5,8 +5,8 @@ postgres`` (whole-run snapshots, :mod:`circuitry.core.store.postgres`) and
 the ``postgres`` runtime plugin (runs/effects, :mod:`circuitry.
 runtime_plugins.postgres`): neither lets a document query a table.
 
-Optional dep: ``psycopg``. Install with ``pip install "psycopg[binary]"`` —
-*not* ``circuitry-cof[postgres]``, which installs ``psycopg2-binary`` for the
+Optional dep: ``psycopg[binary]``, as for ``sql``, and *not* the extra
+``postgres``, which has ``psycopg2-binary`` in it for the
 unrelated ``postgres`` *runtime* plugin above (#851).
 
 Auth: credentials are read from the environment ONLY — ``DATABASE_URL`` (a
@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .sql.job import job_of, run_job
 from .sql.kind import host_reachable as _host_reachable
@@ -76,7 +77,8 @@ PARAMS = ToolParams(
         Param("read_only", "bool", "The step can then change nothing: the database refuses it, and a statement has to begin with a word that asks, such as SELECT.", default=False),
     ),
     keys=("DATABASE_URL",),
-    setup="Install the driver with `pip install \"psycopg[binary]\"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
+    libraries=("psycopg[binary]",),
+    setup="In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
     example="""
 - type: tool
   name: late_orders
@@ -160,7 +162,7 @@ class PostgresPlugin:
         try:
             host, port = self._probe_host_port()
         except ValueError as exc:
-            hints = [] if driver_available else ['pip install "psycopg[binary]"']
+            hints = [] if driver_available else [how_to_add("psycopg[binary]")]
             return CheckResult(ok=False, missing=missing, message="; ".join([*hints, str(exc)]))
         host_missing = False
         if not host.startswith("/") and not _host_reachable(host, port):
@@ -170,7 +172,7 @@ class PostgresPlugin:
         if missing:
             hints = []
             if not driver_available:
-                hints.append('pip install "psycopg[binary]"')
+                hints.append(how_to_add("psycopg[binary]"))
             if host_missing:
                 hints.append(f"{host}:{port} is not accepting connections")
             return CheckResult(ok=False, missing=missing, message="; ".join(hints))

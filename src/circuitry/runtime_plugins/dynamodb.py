@@ -1,6 +1,6 @@
 """DynamoDB persistence runtime plugin.
 
-Optional dep: ``boto3``. Install with ``pip install circuitry-cof[dynamodb]``.
+Optional dep: ``boto3``. Its extra is ``dynamodb``.
 
 Stores one item per run, keyed by ``run_id`` (partition key). The
 table must already exist with a ``run_id`` (string) partition key —

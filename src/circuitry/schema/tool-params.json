@@ -1473,6 +1473,9 @@
       "about": "Posts to Discord.",
       "electricity": false,
       "extra": "discord",
+      "libraries": [
+        "discord.py"
+      ],
       "params": [
         {
           "name": "webhook_url",
@@ -1530,6 +1533,9 @@
       "about": "Looks up a name.",
       "electricity": false,
       "extra": "dns",
+      "libraries": [
+        "dnspython"
+      ],
       "params": [
         {
           "name": "domain",
@@ -1785,6 +1791,9 @@
       "about": "Turns text into vectors.",
       "electricity": false,
       "extra": "embed",
+      "libraries": [
+        "sentence-transformers"
+      ],
       "params": [
         {
           "name": "input",
@@ -2206,6 +2215,10 @@
       "about": "Reads and writes Google Calendar.",
       "electricity": false,
       "extra": "gcalendar",
+      "libraries": [
+        "google-api-python-client",
+        "google-auth"
+      ],
       "keys": [
         "GOOGLE_APPLICATION_CREDENTIALS"
       ],
@@ -2361,6 +2374,10 @@
       "about": "Reads and writes Google Drive.",
       "electricity": false,
       "extra": "gdrive",
+      "libraries": [
+        "google-api-python-client",
+        "google-auth"
+      ],
       "keys": [
         "GOOGLE_APPLICATION_CREDENTIALS"
       ],
@@ -2643,6 +2660,9 @@
       "about": "Uses GitHub's API.",
       "electricity": false,
       "extra": "github",
+      "libraries": [
+        "PyGithub"
+      ],
       "keys": [
         "GITHUB_TOKEN"
       ],
@@ -3192,6 +3212,10 @@
       "about": "Picks parts out of HTML.",
       "electricity": false,
       "extra": "html_extract",
+      "libraries": [
+        "beautifulsoup4",
+        "lxml"
+      ],
       "mode_param": "mode",
       "modes": [
         {
@@ -3516,6 +3540,9 @@
       "about": "Reads and writes Jira.",
       "electricity": false,
       "extra": "jira",
+      "libraries": [
+        "atlassian-python-api"
+      ],
       "keys": [
         "JIRA_URL",
         "JIRA_USER",
@@ -3820,6 +3847,9 @@
       "about": "Reads and writes Linear.",
       "electricity": false,
       "extra": "linear",
+      "libraries": [
+        "requests"
+      ],
       "keys": [
         "LINEAR_API_KEY"
       ],
@@ -4176,6 +4206,9 @@
       "about": "Reads and writes Notion.",
       "electricity": false,
       "extra": "notion",
+      "libraries": [
+        "notion-client"
+      ],
       "keys": [
         "NOTION_TOKEN"
       ],
@@ -4491,6 +4524,9 @@
       "about": "Reads the text of a PDF.",
       "electricity": false,
       "extra": "pdf_extract",
+      "libraries": [
+        "pdfplumber"
+      ],
       "mode_param": "mode",
       "modes": [
         {
@@ -4663,7 +4699,10 @@
       "about": "Drives a browser.",
       "electricity": false,
       "extra": "playwright",
-      "setup": "Get the browser once with `playwright install chromium`.",
+      "libraries": [
+        "playwright"
+      ],
+      "setup": "It also needs a browser, which you get once.",
       "mode_param": "mode",
       "modes": [
         {
@@ -4792,10 +4831,13 @@
       "about": "The old name of `sql` with `kind: postgres`. It goes on working.",
       "electricity": false,
       "old_name_of": "sql",
+      "libraries": [
+        "psycopg[binary]"
+      ],
       "keys": [
         "DATABASE_URL"
       ],
-      "setup": "Install the driver with `pip install \"psycopg[binary]\"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
+      "setup": "In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
       "mode_param": "mode",
       "modes": [
         {
@@ -4883,6 +4925,9 @@
       "about": "Lists the running processes.",
       "electricity": false,
       "extra": "psutil",
+      "libraries": [
+        "psutil"
+      ],
       "params": [
         {
           "name": "filter",
@@ -4992,6 +5037,9 @@
       "about": "Evaluates restricted Python.",
       "electricity": false,
       "extra": "python_eval",
+      "libraries": [
+        "RestrictedPython"
+      ],
       "mode_param": "mode",
       "modes": [
         {
@@ -5142,6 +5190,9 @@
       "about": "Orders texts by how well they answer.",
       "electricity": false,
       "extra": "rerank",
+      "libraries": [
+        "sentence-transformers"
+      ],
       "params": [
         {
           "name": "query",
@@ -5267,6 +5318,9 @@
       "about": "Reads an RSS or Atom feed.",
       "electricity": false,
       "extra": "rss",
+      "libraries": [
+        "feedparser"
+      ],
       "params": [
         {
           "name": "url",
@@ -5293,6 +5347,9 @@
       "about": "Lists, gets and puts objects in S3.",
       "electricity": false,
       "extra": "s3-tool",
+      "libraries": [
+        "boto3"
+      ],
       "setup": "It logs in as the `aws` command does: with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or with your AWS profile.",
       "mode_param": "mode",
       "modes": [
@@ -5439,7 +5496,10 @@
       "about": "Takes a picture of a web page.",
       "electricity": false,
       "extra": "screenshot",
-      "setup": "Get the browser once with `playwright install chromium`.",
+      "libraries": [
+        "playwright"
+      ],
+      "setup": "It also needs a browser, which you get once.",
       "params": [
         {
           "name": "url",
@@ -5840,6 +5900,9 @@
       "about": "Posts to Slack.",
       "electricity": false,
       "extra": "slack",
+      "libraries": [
+        "slack-sdk"
+      ],
       "keys": [
         "SLACK_BOT_TOKEN"
       ],
@@ -5944,6 +6007,13 @@
       "about": "Runs SQL on a database.",
       "electricity": false,
       "extra": "sql",
+      "libraries": [
+        "psycopg[binary]",
+        "duckdb",
+        "mysql-connector-python",
+        "mssql-python",
+        "clickhouse-connect"
+      ],
       "keys": [
         "DATABASE_URL",
         "MYSQL_URL",
@@ -6135,6 +6205,9 @@
       "about": "Queries SurrealDB.",
       "electricity": false,
       "extra": "surrealdb",
+      "libraries": [
+        "surrealdb"
+      ],
       "keys": [
         "SURREAL_USER",
         "SURREAL_PASS"
@@ -6323,6 +6396,9 @@
       "about": "Describes the machine.",
       "electricity": false,
       "extra": "psutil",
+      "libraries": [
+        "psutil"
+      ],
       "params": [
         {
           "name": "sections",
@@ -6728,6 +6804,9 @@
       "about": "Searches by meaning.",
       "electricity": false,
       "extra": "vector_search",
+      "libraries": [
+        "chromadb"
+      ],
       "mode_param": "mode",
       "modes": [
         {
@@ -6989,6 +7068,10 @@
       "about": "Reads the main text of a web page.",
       "electricity": false,
       "extra": "web_fetch",
+      "libraries": [
+        "requests",
+        "trafilatura"
+      ],
       "mode_param": "mode",
       "modes": [
         {
@@ -7259,6 +7342,9 @@
       "about": "Posts to a webhook.",
       "electricity": false,
       "extra": "webhook",
+      "libraries": [
+        "requests"
+      ],
       "params": [
         {
           "name": "url",
@@ -7360,6 +7446,9 @@
       "about": "Looks up who owns a domain.",
       "electricity": false,
       "extra": "whois",
+      "libraries": [
+        "python-whois"
+      ],
       "params": [
         {
           "name": "domain",
@@ -7377,6 +7466,9 @@
       "about": "Reads a Wikipedia article.",
       "electricity": false,
       "extra": "wikipedia",
+      "libraries": [
+        "wikipedia-api"
+      ],
       "mode_param": "mode",
       "modes": [
         {
@@ -7454,6 +7546,9 @@
       "about": "Reads and queries XML.",
       "electricity": false,
       "extra": "xml",
+      "libraries": [
+        "lxml"
+      ],
       "mode_param": "mode",
       "modes": [
         {

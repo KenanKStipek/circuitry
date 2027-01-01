@@ -1,6 +1,6 @@
 """RSS / Atom feed parser tool plugin via feedparser.
 
-Optional dep: ``feedparser``. Install with ``pip install circuitry-cof[rss]``.
+Optional dep: ``feedparser``. Its extra is ``rss``.
 
 Returns ``value`` = list of entry dicts: title, link, summary,
 published, author, guid.
@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 from .. import http_conventions
 from ..core.output_limit import read_limited_body
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int
 from .tool_params import Param, ToolParams
 
@@ -72,8 +73,7 @@ class RssPlugin:
             import feedparser  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "rss: feedparser not installed. "
-                "Install with: pip install feedparser"
+                f"rss: feedparser not installed. {how_to_add('feedparser')}"
             ) from exc
 
         url = params.get("url")
@@ -156,6 +156,5 @@ class RssPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:feedparser"],
-                message="pip install feedparser",
             )
         return CheckResult(ok=True, missing=[])

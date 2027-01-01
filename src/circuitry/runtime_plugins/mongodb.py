@@ -1,6 +1,6 @@
 """MongoDB persistence runtime plugin.
 
-Optional dep: ``pymongo``. Install with ``pip install circuitry-cof[mongodb]``.
+Optional dep: ``pymongo``. Its extra is ``mongodb``.
 
 Stores one document per run, keyed by ``_id = run_id``, in the
 configured collection. Uses ``replace_one(..., upsert=True)`` so the

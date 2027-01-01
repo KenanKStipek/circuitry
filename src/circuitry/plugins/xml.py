@@ -1,6 +1,6 @@
 """XML tool plugin via lxml.
 
-Optional dep: ``lxml``. Install with ``pip install circuitry-cof[xml]``.
+Optional dep: ``lxml``. Its extra is ``xml``.
 
 Returns:
   - parse → tag/attrib/text dict tree.
@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool
 from .tool_params import Mode, Param, ToolParams
 
@@ -88,7 +89,7 @@ class XmlPlugin:
             from lxml import etree  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "xml: lxml not installed. Install with: pip install lxml"
+                f"xml: lxml not installed. {how_to_add('lxml')}"
             ) from exc
 
         mode = str(params.get("mode") or "parse").lower()
@@ -140,6 +141,5 @@ class XmlPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:lxml"],
-                message="pip install lxml",
             )
         return CheckResult(ok=True, missing=[])

@@ -1,7 +1,6 @@
 """PostgreSQL B-prime persistence runtime plugin.
 
-Optional dep: ``psycopg2-binary``. Install with
-``pip install circuitry-cof[postgres]``.
+Optional dep: ``psycopg2-binary``. Its extra is ``postgres``.
 
 Configuration sources, in priority order:
   1. Env var ``DATABASE_URL`` (libpq connection URI).

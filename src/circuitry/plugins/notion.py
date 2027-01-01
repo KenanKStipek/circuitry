@@ -1,7 +1,6 @@
 """Notion tool plugin via notion-client.
 
-Optional dep: ``notion-client``. Install with
-``pip install circuitry-cof[notion]``.
+Optional dep: ``notion-client``. Its extra is ``notion``.
 
 Auth: ``NOTION_TOKEN`` from a Notion integration
 (https://www.notion.so/my-integrations).
@@ -21,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import Mode, OneOf, Param, ToolParams
 
@@ -54,7 +54,7 @@ def _row_container(
         if not has_data_sources:
             raise RuntimeError(
                 "notion: params['data_source_id'] needs notion-client 2.6 or later. "
-                "Upgrade with: pip install -U notion-client"
+                f"{how_to_add('notion-client>=2.6,<4')}"
             )
         return {"data_source_id": data_source_id}
     database_id = params.get(database_param)
@@ -124,8 +124,7 @@ class NotionPlugin:
             from notion_client import Client  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "notion: notion-client not installed. "
-                "Install with: pip install notion-client"
+                f"notion: notion-client not installed. {how_to_add('notion-client')}"
             ) from exc
 
         token = os.environ.get("NOTION_TOKEN", "")

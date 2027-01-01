@@ -12,6 +12,7 @@ from ..default_models import (
     unknown_default_model_hint,
 )
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from ..reply_limit import ReplyLimit, reply_limit
 from ._retry import AdapterCallError, classify_litellm_exception
 from .base import GenerateOptions, GenerateResult, ignored_options_warning
@@ -68,7 +69,7 @@ class LiteLLMAdapter:
       - etc.
 
     Requirements:
-      pip install litellm
+      The library ``litellm``
 
     Config options (in config.json under runtime.adapters.litellm):
       - default_model: Default model if not specified (defaults to its entry
@@ -102,7 +103,7 @@ class LiteLLMAdapter:
             import litellm  # type: ignore[import-not-found]
         except ImportError as e:
             raise RuntimeError(
-                "litellm package not installed. Install with: pip install litellm"
+                f"litellm package not installed. {how_to_add('litellm')}"
             ) from e
 
         asked_for = model
@@ -181,7 +182,9 @@ class LiteLLMAdapter:
         return CheckResult(
             ok=not missing,
             missing=missing,
-            message=(
+            message=how_to_add("litellm")
+            if missing
+            else (
                 "litellm relays per-provider keys (e.g. OPENAI_API_KEY); "
                 "exact env requirement depends on the model name."
             ),

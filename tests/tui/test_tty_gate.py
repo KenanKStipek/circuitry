@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from circuitry import tui
+from circuitry.python_libraries import how_to_add
 
 
 class _Stream:
@@ -81,6 +82,5 @@ def test_textual_available_true_when_installed() -> None:
     assert tui.textual_available() is True
 
 
-def test_install_hint_names_the_extra() -> None:
-    assert "circuitry-cof[tui]" in tui.INSTALL_HINT
-    assert tui.INSTALL_HINT in tui.MISSING_EXTRA_MESSAGE
+def test_it_says_how_to_get_textual() -> None:
+    assert how_to_add("textual") in tui.how_to_get_textual()

@@ -1668,7 +1668,7 @@ prompts:
       browser: chromium | firefox | webkit; without it chromium. Which browser to use.
       headless: true or false; without it true. Runs the browser without a window.
       user_agent: text; without it the browser's own. What the browser says that it is.
-      Get the browser once with playwright install chromium.
+      It also needs a browser, which you get once.
       Example:
         - type: tool
           name: headline
@@ -1700,7 +1700,7 @@ prompts:
       full_page: true or false; without it true. Takes the whole page. With false, only what fits in the window.
       viewport: mapping; without it 1280 by 720. The size of the window, as width and height in pixels.
       wait_for: text; without it doesn't wait. Waits until this is on the page before it takes the picture. It is a CSS selector, such as #chart.
-      Get the browser once with playwright install chromium.
+      It also needs a browser, which you get once.
       Example:
         - type: tool
           name: picture

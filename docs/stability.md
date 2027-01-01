@@ -226,7 +226,7 @@ failing is the only transport-level preflight failure this family can hit.
 
 `LiteLLMAdapter` is the one exception: it imports the third-party `litellm`
 package at call time. `litellm` is **not** a Circuitry dependency either —
-it is optional, installed separately (`pip install litellm`), and its
+it is optional, [added separately](tools.md#how-to-add-a-library), and its
 absence is reported as a missing-dependency preflight failure (`library:litellm`)
 rather than an import error, same as any other optional tool-plugin
 dependency. Circuitry does not pin a `litellm` version; whatever is

@@ -3,7 +3,7 @@
 R2 is S3-API-compatible — same boto3 driver, just a different endpoint
 and Cloudflare account-scoped credentials.
 
-Optional dep: ``boto3``. Install with ``pip install circuitry-cof[r2]``.
+Optional dep: ``boto3``. Its extra is ``r2``.
 
 Required:
   - ``R2_ACCOUNT_ID`` env or ``runtime_plugins.r2.account_id``.

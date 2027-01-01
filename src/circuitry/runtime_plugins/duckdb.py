@@ -1,6 +1,6 @@
 """DuckDB B-prime persistence runtime plugin.
 
-Optional dep: ``duckdb``. Install with ``pip install circuitry-cof[duckdb]``.
+Optional dep: ``duckdb``. Its extra is ``duckdb``.
 
 Embedded analytical database — single-file storage like sqlite, but
 column-oriented and ANSI-SQL-richer. Useful for in-place analytics on

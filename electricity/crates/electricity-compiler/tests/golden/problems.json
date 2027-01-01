@@ -5663,7 +5663,7 @@
       {
         "code": "other",
         "severity": "error",
-        "message": "The 'toon-format' package is required to load .toon files. Install it with: pip install 'circuitry-cof[toon]'",
+        "message": "The 'toon-format' package is required to load .toon files. Install it with: pipx inject circuitry-cof toon-format",
         "document_path": "",
         "span": null,
         "fix": null

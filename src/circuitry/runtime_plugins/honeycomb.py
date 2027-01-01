@@ -8,8 +8,7 @@ is intentionally close to ``opentelemetry`` plugin's so both end up
 emitting the same span schema.
 
 Optional deps: ``opentelemetry-api``, ``opentelemetry-sdk``,
-``opentelemetry-exporter-otlp-proto-http``. Install with
-``pip install circuitry-cof[honeycomb]``.
+``opentelemetry-exporter-otlp-proto-http``. Their extra is ``honeycomb``.
 
 Required:
   - ``HONEYCOMB_API_KEY`` (or ``runtime_plugins.honeycomb.api_key``).
@@ -32,6 +31,7 @@ import threading
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add, libraries_of
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +82,8 @@ class HoneycombPlugin:
                 )
             except ImportError:
                 logger.warning(
-                    "honeycomb: opentelemetry deps missing; plugin is a no-op."
+                    "honeycomb: opentelemetry deps missing; plugin is a no-op. %s",
+                    how_to_add(*libraries_of("honeycomb")),
                 )
                 return
 

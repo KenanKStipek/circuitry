@@ -13,8 +13,10 @@ written before this hook existed continue to work.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
+
+from .python_libraries import how_to_add
 
 
 @dataclass(frozen=True)
@@ -29,7 +31,8 @@ class CheckResult:
       * ``"library:dotted.path"`` — Python package not importable
       * ``"host:url"`` — endpoint not reachable
 
-    ``message`` is freeform context shown alongside the missing list.
+    ``message`` is freeform context shown alongside the missing list. Where a
+    library is missing and there is no message, :func:`call_check` says how to add it.
     """
 
     ok: bool
@@ -66,4 +69,7 @@ def call_check(instance: Any) -> CheckResult:
                 "expected CheckResult"
             ),
         )
+    libraries = [item[len("library:"):] for item in result.missing if item.startswith("library:")]
+    if libraries and not result.ok and not result.message:
+        return replace(result, message=how_to_add(*libraries))
     return result

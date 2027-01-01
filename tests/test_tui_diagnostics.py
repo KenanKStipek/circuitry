@@ -19,12 +19,14 @@ from circuitry.cli.effective_settings import (
 )
 from circuitry.cli.redaction import REDACTED
 from circuitry.preflight import CheckResult
+from circuitry.python_libraries import how_to_add
 from circuitry.tui.diagnostics import (
     CheckTarget,
     ExtensionCheck,
     check_targets,
     load_diagnostics,
     next_step,
+    next_steps,
     run_check,
     settings_rows,
     validate_report,
@@ -41,7 +43,7 @@ FIXTURES = Path(__file__).parent / "tui" / "fixtures"
     [
         ("env:OPENAI_API_KEY", "Set the OPENAI_API_KEY environment variable"),
         ("binary:ffmpeg", "Install ffmpeg and make sure it is on your PATH"),
-        ("library:pymongo", "pip install pymongo"),
+        ("library:pymongo", how_to_add("pymongo")),
         ("host:http://localhost:11434", "Start the service at http://localhost:11434"),
     ],
 )
@@ -65,6 +67,13 @@ def test_a_missing_check_carries_one_next_step_per_item() -> None:
     assert "PATH" in check.detail
     assert "FFMPEG_PATH" in check.detail
     assert not check.ok
+
+
+def test_one_next_step_has_the_command_for_all_the_libraries() -> None:
+    missing = ("library:mysql.connector", "env:MYSQL_URL", "library:pymongo")
+    steps = next_steps(missing)
+    assert steps == (how_to_add("mysql-connector-python", "pymongo"), next_step("env:MYSQL_URL"))
+    assert ExtensionCheck(CheckTarget("tool", "sql"), "missing", missing).next_steps == steps
 
 
 # -- the check walk ------------------------------------------------------------

@@ -33,6 +33,7 @@ from circuitry.adapters.scripted import (
 )
 from circuitry.ask.folder import _try_lock
 from circuitry.cli.registry import _curation_dir
+from circuitry.python_libraries import how_to_add
 
 from .mock_http import MockHttpServer, RecordedRequest
 from .normalize import (
@@ -928,6 +929,8 @@ def case_redaction_replacements(
     replacements += _spellings(case_dir, "<CASE_DIR>")
     for library in BUNDLED_LIBRARY.values():
         replacements += _spellings(Path(library), "<CURATION>")
+    # The command is for the environment that the tests run in.
+    replacements.append((how_to_add("litellm"), "<HOW_TO_ADD_LITELLM>"))
     if mock_http_port is not None:
         port = str(mock_http_port)
         replacements.append((f"127.0.0.1:{port}", "127.0.0.1:<MOCK_PORT>"))

@@ -1,7 +1,6 @@
 """MySQL B-prime persistence runtime plugin.
 
-Optional dep: ``mysql-connector-python``. Install with
-``pip install circuitry-cof[mysql]``.
+Optional dep: ``mysql-connector-python``. Its extra is ``mysql``.
 
 Configuration sources, in priority order:
   1. Env var ``MYSQL_URL`` (DSN parsed by mysql-connector).

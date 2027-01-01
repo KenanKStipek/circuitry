@@ -1,7 +1,6 @@
 """OpenSearch persistence runtime plugin.
 
-Optional dep: ``opensearch-py``. Install with
-``pip install circuitry-cof[opensearch]``.
+Optional dep: ``opensearch-py``. Its extra is ``opensearch``.
 
 OpenSearch is API-compatible with the older Elasticsearch versions but
 maintained separately by the OSS community. The plugin shape mirrors

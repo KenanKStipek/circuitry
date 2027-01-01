@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 from urllib.parse import unquote, urlsplit
 
 from ...preflight import CheckResult
+from ...python_libraries import how_to_add
 from .job import Job, Ran, Session, Step
 from .kind import Kind, Place, ServerKind, host_reachable, milliseconds_for
 from .statement import Dialect
@@ -33,7 +34,7 @@ def load_driver(tool: str) -> Any:
         import psycopg  # type: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError(
-            f'{tool}: psycopg not installed. Install with: pip install "psycopg[binary]"'
+            f"{tool}: psycopg not installed. {how_to_add('psycopg[binary]')}"
         ) from exc
     return psycopg
 

@@ -208,8 +208,12 @@ class ToolParams:
     mode_param: str = "mode"
     one_of: tuple[OneOf, ...] = ()
     refusals: tuple[Refusal, ...] = ()
-    #: The extra of ``circuitry-cof`` to install.
+    #: The extra of the package ``circuitry-cof`` that has the libraries it needs.
     extra: str = ""
+    #: The libraries it needs, where no extra has just these.
+    libraries: tuple[str, ...] = ()
+    #: Where a step needs only one of the libraries: which one, by what the step asks for.
+    library_for: tuple[tuple[str, str], ...] = ()
     #: The programs it runs: the first one that is there.
     programs: tuple[str, ...] = ()
     #: The environment variables that hold its key.

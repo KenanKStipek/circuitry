@@ -1,7 +1,6 @@
 """Cross-encoder re-rank tool plugin via sentence-transformers.
 
-Optional dep: ``sentence-transformers``. Install with
-``pip install circuitry-cof[rerank]``.
+Optional dep: ``sentence-transformers``. Its extra is ``rerank``.
 
 A retrieve-then-rerank pipeline first uses an embedding model
 (``embed``) for cheap nearest-neighbour candidate retrieval, then this
@@ -19,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_int
 from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
@@ -77,8 +77,7 @@ class RerankPlugin:
             del sentence_transformers
         except ImportError as exc:
             raise RuntimeError(
-                "rerank: sentence-transformers not installed. "
-                "Install with: pip install sentence-transformers"
+                f"rerank: sentence-transformers not installed. {how_to_add('sentence-transformers')}"
             ) from exc
 
         query = params.get("query")
@@ -129,6 +128,5 @@ class RerankPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:sentence-transformers"],
-                message="pip install sentence-transformers",
             )
         return CheckResult(ok=True, missing=[])

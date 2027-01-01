@@ -1,7 +1,6 @@
 """Memcached persistence runtime plugin.
 
-Optional dep: ``pymemcache``. Install with
-``pip install circuitry-cof[memcached]``.
+Optional dep: ``pymemcache``. Its extra is ``memcached``.
 
 Stores the JSON-serialised snapshot at ``run:<run_id>`` with optional
 expiration. Memcached has no native iteration / scan, so this is best

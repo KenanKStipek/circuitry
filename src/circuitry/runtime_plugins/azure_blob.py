@@ -3,8 +3,7 @@
 Stores one blob per run at ``runs/<run_id>.json`` in the configured
 container.
 
-Optional dep: ``azure-storage-blob``. Install with
-``pip install circuitry-cof[azure-blob]``.
+Optional dep: ``azure-storage-blob``. Its extra is ``azure-blob``.
 
 Auth (priority order):
   1. ``AZURE_STORAGE_CONNECTION_STRING`` env or
@@ -27,6 +26,7 @@ import json
 import os
 from typing import Any
 
+from ..python_libraries import how_to_add
 from ._snapshot_persistence import SnapshotPersistenceBase
 
 
@@ -90,7 +90,7 @@ class AzureBlobPlugin(SnapshotPersistenceBase):
             except ImportError as exc:
                 raise RuntimeError(
                     "azure-blob: account_url requires azure-identity. "
-                    "Install with: pip install azure-identity"
+                    f"{how_to_add('azure-identity')}"
                 ) from exc
             self._service = BlobServiceClient(
                 account_url=cfg["account_url"], credential=creds

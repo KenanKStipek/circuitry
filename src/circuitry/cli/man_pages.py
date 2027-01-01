@@ -577,7 +577,7 @@ PAGE_EXTRAS: dict[str, PageExtra] = {
         see_also=(*SEE_ALSO_CORE, "cof-run(1)"),
     ),
     "tui": PageExtra(
-        description="Launches the terminal UI (requires the tui extra: pip install 'circuitry-cof[tui]').",
+        description="Launches the terminal UI (needs the library textual: without it, the command says how to add it).",
         see_also=(*SEE_ALSO_CORE, "osi(1)"),
     ),
     "man": PageExtra(
