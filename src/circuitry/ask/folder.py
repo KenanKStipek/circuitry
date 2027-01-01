@@ -395,7 +395,7 @@ class QuestionsOfRun:
         lock = _lock_of_paused(folder)
         own = folder.with_name(self.run_id)
         try:
-            if not _can_go_on(folder, _read(folder / "run.json")):
+            if not paused.can_go_on():
                 raise GoesOnAlready
             # Before the folder has its new name: `continues` says whose it is until then.
             put(folder, "run.json", {**self._run_json(), "continues": folder.name})
@@ -768,6 +768,11 @@ class WaitingRun:
     def is_there(self) -> bool:
         return _is_held(self.folder / "lock")
 
+    def can_go_on(self) -> bool:
+        """If it isn't there any more: whether another one can go on with what it has left,
+        as its files are now."""
+        return _can_go_on(self.folder, _read(self.folder / "run.json"))
+
 
 def _is_known(data: Mapping[str, Any]) -> bool:
     return type(data.get("v")) is int and data["v"] == VERSION
@@ -983,7 +988,8 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
         if isinstance(refused, dict) and sent.is_in(refused):
             if not is_open and _was_the_last(question.folder, sent):
                 remove_question(question.folder)
-                if not run.is_there():
+                # One that was killed may have another question, and goes on with that.
+                if not run.is_there() and not run.can_go_on():
                     _remove_run(run.folder)
             errors = refused.get("errors")
             return Outcome("refused", tuple(map(str, errors)) if isinstance(errors, list) else ())

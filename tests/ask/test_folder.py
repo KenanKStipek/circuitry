@@ -221,6 +221,7 @@ def test_whoever_was_refused_before_leaves_it_to_the_last_one_to_clean_up(
     question = run.ask({"path": "prime.go"})
     [waiting] = waiting_runs()
     folder = question.folder
+    refused_before: list[folder_module.Sent] = []
 
     def meanwhile(_seconds: float) -> None:
         """The first one is refused, a second one comes, and the question closes: up to
@@ -228,6 +229,7 @@ def test_whoever_was_refused_before_leaves_it_to_the_last_one_to_clean_up(
         first = question.answer()
         assert first is not None
         question.refuse(first, ["that is wrong"])
+        refused_before.append(first)
         assert question.send("yes", source="studio")
         (folder / "question.json").unlink()
 
@@ -238,8 +240,35 @@ def test_whoever_was_refused_before_leaves_it_to_the_last_one_to_clean_up(
     second = question.answer()
     assert second is not None and second.source == "studio"
     question.refuse(second, ["it has gone"])
-    assert not folder_module._was_the_last(folder, folder_module.Sent("no", "osi", ""))
-    assert folder_module._was_the_last(folder, second)
+    assert not any(folder_module._was_the_last(folder, first) for first in refused_before)
+    assert folder_module._was_the_last(folder, second) and len(refused_before) == 1
+
+
+@pytest.mark.parametrize("another_is_open", [True, False])
+def test_a_run_that_can_go_on_is_left_by_whoever_reads_that_their_answer_was_refused(
+    questions: Path, monkeypatch: pytest.MonkeyPatch, another_is_open: bool
+) -> None:
+    run = _run()
+    closes = run.ask({"path": "prime.go"})
+    if another_is_open:
+        run.ask({"path": "prime.b"})
+    [waiting] = waiting_runs()
+    _written(waiting.folder, {"state.json": {}})
+
+    def is_killed(_seconds: float) -> None:
+        """One of its questions closes while the answer is on its way, and then its lock
+        goes, and nothing else."""
+        closes.close()
+        assert run._lock is not None
+        run._lock.release()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(folder_module.time, "sleep", is_killed)
+        outcome = send(waiting, waiting.questions[0], "yes", source="osi")
+    assert outcome.errors == ("the run doesn't wait for this answer any more",)
+    left = [(run.is_paused, [question.data["path"] for question in run.questions]) for run in all_runs()]
+    assert left == ([(True, ["prime.b"])] if another_is_open else [])
+    assert waiting.folder.exists() == another_is_open
 
 
 def test_a_question_that_was_closed_takes_no_answer(run: QuestionsOfRun, questions: Path) -> None:
