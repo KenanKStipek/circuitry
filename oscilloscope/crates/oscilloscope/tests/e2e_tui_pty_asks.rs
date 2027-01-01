@@ -584,6 +584,9 @@ fn typed_answer(engine: &str, document: &str, typed: &Typed, in_osi: bool) -> (S
     send_bytes(&mut master, b"\r");
     if in_osi {
         wait_for(&captured, &["✓ Ended"]);
+        // The run can have ended while the form still hands the answer over, and every key is
+        // the form's until it is gone.
+        wait_for_screen_text_gone(&captured, "esc Later", WAIT);
         send_bytes(&mut master, b"q");
     }
     let status = wait_with_timeout(program.into_inner(), WAIT);
