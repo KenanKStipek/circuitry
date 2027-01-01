@@ -959,6 +959,27 @@ def _was_the_last(folder: Path, sent: Sent) -> bool:
     return is_alone and sent.is_in(_read(folder / "refused.json"))
 
 
+def _came_too_late(folder: Path, sent: Sent) -> bool:
+    """Whether another answer had been taken when *sent* got there, which was never seen in
+    *folder*: the system had found that before it was put away, and so *sent* is in there,
+    without the question."""
+    away = folder.with_name(f".{folder.name}")
+    answer, asked = away / "answer.json", away / "question.json"
+
+    def is_left_over() -> bool:
+        return os.path.lexists(answer) and not os.path.lexists(asked)
+
+    if not is_left_over():
+        return False
+    # One that counts can look so for a moment, when it is removed after its question. It
+    # isn't opened until that is over: Windows removes no file that is open here.
+    time.sleep(_POLL_S)
+    if not is_left_over() or not sent.is_in(_read(answer)):
+        return False
+    remove_question(away)
+    return True
+
+
 def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str, wait_s: float = 10) -> Outcome:
     """Answer *question*, and wait until its run has looked at the answer. Raises
     :class:`FolderError` if the answer can't be written."""
@@ -977,12 +998,14 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
         if not _has_gone(question.folder, exc):
             raise unusable(exc, question.folder) from exc
         return Outcome("another" if run.is_there() else "gone")
+    is_in_time = False
     while True:
         was_there = run.is_there()
         # In this order: a refused answer is in `refused.json` before it isn't in
         # `answer.json` any more, and a question that has gone has taken it. One that
         # closes goes before it refuses the answer that is there.
         is_waiting = sent.is_in(_read(question.folder / "answer.json"))
+        is_in_time = is_in_time or is_waiting
         refused = _read(question.folder / "refused.json")
         is_open = os.path.exists(question.folder / "question.json")
         if isinstance(refused, dict) and sent.is_in(refused):
@@ -993,9 +1016,12 @@ def send(run: WaitingRun, question: WaitingQuestion, answer: Any, *, source: str
                     _remove_run(run.folder)
             errors = refused.get("errors")
             return Outcome("refused", tuple(map(str, errors)) if isinstance(errors, list) else ())
+        if not is_waiting and is_open:
+            # Another one was refused since, and its reasons are there.
+            return Outcome("refused")
         if not is_waiting:
-            # Still open: another one was refused since, and its reasons are there.
-            return Outcome("refused" if is_open else "taken")
+            is_late = not is_in_time and _came_too_late(question.folder, sent)
+            return Outcome("another" if is_late else "taken")
         if not was_there:
             return Outcome("gone")
         if time.monotonic() >= deadline:
