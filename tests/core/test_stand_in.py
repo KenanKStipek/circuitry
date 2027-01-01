@@ -186,3 +186,18 @@ def test_a_plan_is_held_to_the_same(tmp_path: Path) -> None:
     assert allowed.ok, allowed.error
     assert file.exists()
     assert not (tmp_path / "own").exists()
+
+
+@pytest.mark.parametrize("ends_first", [False, True])
+def test_a_question_that_isnt_asked_needs_no_default(tmp_path: Path, ends_first: bool) -> None:
+    question = {"question": "Really?", "options": ["yes", "no"]}
+    asks = {"name": "sure", "type": "tool", "provider": "ask", "params": question}
+    document = {"effects": [{"name": "first", "type": "yield", "template": "x"}, asks]}
+    if ends_first:
+        result = _run(tmp_path, document, StandIns(), until_path="prime.first")
+    else:
+        result = _run(tmp_path, document, StandIns(({"sure": "no"},)))
+    assert result.ok, result.error
+    result = _run(tmp_path, document, StandIns(real=frozenset({"sure"})))
+    assert not result.began
+    assert "have no default: prime.sure" in (result.error or "")

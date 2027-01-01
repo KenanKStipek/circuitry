@@ -1724,8 +1724,12 @@ def run(req: RunRequest) -> RunResult:
                     path for path, own in overrides.items() if own.get("enabled") is False
                 }
                 rest = orch if rewound is None else still_runs(orch, rewound.cursor)
+                left = questions_in(without_disabled(rest, switched_off))
+                if req.stand_ins is not None:
+                    # The others don't begin.
+                    left.asked = [each for each in left.asked if req.stand_ins.lets_run(each.shown)]
                 problem, warning = without_answer(
-                    questions_in(without_disabled(rest, switched_off)),
+                    left,
                     answers,
                     finished=state if req.resume else {},
                     since=try_since,

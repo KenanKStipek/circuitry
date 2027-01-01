@@ -82,6 +82,13 @@ class StandIns:
     def may_run(self, path: str) -> bool:
         return path in self.real or path.rpartition(".")[2] in self.real
 
+    def lets_run(self, path: str) -> bool:
+        """Whether the step at *path* in the state, which can do something outside, begins
+        once the run gets to it."""
+        parts = path_without_passes(path).split(".")
+        around = (".".join(parts[:end]) for end in range(1, len(parts) + 1))
+        return self.may_run(".".join(parts)) and not any(self.value_of(each)[0] for each in around)
+
 
 @dataclass(frozen=True)
 class StandInDefinition:

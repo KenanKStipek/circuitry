@@ -17,7 +17,7 @@ from .results import Cell, Change, Changes, Results, cost_of
 __all__ = ["before_it_starts", "table", "what_was_wrong"]
 
 #: How much of a value, and of an error, is shown.
-_VALUE, _ERROR = 60, 200
+_VALUE, _ERROR = 60, 500
 #: How many different wrong answers of a case.
 _ANSWERS = 3
 _GAP = 4

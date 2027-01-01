@@ -80,6 +80,7 @@ def check_evals(
         )
         return None, [Finding(message, "invalid-value", "until")], []
     wrong = _missing_stand_ins(root, label, reaches)
+    wrong += _questions_without_default(evals, reaches)
     for case, its in zip(evals.cases, reaches, strict=True):
         wrong += _wrong_places(case, root, its, ends=until is not None)
     if wrong:
@@ -177,6 +178,32 @@ def _missing_stand_ins(root: Step, label: str, reaches: Iterable[Reach]) -> list
             ]
         )
         wrong.append(Finding(message, "missing-key", "stand_ins"))
+    return wrong
+
+
+def _questions_without_default(evals: Evals, reaches: Iterable[Reach]) -> list[Finding]:
+    """Nobody is asked in an eval, also by a step that runs for real."""
+    from ..ask.step import written_form
+
+    wrong = []
+    asks = {id(step): step for its in reaches for step in its.runs if step.is_question}
+    missing = {id(step) for its in reaches for step in its.missing}
+    for step in (step for key, step in asks.items() if key not in missing):
+        params = step.effect.get("params")
+        form = written_form(
+            params if isinstance(params, dict) else {},
+            step=step.name or "",
+            has_params_json=step.effect.get("params_json") is not None,
+        )
+        if form.without_default:
+            index = next(
+                (at for at, name in enumerate(evals.runs) if name in (step.path, step.name)), 0
+            )
+            message = (
+                f"runs[{index}]: {step.path!r} asks a person. Nobody is asked in an eval, and the "
+                "question has no default: give it one, or a stand-in"
+            )
+            wrong.append(Finding(message, "missing-key", f"runs[{index}]"))
     return wrong
 
 
