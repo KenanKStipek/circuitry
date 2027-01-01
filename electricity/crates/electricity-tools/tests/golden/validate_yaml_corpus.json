@@ -1728,7 +1728,7 @@
       "errors": [
         {
           "kind": "exact",
-          "text": "effects[0]: Unknown plugin: 'nothing'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."
+          "text": "effects[0]: Unknown plugin: 'nothing'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, sql, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect."
         }
       ],
       "errors_unordered": false,
@@ -1740,7 +1740,7 @@
         }
       },
       "raised": false,
-      "stderr": "effects[0]: Unknown plugin: 'nothing'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+      "stderr": "effects[0]: Unknown plugin: 'nothing'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, sql, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
       "tool_ok": true,
       "value_ok": false,
       "warnings": [

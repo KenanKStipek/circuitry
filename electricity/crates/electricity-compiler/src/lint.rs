@@ -10,9 +10,12 @@ use crate::DocumentOrigin;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::path_lint::{CHILD_KEYS, StatePaths};
 use crate::prompt_files::{file_shaped, resolve_text_or_file};
+use crate::provider_names::TOOLS_OF_A_KIND;
 use crate::questions::is_ask;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
+use regex::Regex;
+use std::sync::LazyLock;
 
 /// `core/lint.py::CANONICAL_EFFECT_TYPES`.
 const CANONICAL_EFFECT_TYPES: [&str; 9] = [
@@ -331,6 +334,41 @@ fn check_tool_args(params: Option<&Value>, where_: &str, warnings: &mut Vec<Find
     }
 }
 
+/// `core/lint.py::_check_tool_name`.
+fn check_tool_name(effect: &Dict, where_: &str, warnings: &mut Vec<Finding>) {
+    // What the two tools read in another way: the old one leaves it to psycopg.
+    static IN_ANOTHER_WAY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"%%|%\([^()]*\)[bt]").expect("static regex"));
+    let Some(provider) = dict_get(effect, "provider").and_then(Value::as_str) else {
+        return;
+    };
+    let written = py_strip(provider).to_lowercase();
+    let Some((name, tool, kind)) = TOOLS_OF_A_KIND.iter().find(|(name, ..)| *name == written)
+    else {
+        return;
+    };
+    let params = dict_get(effect, "params").and_then(Value::as_dict);
+    let statements = params.and_then(|params| dict_get(params, "statements")?.as_list());
+    let entries = statements.unwrap_or(&[]).iter().filter_map(Value::as_dict);
+    let is_the_same = !params.into_iter().chain(entries).any(|entry| {
+        let sql = dict_get(entry, "sql").and_then(Value::as_str);
+        sql.is_some_and(|sql| IN_ANOTHER_WAY.is_match(sql))
+    });
+    let found = Finding::at(
+        where_,
+        Code::Deprecated,
+        format!(
+            "{where_}: the tool '{name}' is an old name. Write 'provider: {tool}', and \
+             'kind: {kind}' in its params. The old name goes on working."
+        ),
+    );
+    let fix = is_the_same.then_some(Correction::ToolOfAKind { tool, kind });
+    warnings.push(Finding {
+        fix,
+        ..found.with_key("provider")
+    });
+}
+
 /// `core/lint.py::_check_flow`.
 fn check_flow(flow: Option<&Value>, where_: &str, warnings: &mut Vec<Finding>) {
     let Some(Value::Str(flow)) = flow else {
@@ -404,6 +442,7 @@ fn check_effect(effect: &Dict, where_: &str, warnings: &mut Vec<Finding>, paths:
     warnings.extend(paths.warnings(effect, where_));
 
     if effect_type == "tool" {
+        check_tool_name(effect, where_, warnings);
         check_tool_args(dict_get(effect, "params"), where_, warnings);
     }
 

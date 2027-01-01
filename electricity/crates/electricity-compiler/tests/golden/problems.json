@@ -7090,6 +7090,158 @@
     ]
   },
   {
+    "name": "old name of a tool",
+    "entry": "doc.yml",
+    "text": "effects:\n  - type: tool\n    name: a\n    provider: postgres  # was\n    params:\n      # one\n      sql: SELECT 1\n",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: the tool 'postgres' is an old name. Write 'provider: sql', and 'kind: postgres' in its params. The old name goes on working.",
+        "document_path": "effects[0].provider",
+        "span": "3:4@40-3:12@48",
+        "fix": [
+          "3:14@50-6:6@96",
+          "sql  # was\n    params:\n      # one\n      kind: postgres\n      "
+        ]
+      }
+    ]
+  },
+  {
+    "name": "old name of a tool, after its params",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, params: {sql: SELECT 1}, provider: 'Postgres'}\n",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: the tool 'postgres' is an old name. Write 'provider: sql', and 'kind: postgres' in its params. The old name goes on working.",
+        "document_path": "effects[0].provider",
+        "span": "1:51@60-1:59@68",
+        "fix": [
+          "1:35@44-1:70@79",
+          "kind: postgres, sql: SELECT 1}, provider: 'sql"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "old name of a tool in JSON",
+    "entry": "doc.json",
+    "text": "{\"effects\": [{\"type\": \"tool\", \"name\": \"a\", \"provider\": \"postgres\", \"params\": {\"sql\": \"SELECT 1\"}}]}",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: the tool 'postgres' is an old name. Write 'provider: sql', and 'kind: postgres' in its params. The old name goes on working.",
+        "document_path": "effects[0].provider",
+        "span": "0:43@43-0:53@53",
+        "fix": [
+          "0:56@56-0:78@78",
+          "sql\", \"params\": {\"kind\": \"postgres\", "
+        ]
+      }
+    ]
+  },
+  {
+    "name": "old name of a tool, whose statement is read in another way",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: postgres, params: {sql: SELECT 5 %% 2}}\n",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: the tool 'postgres' is an old name. Write 'provider: sql', and 'kind: postgres' in its params. The old name goes on working.",
+        "document_path": "effects[0].provider",
+        "span": "1:26@35-1:34@43",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "old name of a tool, whose params are somewhere else",
+    "entry": "doc.yml",
+    "text": "x: &p {sql: SELECT 1}\neffects:\n  - {type: tool, name: a, provider: postgres, params: *p}\n",
+    "problems": [
+      {
+        "code": "deprecated",
+        "severity": "warning",
+        "message": "effects[0]: the tool 'postgres' is an old name. Write 'provider: sql', and 'kind: postgres' in its params. The old name goes on working.",
+        "document_path": "effects[0].provider",
+        "span": "2:26@57-2:34@65",
+        "fix": null
+      },
+      {
+        "code": "unknown-key",
+        "severity": "warning",
+        "message": "top level: unknown key 'x' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "document_path": "x",
+        "span": "0:0@0-0:1@1",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "values that don't go together",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: sql, params: {kind: mssql, sql: SELECT 1, read_only: true}}\n",
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: the tool 'sql': `kind: mssql` has no `read_only`, as SQL Server has nothing that makes sure of it. Leave it out, and use a login that may only read (its role is db_datareader).",
+        "document_path": "effects[0].params.read_only",
+        "span": "1:78@87-1:87@96",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a mode that a kind doesn't have",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: sql, params: {kind: clickhouse, mode: transaction, statements: [{sql: SELECT 1}]}}\n",
+    "problems": [
+      {
+        "code": "conflicting-keys",
+        "severity": "error",
+        "message": "effects[0]: the tool 'sql': `kind: clickhouse` has no `mode: transaction`, as ClickHouse has no transactions. Use a step with `mode: execute` for each statement.",
+        "document_path": "effects[0].params.mode",
+        "span": "1:68@77-1:72@81",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "a path for a server",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: sql, params: {kind: mysql, path: a.db, sql: SELECT 1}}\n",
+    "problems": [
+      {
+        "code": "no-effect",
+        "severity": "error",
+        "message": "effects[0]: the tool 'sql' takes 'path' only when 'kind' is 'sqlite' or 'duckdb'.",
+        "document_path": "effects[0].params.path",
+        "span": "1:63@72-1:67@76",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "an address in the document",
+    "entry": "doc.yml",
+    "text": "effects:\n  - {type: tool, name: a, provider: sql, params: {kind: mysql, url: a, sql: SELECT 1}}\n",
+    "problems": [
+      {
+        "code": "wrong-type",
+        "severity": "error",
+        "message": "effects[0]: 'url' of the tool 'sql' has to be a mapping, not a text. Write it as {env: SHOP_DB}.",
+        "document_path": "effects[0].params.url",
+        "span": "1:68@77-1:69@78",
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "input without its namespace",
     "entry": "doc.yml",
     "text": "interface: {inputs: {topic: {type: string}}}\neffects:\n  - {type: if, if: {mode: cel, expr: \"topic == 'topic'\"}, then: [{type: yield, name: look, template: x}]}\n",
@@ -8473,7 +8625,7 @@
       {
         "code": "unknown-tool",
         "severity": "error",
-        "message": "effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "message": "effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, sql, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
         "document_path": "effects[0].provider",
         "span": "1:36@45-1:42@51",
         "fix": [
@@ -8491,7 +8643,7 @@
       {
         "code": "unknown-tool",
         "severity": "error",
-        "message": "effects[0].inline: effects[0]: Unknown plugin: 'nosuch'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "message": "effects[0].inline: effects[0]: Unknown plugin: 'nosuch'. Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, sql, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
         "document_path": "effects[0].inline",
         "span": "1:25@34-1:31@40",
         "fix": null
@@ -9126,7 +9278,7 @@
       {
         "code": "child-document",
         "severity": "error",
-        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - effects[0]: Unknown plugin: 'rigrep'. Did you mean 'ripgrep'? Supported plugins: 7z, agent, ask, awk, base64, cel, clock, comfyui, csv, diff_patch, discord, dns, docker, email_smtp, embed, env_vars, exiftool, ffmpeg, fs, gcalendar, gdrive, gh, git, github, gpg, gzip, hash, hex, html_extract, http, imagemagick, jira, json, kubectl, linear, linter, math, mcp, mediainfo, notion, ocr, pandoc, pdf_extract, pdf_render, ping, playwright, port_check, postgres, process_list, pytest, python_eval, regex, rerank, ripgrep, rss, s3, screenshot, sed, service, shell, slack, sql, surrealdb, system_info, systemone, tar, traceroute, uuid, validate_yaml, vector_search, weather, web_fetch, web_search, webhook, whois, wikipedia, xml, yt_dlp, zip. Check the 'provider' field on your tool effect.",
         "document_path": "effects[0]",
         "span": "1:4@13-1:37@46",
         "fix": null

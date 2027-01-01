@@ -10,7 +10,7 @@ use crate::compile::ask::known_when_it_runs;
 use crate::document_text::Entry;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::library_sources::Registry;
-use crate::provider_names::{PlacedEffect, get, normalized, placed_effects};
+use crate::provider_names::{PlacedEffect, get, normalized, old_tool_names, placed_effects};
 use crate::state_ns::is_truthy;
 use crate::structural::near_miss;
 use crate::tool_params::{More, Needed, OneOf, Param, ToolParams, When, params_of};
@@ -148,8 +148,8 @@ fn misspelled_params(mut findings: Vec<Finding>) -> Vec<Finding> {
     findings
 }
 
-/// The same of every document that *document* uses, itself or through another,
-/// each once and with its path. The place is that of the step of *document*
+/// The same of every document that *document* uses, itself or through another, and
+/// the tools there that have another name now, each once and with its path. The place is that of the step of *document*
 /// that leads there. What a template names isn't known yet.
 pub(crate) fn misspelled_params_of_used_documents(
     document: &Value,
@@ -222,8 +222,9 @@ impl UsedDocuments<'_> {
             }
             let child = load_child(&there.file.named);
             let shown = path.strip_prefix(&self.root_folder).unwrap_or(&path);
-            for misspelled in misspelled_params(tool_param_findings(&child, &|_| false).warnings) {
-                let sentence = format!("{}: {}", shown.display(), misspelled.message);
+            let said = misspelled_params(tool_param_findings(&child, &|_| false).warnings);
+            for said in messages(said).into_iter().chain(old_tool_names(&child)) {
+                let sentence = format!("{}: {said}", shown.display());
                 if !self.found.iter().any(|known| known.message == sentence) {
                     let finding = Finding::at(step.as_str(), Code::ChildDocument, sentence);
                     self.found.push(finding);
@@ -414,6 +415,7 @@ impl Step<'_> {
                 self.more_than_one(group);
             }
         }
+        self.not_together(mode);
         self.found
     }
 
@@ -676,6 +678,26 @@ impl Step<'_> {
         }
     }
 
+    fn not_together(&mut self, mode: Mode<'_>) {
+        for refusal in &self.table.refusals {
+            let is_so = |when: &When| match Some(&when.param) == self.table.mode_param.as_ref() {
+                true => mode
+                    .name
+                    .is_some_and(|name| when.values.contains(&Value::from(name))),
+                false => self.holds(when) == Some(true),
+            };
+            if !refusal.when.iter().all(is_so) {
+                continue;
+            }
+            let last = refusal
+                .when
+                .last()
+                .map(|when| Value::Str(when.param.clone()));
+            let sentence = format!("the tool {}: {}", self.name, refusal.says);
+            self.add(sentence, Code::ConflictingKeys, true, last.as_ref());
+        }
+    }
+
     // Values
 
     fn value(&mut self, param: &Param, value: &Value) {
@@ -922,9 +944,13 @@ fn counts_as_nothing(param: &Param, value: &Value) -> bool {
     is_nothing(value) && (value.as_str().is_some() || !param.is_strict_text())
 }
 
-/// What makes a text of a value of *kind*, for a *param* that takes nothing else.
-fn how_to_write_it(param: &Param, kind: Kind) -> &'static str {
-    match kind {
+/// What makes a text of a value of *kind*, for a *param* that takes nothing else; or
+/// how *param* is written, where its table says it.
+fn how_to_write_it(param: &Param, kind: Kind) -> String {
+    if let Some(written) = &param.written {
+        return format!(" Write it as {written}.");
+    }
+    let said = match kind {
         Kind::List | Kind::Mapping if param.or_json => {
             " {from: <path>, as: json} passes it as JSON text."
         }
@@ -933,7 +959,8 @@ fn how_to_write_it(param: &Param, kind: Kind) -> &'static str {
             " Put it in quotes, or write \"{{prime.<step>.value}}\" for the value of a step."
         }
         _ => "",
-    }
+    };
+    said.to_string()
 }
 
 /// Whether a tool can take *value* where it wants the kind *wanted*. For a

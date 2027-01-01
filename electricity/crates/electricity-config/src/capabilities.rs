@@ -92,6 +92,7 @@ const PLUGIN_CAPABILITIES: &[(&str, &[&str])] = &[
     ("s3", &[NETWORK]),
     ("surrealdb", &[NETWORK]),
     ("postgres", &[NETWORK]),
+    ("sql", &[FS_WRITE, FS_READ, NETWORK]),
     ("systemone", &[NETWORK]),
     ("mcp", &[NETWORK]),
     ("linear", &[NETWORK]),
@@ -372,6 +373,29 @@ fn written_params(effect: &Dict) -> Dict {
     params
 }
 
+/// `plugins/sql/__init__.py::capabilities`: what a step with `sql` needs, by its
+/// kind. Each kind that isn't a file is a server.
+fn sql_capabilities(params: &Dict, stage: Params) -> BTreeSet<String> {
+    let templated = |value: Option<&Value>| match value {
+        Some(Value::Dict(_)) => true,
+        Some(Value::Str(text)) => stage != Params::Final && text.contains("{{"),
+        _ => false,
+    };
+    let kind = get(params, "kind").filter(|_| stage != Params::Overlaid);
+    let kind = kind.filter(|kind| !templated(Some(kind)));
+    let kind = kind.and_then(Value::as_str);
+    let kind = kind.map(|kind| py_strip(kind).to_lowercase());
+    let read_only = get(params, "read_only");
+    let needs: &[&str] = match kind.as_deref() {
+        Some("sqlite") if !templated(read_only) && says_yes(read_only) => &[FS_READ],
+        Some("sqlite") => &[FS_READ, FS_WRITE],
+        Some("postgres" | "mysql" | "mssql" | "clickhouse") => &[NETWORK],
+        // `duckdb`, and one that isn't known: all that any of them needs.
+        _ => &[FS_READ, FS_WRITE, NETWORK],
+    };
+    needs.iter().map(|need| need.to_string()).collect()
+}
+
 /// `plugins/capabilities.py::tool_capabilities`: what one use of tool
 /// *plugin_name* needs -- its tags, `fs-read` when its *params* have it read a
 /// local file, and `python_eval` when they have it load a model from a local
@@ -386,6 +410,9 @@ pub fn tool_capabilities(
     let mut needed = capabilities_of(&name);
     let none = Dict::new();
     let params = params.unwrap_or(&none);
+    if name == "sql" {
+        return sql_capabilities(params, stage);
+    }
     if reads_a_file(&name, params, stage) {
         needed.insert(FS_READ.to_string());
     }
@@ -789,6 +816,35 @@ fn names_of<'a>(names: impl Iterator<Item = &'a String>, between: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same steps as in `tests/plugins/test_sql.py`.
+    #[test]
+    fn what_a_step_with_sql_needs_goes_by_its_kind() {
+        let all = [FS_READ, FS_WRITE, NETWORK].as_slice();
+        let yaml = |text: &str| electricity_yaml::load_yaml(text).unwrap();
+        for (params, needs) in [
+            ("{kind: postgres, read_only: true}", [NETWORK].as_slice()),
+            ("{kind: MySQL}", &[NETWORK]),
+            ("{kind: mssql}", &[NETWORK]),
+            ("{kind: clickhouse}", &[NETWORK]),
+            ("{kind: sqlite}", &[FS_READ, FS_WRITE]),
+            ("{kind: sqlite, read_only: 'true'}", &[FS_READ]),
+            (
+                "{kind: sqlite, read_only: '{{input.ro}}'}",
+                &[FS_READ, FS_WRITE],
+            ),
+            ("{kind: duckdb, read_only: true}", all),
+            ("{kind: '{{input.kind}}'}", all),
+            ("{kind: {from: input.kind}}", all),
+            ("{}", all),
+        ] {
+            let params = yaml(params);
+            let needed = |stage| tool_capabilities("sql", params.as_dict(), stage);
+            let set = |needs: &[&str]| needs.iter().map(|it| it.to_string()).collect();
+            assert_eq!(needed(Params::Written), set(needs), "{params:?}");
+            assert_eq!(needed(Params::Overlaid), set(all), "{params:?}");
+        }
+    }
 
     #[test]
     fn capabilities_of_is_empty_for_an_untagged_plugin() {

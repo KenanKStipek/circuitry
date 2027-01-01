@@ -8156,6 +8156,26 @@
     ]
   },
   {
+    "name": "tool_sql",
+    "kind": "capabilities",
+    "input": {
+      "orch": {
+        "effects": [
+          {
+            "type": "tool",
+            "name": "t",
+            "provider": "sql"
+          }
+        ]
+      }
+    },
+    "expect": [
+      "fs-read",
+      "fs-write",
+      "network"
+    ]
+  },
+  {
     "name": "tool_surrealdb",
     "kind": "capabilities",
     "input": {

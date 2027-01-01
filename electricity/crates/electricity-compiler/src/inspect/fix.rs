@@ -20,8 +20,10 @@ pub(super) fn of_pair(
     correction: &Correction,
     document: &Value,
 ) -> Option<Fix> {
-    let Correction::Rename(name) = correction else {
-        return of_value(value, correction, document);
+    let name = match correction {
+        Correction::Rename(name) => name,
+        Correction::ToolOfAKind { tool, kind } => return tool_of_a_kind(mapping, tool, kind),
+        _ => return of_value(value, correction, document),
     };
     // The new name may be there already: only its author knows which is meant.
     if mapping.get(name).is_some() {
@@ -33,7 +35,7 @@ pub(super) fn of_pair(
 pub(super) fn of_value(at: &At<'_>, correction: &Correction, document: &Value) -> Option<Fix> {
     let text = at.text()?;
     match correction {
-        Correction::Rename(_) => None,
+        Correction::Rename(_) | Correction::ToolOfAKind { .. } => None,
         Correction::Replace(new) => at.edit(0..text.len(), new.clone()),
         Correction::Rewrite(range, new) => at.edit(range.clone(), new.clone()),
         Correction::BareInput(tag) => {
@@ -47,6 +49,43 @@ pub(super) fn of_value(at: &At<'_>, correction: &Correction, document: &Value) -
             at.edit(start..end, new)
         }
     }
+}
+
+/// One edit for both places, with all that is between them.
+fn tool_of_a_kind(step: &At<'_>, tool: &str, kind: &str) -> Option<Fix> {
+    let (provider, params) = (step.get("provider")?.value, step.get("params")?.value);
+    if params.through_alias || params.get("kind").is_some() {
+        return None;
+    }
+    let source = step.source();
+    let first = params.first_own_key()?;
+    let line = source[..first].rfind('\n').map_or(0, |end| end + 1);
+    let before = &source[line..first];
+    let kind = if source[params.range.start..].starts_with('{') {
+        let quote = if source[first..].starts_with('"') {
+            "\""
+        } else {
+            ""
+        };
+        format!("{quote}kind{quote}: {quote}{kind}{quote}, ")
+    } else if before.trim().is_empty() {
+        format!("kind: {kind}\n{before}")
+    } else {
+        return None;
+    };
+    let mut edits = [
+        (
+            provider.written_at(0..provider.text()?.len())?,
+            tool.to_string(),
+        ),
+        (first..first, kind),
+    ];
+    edits.sort_by_key(|(range, _)| range.start);
+    let [(one, text), (other, more)] = edits;
+    Some(Fix {
+        span: step.span_of(one.start..other.end),
+        text: format!("{text}{}{more}", &source[one.end..other.start]),
+    })
 }
 
 /// Where `name.written` is in *text*, if that is one place and certain.

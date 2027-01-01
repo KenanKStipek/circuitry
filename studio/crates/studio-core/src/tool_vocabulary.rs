@@ -80,6 +80,10 @@ pub(crate) fn tool_vocabulary() -> ToolVocabulary {
         if !WITHOUT_LIMIT.contains(&name.as_str()) {
             reader.sets.entry(set).or_default().push(limit());
         }
+        // An old name goes on working, and isn't one to choose.
+        if tool["old_name_of"].is_string() {
+            continue;
+        }
         tools.push(KeyValue {
             text: name.clone(),
             about: text(tool, "about"),

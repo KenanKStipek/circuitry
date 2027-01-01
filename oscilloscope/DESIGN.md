@@ -2169,11 +2169,11 @@ agent's `cwd`. A row has that write's time and step. The size is `—`: osi does
 quiet line says that shell commands can write files osi doesn't see.
 
 **Calls Out** has a row for each step whose provider is HTTP, MCP,
-Postgres or SurrealDB, named by its method and address as the state has
+SQL or SurrealDB, named by its method and address as the state has
 them (`call_name`): an HTTP call's host and path without a user name or a
 query, an MCP call's server and tool, SurrealDB's mode, host, namespace
-and database. The state has no address for Postgres, so its row is the
-mode and `postgres`. The entry of a call has the request
+and database. The state has no address for an SQL database, so its row is
+the mode and the kind (`query postgres`), with the file where it is one. The entry of a call has the request
 (`meta.params_rendered`) and the reply, or the error. `enter` on a file
 or a call opens its step.
 
