@@ -44,6 +44,8 @@ def before_it_starts(plan: Plan) -> list[str]:
                 f"Only a run knows {' and '.join(plan.only_runs_know)}, and so where the "
                 "prompts of that go: they can leave this computer."
             )
+    elif plan.agents:
+        lines = [first]
     elif any(each.can_vary for each in plan.checked.reaches):
         lines = [f"{first} No prompt can run in what is measured, but steps that run for real."]
     else:

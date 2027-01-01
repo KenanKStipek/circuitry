@@ -168,7 +168,9 @@ def make_plan(
         at_once=at_once or (_AT_ONCE if leaves else 1),
         asks_a_model=asks,
         fewest_prompts=fewest,
-        only_runs_know=_only_runs_know(checked, settings.config, bool(prompts)),
+        only_runs_know=_only_runs_know(
+            checked, settings.config, any(step.kind == "prompt" for step in prompts.values())
+        ),
         agents=_agents(checked),
         keep_their_model=tuple(dict.fromkeys(f"{_label(s)} ({_own_model(s)})" for s in own)),
         nobody_measures=_nobody_measures(checked),

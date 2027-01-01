@@ -485,6 +485,20 @@ def test_how_a_model_splits_a_prompt_is_only_known_by_the_run(here: Here) -> Non
     assert not server.asked
 
 
+def test_a_question_of_an_if_is_never_split_up(here: Here) -> None:
+    server = here.server()
+    complexity = {"scoring": {"enabled": True}, "decomposition": {"enabled": True}}
+    here.config({"base_url": f"{server.address}/v1"}, complexity=complexity)
+    asks = {"mode": "model", "template": "Is this urgent? {{input.text}}"}
+    then = [{"name": "made", "type": "yield", "template": "yes"}]
+    here.document({**DOCUMENT, "effects": [{"name": "urgent", "type": "if", "if": asks, "then": then}]})
+    here.cases("a", repeat=1, expect="state.prime.urgent.value.result == true")
+    ended = here.eval()
+    assert ended.code == 0, ended.err
+    assert "At least 1 prompt, all on this computer." in ended.out
+    assert len(server.asked) == 1
+
+
 def test_an_agent_that_runs_for_real_sends_prompts_too(here: Here) -> None:
     server = here.server()
     review = {"name": "review", "type": "tool", "provider": "agent", "params": {"prompt": "Look."}}
@@ -495,6 +509,17 @@ def test_an_agent_that_runs_for_real_sends_prompts_too(here: Here) -> None:
     assert "review is an agent: its program sends prompts wherever it is set up to." in ended.out
     assert "all on this computer" not in ended.out
     assert not server.asked
+
+
+def test_an_agent_is_all_that_asks_a_model(here: Here) -> None:
+    here.server()
+    review = {"name": "review", "type": "tool", "provider": "agent", "params": {"prompt": "Look."}}
+    here.document({**DOCUMENT, "effects": [review]})
+    here.cases("a", runs=["review"], expect="true")
+    ended = here.eval("--skip-preflight")
+    assert ended.code == 2
+    assert "1 case, 5 times each.\nreview is an agent: its program sends prompts" in ended.out
+    assert "No prompt" not in ended.out
 
 
 def test_a_step_that_runs_for_real_runs_each_time(here: Here) -> None:
