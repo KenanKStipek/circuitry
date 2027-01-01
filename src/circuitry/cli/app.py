@@ -65,6 +65,7 @@ from .config import (
 from .config_trust import TrustStoreError, record_trust
 from .doctor import register_doctor
 from .effective_settings import resolve_effective_settings
+from .eval import register_eval
 from .explain_routing import make_explain_routing_observer
 from .interrupts import sigterm_as_interrupt
 from .last_run import (
@@ -251,6 +252,7 @@ def _root(
 
 
 register_doctor(app)
+register_eval(app)
 register_man(app)
 register_score(app)
 register_setup(app)
