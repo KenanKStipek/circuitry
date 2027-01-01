@@ -169,7 +169,9 @@ def _sums(results: Results, changes: Changes | None, column: int) -> Iterator[tu
         right = f"{percent(share, enough)} ({found[0]:.0%} to {found[1]:.0%})"
     compared = changes.shares[column] if changes is not None else None
     before = f"{percent(compared[0], enough)} → " if compared is not None else ""
-    all_are = changes is None or all(None not in cells for cells in changes.cells)
+    all_are = changes is None or all(
+        None not in cells for cells in changes.cells if any(each is not None for each in cells)
+    )
     yield "right", Text((before if all_are else "") + right)
     if not all_are:
         now = percent(compared[1], enough) if compared is not None else "–"
@@ -243,7 +245,7 @@ def _cut(text: str, width: int) -> str:
 
 def wrapped(line: str, width: int | None) -> list[str]:
     """*line* for a terminal: what goes on below is indented."""
-    if width is None or width < 20:
+    if width is None or width < 20 or not line:
         return [line]
     return textwrap.wrap(
         line, width, subsequent_indent="  ", break_long_words=False, break_on_hyphens=False
