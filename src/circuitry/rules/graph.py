@@ -1,0 +1,596 @@
+"""The outline of a document as a graph: each node says what can happen there, and
+where it goes on.
+
+There is one graph for each rule. A step that the rule has nothing to do with only
+counts as "went well" or "failed" in it, with its neighbours and with all that is in
+it. ``follow_all`` leaves everything as it is.
+
+A ``finally:`` is in the graph once for each way into it: after all went well, after
+a failure, and after somebody stopped the run.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+
+from .outline import (
+    STALE,
+    UNKNOWN,
+    UNSET,
+    Condition,
+    Effect,
+    Group,
+    If,
+    Loop,
+    Off,
+    Open,
+    Step,
+    Use,
+)
+from .rule import Rule
+
+__all__ = ["Graph", "Node"]
+
+#: Where a list of steps can end.
+ENDED_WELL, ENDED_FAILED, ENDED_STOPPED, LEFT_OUT = "well", "failed", "stopped", "left out"
+
+
+@dataclass
+class Node:
+    #: end, choice, begin, run, mark, if, set, loop, passes, tree, gate, open
+    kind: str
+    path: str = ""
+    step: Effect | None = None
+    ok: int = 0
+    failed: int = 0
+    #: Where the run goes on if somebody stops it here. ``None``: it goes on as before.
+    stop: int | None = None
+    #: The same place after a stop, for what a ``finally:`` still finishes.
+    twin: int | None = None
+    roles: tuple[int, ...] = ()
+    what: str = ""
+    writes: tuple[tuple[int, int], ...] = ()
+    slot: int | None = None
+    most: int = 0
+    condition: Condition | None = None
+    other: int = 0
+    branches: tuple[int, ...] = ()
+    #: The slots that each branch writes.
+    written: tuple[tuple[int, ...], ...] = ()
+    mixed: frozenset[int] = frozenset()
+    at_once: int = 0
+    skips: bool = False
+    reads: tuple[int, ...] = ()
+    dead: tuple[int, ...] = ()
+    #: What the step at a choice is called that fails there.
+    fails: str = ""
+
+
+@dataclass
+class _Exits:
+    ok: int
+    failed: int
+    stop: int | None
+
+
+@dataclass
+class Graph:
+    """*passes* is how far the passes of a loop are counted one by one."""
+
+    root: Group
+    rule: Rule | None
+    passes: int
+    with_stops: bool = False
+    #: Whether what nobody knows yet can run the steps of the rule.
+    with_open: bool = False
+    follow_all: bool = False
+    nodes: list[Node] = field(default_factory=list)
+    slots: int = 0
+    start: int = 0
+    #: Loops with more passes than are counted.
+    has_more: bool = False
+    ends: tuple[int, int, int, int] = (0, 1, 2, 3)
+
+    def __post_init__(self) -> None:
+        self._cells: dict[int, int] = {}
+        self._inside: dict[int, tuple[bool, bool]] = {}
+        self._fails: dict[int, str | None] = {}
+        self._needed: set[int] = set()
+        self._kept: dict[int, bool] = {}
+        self._find_needed()
+        ends = self.ends = self._ends()
+        self.start = self._group(self.root, _Exits(ends[0], ends[1], ends[2]))
+        self._find_dead()
+
+    # -- what matters for the rule ------------------------------------------------
+
+    def roles(self, effect: Effect) -> tuple[bool, bool]:
+        """Whether the rule's steps are *effect* or in it."""
+        found = self._inside.get(id(effect))
+        if found is None:
+            found = self._own_roles(effect)
+            for child in _children(effect):
+                inner = self.roles(child)
+                found = (found[0] or inner[0], found[1] or inner[1])
+            self._inside[id(effect)] = found
+        return found
+
+    def _own_roles(self, effect: Effect) -> tuple[bool, bool]:
+        if self.rule is None:
+            return False, False
+        own = self.rule.roles_of(effect)
+        if isinstance(effect, Open) and self.with_open:
+            inner = self.rule.roles_inside(effect.path)
+            own = (own[0] or inner[0], own[1] or inner[1])
+        return own
+
+    def _find_needed(self) -> None:
+        """The cells that a condition reads which has to be followed, until no more
+        are found."""
+        while True:
+            before = len(self._needed)
+            self._kept.clear()
+            self._look(self.root)
+            if len(self._needed) == before:
+                return
+
+    def _look(self, effect: Effect) -> None:
+        if not self.keeps(effect):
+            return
+        if isinstance(effect, (If, Loop)) and effect.condition is not None:
+            self._needed.update(effect.condition.reads)
+        for child in _children(effect):
+            self._look(child)
+
+    def keeps(self, effect: Effect) -> bool:
+        if self.follow_all:
+            return True
+        kept = self._kept.get(id(effect))
+        if kept is None:
+            cell = getattr(effect, "cell", None)
+            kept = (
+                any(self._own_roles(effect))
+                or cell in self._needed
+                or any(self.keeps(child) for child in _children(effect))
+            )
+            self._kept[id(effect)] = kept
+        return kept
+
+    def first_failure(self, effect: Effect) -> str | None:
+        """What is called the first step that can make *effect* fail, if it can."""
+        if id(effect) not in self._fails:
+            self._fails[id(effect)] = self._first_failure(effect)
+        return self._fails[id(effect)]
+
+    def _first_failure(self, effect: Effect) -> str | None:
+        if isinstance(effect, Off):
+            return None
+        if isinstance(effect, Step):
+            return effect.shown if effect.can_fail and not effect.absorbs else None
+        if isinstance(effect, (Use, Open)):
+            return None if effect.absorbs else effect.shown
+        if isinstance(effect, Group):
+            if effect.absorbs:
+                return None
+        elif effect.on_error != "fail":
+            # An `if` takes only the failure of its question, a loop all of them.
+            if isinstance(effect, Loop):
+                return None
+        elif (isinstance(effect, Loop) and effect.too_long) or _can_fail(effect.condition):
+            return effect.shown
+        return next((name for c in _children(effect) if (name := self.first_failure(c))), None)
+
+    # -- nodes ---------------------------------------------------------------------
+
+    def _add(self, node: Node) -> int:
+        self.nodes.append(node)
+        return len(self.nodes) - 1
+
+    def _ends(self) -> tuple[int, int, int, int]:
+        ways = (ENDED_WELL, ENDED_FAILED, ENDED_STOPPED, LEFT_OUT)
+        return tuple(self._add(Node("end", what=way)) for way in ways)  # type: ignore[return-value]
+
+    def _slot_of(self, cell: int | None) -> int | None:
+        if cell is None or (cell not in self._needed and not self.follow_all):
+            return None
+        if cell not in self._cells:
+            self._cells[cell] = self._new_slot()
+        return self._cells[cell]
+
+    def _new_slot(self) -> int:
+        self.slots += 1
+        return self.slots - 1
+
+    def slots_of(self, cells: Iterable[int]) -> tuple[int, ...]:
+        found = (self._slot_of(cell) for cell in cells)
+        return tuple(slot for slot in found if slot is not None)
+
+    # -- lists of steps --------------------------------------------------------------
+
+    def _chain(self, effects: Sequence[Effect], to: _Exits) -> int:
+        """*effects* one after the other. What the rule has nothing to do with is one
+        choice, for as many in a row as there are."""
+        runs: list[list[Effect]] = []
+        for effect in effects:
+            if runs and not self.keeps(effect) and not self.keeps(runs[-1][0]):
+                runs[-1].append(effect)
+            else:
+                runs.append([effect])
+        ok = to.ok
+        for run in reversed(runs):
+            here = _Exits(ok, to.failed, to.stop)
+            if self.keeps(run[0]):
+                ok = self._effect(run[0], here)
+            else:
+                name = next((name for one in run if (name := self.first_failure(one))), None)
+                ok = self._choice(name, here)
+        return ok
+
+    def _choice(self, fails: str | None, to: _Exits) -> int:
+        if fails is None:
+            return to.ok
+        return self._add(Node("choice", ok=to.ok, failed=to.failed, stop=to.stop, fails=fails))
+
+    def _with_cleanup(self, cleanup: Sequence[Effect], to: _Exits) -> _Exits:
+        """Where a body goes whose ``finally:`` is *cleanup*, and that goes to *to*."""
+        if not any(self.keeps(effect) for effect in cleanup) and not any(
+            self.first_failure(effect) for effect in cleanup
+        ):
+            return to
+        stop, places = to.stop, None
+        if stop is not None:
+            first = len(self.nodes)
+            stop = self._chain(cleanup, _Exits(stop, stop, None))
+            places = range(first, len(self.nodes))
+        entries = []
+        for ok in (to.ok, to.failed):
+            first = len(self.nodes)
+            entries.append(self._chain(cleanup, _Exits(ok, to.failed, None)))
+            if places is not None:
+                for node, twin in zip(self.nodes[first:], places, strict=True):
+                    node.twin = twin
+        return _Exits(entries[0], entries[1], stop)
+
+    def _marked(self, effect: Effect, to: _Exits) -> tuple[_Exits, tuple[int, ...]]:
+        """The exits of a container that the rule names: its end is one of them."""
+        roles = self._roles_as_numbers(effect)
+        if not roles:
+            return to, roles
+
+        def mark(goes_to: int, what: str) -> int:
+            return self._add(
+                Node("mark", effect.path, effect, ok=goes_to, stop=to.stop, roles=roles, what=what)
+            )
+
+        stop = mark(to.stop, "failed") if to.stop is not None else None
+        return _Exits(mark(to.ok, "well"), mark(to.failed, "failed"), stop), roles
+
+    def _roles_as_numbers(self, effect: Effect) -> tuple[int, ...]:
+        if self.follow_all:
+            return (0,)
+        own = self.rule.roles_of(effect) if self.rule is not None else ()
+        return tuple(role for role, is_it in enumerate(own) if is_it)
+
+    def _begun(self, effect: Effect, entry: int, roles: tuple[int, ...], stop: int | None) -> int:
+        if not roles:
+            return entry
+        return self._add(
+            Node("mark", effect.path, effect, ok=entry, stop=stop, roles=roles, what="begins")
+        )
+
+    # -- steps -----------------------------------------------------------------------
+
+    def _effect(self, effect: Effect, to: _Exits) -> int:
+        if isinstance(effect, Step):
+            return self._step(effect, to)
+        if isinstance(effect, Off):
+            slot = self._slot_of(effect.cell)
+            return to.ok if slot is None else self._set(((slot, 0),), to.ok)
+        if isinstance(effect, If):
+            return self._if(effect, to)
+        if isinstance(effect, Loop):
+            return self._loop(effect, to)
+        if isinstance(effect, Group):
+            return self._group(effect, to)
+        if isinstance(effect, Use):
+            return self._use(effect, to)
+        return self._open(effect, to)
+
+    def _set(self, writes: tuple[tuple[int, int], ...], ok: int) -> int:
+        return self._add(Node("set", writes=writes, ok=ok)) if writes else ok
+
+    def _step(self, step: Step, to: _Exits) -> int:
+        roles = self._roles_as_numbers(step)
+        slot = self._slot_of(step.cell)
+        tries = self._new_slot() if step.attempts > 1 else None
+        run = self._add(
+            Node(
+                "run", step.path, step, ok=to.ok, stop=to.stop, roles=roles, slot=slot,
+                failed=to.ok if step.absorbs else to.failed,
+            )
+        )  # fmt: skip
+        begin = self._add(Node("begin", step.path, step, ok=run, stop=to.stop, roles=roles, slot=slot))
+        self.nodes[run].other = begin
+        if tries is None:
+            return begin
+        self.nodes[run].writes = self.nodes[begin].writes = ((tries, step.attempts),)
+        return self._set(((tries, 1),), begin)
+
+    def _if(self, effect: If, to: _Exits) -> int:
+        inner, roles = self._marked(effect, to)
+        other = self._chain(effect.other, inner)
+        entry = self._add(
+            Node(
+                "if", effect.path, effect, stop=inner.stop,
+                ok=self._chain(effect.then, inner), other=other,
+                failed={"fail": inner.failed, "continue": other}.get(effect.on_error, inner.ok),
+                condition=effect.condition,
+            )
+        )  # fmt: skip
+        self._read(entry)
+        return self._begun(effect, entry, roles, to.stop)
+
+    def _read(self, node: int) -> None:
+        condition = self.nodes[node].condition
+        if condition is not None:
+            self.nodes[node].reads = tuple(
+                slot for cell in condition.reads if (slot := self._slot_of(cell)) is not None
+            )
+
+    def _loop(self, loop: Loop, to: _Exits) -> int:
+        inner, roles = self._marked(loop, to)
+        cells = self.slots_of(loop.cells)
+        empty = tuple((slot, UNSET) for slot in cells)
+        unknown = tuple((slot, UNKNOWN) for slot in cells)
+        start = unknown if loop.again else empty
+        failed = inner.failed if loop.on_error == "fail" else inner.ok
+        if loop.at_once:
+            entry = self._passes(loop, _Exits(inner.ok, failed, inner.stop), cells)
+            entry = self._set(start, entry)
+        else:
+            limit = loop.items if loop.items is not None else loop.most
+            counted = limit if limit is not None else loop.least
+            self.has_more = self.has_more or counted > self.passes
+            count = self._new_slot() if counted else None
+            top = self._add(
+                Node(
+                    "loop", loop.path, loop, ok=inner.ok, failed=failed, stop=inner.stop,
+                    condition=loop.condition, slot=count, most=min(counted, self.passes),
+                )
+            )  # fmt: skip
+            self._read(top)
+            after_failure = {"fail": inner.failed, "break": inner.ok}.get(loop.on_error, top)
+            # A condition reads the pass before one that fails, and `last` is that.
+            after_failure = self._set(unknown, after_failure)
+            stop = None if inner.stop is None else self._set(unknown, inner.stop)
+            body = self._chain(loop.body, _Exits(top, after_failure, stop))
+            stale = tuple((slot, STALE) for slot in self.slots_of(loop.stale))
+            self.nodes[top].other = self._set(empty if loop.is_named else stale, body)
+            before = ((count, 0),) if count is not None else ()
+            entry = self._set((*start, *before) if loop.is_named else before, top)
+        return self._begun(loop, entry, roles, to.stop)
+
+    def _passes(self, loop: Loop, to: _Exits, cells: tuple[int, ...]) -> int:
+        """Passes that run at the same time. They don't see what the others do, so a
+        few of them are enough to break a rule in every way that many can: the one
+        that runs the step, the one that had ended last before it, and one that
+        fails. To count a step takes as many passes as it may run, and one more."""
+        ends = self._ends()
+        body = self._chain(loop.body, _Exits(ends[0], ends[1], ends[2]))
+        enough = 3
+        if self.follow_all:
+            enough = self.passes
+        elif self.rule is not None and self.rule.at_most is not None:
+            enough = self.rule.at_most + 2
+        limit = loop.items if loop.items is not None else loop.most
+        most = enough if limit is None else min(limit, enough)
+        roles = [self.roles(step) for step in loop.body]
+        own, other = any(role[0] for role in roles), any(role[1] for role in roles)
+        tree = self._add(
+            Node(
+                "tree", loop.path, loop, ok=to.ok, failed=to.failed, stop=to.stop,
+                branches=(body,), at_once=loop.at_once,
+                mixed=frozenset(range(most)) if self._has_order(own, other) else frozenset(),
+                written=((),), what="passes",
+            )
+        )  # fmt: skip
+        self.nodes[tree].ok = self._set(tuple((slot, UNKNOWN) for slot in cells), to.ok)
+        return self._add(
+            Node(
+                "passes", loop.path, loop, ok=tree, failed=to.failed, stop=to.stop, most=most,
+                other=most if loop.items is not None else 0,
+            )
+        )  # fmt: skip
+
+    def _has_order(self, own: bool, other: bool) -> bool:
+        """Whether it matters for the rule in which order steps of two branches run."""
+        if self.follow_all:
+            return True
+        return self.rule is not None and self.rule.other is not None and own and other
+
+    def _group(self, group: Group, to: _Exits) -> int:
+        failed = to.ok if group.absorbs else to.failed
+        inner, roles = self._marked(group, _Exits(to.ok, failed, to.stop))
+        body = self._with_cleanup(group.cleanup, inner)
+        if group.at_once:
+            entry = self._tree(group, body)
+        else:
+            entry = self._chain(group.steps, body)
+        if self.with_stops and body.stop != inner.stop:
+            # Before it has begun, nobody has to clean up.
+            entry = self._add(Node("gate", group.path, group, ok=entry, stop=to.stop))
+        return self._begun(group, entry, roles, to.stop)
+
+    def _tree(self, group: Group, to: _Exits) -> int:
+        entries, written, roles = [], [], []
+        for step in group.steps:
+            ends = self._ends()
+            entries.append(self._chain((step,), _Exits(ends[0], ends[1], ends[2])))
+            written.append(self.slots_of(_cells_in(step)))
+            roles.append(self.roles(step))
+        concerned = [n for n, has in enumerate(roles) if any(has)]
+        mixed: Iterable[int] = ()
+        if self.follow_all:
+            mixed = range(len(entries))
+        elif len(concerned) > 1 and self._has_order(
+            any(own for own, _ in roles), any(other for _, other in roles)
+        ):
+            mixed = concerned
+        elif (
+            len(concerned) > 1 and self.rule is not None and self.rule.only_after is not None
+            and sum(other for _, other in roles) > 1
+        ):  # fmt: skip
+            mixed = concerned  # The last of them decides what comes later.
+        return self._add(
+            Node(
+                "tree", group.path, group, ok=to.ok, failed=to.failed, stop=to.stop,
+                branches=tuple(entries), written=tuple(written), mixed=frozenset(mixed),
+                at_once=group.at_once, skips=group.stop_on_error,
+            )
+        )  # fmt: skip
+
+    def _use(self, use: Use, to: _Exits) -> int:
+        """It can fail before its document begins, and is tried once then; and after
+        that has ended, when its outputs or ``expect`` aren't as they have to be."""
+        roles = self._roles_as_numbers(use)
+        slot = self._slot_of(use.cell)
+        tries = self._new_slot() if use.attempts > 1 else None
+        failed = to.ok if use.absorbs else to.failed
+        entry = self._add(Node("run", use.path, use, ok=to.ok, failed=failed, stop=to.stop,
+                               roles=roles, slot=slot, what="after"))  # fmt: skip
+        begin = self._add(Node("begin", use.path, use, stop=to.stop, roles=roles,
+                               failed=failed, slot=slot, what="use"))  # fmt: skip
+        over = self._add(Node("run", use.path, use, failed=failed, stop=to.stop,
+                              roles=roles, slot=slot, what="failed", other=begin))  # fmt: skip
+        self.nodes[entry].other = begin
+        child = self._group(use.child, _Exits(entry, over, to.stop))
+        empty = tuple((slot, UNSET) for slot in self.slots_of(use.cells))
+        self.nodes[begin].ok = self._set(empty, child)
+        if tries is None:
+            return begin
+        for node in (entry, begin, over):
+            self.nodes[node].writes = ((tries, use.attempts),)
+        return self._set(((tries, 1),), begin)
+
+    def _open(self, effect: Open, to: _Exits) -> int:
+        roles = self._roles_as_numbers(effect)
+        slot = self._slot_of(effect.cell)
+        inside = (False, False)
+        if self.with_open and self.rule is not None:
+            inside = self.rule.roles_inside(effect.path)
+        run = self._add(
+            Node(
+                "open", effect.path, effect, ok=to.ok, stop=to.stop, roles=roles, slot=slot,
+                failed=to.ok if effect.absorbs else to.failed,
+                branches=tuple(role for role, is_in in enumerate(inside) if is_in),
+            )
+        )  # fmt: skip
+        return self._begun(effect, run, roles, to.stop)
+
+    # -- what is still read ---------------------------------------------------------
+
+    def _find_dead(self) -> None:
+        """The slots that nobody reads any more after a node, so that two states
+        which differ only in them count as one."""
+        reads = [0] * len(self.nodes)
+        writes = [0] * len(self.nodes)
+        after: list[tuple[int, ...]] = []
+        for n, node in enumerate(self.nodes):
+            kills = 0
+            used = _bits(node.reads)
+            if node.kind == "set":
+                kills = _bits(slot for slot, _ in node.writes)
+            elif node.writes:  # How often it was tried.
+                used |= _bits(slot for slot, _ in node.writes)
+            if node.kind == "loop" and node.slot is not None:
+                used |= 1 << node.slot
+            reads[n], writes[n] = used, kills
+            after.append(tuple(_next(node)))
+        live = list(reads)
+        before: list[list[int]] = [[] for _ in self.nodes]
+        for n, targets in enumerate(after):
+            for target in targets:
+                before[target].append(n)
+        # The ends of a branch: what is read after the whole tree.
+        for node in self.nodes:
+            if node.kind == "tree":
+                for end in _ends_of(self.nodes, node):
+                    for goes_to in (node.ok, node.failed, node.stop):
+                        if goes_to is not None:
+                            before[goes_to].append(end)
+                            after[end] = (*after[end], goes_to)
+        todo = list(range(len(self.nodes)))
+        while todo:
+            n = todo.pop()
+            now = reads[n]
+            for target in after[n]:
+                now |= live[target]
+            now = reads[n] | (now & ~writes[n])
+            if now != live[n]:
+                live[n] = now
+                todo.extend(before[n])
+        for n, node in enumerate(self.nodes):
+            node.dead = tuple(slot for slot in range(self.slots) if not live[n] >> slot & 1)
+
+
+def _bits(slots: Iterable[int]) -> int:
+    found = 0
+    for slot in slots:
+        found |= 1 << slot
+    return found
+
+
+def _next(node: Node) -> Iterable[int]:
+    if node.kind == "end":
+        return ()
+    found = {node.ok}
+    if node.kind in ("choice", "run", "if", "loop", "passes", "tree", "open") or (
+        node.kind == "begin" and node.what == "use"
+    ):
+        found.add(node.failed)
+    if node.kind in ("if", "loop") or (node.kind == "run" and node.writes):
+        found.add(node.other)
+    found.update(node.branches if node.kind == "tree" else ())
+    return [*found, *(to for to in (node.stop, node.twin) if to is not None)]
+
+
+def _ends_of(nodes: list[Node], tree: Node) -> set[int]:
+    """The ends that the branches of *tree* come to."""
+    found, todo, seen = set(), list(tree.branches), set()
+    while todo:
+        n = todo.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        if nodes[n].kind == "end":
+            found.add(n)
+        else:
+            todo.extend(to for to in _next(nodes[n]))
+    return found
+
+
+def _children(effect: Effect) -> tuple[Effect, ...]:
+    if isinstance(effect, If):
+        return (*effect.then, *effect.other)
+    if isinstance(effect, Loop):
+        return effect.body
+    if isinstance(effect, Group):
+        return (*effect.steps, *effect.cleanup)
+    if isinstance(effect, Use):
+        return (effect.child,)
+    return ()
+
+
+def _cells_in(effect: Effect) -> list[int]:
+    cell = getattr(effect, "cell", None)
+    found = [] if cell is None else [cell]
+    for child in _children(effect):
+        found.extend(_cells_in(child))
+    return found
+
+
+def _can_fail(condition: Condition | None) -> bool:
+    if condition is None:
+        return False
+    return "fails" in condition.outcomes(tuple(UNKNOWN for _ in condition.reads))

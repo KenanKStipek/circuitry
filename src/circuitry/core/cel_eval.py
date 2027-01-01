@@ -1169,6 +1169,22 @@ def evaluate_cel(
     return False if isinstance(result, _UnsetRead) else bool(result)
 
 
+def outcome_before_a_run(expr: str, ctx: dict[str, Any]) -> bool | str:
+    """What :func:`evaluate_cel` makes of *expr* against *ctx*, without a word in
+    the log: true or false, "unset" where a path that isn't there decides it, and
+    "fails" where it can't be evaluated. For the proof of a document's rules, which
+    asks for what could come up in a run."""
+    compiled = _compile(expr)
+    marks = {
+        **_mark_unset(compiled.occurrences, ctx),
+        **_marks_of_null_questions(compiled.null_questions, {"state": ctx}),
+    }
+    outcome = _outcome(compiled, {"state": compiled.context(ctx)}, marks, _OldWays())
+    if isinstance(outcome, _UnsetRead):
+        return "unset"
+    return "fails" if isinstance(outcome, Exception) else bool(outcome)
+
+
 def unset_path(expr: str, ctx: dict[str, Any], *, strict: bool = False) -> str | None:
     """Which path, if any, the unset-path rule named for *expr* against *ctx*.
 

@@ -1,0 +1,360 @@
+"""What can happen next in a run, step by step.
+
+A state is where the run is, and what it knows that a later condition reads. Where a
+run is, is a node of the graph, or for branches that run at the same time the tree
+with a state for each of them: none sees what another one writes before all are over.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any, NamedTuple
+
+from .graph import ENDED_FAILED, ENDED_STOPPED, LEFT_OUT, Graph, Node
+from .outline import STALE, UNKNOWN, UNSET, Answer, Loop, Open, Step, Use
+from .rule import BEGINS, FAILED, WELL
+
+__all__ = ["Event", "Move", "Moves", "Said", "State"]
+
+#: The run knows one value for each slot of the graph, or None if nobody reads it any more.
+Known = tuple[Any, ...]
+#: A node, or (the node of a tree, the states of its branches, which haven't begun).
+At = Any
+State = tuple[At, Known]
+
+
+class Event(NamedTuple):
+    """A step began or ended: what a rule can see."""
+
+    step: Any
+    what: str
+    roles: tuple[int, ...]
+    value: int = 0
+    attempt: int = 1
+
+
+class Said(NamedTuple):
+    """What a move is about, for the way that is shown."""
+
+    node: int
+    what: str
+    detail: str | int | None = None
+    #: The loop has more passes than were counted here.
+    is_rough: bool = False
+
+
+class Move(NamedTuple):
+    said: Said
+    events: tuple[Event, ...]
+    to: State
+
+
+class Moves:
+    def __init__(self, graph: Graph) -> None:
+        self.graph = graph
+        self.nodes = graph.nodes
+        start = self._settle(graph.start, (UNSET,) * graph.slots)
+        assert start is not None
+        self.start: State = start
+
+    def ended(self, state: State) -> str | None:
+        """How the run has ended, if it has."""
+        at = state[0]
+        if isinstance(at, int) and self.nodes[at].kind == "end":
+            return self.nodes[at].what
+        return None
+
+    def after(self, state: State) -> Iterator[Move]:
+        """All that can happen next."""
+        yield from self._after(state)
+        if self.graph.with_stops and self.ended(state) is None and (stopped := self._cut(state)):
+            to, events = stopped
+            settled = self._settle(*to)
+            if settled is not None and settled != state:
+                yield Move(Said(-1, "stop"), tuple(events), settled)
+
+    # -- one step --------------------------------------------------------------------
+
+    def _after(self, state: State) -> Iterator[Move]:
+        at, known = state
+        if not isinstance(at, int):
+            yield from self._after_in_tree(at, known)
+            return
+        node = self.nodes[at]
+        for said, events, to, then in getattr(self, f"_at_{node.kind}")(at, node, known):
+            settled = self._settle(to, then)
+            if settled is not None:
+                yield Move(said, events, settled)
+
+    def _at_end(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        yield from ()
+
+    def _at_gate(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        yield Said(at, "goes in"), (), node.ok, known
+
+    def _at_choice(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        yield Said(at, "goes well"), (), node.ok, known
+        yield Said(at, "fails", node.fails), (), node.failed, known
+
+    def _at_mark(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        yield Said(at, node.what), (Event(node.step, node.what, node.roles),), node.ok, known
+
+    def _attempt(self, node: Node, known: Known) -> int:
+        return known[node.writes[0][0]] if node.writes else 1
+
+    def _at_begin(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        attempt = self._attempt(node, known)
+        began = Event(node.step, BEGINS, node.roles, 0, attempt)
+        yield Said(at, BEGINS, attempt), (began,), node.ok, _put(known, node.slot, UNKNOWN)
+        if node.what == "use":
+            absorbs = node.step.absorbs  # type: ignore[union-attr]
+            then = _put(known, node.slot, 0 if absorbs else UNKNOWN)
+            events = (began, Event(node.step, FAILED, node.roles, 0, attempt))
+            yield Said(at, "can't begin"), events, node.failed, then
+
+    def _at_run(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        step = node.step
+        assert isinstance(step, (Step, Use))
+        attempt = self._attempt(node, known)
+        fails: Answer | None = None
+        for answer in step.answers if node.what != "failed" else ():
+            if True in answer.passes:
+                event = Event(step, WELL, node.roles, answer.value, attempt)
+                then = _put(known, node.slot, answer.value)
+                yield Said(at, WELL, answer.said), (event,), node.ok, then
+            if False in answer.passes:
+                fails = fails or answer
+        if node.what == "failed" or getattr(step, "can_fail", True):
+            fails = Answer(0)
+        if fails is None:
+            return
+        event = Event(step, FAILED, node.roles, 0, attempt)
+        then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
+        yield Said(at, FAILED, fails.said), (event,), node.failed, then
+        if attempt < step.attempts:
+            tries = node.writes[0][0]
+            yield Said(at, FAILED, fails.said), (event,), node.other, _put(known, tries, attempt + 1)
+
+    def _outcomes(self, node: Node, known: Known) -> frozenset[str]:
+        assert node.condition is not None
+        return node.condition.outcomes(tuple(known[slot] for slot in node.reads))
+
+    def _at_if(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        outcomes = self._outcomes(node, known)
+        for what, to in (("yes", node.ok), ("no", node.other), ("fails", node.failed)):
+            if what in outcomes:
+                yield Said(at, what, len(outcomes)), (), to, known
+
+    def _at_loop(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        loop = node.step
+        assert isinstance(loop, Loop)
+        limit = loop.items if loop.items is not None else loop.most
+        counted = limit if limit is not None else loop.least
+        begun = known[node.slot] if node.slot is not None else 0
+        #: More than are counted may have run.
+        is_rough = begun == node.most < counted
+        if loop.too_long and not begun:
+            yield Said(at, "too long"), (), node.failed, known
+        another = over = False
+        outcomes: frozenset[str] = frozenset()
+        if is_rough:
+            another = over = True
+            if loop.condition is not None:
+                outcomes = self._outcomes(node, known)
+        elif limit is not None and begun >= limit:
+            over = True
+        elif loop.condition is not None:
+            if begun < loop.least:
+                another = True
+            else:
+                outcomes = self._outcomes(node, known)
+        else:
+            another, over = True, loop.items is None
+        then = known
+        if node.slot is not None:
+            then = _put(known, node.slot, min(begun + 1, node.most))
+        if another or "yes" in outcomes:
+            yield Said(at, "another pass", begun + 1, is_rough), (), node.other, then
+        if over or "no" in outcomes:
+            yield Said(at, "is over", begun, is_rough), (), node.ok, known
+        if "fails" in outcomes:
+            yield Said(at, "fails", None, is_rough), (), node.failed, known
+
+    def _at_passes(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        loop = node.step
+        assert isinstance(loop, Loop)
+        if loop.too_long:
+            yield Said(at, "too long"), (), node.failed, known
+        entry = self.nodes[node.ok].branches[0]
+        for passes in range(node.other, node.most + 1):
+            to = self._enter(node.ok, (entry,) * passes, known)
+            yield Said(at, "passes", passes), (), to, known
+
+    def _at_open(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        """Any of the rule's steps can run in it, as often as it likes."""
+        step = node.step
+        assert isinstance(step, Open)
+        for role in node.branches:
+            for what in (BEGINS, WELL, FAILED):
+                yield Said(at, "may run", role), (Event(None, what, (role,), UNKNOWN),), at, known
+        then = _put(known, node.slot, UNKNOWN)
+        yield Said(at, WELL), (Event(step, WELL, node.roles, UNKNOWN),), node.ok, then
+        then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
+        yield Said(at, FAILED), (Event(step, FAILED, node.roles),), node.failed, then
+
+    # -- at the same time ------------------------------------------------------------
+
+    def _enter(self, at: int, entries: tuple[int, ...], known: Known) -> At:
+        """The tree *at* before any of its branches has begun. Which have is only
+        noted where it matters: for a limit, and for what a failure leaves out."""
+        tree = self.nodes[at]
+        notes = tree.skips or tree.at_once < len(entries)
+        waiting = frozenset(range(len(entries))) if notes else frozenset()
+        return at, tuple((entry, known) for entry in entries), waiting
+
+    def _may_move(self, tree: Node, at: At) -> Iterator[int]:
+        running = [n for n, state in enumerate(at[1]) if self.ended(state) is None]
+        if tree.at_once == 1:
+            yield from running[:1]
+            return
+        # Branches in which nothing of an order matters run one after the other.
+        alone = next((n for n in running if n not in tree.mixed), None)
+        if alone is not None:
+            yield alone
+            return
+        for before, n in enumerate(running):
+            if before < tree.at_once or n not in at[2]:
+                yield n
+
+    def _after_in_tree(self, at: At, known: Known) -> Iterator[Move]:
+        tree = self.nodes[at[0]]
+        for n in self._may_move(tree, at):
+            before = at[1][n]
+            for said, events, to in self._after(before):
+                yield from self._with(at, known, n, said, events, to)
+            if tree.skips and n in at[2]:
+                out = (self.graph.ends[3], before[1])
+                yield from self._with(at, known, n, Said(at[0], LEFT_OUT, n), (), out)
+
+    def _with(
+        self, at: At, known: Known, n: int, said: Said, events: tuple[Event, ...], to: State
+    ) -> Iterator[Move]:
+        branches = (*at[1][:n], to, *at[1][n + 1 :])
+        settled = self._settle((at[0], branches, at[2] - {n}), known)
+        if settled is not None:
+            yield Move(said, events, settled)
+
+    # -- where nothing is open --------------------------------------------------------
+
+    def _settle(self, at: At, known: Known) -> State | None:
+        """Goes on as long as there is only one way, and nothing to be seen on it.
+        None if a run never comes here."""
+        while True:
+            if not isinstance(at, int):
+                branches = []
+                for inner, its in at[1]:
+                    settled = self._settle(inner, its)
+                    if settled is None:
+                        return None
+                    branches.append(settled)
+                joined = self._join(at[0], tuple(branches), known)
+                if joined is None:
+                    return None
+                if joined[0] == "wait":
+                    return (at[0], tuple(branches), at[2]), self._alive(at[0], known)
+                at, known = joined
+                continue
+            node = self.nodes[at]
+            if node.kind == "set":
+                for slot, value in node.writes:
+                    if value != STALE:
+                        known = _put(known, slot, value)
+                    elif known[slot] not in (UNSET, None):
+                        known = _put(known, slot, UNKNOWN)
+                at = node.ok
+            elif node.kind == "gate" and not self.graph.with_stops:
+                at = node.ok
+            elif node.kind == "tree":
+                at = self._enter(at, node.branches, known)
+            else:
+                return at, self._alive(at, known)
+
+    def _alive(self, at: int, known: Known) -> Known:
+        dead = self.nodes[at].dead
+        if not dead or all(known[slot] is None for slot in dead):
+            return known
+        then = list(known)
+        for slot in dead:
+            then[slot] = None
+        return tuple(then)
+
+    def _join(self, at: int, branches: tuple[State, ...], known: Known) -> Any:
+        """Where the run goes on after a tree, with what its branches wrote."""
+        tree = self.nodes[at]
+        ends = [self.ended(state) for state in branches]
+        if None in ends:
+            return "wait", None
+        if ENDED_STOPPED in ends:
+            to = tree.stop
+            if to is None:
+                return None
+        elif ENDED_FAILED in ends:
+            to = tree.failed
+        elif LEFT_OUT in ends:
+            return None  # Nothing is left out unless another one has failed.
+        else:
+            to = tree.ok
+        if tree.what != "passes":
+            wrote: dict[int, set[Any]] = {}
+            for n, slots in enumerate(tree.written):
+                if ends[n] != LEFT_OUT:
+                    for slot in slots:
+                        wrote.setdefault(slot, set()).add(branches[n][1][slot])
+            for slot, values in wrote.items():
+                known = _put(known, slot, values.pop() if len(values) == 1 else UNKNOWN)
+        return to, known
+
+    # -- a stop -------------------------------------------------------------------------
+
+    def _cut(self, state: State) -> tuple[State, list[Event]] | None:
+        """*state* after somebody has stopped the run: only the ``finally:`` of what
+        has begun still runs, and one that runs already ends as it would have."""
+        at, known = state
+        events: list[Event] = []
+        if isinstance(at, int):
+            node = self.nodes[at]
+            if node.twin is not None:
+                return (node.twin, known), events
+            if node.kind == "end":
+                return None if node.what == ENDED_STOPPED else (state, events)
+            if node.stop is None:
+                return None
+            if node.kind in ("run", "open") and node.roles:
+                events.append(Event(node.step, FAILED, node.roles))
+            return (node.stop, known), events
+        tree = self.nodes[at[0]]
+        moving = None
+        if tree.twin is None and tree.at_once != 1:
+            moving = next((n for n in self._may_move(tree, at) if n not in tree.mixed), None)
+        branches, changed = [], False
+        for n, branch in enumerate(at[1]):
+            cut = None
+            # Those that run one after the other here, each ran on its own in truth.
+            if moving is None or n == moving:
+                cut = self._cut(branch)
+                if n in at[2] and tree.twin is None:
+                    cut = (self.graph.ends[2], branch[1]), []
+            if cut is not None and cut[0] != branch:
+                changed = True
+                events.extend(cut[1])
+            branches.append(cut[0] if cut is not None else branch)
+        if not changed and tree.twin is None:
+            return None
+        to = tree.twin if tree.twin is not None else at[0]
+        return ((to, tuple(branches), at[2]), known), events
+
+
+def _put(known: Known, slot: int | None, value: Any) -> Known:
+    if slot is None or known[slot] == value:
+        return known
+    return (*known[:slot], value, *known[slot + 1 :])
