@@ -32,6 +32,7 @@ def _node(**meta: Any) -> dict[str, Any]:
         (_node(error="no", attempts=[{}]), False),  # A tool there.
         (_node(error="no", attempts=[{}, {}], retries_used=1), True),
         (_node(error="no", refused=True), False),  # Electricity couldn't run it.
+        (_node(error="Interrupted (SIGTERM)", cut_off=True), False),  # A group that a signal had stopped.
         (_node(error="no", completed_at="2026-12-31T10:59:59+00:00"), False),  # In an earlier try.
         (_node(completed_at="2026-12-31T10:59:59+00:00"), True),
         ({"value": 1}, False),

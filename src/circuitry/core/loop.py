@@ -61,6 +61,7 @@ from .resume import (
     is_parallel,
     nested_record_key,
     next_number,
+    note_cut_off,
     note_writer,
     own_node,
     saved_unnamed_record,
@@ -569,7 +570,8 @@ class LoopRuntime:
                 }
                 prior_completed = prior.get("completed_passes", set())
                 prior_failed: set[int] = set()
-                if try_since(self.runtime_config) is not None:
+                goes_past_a_failure = self.defn.on_error == "continue"
+                if goes_past_a_failure and try_since(self.runtime_config) is not None:
                     # Nobody has asked for another try of these.
                     prior_failed = prior.get("failed_passes", set())
                 while resume_from in prior_completed or resume_from in prior_failed:
@@ -1631,6 +1633,7 @@ class LoopRuntime:
                     _forget_passes_after(node, last_begun)
             error_text = str(e) if isinstance(e, Exception) else _error_text(e)
             if meta:
+                note_cut_off(meta, e)
                 meta["error"] = error_text
                 meta["completed_at"] = _now_iso()
                 # Whatever passes this call did complete before the
@@ -1652,6 +1655,7 @@ class LoopRuntime:
                     }
                 self._link_last(node, last_completed)
             if record is not None:
+                note_cut_off(record, e)
                 record["error"] = error_text
                 record["completed_at"] = _now_iso()
             if is_named and self.defn.name:

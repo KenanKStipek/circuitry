@@ -117,15 +117,15 @@ class _Case:
         (folder / "given.json").write_text(json.dumps(state))
         (folder / "answers.json").write_text('{"prime.go": "go"}')
 
-    def in_one_go(self, engine: str, state: Any, *more: str) -> Any:
+    def in_one_go(self, engine: str, state: Any, *more: str, code: int = 0) -> Any:
         """The ``prime`` that it ends with."""
         folder = self.work.parent / "whole"
         folder.mkdir()
         self._write(folder, state)
         answers = ("--answers", "answers.json") if self.asks else ()
         run = self.runs.start(engine, "doc.yml", "--state", "given.json", *answers, "--out", "out.json", *more, cwd=folder)
-        code, said = self.runs.end(run)
-        assert code == 0, said
+        ended, said = self.runs.end(run)
+        assert ended == code, said
         return json.loads((folder / "out.json").read_text())["prime"]
 
     def fails(self, engine: str, state: Any, in_: str, *more: str) -> Any:
@@ -216,6 +216,36 @@ def test_a_loop_without_a_name_begins_again_as_it_began(
     assert log == runs_again
     assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, _INPUT))
     # What is only noted until such a loop has ended.
+    assert "first_n" not in json.dumps(state) and "for_loop" not in json.dumps(state)
+
+
+_NAPS = _TOTAL.replace("body: [", f"body: [{_tool('nap', '-c', 'echo nap >> log; sleep 0.5')}, ")
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [_NAPS, f"{{type: dynamic, name: books, effects: [{_NAPS}, {_step('sent', '{{total.value}}')}]}}"],
+    ids=["a branch", "in a branch"],
+)
+@pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
+def test_the_loop_was_killed_beside_a_branch_that_had_failed(
+    branch: str, ends: str, goes_on: str, runs: _Runs  # noqa: F811
+) -> None:
+    """The branch that had failed isn't tried again (#1258), and the group fails with it. The
+    loop begins again with what was there before it (#1273)."""
+    bad = _tool("bad", "-c", "echo bad >> log; exit 3")
+    case = _Case(runs, [f"{{type: dynamic, name: all, flow: tree, effects: [{bad}, {branch}]}}", _step("never")])
+    args = _after_a_kill(case, ends, "book-20")
+    assert runs.log().count("bad") == 1
+    kept = json.loads((runs.folder() / "state.json").read_text())
+    is_known = "failed_branches" in kept["prime"]["all"]["meta"]  # It had some steps' time to get there.
+    case.is_mended()
+    log, state, _ = case.goes_on(goes_on, *args, code=1)
+    again = [step for amount in (10, 20, 30) for step in ("nap", f"total-{amount}", f"book-{amount}")]
+    again += ["sent"] if "books" in branch else []
+    assert [step for step in log if step != "bad"] == again
+    assert log.count("bad") == (not is_known)
+    assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, _INPUT, code=1))
     assert "first_n" not in json.dumps(state) and "for_loop" not in json.dumps(state)
 
 

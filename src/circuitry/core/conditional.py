@@ -41,6 +41,7 @@ from .resume import (
     forget_what_runs_again,
     has_writes,
     nested_record_key,
+    note_cut_off,
     note_writer,
     saved_unnamed_record,
     start_unnamed_record,
@@ -298,6 +299,7 @@ class ConditionalRuntime:
                 from .dynamic import _error_text
 
                 self._note_branch_failure(record, e)
+                note_cut_off(record, e)
                 record["error"] = _error_text(e)
                 record["completed_at"] = _now_iso()
                 raise
@@ -925,6 +927,7 @@ class ConditionalRuntime:
             if meta:
                 from .dynamic import _error_text
 
+                note_cut_off(meta, e)
                 meta["error"] = _error_text(e)
                 meta["completed_at"] = _now_iso()
             raise

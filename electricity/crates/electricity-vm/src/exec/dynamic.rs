@@ -34,6 +34,7 @@
 //! doc comment, and `exec::mod`'s own `CtxSource` doc comment, for why.
 
 use super::begin_again::Nodes;
+use super::ended::{CUT_OFF, note_cut_off};
 use super::resume::{RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
 use super::unnamed::RecordRegion;
@@ -401,19 +402,29 @@ pub(crate) fn execute_dynamic<'a>(
                 let finally_token = CancellationToken::new();
                 let since = resume.try_since().filter(|_| !has_run.get());
                 let goes_on = since.is_some();
-                if resume != Resume::No && !goes_on {
+                let unsure = crate::writes::written_again(region_ops(body), ops);
+                let mut begin_again = BTreeSet::new();
+                if let Some(since) = since {
+                    // An earlier try did these. Cleanup runs again in each one.
+                    begin_again = names_of_ops(ops);
+                    begin_again.retain(|name| {
+                        !unsure.contains(name) && is_from_before(store, &dyn_node, name, since)
+                    });
+                    let nodes = Nodes::of_group(store, frame, &dyn_node);
+                    nodes.forget_names(&begin_again, "finally", ops);
+                } else if resume != Resume::No {
                     // Those that ended did so before the body went on.
                     forget_cleanup(store, frame, &dyn_node, body, ops, 0);
                 }
                 let place = records.finally();
                 for name in names_of_ops(ops) {
+                    let goes_on = goes_on && !begin_again.contains(&name);
                     super::noted::note_cleanup(store, &dyn_node, &name, &place, goes_on);
                 }
                 // `--resume` runs all of it again. After a restart, the run had been in
                 // here already if no step of the body ran: what had ended counts, up to a
                 // step whose node another one writes, too.
                 let kept = since.map_or(0, |since| {
-                    let unsure = crate::writes::written_again(region_ops(body), ops);
                     let (kept, again) =
                         cleanup_to_go_on_with(store, &dyn_node, ops, &unsure, since);
                     let names = forget_cleanup(store, frame, &dyn_node, body, ops, again);
@@ -487,6 +498,7 @@ pub(crate) fn execute_dynamic<'a>(
 
         let reported_error = if let Some(be) = &body_exc {
             store.set_leaf(&dyn_node, key("value"), Value::Bool(false));
+            note_cut_off(store, &meta_node, be);
             let text = error_text(be, token);
             store.set_leaf(&meta_node, key("error"), Value::Str(text.clone()));
             if let Some(fe) = &finally_exc {
@@ -509,6 +521,7 @@ pub(crate) fn execute_dynamic<'a>(
             Some(text)
         } else if let Some(fe) = &finally_exc {
             store.set_leaf(&dyn_node, key("value"), Value::Bool(false));
+            note_cut_off(store, &meta_node, fe);
             let text = error_text(fe, token);
             store.set_leaf(&meta_node, key("error"), Value::Str(text.clone()));
             Some(text)
@@ -516,7 +529,10 @@ pub(crate) fn execute_dynamic<'a>(
             store.set_leaf(&dyn_node, key("value"), Value::Bool(true));
             None
         };
-        super::pop_leaf(&meta_node, FAILED_BRANCHES);
+        // One that was cut off can still go on.
+        if store.peek(&meta_node, &key(CUT_OFF)).is_none() {
+            super::pop_leaf(&meta_node, FAILED_BRANCHES);
+        }
         store.set_leaf(&meta_node, key("completed_at"), Value::Str(now_iso()));
 
         observer.effect_complete(
@@ -624,6 +640,9 @@ pub(crate) async fn ask_again(
     .await
     .map(|_| ())
     .map_err(|e| wrap_effect_error(&effect_label(name, question), e));
+    if let Err(error) = &result {
+        note_cut_off(store, &meta_node, error);
+    }
     let error = result.as_ref().err().map(|e| error_text(e, token));
     store.set_leaf(&dyn_node, key("value"), Value::Bool(result.is_ok()));
     let meta_error = error.clone().map_or(Value::None, Value::Str);
@@ -701,6 +720,7 @@ fn write_dynamic_meta_start(
     store.set_leaf(meta_node, key("dry_run"), Value::Bool(run_ctx.dry_run));
     store.set_leaf(meta_node, key("labels"), normalize_labels(labels));
     super::pop_leaf(meta_node, "finally_error");
+    super::pop_leaf(meta_node, CUT_OFF);
 }
 
 /// `core/dynamic.py::DynamicRuntime._execute_chain`/the chain half of
@@ -1330,6 +1350,20 @@ fn forget_cleanup(
     }
     Nodes::of_group(store, frame, dyn_node).forget_names(&again, "finally", ops);
     names
+}
+
+/// `core/resume.py::is_from_before`, of the step *name* of a `finally:`.
+fn is_from_before(store: &Store, dyn_node: &NodeRef, name: &str, since: &str) -> bool {
+    let node = store.child(dyn_node, &key(name)).ok().flatten();
+    let Some(meta) = node.and_then(|node| store.child(&node, &key("meta")).ok()?) else {
+        return false;
+    };
+    let time = |field: &str| match store.peek(&meta, &key(field)) {
+        Some(crate::Slot::Value(Value::Str(ref time))) if !time.is_empty() => Some(time.clone()),
+        _ => None,
+    };
+    let time = time("completed_at").or_else(|| time("created_at"));
+    time.is_some_and(|time| time.as_str() < since)
 }
 
 /// A run goes on in a `finally:` with these *ops*. How many of them can be kept, or gone

@@ -334,22 +334,25 @@ Per-effect-type `meta` (confirmed field sets from live runs):
   inputs (redacted-free copy of rendered child inputs), orchestration_sha256,
   library_ref? (pin, ref: children only), expect?, retries_used?,
   attempts? (present exactly when retries_used is; one entry per attempt,
-  oldest first -- see "Retries" below), finally_error?`.
+  oldest first -- see "Retries" below), finally_error?, cut_off?`. (`cut_off`,
+  here and in the containers below: a signal or a limit ended it, see §8.5.)
 - **loop** (named only — unnamed loops write no node of their own, see §2.4):
   `mode ("each"|model/cel string for while), each_in_path?, each_as?,
   max_iterations?, min_iterations, labels, completed_passes[], failed_passes?,
   finished_passes[] (flow: tree only), item_digests[] (each only, see §8.5),
   progress {done, total, elapsed_s, eta_s}, answer/adapter/model/tokens_* (
-  while mode:model only), error, each_in_error? (collection_unresolved only)`.
+  while mode:model only), error, each_in_error? (collection_unresolved only),
+  cut_off?`.
   Node `value`: `{"iterations": N, "termination": {"reason": ..., "unvisited"?,
   "detail"?}, "effects_by_iteration": [...]}`.
 - **dynamic** (`core/dynamic.py:94`): `adapter, model, tokens_sent/received
   (always null — a dynamic never dispatches itself), flow, dry_run, labels,
-  finally_error?`. Node `value`: `True` on success, `False` on any failure
+  finally_error?, failed_branches? (flow: tree only, until it is over),
+  cut_off?`. Node `value`: `True` on success, `False` on any failure
   (body or `finally:`).
 - **conditional/if** (named only, `core/conditional.py:54`): `mode, threshold,
   labels, condition_result, branch ("then"|"else"), answer/adapter/model/
-  tokens_* (mode:model only)`. Node `value`:
+  tokens_* (mode:model only), branch_failed? (with an on_error), cut_off?`. Node `value`:
   `{"result": bool, "branch": "then"|"else", "effects": [{"index","type","name"}]}`.
 - **reflector** (`core/reflector.py:72`): `meta.iterations` — a list of one
   record per iteration (`{i, plan_from_step, done, stop, parsed, error,
@@ -2068,19 +2071,24 @@ run that has ended is as above.
   `meta.branch_failed`, because that `on_error` is only about its condition.
 - It hasn't ended if there is no `completed_at`, if it is a tool in the pause between two tries
   (`attempts` without `retries_used`), if it had failed before this try began (`try_since` in the
-  run's `run.json`: the run was one with `--resume`, and hadn't got there yet), or if electricity
-  couldn't run it (`meta.refused`).
+  run's `run.json`: the run was one with `--resume`, and hadn't got there yet), if electricity
+  couldn't run it (`meta.refused`), or if a signal or a limit had stopped the run in there: a
+  `dynamic`, a loop, a `use` or an `if` then has its `completed_at` and an error such as
+  `Interrupted (SIGTERM)`, and `meta.cut_off` (`note_cut_off`), or its record in `meta.unnamed` has
+  it. So the run goes on inside, by the rules above.
 - A `flow: tree` group that isn't over notes its failures in `meta.failed_branches`, a list of
   `{at, type}` in the order in which they came: the group's own text needs both. They are gone
   when it ends. (Those of a used document are in the `meta` of its `use`.) With `stop_on_error`, the branches that had begun go on, and no other one begins.
 - A chain loop with `on_error: continue` also keeps its `failed_passes`.
 - A `use` keeps the result that its `expect` had given, and a finished one isn't checked for other
   inputs.
-- A `finally:` goes on after its last effect that had ended, if no effect of the body ran. From
+- A `finally:` goes on after its last effect that had ended, if no effect of the body ran. What an
+  earlier try had done of it (before `try_since`) is done again, whether it had worked or not. From
   the first one on that has no name, or a name that the body has as well, all of it runs again.
 - A program that ends by SIGTERM or SIGKILL while a question is open can have been ended by a
   shutdown that this process hasn't noticed yet. So its step waits for a second before it counts
-  as failed (`wait_for_shutdown`).
+  as failed (`wait_for_shutdown`). Only a tool's program is known to have ended so, not that of an
+  adapter or of the `agent` tool.
 
 An interrupted **`flow: tree` `dynamic`** (#1238) merges what its branches did, in the order of
 the document, once each one that had started has returned: `core/dynamic.py`'s `bring_together`,

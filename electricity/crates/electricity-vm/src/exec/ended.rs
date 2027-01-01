@@ -13,6 +13,18 @@ use electricity_value::Value;
 /// `on_error` has taken that, so after a restart it hasn't ended. Cof can run it.
 pub(crate) const REFUSED: &str = "refused";
 
+/// `core/resume.py::CUT_OFF`: in the `meta` of a container, or the record of one without a
+/// name, whose `error` isn't a failure, because a signal or a limit had stopped the run in
+/// there. It has a `completed_at`, too, but steps of it still have to be done.
+pub(crate) const CUT_OFF: &str = "cut_off";
+
+/// `core/resume.py::note_cut_off`: a container ends with *error*, which its *meta* gets.
+pub(crate) fn note_cut_off(store: &Store, meta: &NodeRef, error: &VmError) {
+    if matches!(error, VmError::Cancelled | VmError::ChildChanged(_)) {
+        store.set_leaf(meta, key(CUT_OFF), Value::Bool(true));
+    }
+}
+
 pub(crate) fn note_refusal(store: &Store, parent: &NodeRef, op: &Op, place: Option<&RecordPlace>) {
     let child = |node: &NodeRef, name: &str| store.child(node, &key(name)).ok().flatten();
     let meta = match &op.name {
@@ -50,6 +62,7 @@ pub(crate) fn has_ended(store: &Store, meta: &NodeRef, since: &str) -> bool {
     is_set(store, meta, "completed_at")
         && (!has("attempts") || has("retries_used"))
         && !has(REFUSED)
+        && !has(CUT_OFF)
         && !of_earlier_try(store, meta, since)
 }
 
