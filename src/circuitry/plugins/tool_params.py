@@ -216,6 +216,9 @@ class ToolParams:
     keys: tuple[str, ...] = ()
     #: What else it needs, in a sentence or two.
     setup: str = ""
+    #: The tool that it is now: this one only goes on working. A list that somebody
+    #: chooses a tool from leaves it out.
+    old_name_of: str = ""
     #: Whether electricity, the runner in Rust, has it too.
     electricity: bool = False
     #: All of its parameters, the one that chooses the mode first.

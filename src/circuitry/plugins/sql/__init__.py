@@ -80,7 +80,7 @@ PARAMS = ToolParams(
     refusals=_refusals(),
     extra="sql",
     keys=tuple(kind.variables[0] for kind in KINDS.values() if kind.variables),
-    setup="That has the drivers of all kinds; `docs/plugins/sql.md` says how to install only one, and where each kind takes its address from. `sqlite` needs nothing.",
+    setup="`sqlite` needs nothing at all. Each other kind needs a driver of its own, and `cof check` has the command for just that one. A server also needs its address in the environment.",
     example="""
 - type: tool
   name: late_orders

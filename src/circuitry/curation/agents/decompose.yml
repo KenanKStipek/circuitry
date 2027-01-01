@@ -403,8 +403,8 @@ effects:
           gcalendar reads and writes Google Calendar; gdrive reads and writes Google
           Drive; github uses GitHub's API; jira reads and writes Jira; linear reads and
           writes Linear; notion reads and writes Notion; slack posts to Slack.
-        Databases and storage: postgres runs SQL on Postgres; s3 lists, gets and puts
-          objects in S3; surrealdb queries SurrealDB.
+        Databases and storage: s3 lists, gets and puts objects in S3; sql runs SQL on a
+          database; surrealdb queries SurrealDB.
         Pictures, sound and documents: comfyui makes a picture with ComfyUI; exiftool
           reads and writes metadata of media files; ffmpeg converts video and audio;
           html_extract picks parts out of HTML; imagemagick edits pictures, and makes
@@ -445,9 +445,11 @@ effects:
         pdf_render   *input (HTML), *output, from_path (true: input is a file)
         ffmpeg       *input, *output, flags (one string), extra_inputs (a list),
                      filter_complex, map
-        postgres     mode: query|execute|transaction, *sql with %(name)s placeholders,
-                     params (their values), statements (transaction: a list of sql and
-                     params). It connects by DATABASE_URL.
+        sql          *kind (postgres, sqlite, duckdb, mysql, mssql, clickhouse), *sql with
+                     %(name)s placeholders, params (their values: never put one into the
+                     sql with a template), mode: query|execute|transaction, path (the
+                     file of sqlite or duckdb), read_only, statements (transaction: a
+                     list of sql and params). A server's address is in the environment.
         s3           mode: list|get|put|delete, *bucket, key, prefix (list), path (a
                      local file), content (put)
         notion       mode: query_database|get_page|create_page|search, database_id,

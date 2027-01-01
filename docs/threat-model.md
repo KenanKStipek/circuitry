@@ -648,7 +648,7 @@ starts. On Windows, cof asks about a path only where it ends outside the
 library's folder. electricity asks there also where it goes through another
 folder and comes back by `..`, but not where a link outside leads back. A tool
 that logs in somewhere
-does there what that login may: with `postgres`, a database superuser's can read
+does there what that login may: with `sql`, a database superuser's can read
 files and run programs on the database's own machine, and `comfyui` runs the
 document's own workflow with every node that server has. What a document asks the
 user's own model is not gated: a prompt can hold anything the document has

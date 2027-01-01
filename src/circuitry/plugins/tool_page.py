@@ -89,6 +89,8 @@ def tool_json(table: ToolParams) -> dict[str, Any]:
         "about": table.about,
         "electricity": table.electricity,
     }
+    if table.old_name_of:
+        shown["old_name_of"] = table.old_name_of
     if table.extra:
         shown["extra"] = table.extra
     if table.programs:

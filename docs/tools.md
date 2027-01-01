@@ -1496,11 +1496,11 @@ Install it with `pip install "circuitry-cof[slack]"`. It reads `SLACK_BOT_TOKEN`
 
 ## Databases and storage
 
-[`postgres`](#postgres), [`s3`](#s3), [`surrealdb`](#surrealdb)
+[`postgres`](#postgres), [`s3`](#s3), [`sql`](#sql), [`surrealdb`](#surrealdb)
 
 ### postgres
 
-Runs SQL on Postgres.
+The old name of `sql` with `kind: postgres`. It goes on working.
 
 It reads `DATABASE_URL` from the environment. Install the driver with `pip install "psycopg[binary]"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/postgres.md) has more.
 
@@ -1563,6 +1563,45 @@ In `put`, exactly one of `content` or `path` has to be there.
     bucket: my-reports
     key: may.txt
     content: "{{{prime.report.value}}}"
+```
+
+### sql
+
+Runs SQL on a database.
+
+Install it with `pip install "circuitry-cof[sql]"`. It reads `DATABASE_URL`, `MYSQL_URL`, `MSSQL_URL` and `CLICKHOUSE_URL` from the environment. `sqlite` needs nothing at all. Each other kind needs a driver of its own, and `cof check` has the command for just that one. A server also needs its address in the environment. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/sql.md) has more.
+
+| `mode` | What it does |
+| --- | --- |
+| `query` | Runs a statement, and gives its rows. |
+| `execute` | Runs a statement, and gives how many rows it changed. |
+| `transaction` | Runs several statements. If one fails, none of them counts. |
+
+| Parameter | Value | Mode | Without it | What it does |
+| --- | --- | --- | --- | --- |
+| `mode` | text | all | `query` | What to do. One of `query`, `execute` or `transaction`. |
+| `kind` | text | all | **an error** | Which database it is. One of `postgres`, `sqlite`, `duckdb`, `mysql`, `mssql` or `clickhouse`. |
+| `sql` | text | `query`, `execute` | **an error** | The statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`. |
+| `params` | mapping | `query`, `execute` | none | The values for the statement, by name. The database never takes them for SQL. |
+| `statements` | list of mappings | `transaction` | **an error** | The statements, each with its `sql` and its `params`. |
+| `path` | text | all | **an error** with `kind: sqlite` | The file of the database. `execute` and `transaction` make one that isn't there. Only when `kind` is `sqlite` or `duckdb`. |
+| `url` | mapping | all | the usual variable | Another environment variable with the address, for a second database: `{env: SHOP_DB}`. Never the address itself, as it has a password in it. Write the name out: a template, a `{from: ...}` and `params_json` can't set it. Only when `kind` is `postgres`, `mysql`, `mssql` or `clickhouse`. A document from a library, and a plan that a model makes during a run, can't set it. |
+| `read_only` | true or false | all | `false` | The step can then change nothing: the database refuses it, and a statement has to begin with a word that asks, such as SELECT. |
+
+`kind: mssql` has no `read_only`, as SQL Server has nothing that makes sure of it. Leave it out, and use a login that may only read (its role is db_datareader).
+
+`kind: clickhouse` has no `mode: transaction`, as ClickHouse has no transactions. Use a step with `mode: execute` for each statement.
+
+```yaml
+- type: tool
+  name: late_orders
+  provider: sql
+  params:
+    kind: sqlite
+    path: shop.db
+    sql: "SELECT id, due FROM orders WHERE due < %(day)s"
+    params: {day: "2026-05-01"}
+    read_only: true
 ```
 
 ### surrealdb

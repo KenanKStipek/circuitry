@@ -67,6 +67,7 @@ PARAMS = ToolParams(
         Mode("transaction", "Runs several statements. If one fails, none of them counts."),
     ),
     default_mode="query",
+    old_name_of="sql",
     takes=(
         Param("sql", "text", "The statement. A value stands in it as `%(name)s`, and comes from `params`.", modes=("query", "execute"), needed=True),
         Param("params", "mapping", "The values for the statement, by name. The database never takes them for SQL.", modes=("query", "execute"), default_about="none"),

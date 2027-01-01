@@ -1433,9 +1433,9 @@ carries the same classification into the replay (#337). Each provider's capabili
 |---|---|
 | `shell` | `shell`, `agent`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ripgrep`, `pytest`, `awk`, `sed`, `pandoc`, `mediainfo`, `imagemagick`, `exiftool`, `7z`, `ping`, `traceroute`, `linter`, `ocr`, `gpg`, `diff_patch`, `pdf_render`, `ffmpeg`, `service` |
 | `python_eval` | `python_eval`; `vector_search`, whose store can hold Python that chromadb runs as it opens it; `embed` and `rerank` with a model from a local folder, which can bring Python along |
-| `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot` |
-| `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
-| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
+| `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot`; `sql` with `kind: duckdb`, and with `kind: sqlite` unless it is `read_only` |
+| `fs-read` | `pdf_extract`; `sql` with `kind: sqlite` or `kind: duckdb`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
+| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `sql` with any kind but `sqlite`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
 | `env` | `env_vars`; a model that is a server's address (below) |
 | `ask` | `ask` |
 

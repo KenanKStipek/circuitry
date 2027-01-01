@@ -93,8 +93,9 @@ A `tool` step names one of these as its `provider`; [Tools](05-tools.md) shows h
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `postgres` | runs SQL on Postgres | `network` |
+| `postgres` | the old name of `sql` with `kind: postgres`. It goes on working | `network` |
 | `s3` | lists, gets and puts objects in S3 | `network` |
+| `sql` | runs SQL on a database | `fs-write`, `fs-read`, `network` |
 | `surrealdb` | queries SurrealDB | `network` |
 
 ### Pictures, sound and documents
