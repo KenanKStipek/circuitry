@@ -179,8 +179,8 @@ def prove_rules(
     if not rules:
         return proven
     outline, made = document_outline(
-        root, rules, root_path=root_path, runtime=runtime, came_in=came_in,
-        registry=registry, file_cache=file_cache,
+        root, rules, root_path=root_path, interface=orch.get("interface"), runtime=runtime,
+        came_in=came_in, registry=registry, file_cache=file_cache,
     )  # fmt: skip
     places = [f"rules[{index}]" for index in range(len(made))]
     at: list[int | None] = [None for _ in places]

@@ -114,6 +114,63 @@ def test_a_field_of_an_answer_is_followed() -> None:
     assert way([approve, rest], rule)[-1] == "pay runs, and the last result of approve wasn't so"
 
 
+def parsed(name: str, **keys: Any) -> dict[str, Any]:
+    """A step that can give any JSON value."""
+    return step(name, **keys) | {"params": {"command": name, "parse": "json"}}
+
+
+def test_null_is_a_value_for_expect_and_when_and_nothing_for_an_if() -> None:
+    # The step can meet this, with null, which an `if` reads as not there.
+    steps = [parsed("b", expect="value == null && value != false"), step("c")]
+    assert way(steps, {"step": "c", "only_after": "b", "when": "value == 'x'"}) == [
+        "b gives null",
+        "c runs, and the last result of b wasn't so",
+    ]
+    rule = {"step": "c", "only_after": "b", "when": "value != false"}
+    asks = when("state.prime.b.value != false", step("c"))
+    assert holds([parsed("b"), asks], rule) == "always"
+    other = when("!(state.prime.b.value == false)", step("c"))
+    assert holds([parsed("b"), other], rule) == "always"
+    # Null and false both go into the `else` here, and only null meets the rule.
+    asks = when("state.prime.b.value != false", step("x"), **{"else": [step("c")]})
+    assert way([parsed("b"), asks], rule)[-1] == "c runs, and the last result of b wasn't so"
+
+
+def test_a_field_with_null_is_another_one_than_none_for_expect() -> None:
+    # `{}` has no k, which fails; `{"k": null}` meets it. An `if` can't tell them apart.
+    rule = {"step": "c", "only_after": "b", "when": "value.k != null"}
+    steps = [
+        parsed("b", expect="value.k != 'a'"),
+        when("state.prime.b.value.k != 'a'", step("x"), **{"else": [step("c")]}),
+    ]
+    assert way(steps, rule)[-1] == "c runs, and the last result of b wasn't so"
+    steps = [parsed("b", expect="value.k != 'a' && value.k != null"), step("c")]
+    assert holds(steps, rule) == "always"
+
+
+def test_a_number_that_cel_can_t_have_ends_a_run() -> None:
+    always = {"step": "reply", "always": True}
+    asks = when("state.prime.check.value == 'ok' || true", step("x", on_error="skip"))
+    assert way([parsed("check", on_error="skip"), asks, step("reply")], always) == [
+        "if the condition fails",
+        "the end reply never ran",
+    ]
+    # What a program prints is a text, and so is an input that says so.
+    assert holds([step("check", on_error="skip"), asks, step("reply")], always)
+    asks = when("state.prime.check.value == 1", step("x", on_error="skip"))
+    assert holds([ask("check", 1, 2, on_error="skip"), asks, step("reply")], always)
+    sure = {"type": "prompt", "name": "check", "template": "?", "prompt_type": "boolean"}
+    assert holds([sure | {"on_error": "skip"}, asks, step("reply")], always)
+    asks = when("state.input.mode == 'fast'", step("x", on_error="skip"))
+    assert way([asks, step("reply")], always)[0] == "if the condition fails"
+    for kind, result in (("string", HOLDS), ("number", BROKEN)):
+        root = compile_orchestration(orch={"effects": [asks, step("reply")]}, trusted=True)
+        outline, rules = document_outline(
+            root, [always], root_path=None, interface={"inputs": {"mode": {"type": kind}}}
+        )
+        assert prove(outline, rules)[0].result == result
+
+
 def test_it_is_the_last_result_that_counts() -> None:
     body = [ask("approve", "yes", "no"), when("state.prime.approve.value == 'no'", step("other"))]
     steps = [loop(*body, max_iterations=3, **{"while": {"mode": "model", "template": "?"}}), step("pay")]

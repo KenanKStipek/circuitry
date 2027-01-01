@@ -5,13 +5,16 @@ engine makes of them.
 A condition is taken apart at its ``&&``, ``||`` and ``!``. A part that compares the
 value of a step with a fixed value is followed: a step's value then counts as one of
 those that it is compared with, or as something else. All other parts can turn out
-either way. What the whole condition gives is asked of the engine's own evaluator.
+either way. What a comparison gives for a value, and what ``&&``, ``||`` and ``!`` make
+of two results, is asked of the engine's own evaluator.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from itertools import product
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -54,10 +57,10 @@ _PASS, _CHILD = "last", "()"
 _MANY = 1_000_000
 _OTHER_TEXT = "\x00 another text"
 _ABSENT = object()
+#: A number that no condition can read: the one that does so fails.
+_TOO_LARGE = 2**70
 _EITHER = frozenset({True, False})
-#: A condition with more parts that can turn out either way isn't followed.
-_MOST_PARTS = 6
-_MOST_VALUES = 400
+_MOST_VALUES = 1000
 
 
 # -- a CEL expression, taken apart ---------------------------------------------------
@@ -71,28 +74,51 @@ class _Part:
     #: With the literal: `{} == 'refund'`.
     compares: str = ""
     literal: Any = None
+    #: What it always gives: for ``true`` or ``false`` by itself.
+    always: bool | None = None
+
+
+#: What a part or a whole can give: true, false, or one of the words that
+#: ``cel_eval.outcome_before_a_run`` has.
+_Results = frozenset[bool | str]
+#: The number of a part, or a sign with its one or two sides.
+_Tree = int | tuple[Any, ...]
+
+#: A comparison whose value nobody knows, and a part that isn't one.
+_UNSURE: _Results = frozenset({True, False, "unset"})
+_ANYTHING: _Results = frozenset({True, False, "unset", "fails", "raises"})
+
+
+@cache
+def _of_sides(sign: str, *sides: bool | str) -> bool | str:
+    """What ``&&``, ``||`` or ``!`` makes of these results."""
+    texts = ["(1/0 == 1)" if side == "fails" else f"state.a{n}" for n, side in enumerate(sides)]
+    there = {f"a{n}": side for n, side in enumerate(sides) if isinstance(side, bool)}
+    expr = f"!{texts[0]}" if sign == "!" else f"{texts[0]} {sign} {texts[1]}"
+    return cel_eval.outcome_before_a_run(expr, there)
 
 
 class _Expression:
-    """An expression as its parts, and the text that puts their results together."""
+    """An expression as its parts, and how their results are put together."""
 
     def __init__(self, expr: str) -> None:
         self.parts: list[_Part] = []
-        tree = cel_eval._compile(expr).runner.ast
-        self.shape = self._shape(tree)
-        self._known: dict[tuple[Any, ...], bool | str] = {}
+        self.tree = self._tree(cel_eval._compile(expr).runner.ast)
 
-    def _shape(self, node: Any) -> str:
+    def _tree(self, node: Any) -> _Tree:
         node = cel_eval.inner_node(node)
         kind = str(getattr(node, "data", ""))
         inner = getattr(node, "children", [])
         if kind in ("conditionalor", "conditionaland") and len(inner) == 2:
             sign = "||" if kind == "conditionalor" else "&&"
-            return f"({self._shape(inner[0])} {sign} {self._shape(inner[1])})"
+            return sign, self._tree(inner[0]), self._tree(inner[1])
         if kind == "unary" and len(inner) == 2 and str(inner[0].data) == "unary_not":
-            return f"!({self._shape(inner[1])})"
-        self.parts.append(self._comparison(node, kind, inner) or _Part())
-        return f"{{{len(self.parts) - 1}}}"
+            return "!", self._tree(inner[1])
+        part = self._comparison(node, kind, inner) or _Part()
+        if kind == "literal" and str(inner[0]) in ("true", "false"):
+            part = _Part(always=str(inner[0]) == "true")
+        self.parts.append(part)
+        return len(self.parts) - 1
 
     @staticmethod
     def _comparison(node: Any, kind: str, inner: Any) -> _Part | None:
@@ -110,22 +136,42 @@ class _Expression:
                 return _Part(tuple(path[0]), f"{sign} {text}", value)
         return None
 
-    def result(self, parts: Sequence[bool | str]) -> bool | str:
-        """What the whole gives, if these are the results of its parts."""
-        key = tuple(parts)
-        if key not in self._known:
-            texts = ["(1/0 == 1)" if each == "fails" else f"state.a{n}" for n, each in enumerate(key)]
-            there = {f"a{n}": each for n, each in enumerate(key) if isinstance(each, bool)}
-            self._known[key] = cel_eval.outcome_before_a_run(self.shape.format(*texts), there)
-        return self._known[key]
+    def results(self, parts: Sequence[_Results]) -> _Results:
+        """What the whole can give, if these are the results that its parts can have."""
+        raises = any("raises" in each for each in parts)
+        if any(each == {"raises"} for each in parts):
+            return frozenset({"fails"})
+        found = self._results(self.tree, [each - {"raises"} for each in parts])
+        return found | {"fails"} if raises else found
 
-    def results(self, parts: Sequence[frozenset[bool | str]]) -> frozenset[bool | str]:
-        if sum(len(each) > 1 for each in parts) > _MOST_PARTS:
-            return frozenset({True, False, "unset", "fails"})
-        return frozenset(self.result(each) for each in product(*parts))
+    def _results(self, tree: _Tree, parts: Sequence[_Results]) -> _Results:
+        if isinstance(tree, int):
+            return parts[tree]
+        sign, *sides = tree
+        each = [self._results(side, parts) for side in sides]
+        return frozenset(_of_sides(sign, *chosen) for chosen in product(*each))
 
 
-# -- values -------------------------------------------------------------------------
+# -- values [REDACTED]
+
+
+@dataclass(frozen=True)
+class _Question:
+    """A comparison of a value, or of a field in it, with a literal."""
+
+    #: What it is bound as: "state" in an ``if`` or a ``while``, where null counts as
+    #: not there, or "value" in an ``expect`` or a ``when``, where it is a value.
+    root: str
+    fields: tuple[str, ...]
+    compares: str
+
+    def answer(self, value: Any) -> bool | str:
+        if self.root == "value":
+            text = ".".join(("value", *self.fields))
+            return cel_eval.outcome_before_a_run(f"{text} {self.compares}", None, {"value": value})
+        there = {} if value is _ABSENT else {"step": {"value": value}}
+        text = ".".join(("state", "step", "value", *self.fields))
+        return cel_eval.outcome_before_a_run(f"{text} {self.compares}", there)
 
 
 @dataclass
@@ -133,17 +179,30 @@ class _Cell:
     """The value of a step, as far as the document compares it with something."""
 
     number: int
-    #: What it is compared with: the field, and the comparison.
-    questions: dict[tuple[tuple[str, ...], str], Any] = field(default_factory=dict)
+    #: What it is compared with, and the literal of each.
+    questions: dict[_Question, Any] = field(default_factory=dict)
     values: list[Any] = field(default_factory=list)
-    _known: dict[Any, int] = field(default_factory=dict)
     is_followed: bool = True
+    #: Whether it can only be a text, or null.
+    is_text: bool = False
+    #: Whether every condition can read it, whatever it is: no number is too large.
+    is_readable: bool = False
+    _known: dict[Any, int] = field(default_factory=dict)
+    _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
 
-    def ask(self, fields: tuple[str, ...], compares: str, literal: Any) -> None:
-        self.questions.setdefault((fields, compares), literal)
+    def answer(self, question: _Question, value: Any) -> bool | str:
+        read = _read_in(value, question.fields)
+        key = (question, repr(read))
+        if key not in self._said:
+            self._said[key] = question.answer(read)
+        return self._said[key]
 
-    def answers(self, value: Any) -> tuple[Any, ...]:
-        return tuple(_answer(value, *question) for question in self.questions)
+    def answers(self, value: Any, below: tuple[str, ...] = ()) -> tuple[Any, ...]:
+        return tuple(
+            self.answer(question, value)
+            for question in self.questions
+            if question.fields[: len(below)] == below
+        )
 
     def kind_of(self, value: Any) -> int:
         """The number of the values that every comparison answers like *value*."""
@@ -153,54 +212,70 @@ class _Cell:
             self.values.append(value)
         return self._known[answers]
 
+    def start_again(self) -> None:
+        self.values.clear()
+        self._known.clear()
+
     def candidates(self) -> list[Any]:
         """A value of each kind that can matter."""
-        plain = [literal for (fields, _), literal in self.questions.items() if not fields]
-        by_field: dict[tuple[str, ...], list[Any]] = {}
-        for (fields, _), literal in self.questions.items():
-            if fields:
-                by_field.setdefault(fields, [_ABSENT, None, _OTHER_TEXT]).append(literal)
-        maps: list[Any] = []
-        count = 1
-        for values in by_field.values():
-            count *= len(values)
-        if by_field and count <= _MOST_VALUES:
-            for chosen in product(*by_field.values()):
-                made = _made(dict(zip(by_field, chosen, strict=True)))
-                if made is not None:
-                    maps.append(made)
-        elif by_field:
+        if self.is_text:
+            texts = [text for text in self.questions.values() if isinstance(text, str)]
+            return [*texts, _OTHER_TEXT, None]
+        found = self._kinds(())
+        if found is None:
             self.is_followed = False
-        return [*plain, *maps, _OTHER_TEXT, 0.123456789, True, False, None, [], {}]
+            return [None]
+        return found
+
+    def _kinds(self, at: tuple[str, ...]) -> list[Any] | None:
+        """What there can be in the field *at*: one value for each way in which the
+        questions about it, and about what is in it, can be answered. None if there
+        are too many."""
+        literals = [it for question, it in self.questions.items() if question.fields == at]
+        inside = dict.fromkeys(
+            question.fields[len(at)]
+            for question in self.questions
+            if len(question.fields) > len(at) and question.fields[: len(at)] == at
+        )
+        found = [*literals, _OTHER_TEXT, 0.123456789, True, False, None, [], {}, _TOO_LARGE]
+        if inside:
+            maps: list[dict[str, Any]] = [{}]
+            for name in inside:
+                values = self._kinds((*at, name))
+                if values is None or len(maps) * (len(values) + 1) > _MOST_VALUES:
+                    return None
+                maps = [
+                    one if value is _ABSENT else {**one, name: value}
+                    for one in maps
+                    for value in (_ABSENT, *values)
+                ]
+            found += maps
+            if literals:
+                # In a field that nobody reads, it is read with the whole.
+                found += [{**one, _OTHER_TEXT: _TOO_LARGE} for one in maps]
+        kinds: dict[Any, Any] = {}
+        for value in found:
+            whole = value
+            for name in reversed(at):
+                whole = {name: whole}
+            kinds.setdefault(self.answers(whole, at), value)
+        return list(kinds.values())
 
 
-def _made(fields: dict[tuple[str, ...], Any]) -> dict[str, Any] | None:
-    """A mapping with these *fields*, or None if there is none."""
-    made: dict[str, Any] = {}
-    for path, value in fields.items():
-        if value is _ABSENT:
-            continue
-        inner = made
-        for name in path[:-1]:
-            inner = inner.setdefault(name, {})
-            if not isinstance(inner, dict):
-                return None
-        if path[-1] in inner:
-            return None
-        inner[path[-1]] = value
-    return made
+def _read_in(value: Any, fields: tuple[str, ...]) -> Any:
+    """*value* without what a comparison of these *fields* doesn't look at."""
+    if not isinstance(value, (dict, list)):
+        return value
+    if not fields:
+        return _TOO_LARGE if _has_too_large(value) else type(value)()
+    if isinstance(value, list):
+        return []
+    return {fields[0]: _read_in(value[fields[0]], fields[1:])} if fields[0] in value else {}
 
 
-def _answer(value: Any, fields: tuple[str, ...], compares: str) -> bool | str:
-    """What ``state.<step>.value<fields> <compares>`` gives for *value*."""
-    there = {} if value is _ABSENT else {"step": {"value": value}}
-    return cel_eval.outcome_before_a_run(
-        f"{'.'.join(('state', 'step', 'value', *fields))} {compares}", there
-    )
-
-
-_UNSURE: frozenset[bool | str] = frozenset({True, False, "unset"})
-_ANYTHING: frozenset[bool | str] = frozenset({True, False, "unset", "fails"})
+def _has_too_large(value: Any) -> bool:
+    inner = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return value == _TOO_LARGE or any(_has_too_large(each) for each in inner)
 
 
 # -- the document ---------------------------------------------------------------------
@@ -223,6 +298,8 @@ class _Place:
     came_in: Path | None = None
     around: tuple[Path, ...] = ()
     lists: Mapping[str, int] = field(default_factory=dict)
+    #: The inputs that can only be a text, or true or false.
+    plain_inputs: frozenset[str] = frozenset()
 
     def but(self, **changes: Any) -> _Place:
         return _Place(**{**self.__dict__, **changes})
@@ -275,35 +352,59 @@ class _Builder:
         cell = self.cells.get(whole) if whole not in self.containers else None
         return None if cell is None or not cell.is_followed else (cell, fields)
 
+    def _not_followed(self, path: tuple[str, ...], place: _Place) -> _Results:
+        """What a comparison of *path* can give, of whose value nothing is known."""
+        if path[:1] != ("state",):
+            return _ANYTHING
+        readable = False
+        if path[1:2] == ("input",):
+            readable = len(path) == 3 and path[2] in place.plain_inputs
+        elif path[1:2] in (("iter",), ("runtime",)):
+            readable = True
+        elif "meta" in path[3:]:
+            readable = path[path.index("meta", 3) + 1 :][:1] != ("raw",)
+        elif path[1:2] == ("prime",) and "value" in path[3:]:
+            name = path[path.index("value", 3) - 1]
+            same = [at for at in (*self.cells, *self.containers) if at[-1] == name]
+            readable = bool(same) and all(
+                at in self.cells and self.cells[at].is_readable for at in same
+            )
+        return _UNSURE if readable else _UNSURE | {"raises"}
+
     def condition(self, expr: str, strict: bool, place: _Place) -> Condition:
         expression = self.expression(expr)
-        read: list[tuple[_Cell, tuple[str, ...], str] | None] = []
+        #: For each part what it can give, or where it reads it.
+        read: list[_Results | tuple[_Cell, _Question]] = []
         cells: list[int] = []
         for part in expression.parts:
+            if part.always is not None:
+                read.append(frozenset({part.always}))
+                continue
             found = self._find(part.path, place) if part.path else None
             if found is None:
-                read.append(None)
+                read.append(self._not_followed(part.path, place))
                 continue
-            found[0].ask(found[1], part.compares, part.literal)
-            read.append((found[0], found[1], part.compares))
-            if found[0].number not in cells:
-                cells.append(found[0].number)
+            cell, fields = found
+            question = _Question("state", fields, part.compares)
+            cell.questions.setdefault(question, part.literal)
+            read.append((cell, question))
+            if cell.number not in cells:
+                cells.append(cell.number)
 
         def outcomes(values: tuple[int, ...]) -> frozenset[str]:
             now = dict(zip(cells, values, strict=True))
-            parts = []
-            for part, known in zip(expression.parts, read, strict=True):
-                if known is None:
-                    is_sure = part.path[:1] == ("state",)
-                    parts.append(_UNSURE if is_sure else _ANYTHING)
+            parts: list[_Results] = []
+            for known in read:
+                if isinstance(known, frozenset):
+                    parts.append(known)
                     continue
-                cell, fields, compares = known
+                cell, question = known
                 value = now[cell.number]
                 if value == UNKNOWN or not cell.is_followed:
-                    parts.append(_UNSURE)
+                    parts.append(_UNSURE if cell.is_readable else _UNSURE | {"raises"})
                 else:
                     there = _ABSENT if value == UNSET else cell.values[value]
-                    parts.append(frozenset({_answer(there, fields, compares)}))
+                    parts.append(frozenset({cell.answer(question, there)}))
             as_word = {True: "yes", False: "no", "unset": "fails" if strict else "no"}
             return frozenset(as_word.get(each, "fails") for each in expression.results(parts))
 
@@ -316,22 +417,25 @@ class _Builder:
 
         return Condition(False, tuple(cells), remembered)
 
-    def says(self, expr: str, cell: _Cell | None, value: int, root: str = "value") -> frozenset[bool]:
+    def says(self, expr: str, cell: _Cell | None, value: int) -> frozenset[bool]:
         """What an expression about ``value`` says of one of the values of *cell*."""
         expression = self.expression(expr)
-        parts = []
+        parts: list[_Results] = []
         for part in expression.parts:
-            if part.path[:1] != (root,) or cell is None or not cell.is_followed or value < 0:
+            if part.always is not None:
+                parts.append(frozenset({part.always}))
+            elif part.path[:1] != ("value",) or cell is None or not cell.is_followed or value < 0:
                 parts.append(_ANYTHING)
             else:
-                said = _answer(cell.values[value], part.path[1:], part.compares)
-                parts.append(frozenset({"fails" if said == "unset" else said}))
+                question = _Question("value", part.path[1:], part.compares)
+                parts.append(frozenset({cell.answer(question, cell.values[value])}))
         return frozenset(each is True for each in expression.results(parts))
 
     def _ask_of(self, expr: str, cell: _Cell) -> None:
         for part in self.expression(expr).parts:
             if part.path[:1] == ("value",):
-                cell.ask(part.path[1:], part.compares, part.literal)
+                question = _Question("value", part.path[1:], part.compares)
+                cell.questions.setdefault(question, part.literal)
 
     def answers(
         self, cell: _Cell, values: Sequence[Any] | None, expect: ExpectDef | None, said: str
@@ -351,10 +455,12 @@ class _Builder:
                     passes = self.says(expect.expr or "", cell, number)
             words = None
             if values is not None and said:
-                words = f"{said}: {value}"
+                words = f"{said}: {_as_written(value)}"
             elif cell.questions and not isinstance(value, (dict, list)):
-                known = value != _OTHER_TEXT and value in cell.questions.values()
-                words = f"gives {value}" if known else "gives something else"
+                known = any(repr(value) == repr(one) for one in cell.questions.values())
+                words = f"gives {_as_written(value)}" if known else "gives something else"
+                if value == _TOO_LARGE:
+                    words = "gives a number that is too large for a condition"
             found[number] = Answer(number, words, passes)
         return tuple(found.values())
 
@@ -405,6 +511,7 @@ class _Builder:
         if isinstance(effect, YieldDefinition):
             fixed = "{{" not in effect.template
             values: list[Any] | None = [effect.template] if fixed else None
+            cell.is_text = cell.is_readable = True
             answers = self.answers(cell, values, None, "")
             return StepOutline(path, shown, answers, number, 1, not fixed, absorbs)
         if isinstance(effect, PromptDefinition):
@@ -412,6 +519,8 @@ class _Builder:
                 why = "a model can take it apart into steps of its own during the run"
                 return Open(path, shown, why, number, absorbs)
             is_bool = effect.prompt_type == "boolean"
+            cell.is_text = effect.prompt_type == "text"
+            cell.is_readable = cell.is_text or is_bool
             answers = self.answers(
                 cell, [True, False] if is_bool else None, None, "the model says" if is_bool else ""
             )
@@ -420,6 +529,8 @@ class _Builder:
         if effect.expect is not None and effect.expect.mode == "cel":
             self._ask_of(effect.expect.expr or "", cell)
         options = _options(effect)
+        cell.is_text = _gives_text(effect)
+        cell.is_readable = cell.is_text or options is not None
         said = "somebody answers" if options is not None else ""
         answers = self.answers(cell, options, effect.expect, said)
         if effect.provider == "ask":
@@ -498,7 +609,7 @@ class _Builder:
         found = self._child(effect, place)
         if isinstance(found, str):
             return Open(path, shown, found, cell.number, absorbs)
-        child, folder, came_in, around = found
+        (child, plain_inputs), folder, came_in, around = found
         if effect.expect is not None and effect.expect.mode == "cel":
             self._ask_of(effect.expect.expr or "", cell)
         cells = (*place.cells, _CHILD)
@@ -510,6 +621,7 @@ class _Builder:
                 for name, value in (effect.inputs or {}).items()
                 if isinstance(value, list)
             },
+            plain_inputs,
         )  # fmt: skip
         group = self.dynamic(child, "", shown, inner)
         own = tuple(c.number for p, c in self.cells.items() if p[: len(cells)] == cells)
@@ -559,15 +671,49 @@ class _Builder:
                 root = folder and child_confinement_root(
                     folder, runtime=self.runtime, came_in=where[1]
                 )
-                self._children[key] = compile_orchestration(
+                made = compile_orchestration(
                     orch=doc or {}, document_dir=folder, confinement_root=root,
                     trusted=True, file_cache=self.file_cache,
                 )  # fmt: skip
+                self._children[key] = made, _plain_inputs(doc or {})
             except Exception:
                 # It can't run either. That is for another check to say.
                 self._children[key] = "its document can't be read before the run"
-        made = self._children[key]
-        return made if isinstance(made, str) else (made, *where)
+        child = self._children[key]
+        return child if isinstance(child, str) else (child, *where)
+
+
+def _as_written(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, default=str)
+
+
+def _gives_text(effect: ToolDefinition) -> bool:
+    """Whether the value of a tool can only be a text, or null."""
+    params = effect.params or {}
+    if effect.params_json:
+        return False
+    if effect.provider == "shell":
+        return "parse" not in params
+    options = params.get("options")
+    if options is not None and not (
+        isinstance(options, list)
+        and all(isinstance(each.get("value") if isinstance(each, dict) else each, str) for each in options)
+    ):  # fmt: skip
+        return False
+    return effect.provider == "ask" and "question" in params and (
+        params.get("type", "string") == "string" and "fields" not in params
+    )  # fmt: skip
+
+
+def _plain_inputs(document: Mapping[str, Any]) -> frozenset[str]:
+    """The inputs of *document* that a run refuses if they aren't a text, or a boolean."""
+    interface = document.get("interface")
+    inputs = interface.get("inputs") if isinstance(interface, Mapping) else None
+    return frozenset(
+        name
+        for name, one in (inputs.items() if isinstance(inputs, Mapping) else ())
+        if isinstance(one, Mapping) and one.get("type") in ("string", "boolean")
+    )
 
 
 def _options(effect: ToolDefinition) -> list[Any] | None:
@@ -589,6 +735,7 @@ def _outline(
     rules: Sequence[Mapping[str, Any]],
     *,
     root_path: Document | None,
+    interface: Mapping[str, Any] | None = None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
     registry: LibraryRegistry | None = None,
@@ -624,13 +771,15 @@ def _outline(
         keys = ("only_after", "when", "at_most", "always_after")
         made.append(Rule(rule["step"], **{key: rule[key] for key in keys if key in rule}))
     names = region_effect_names(root.effects) | region_effect_names(root.finally_effects)
-    place = _Place(frames=((names, ()),), folder=folder, came_in=came_in)
+    place = _Place(
+        frames=((names, ()),), folder=folder, came_in=came_in,
+        plain_inputs=_plain_inputs({"interface": interface}),
+    )  # fmt: skip
     # First to know which steps there are, then with what each value is compared: a
     # condition can read a step that stands further down.
     for _ in range(3):
         for cell in builder.cells.values():
-            cell.values.clear()
-            cell._known.clear()
+            cell.start_again()
         group = builder.dynamic(root, "", "the document", place)
     return group, [
         Rule(r.step, r.only_after, r.when, r.at_most, r.always_after, met(r.when))
