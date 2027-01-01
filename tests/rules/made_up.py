@@ -30,10 +30,18 @@ from circuitry.rules.proof import BROKEN, HOLDS, prove
 from circuitry.rules.rule import BEGINS, FAILED, WELL, Rule
 
 #: `sh step.sh <step> <how often it fails, of ten>`: what it says, and whether it
-#: fails, depends on the seed and on how often it has run.
+#: fails, depends on the seed and on how often it has run. With a folder `plan`, that
+#: says it, and how many lines the log has to have before the step may end.
 STEP = """\
 echo "B $1" >> "$LOG"
 n=$(grep -cx "B $1" "$LOG")
+if test -d plan; then
+  set -- "$1" $(sed -n "${n}p" "plan/$1" 2>/dev/null)
+  for _ in $(seq 40); do test "$(wc -l < "$LOG")" -ge "${3:-0}" && break; sleep 0.05; done
+  echo "E $1" >> "$LOG"
+  test "${2:-c}" != - && printf %s "${2:-c}"
+  exit
+fi
 h=$(printf '%s' "$SEED $1 $n" | cksum | cut -d ' ' -f 1)
 test $((h % 10)) -ge "$2" || { echo "F $1" >> "$LOG"; exit 1; }
 case $((h / 10 % 3)) in 0) printf a;; 1) printf b;; *) printf c;; esac
@@ -62,6 +70,8 @@ class Case:
         self.files: dict[str, str] = {}
         #: The inputs of the run: a list for each loop, and documents that are only known then.
         self.inputs: dict[str, Any] = {}
+        #: What the models say, by the number of the question, if that isn't left to the seed.
+        self.plan: dict[str, list[str]] | None = None
         #: The steps whose document is only known during the run.
         self.unknown: set[str] = set()
         #: The paths of all steps, in the order in which they stand there.
@@ -298,15 +308,24 @@ def _all_of(effects: list[Any]) -> list[Any]:
 
 
 class _Model:
-    """Says yes or no, or nothing that can be read, by the seed."""
+    """Says yes or no, or nothing that can be read, by the seed, or what *plan* has for
+    the number of the question."""
 
     name = "ollama"
 
-    def __init__(self, seed: int) -> None:
+    def __init__(self, seed: int, plan: dict[str, list[str]] | None) -> None:
         self.random = random.Random(seed)
+        self.plan = plan
 
     def generate(self, *args: Any, **kwargs: Any) -> GenerateResult:
         text = self.random.choice(["yes", "no", "yes", "no", "perhaps"])
+        if self.plan is not None:
+            asked = re.search(r"Yes\? (\d+)", str((args, kwargs)))
+            assert asked is not None
+            left = self.plan.get(asked[1])
+            text = left.pop(0) if left else "no"
+            if text == "fails":
+                raise RuntimeError("no answer")
         return GenerateResult(text=text, raw={}, tokens_sent=1, tokens_received=1)
 
 
@@ -330,7 +349,7 @@ def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
             orchestration_path=document, state_path=None, out_path=None, dry_run=False,
             validate_only=False, initial_state={"input": case.inputs}, answers=case.answers,
             effect_start_observer=lambda path, _node: seen.append(Seen(BEGINS, plain(path))),
-            effect_observer=ended, adapter=_Model(case.seed),
+            effect_observer=ended, adapter=_Model(case.seed, case.plan),
             skip_preflight=True,
         )
     )
@@ -448,14 +467,13 @@ def _when(expr: str, value: Any) -> bool:
     return evaluate_cel_names(expr, {"value": value}) is True
 
 
-def look_at(seed: int, folder: Path, electricity: str | None = None) -> str:
-    """Runs the document of *seed*. What the run did has to be a way through the
-    model, and no rule that holds can be broken by it."""
-    case = Case(seed, with_models=electricity is None)
-    document = case.write(folder)
+def run_in(
+    folder: Path, case: Case, document: Path, electricity: str | None = None
+) -> tuple[list[Seen], bool, list[str]]:
+    """Runs *document*. What it did, whether it went well, and what its programs wrote."""
     log = folder / "log"
     before = {key: os.environ.get(key) for key in ("SEED", "LOG")}
-    os.environ.update(SEED=str(seed), LOG=str(log))
+    os.environ.update(SEED=str(case.seed), LOG=str(log))
     there = os.getcwd()
     os.chdir(folder)
     try:
@@ -467,13 +485,22 @@ def look_at(seed: int, folder: Path, electricity: str | None = None) -> str:
         os.chdir(there)
         for key, old in before.items():
             os.environ.pop(key) if old is None else os.environ.update({key: old})
+    return seen, is_ok, log.read_text().splitlines()
+
+
+def look_at(seed: int, folder: Path, electricity: str | None = None) -> str:
+    """Runs the document of *seed*. What the run did has to be a way through the
+    model, and no rule that holds can be broken by it."""
+    case = Case(seed, with_models=electricity is None)
+    document = case.write(folder)
+    seen, is_ok, log = run_in(folder, case, document, electricity)
     problem = why_not_offered(case, document, seen, is_ok)
     assert problem is None, f"seed {seed}: {problem}\n{json.dumps(case.document)}\n{case.files}"
     root, rules, _ = outline_of(document, case.rules())
     verdicts = prove(root, rules)
     for verdict in verdicts:
         if verdict.result == HOLDS:
-            assert not breaks(verdict.rule, seen, log.read_text().splitlines(), _when), (
+            assert not breaks(verdict.rule, seen, log, _when), (
                 f"seed {seed}: {verdict.rule} is broken\n{seen}\n{json.dumps(case.document)}\n{case.files}"
             )
     return "".join({HOLDS: "h", BROKEN: "b"}.get(verdict.result, "u") for verdict in verdicts) + (

@@ -158,6 +158,8 @@ class Moves:
         is_rough = begun == node.most < counted
         if loop.too_long and not begun:
             yield Said(at, "too long"), (), node.failed, known
+            if loop.items is not None:
+                return
         another = over = False
         outcomes: frozenset[str] = frozenset()
         if is_rough:
@@ -188,6 +190,8 @@ class Moves:
         assert isinstance(loop, Loop)
         if loop.too_long:
             yield Said(at, "too long"), (), node.failed, known
+            if loop.items is not None:
+                return
         entry = self.nodes[node.ok].branches[0]
         for passes in range(node.other, node.most + 1):
             to = self._enter(node.ok, (entry,) * passes, known)

@@ -99,7 +99,7 @@ class Loop:
     body: tuple[Effect, ...]
     #: None for a loop over a list.
     condition: Condition | None
-    #: How long the list is, if that is known, and whether it can be too long.
+    #: How long the list is, if that is known, and whether it is too long, or can be.
     items: int | None = None
     too_long: bool = False
     least: int = 0
