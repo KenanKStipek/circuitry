@@ -2362,6 +2362,11 @@ pub async fn run_orchestration_with_config(
         warnings.push(warning);
     }
 
+    if electricity_compiler::document_rules::has_rules(&loaded.document) {
+        say_at_once(electricity_compiler::document_rules::NOT_PROVEN);
+        warnings.push(electricity_compiler::document_rules::NOT_PROVEN.to_string());
+    }
+
     // Resolved before the refusal walker below needs it (whether
     // this run's own effective config enables complexity decomposition
     // isn't a property of

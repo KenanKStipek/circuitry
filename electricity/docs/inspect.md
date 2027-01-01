@@ -313,6 +313,8 @@ document with a syntax error has that one problem.
 | `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
 | `secret-not-allowed` | this document may not name a secret |
 | `unknown-step` | a rule names a step that isn't there |
+| `broken-rule` | a run can break a rule of the document |
+| `undecided-rule` | nobody can say before a run whether a rule of the document holds |
 | `unknown-group` | a concurrency group that isn't configured |
 | `invalid-config` | a setting is wrong, or the file it is in isn't used |
 | `use-cycle` | documents use each other in a circle |

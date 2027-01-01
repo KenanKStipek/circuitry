@@ -79,10 +79,14 @@ def rule_errors(
     rules = orch.get("rules")
     if not rules:
         return []
+    from ..cli.library_sources import LibrarySourceError
     from .cycle_check import _start
     from .library_ref import build_registry
 
-    registry = registry or build_registry(runtime)
+    try:
+        registry = registry or build_registry(runtime)
+    except LibrarySourceError:
+        pass  # Where it matters, another check says it.
     folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
     steps = _Reader(runtime, registry, file_cache).document(orch, folder, came_in, ())
     paths = steps.paths()

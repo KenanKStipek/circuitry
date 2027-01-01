@@ -54,6 +54,8 @@ codes! {
     SecretReference,
     SecretNotAllowed,
     UnknownStep,
+    BrokenRule,
+    UndecidedRule,
     UnknownGroup,
     InvalidConfig,
     UseCycle,

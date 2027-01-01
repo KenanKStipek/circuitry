@@ -97,7 +97,7 @@ use electricity_compiler::use_children::{
     NamedUse, find_file, find_orchestration_file, is_surely_a_path, not_found_message,
     ref_not_found_message, two_files_warning,
 };
-use electricity_compiler::{bundled, library};
+use electricity_compiler::{bundled, document_rules, library};
 use electricity_config::default_models;
 use electricity_value::pycompat::{PyExc, py_strip};
 use electricity_value::{Dict, Value};
@@ -520,7 +520,10 @@ pub fn validate_inline_yaml(parsed: &Value) -> Result<(), Vec<String>> {
             "Inline orchestration is missing required 'effects' key.".to_string(),
         ]);
     }
-    let errors = electricity_compiler::structural_errors(parsed);
+    let mut errors = electricity_compiler::structural_errors(parsed);
+    if errors.is_empty() {
+        errors = document_rules::rule_errors(parsed, None, None, None);
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -1292,7 +1295,12 @@ fn load_child<R: ParamsCtx>(
             let _use_child_file_cache = electricity_compiler::file_cache::enter();
             let document = electricity_compiler::load_document(&resolved).map_err(|e| e.0)?;
             if validate {
-                let errors = electricity_compiler::structural_errors(&document);
+                let mut errors = electricity_compiler::structural_errors(&document);
+                if errors.is_empty() {
+                    let file = Some(electricity_compiler::Entry::File(&resolved));
+                    errors =
+                        document_rules::rule_errors(&document, file, came_in, Some(runtime_config));
+                }
                 if !errors.is_empty() {
                     return Err(
                         validation_failed_text(&resolved.display().to_string(), &errors).into(),

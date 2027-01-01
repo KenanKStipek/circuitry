@@ -710,7 +710,52 @@ MISSPELLED = tool("fs", "mode: read, pth: a").replace("name: a", "name: a, on_er
 
 #: Documents that use others, in one folder: their files, and the one to check.
 #: A run starts in that folder.
+#: With an unnamed `if`, a loop, a used document, and one that is only known later.
+RULED = (
+    "effects:\n"
+    "  - {type: yield, name: approve, template: x}\n"
+    "  - {type: dynamic, name: leaving, effects: [{type: yield, name: pay, template: x}]}\n"
+    "  - type: loop\n    each: {in: input.x, as: x}\n    body:\n"
+    "      - {type: if, if: {mode: model, template: x}, then: [{type: yield, name: patch, template: x}]}\n"
+    "  - {type: use, name: inner, path: b.yml}\n"
+    "  - {type: use, name: written, inline: 'effects: [{type: yield, name: log, template: x}]'}\n"
+)
+OPEN = "  - {type: use, name: later, inline: '{{{input.text}}}'}\n"
+LOOKS = "effects:\n" + STEP + "finally:\n  - {type: yield, name: tidy, template: x}\n"
+
+
+def ruled(*rules: str, more: str = "") -> dict[str, str]:
+    listed = "".join(f"  - {{{rule}}}\n" for rule in rules)
+    return {"a.yml": RULED + more + "rules:\n" + listed, "b.yml": LOOKS}
+
+
 USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
+    "rules that name no step": (
+        ruled(
+            "step: pai, at_most: 3", "step: leaving.pax, at_most: 3", "step: inner.lok, at_most: 3",
+            "step: tidi, always_after: loook", "step: written.log, only_after: patsch",
+            "step: nobody, always: true", "step: inner.pay, at_most: 3",
+            # These are there.
+            "step: pay, at_most: 3", "step: leaving.pay, at_most: 3", "step: inner.look, at_most: 3",
+            "step: patch, at_most: 9", "step: leaving, at_most: 1", "step: written.log, at_most: 1",
+        ),
+        "a.yml",
+    ),
+    "rules about steps that nobody knows yet": (
+        ruled("step: later.pax, at_most: 3", "step: leaving.pax, at_most: 3", more=OPEN), "a.yml",
+    ),
+    "conditions of rules that can't be read": (
+        ruled(
+            "step: pay, only_after: approve, when: 'valu == 1'",
+            "step: pay, only_after: approve, when: 'value =='",
+            "step: pay, only_after: approve, when: \"state.prime.approve.value == 'x'\"",
+            "step: pay, only_after: approve, when: 'input == 1'",
+        ),
+        "a.yml",
+    ),
+    "a used document with a rule that names no step": (
+        {"a.yml": using("b.yml"), "b.yml": LOOKS + "rules:\n  - {step: lok, at_most: 1}\n"}, "a.yml",
+    ),
     "a used document that isn't there": ({"a.yml": using("gone.yml")}, "a.yml"),
     "a used document that isn't there, let go on": (
         {"a.yml": using("gone.yml", ", on_error: skip")}, "a.yml",

@@ -11,8 +11,8 @@ use crate::use_children::{
     not_found_message, start, two_files_warning,
 };
 use crate::{
-    DocumentOrigin, compile_document, document_text, groups, library, project_root, provider_names,
-    tool_param_check,
+    DocumentOrigin, compile_document, document_rules, document_text, groups, library, project_root,
+    provider_names, tool_param_check,
 };
 use electricity_value::Value;
 use std::collections::{BTreeSet, HashSet};
@@ -259,6 +259,10 @@ impl ChildCheck<'_> {
                 false => using.came_in.clone(),
             },
         };
+        if child.validate {
+            let came_in = using.came_in.as_deref();
+            self.look_at_rules(&document, &path, *tolerant, came_in);
+        }
         self.visit(&document, &using);
     }
 
@@ -268,6 +272,18 @@ impl ChildCheck<'_> {
             wrong = tool_param_check::tool_param_findings(document, &|_| false).errors;
         }
         self.report_all(tolerant, path, messages(wrong));
+    }
+
+    fn look_at_rules(
+        &mut self,
+        document: &Value,
+        path: &Path,
+        tolerant: bool,
+        came_in: Option<&Path>,
+    ) {
+        let entry = document_text::Entry::File(path);
+        let errors = document_rules::rule_errors(document, Some(entry), came_in, self.runtime);
+        self.report_all(tolerant, path, errors);
     }
 
     /// A library's document, and what it uses in turn, belongs to somebody
@@ -288,6 +304,7 @@ impl ChildCheck<'_> {
         }
         let document = load_child(&found.file.named);
         self.look_for_tools(&document, &path, child.tolerant);
+        self.look_at_rules(&document, &path, child.tolerant, found.came_in.as_deref());
         for inner in named_children(&document, child.tolerant) {
             self.check_entry(&inner, path.parent(), found.came_in.as_deref());
         }

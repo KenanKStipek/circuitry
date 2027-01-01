@@ -28,6 +28,8 @@
       "secret-reference": "a `{secret: ...}` is wrong, or in the wrong place",
       "secret-not-allowed": "this document may not name a secret",
       "unknown-step": "a rule names a step that isn't there",
+      "broken-rule": "a run can break a rule of the document",
+      "undecided-rule": "nobody can say before a run whether a rule of the document holds",
       "unknown-group": "a concurrency group that isn't configured",
       "invalid-config": "a setting is wrong, or the file it is in isn't used",
       "use-cycle": "documents use each other in a circle",
@@ -9106,6 +9108,176 @@
         "message": "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
         "document_path": "",
         "span": "0:0@3-0:0@3",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "rules that name no step",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: yield, name: approve, template: x}\n  - {type: dynamic, name: leaving, effects: [{type: yield, name: pay, template: x}]}\n  - type: loop\n    each: {in: input.x, as: x}\n    body:\n      - {type: if, if: {mode: model, template: x}, then: [{type: yield, name: patch, template: x}]}\n  - {type: use, name: inner, path: b.yml}\n  - {type: use, name: written, inline: 'effects: [{type: yield, name: log, template: x}]'}\nrules:\n  - {step: pai, at_most: 3}\n  - {step: leaving.pax, at_most: 3}\n  - {step: inner.lok, at_most: 3}\n  - {step: tidi, always_after: loook}\n  - {step: written.log, only_after: patsch}\n  - {step: nobody, always: true}\n  - {step: inner.pay, at_most: 3}\n  - {step: pay, at_most: 3}\n  - {step: leaving.pay, at_most: 3}\n  - {step: inner.look, at_most: 3}\n  - {step: patch, at_most: 9}\n  - {step: leaving, at_most: 1}\n  - {step: written.log, at_most: 1}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[0].step: there is no step 'pai'",
+        "document_path": "rules[0].step",
+        "span": "10:11@447-10:14@450",
+        "fix": null
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[1].step: there is no step 'leaving.pax' — did you mean 'leaving.pay'?",
+        "document_path": "rules[1].step",
+        "span": "11:11@475-11:22@486",
+        "fix": [
+          "11:11@475-11:22@486",
+          "leaving.pay"
+        ]
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[2].step: there is no step 'inner.lok' — did you mean 'inner.look'?",
+        "document_path": "rules[2].step",
+        "span": "12:11@511-12:20@520",
+        "fix": [
+          "12:11@511-12:20@520",
+          "inner.look"
+        ]
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[3].step: there is no step 'tidi'",
+        "document_path": "rules[3].step",
+        "span": "13:11@545-13:15@549",
+        "fix": null
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[3].always_after: there is no step 'loook' — did you mean 'look'?",
+        "document_path": "rules[3].always_after",
+        "span": "13:31@565-13:36@570",
+        "fix": [
+          "13:31@565-13:36@570",
+          "look"
+        ]
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[4].only_after: there is no step 'patsch' — did you mean 'patch'?",
+        "document_path": "rules[4].only_after",
+        "span": "14:36@608-14:42@614",
+        "fix": [
+          "14:36@608-14:42@614",
+          "patch"
+        ]
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[5].step: there is no step 'nobody'",
+        "document_path": "rules[5].step",
+        "span": "15:11@627-15:17@633",
+        "fix": null
+      },
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[6].step: there is no step 'inner.pay'",
+        "document_path": "rules[6].step",
+        "span": "16:11@660-16:20@669",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "rules about steps that nobody knows yet",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: yield, name: approve, template: x}\n  - {type: dynamic, name: leaving, effects: [{type: yield, name: pay, template: x}]}\n  - type: loop\n    each: {in: input.x, as: x}\n    body:\n      - {type: if, if: {mode: model, template: x}, then: [{type: yield, name: patch, template: x}]}\n  - {type: use, name: inner, path: b.yml}\n  - {type: use, name: written, inline: 'effects: [{type: yield, name: log, template: x}]'}\n  - {type: use, name: later, inline: '{{{input.text}}}'}\nrules:\n  - {step: later.pax, at_most: 3}\n  - {step: leaving.pax, at_most: 3}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "unknown-step",
+        "severity": "error",
+        "message": "rules[1].step: there is no step 'leaving.pax' — did you mean 'leaving.pay'?",
+        "document_path": "rules[1].step",
+        "span": "12:11@538-12:22@549",
+        "fix": [
+          "12:11@538-12:22@549",
+          "leaving.pay"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "conditions of rules that can't be read",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: yield, name: approve, template: x}\n  - {type: dynamic, name: leaving, effects: [{type: yield, name: pay, template: x}]}\n  - type: loop\n    each: {in: input.x, as: x}\n    body:\n      - {type: if, if: {mode: model, template: x}, then: [{type: yield, name: patch, template: x}]}\n  - {type: use, name: inner, path: b.yml}\n  - {type: use, name: written, inline: 'effects: [{type: yield, name: log, template: x}]'}\nrules:\n  - {step: pay, only_after: approve, when: 'valu == 1'}\n  - {step: pay, only_after: approve, when: 'value =='}\n  - {step: pay, only_after: approve, when: \"state.prime.approve.value == 'x'\"}\n  - {step: pay, only_after: approve, when: 'input == 1'}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'rules[0]': 'valu' is not defined ('value' is the only root). Write 'state.input.valu' for caller-supplied values or 'state.prime.valu' for effect outputs.",
+        "document_path": "rules[0].when",
+        "span": "10:43@479-10:54@490",
+        "fix": null
+      },
+      {
+        "code": "cel-syntax",
+        "severity": "error",
+        "message": "when CEL expression at 'rules[1]': expression does not parse (value ==\n      ^). Expression: 'value =='",
+        "document_path": "rules[1].when",
+        "span": "11:43@535-11:53@545",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'rules[2]': 'state' is not defined ('value' is the only root). Write 'state.input.state' for caller-supplied values or 'state.prime.state' for effect outputs.",
+        "document_path": "rules[2].when",
+        "span": "12:43@590-12:77@624",
+        "fix": null
+      },
+      {
+        "code": "unknown-state-path",
+        "severity": "error",
+        "message": "CEL expression at 'rules[3]': 'input' is a state namespace: in CEL, write 'state.input'.",
+        "document_path": "rules[3].when",
+        "span": "13:43@669-13:55@681",
+        "fix": [
+          "13:44@670-13:49@675",
+          "state.input"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a used document with a rule that names no step",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, path: b.yml}\n",
+      "b.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\nrules:\n  - {step: lok, at_most: 1}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "b.yml: Orchestration <root>/b.yml validation failed:\n  - rules[0].step: there is no step 'lok' — did you mean 'look'?",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
         "fix": null
       }
     ]

@@ -596,10 +596,14 @@ def _outline(
 ) -> tuple[Group, list[Rule], _Builder]:
     """The outline of the compiled document *root*, and its *rules*, which are
     those of ``rules:`` and name steps that are there."""
+    from ..cli.library_sources import LibrarySourceError
     from .cycle_check import _start
     from .library_ref import build_registry
 
-    registry = registry or build_registry(runtime)
+    try:
+        registry = registry or build_registry(runtime)
+    except LibrarySourceError:
+        pass  # Where it matters, another check says it.
     folder, came_in = _start(root_path, came_in, registry=registry, runtime=runtime)
     made: list[Rule] = []
     builder = _Builder(made, runtime, registry, file_cache)

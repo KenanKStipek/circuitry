@@ -157,6 +157,7 @@ pub mod compile;
 pub mod compose;
 pub mod cycles;
 pub mod digest;
+pub mod document_rules;
 pub mod document_text;
 pub mod draft_check;
 pub mod file_cache;
