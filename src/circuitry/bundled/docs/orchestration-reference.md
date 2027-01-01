@@ -140,6 +140,7 @@ A program should treat a code it doesn't know like `other`: later versions may h
 | `prompt-file` | the file of a prompt can't be used |
 | `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
 | `secret-not-allowed` | this document may not name a secret |
+| `unknown-step` | a rule names a step that isn't there |
 | `unknown-group` | a concurrency group that isn't configured |
 | `invalid-config` | a setting is wrong, or the file it is in isn't used |
 | `use-cycle` | documents use each other in a circle |

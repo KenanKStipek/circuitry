@@ -53,6 +53,7 @@ codes! {
     PromptFile,
     SecretReference,
     SecretNotAllowed,
+    UnknownStep,
     UnknownGroup,
     InvalidConfig,
     UseCycle,

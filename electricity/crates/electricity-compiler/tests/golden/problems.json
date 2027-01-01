@@ -27,6 +27,7 @@
       "prompt-file": "the file of a prompt can't be used",
       "secret-reference": "a `{secret: ...}` is wrong, or in the wrong place",
       "secret-not-allowed": "this document may not name a secret",
+      "unknown-step": "a rule names a step that isn't there",
       "unknown-group": "a concurrency group that isn't configured",
       "invalid-config": "a setting is wrong, or the file it is in isn't used",
       "use-cycle": "documents use each other in a circle",
@@ -5869,7 +5870,7 @@
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "top level: unknown key 1 (YAML read the unquoted key as a int) on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "message": "top level: unknown key 1 (YAML read the unquoted key as a int) on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, rules, runtime, steps, strategy, version.",
         "document_path": "",
         "span": null,
         "fix": null
@@ -7174,7 +7175,7 @@
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "top level: unknown key 'x' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "message": "top level: unknown key 'x' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, rules, runtime, steps, strategy, version.",
         "document_path": "x",
         "span": "0:0@0-0:1@1",
         "fix": null
@@ -7632,7 +7633,7 @@
       {
         "code": "unknown-key",
         "severity": "warning",
-        "message": "top level: unknown key 'shared' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "message": "top level: unknown key 'shared' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, rules, runtime, steps, strategy, version.",
         "document_path": "shared",
         "span": "0:0@0-0:6@6",
         "fix": null

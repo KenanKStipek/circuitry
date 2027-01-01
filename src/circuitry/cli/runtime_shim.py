@@ -1306,11 +1306,19 @@ def run(req: RunRequest) -> RunResult:
             )
             state["runtime"]["plugins"]["events"].extend(start_events)
 
+        from ..core.document_rules import rule_errors
+
         # The structural gate `cof check` applies, then compile YAML -> core
         # definitions, both before adapter/model initialization and before
         # any effect: a document `validate` rejects never reaches its first
         # effect, and fails here like a compile error (run-failure hooks see it).
-        document_errors = structural_errors(orch)
+        document_errors = structural_errors(orch) or rule_errors(
+            orch,
+            root_path=req.orchestration_path,
+            runtime=runtime_config,
+            came_in=came_in,
+            registry=library_registry,
+        )
         if document_errors:
             raise ValueError(
                 "Orchestration validation failed:\n"
@@ -2815,6 +2823,14 @@ def _validate(
                 "errors": [Finding(f"Cycle: {' → '.join(cycle)}", "use-cycle", place)],
                 "warnings": lint_warnings,
             }
+
+        from ..core.document_rules import rule_errors
+
+        found_in_rules = rule_errors(
+            orch, root_path=document, runtime=merged_runtime, file_cache=file_cache
+        )
+        if found_in_rules:
+            return {"ok": False, "errors": found_in_rules, "warnings": lint_warnings}
 
         # A `use: path:`/legacy `orchestration:` child that fails to
         # resolve, parse, validate or compile fails the root's own check
