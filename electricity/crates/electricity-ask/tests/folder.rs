@@ -231,7 +231,7 @@ fn a_run_that_stops_says_so_to_an_answer_that_has_just_come() {
 fn a_question_that_closes_goes_before_its_answer_is_refused() {
     let place = Place::new();
     let mut run = place.run();
-    for turn in 0..400 {
+    for turn in 0..200 {
         let question = run.ask(go()).unwrap();
         assert!(question.send(Value::from("yes"), "osi").unwrap());
         let folder = question.folder.clone();

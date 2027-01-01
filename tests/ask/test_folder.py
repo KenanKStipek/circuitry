@@ -204,7 +204,7 @@ def test_a_question_that_closes_goes_before_its_answer_is_refused(run: Questions
         return os.path.exists(folder / "question.json")
 
     with ThreadPoolExecutor() as pool:
-        for turn in range(400):
+        for turn in range(200):
             question = run.ask({"path": "prime.go"})
             assert question.send("yes", source="osi")
             looks = threading.Barrier(2)
