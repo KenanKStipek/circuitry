@@ -11,8 +11,9 @@ from circuitry.cli.redaction import REDACTED
 from circuitry.evals.check import Checked
 from circuitry.evals.file import Case, Evals
 from circuitry.evals.plan import Column, Plan
-from circuitry.evals.results import Changes, Results, Secrets, changes, results_of
+from circuitry.evals.results import Changes, Results, changes, results_of
 from circuitry.evals.runs import Outcome, Ran
+from circuitry.evals.secrets import Secrets
 from circuitry.evals.steps import Step
 from circuitry.evals.table import (
     _duration,
@@ -140,11 +141,11 @@ def test_a_narrow_terminal_has_one_model_below_the_other() -> None:
 
 def test_a_secret_is_hidden_wherever_it_is() -> None:
     inputs = {"password": {"old": "abc1", "pin": 4711}, "mail": "x"}
-    hidden = Secrets(inputs).hidden({"a": ["is abc1", 4711, 4712], "b": "pin 4711", "c": True})
+    hidden = Secrets(inputs).hidden({"a": ["is abc1", 4711, 4712], "b": "pin 4711", "c": True, "abc1": 1})
     assert "abc1" not in str(hidden) and hidden["a"][1:] == [REDACTED, 4712]
     assert "4711" not in hidden["b"] and hidden["c"] is True
-    ran = Ran(0, 0, 0, False, "abc1!", {"state.input.password": "no", "state.input.mail": "x"})
-    shown = Secrets({}).without(ran).values
+    paths = {"state.input.password": "no", "state.input.mail": "x"}
+    shown = {path: Secrets({}).hidden_at(path, value) for path, value in paths.items()}
     assert shown == {"state.input.password": REDACTED, "state.input.mail": "x"}
 
 

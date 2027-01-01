@@ -6,16 +6,18 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ..core.saved_state import json_safe_default
 from .file import Case
 from .numbers import interval, is_hardly_chance
 from .plan import CannotStart, Plan
 from .runs import Outcome, Ran
+from .secrets import Secrets
 
-__all__ = ["Cell", "Change", "Changes", "Results", "Secrets", "changes", "read_results", "results_of"]
+__all__ = ["Cell", "Change", "Changes", "Results", "changes", "read_results", "results_of"]
 
 _VERSION = 1
 
@@ -147,7 +149,7 @@ def results_of(plan: Plan, outcome: Outcome, runtime: Mapping[str, Any] | None) 
     """What the runs gave, in the order of the file, without secrets."""
     cases = plan.checked.evals.cases
     secrets = [Secrets(case.inputs, runtime) for case in cases]
-    ran = [secrets[each.case].without(each) for each in outcome.ran]
+    ran = [_without_secrets(each, secrets[each.case]) for each in outcome.ran]
     ran.sort(key=lambda each: each.turn)
     everywhere = Secrets({}, runtime)
     for each in secrets:
@@ -165,74 +167,10 @@ def results_of(plan: Plan, outcome: Outcome, runtime: Mapping[str, Any] | None) 
     return Results(plan, outcome, cells)
 
 
-class Secrets:
-    """What must not be shown: the inputs of a case whose names say that they are secret,
-    and what ``runtime.secrets`` takes from the environment."""
-
-    def __init__(
-        self, inputs: Mapping[str, Any], runtime: Mapping[str, Any] | None = None
-    ) -> None:
-        import os
-
-        from ..cli.redaction import REDACTED, names_a_secret
-        from ..secrets import SecretValues, variables_of_secrets
-
-        self._shown = REDACTED
-        self._numbers: list[int | float] = []
-        self._texts: list[str] = []
-        for name, value in inputs.items():
-            if names_a_secret(name):
-                self._collect(value)
-        for name in variables_of_secrets(None, runtime or {}):
-            self._collect(os.environ.get(name))
-        self._values = SecretValues()
-        for text in self._texts:
-            self._values.add(text, REDACTED)
-
-    def _collect(self, value: Any) -> None:
-        if isinstance(value, Mapping):
-            value = list(value.values())
-        if isinstance(value, list):
-            for each in value:
-                self._collect(each)
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            self._numbers.append(value)
-            self._texts.append(str(value))
-        elif isinstance(value, str) and value.strip():
-            self._texts.append(value)
-
-    def join(self, other: Secrets) -> None:
-        self._numbers += other._numbers
-        for text in other._texts:
-            self._values.add(text, self._shown)
-
-    def hidden(self, value: Any) -> Any:
-        """*value* without them, and without what looks like the key of somebody."""
-        from ..cli.redaction import redact
-
-        return redact(self._without_mine(value))
-
-    def _without_mine(self, value: Any) -> Any:
-        if isinstance(value, Mapping):
-            return {key: self._without_mine(each) for key, each in value.items()}
-        if isinstance(value, list):
-            return [self._without_mine(each) for each in value]
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return self._shown if value in self._numbers else value
-        return self._values.scrub(value)
-
-    def without(self, ran: Ran) -> Ran:
-        from dataclasses import replace
-
-        from ..cli.redaction import names_a_secret
-        from ..core.saved_state import json_safe_default
-
-        values = json.loads(json.dumps(dict(ran.values), default=json_safe_default))
-        values = {
-            path: self._shown if names_a_secret(path) and value is not None else self.hidden(value)
-            for path, value in values.items()
-        }
-        return replace(ran, values=values, error=self.hidden(ran.error))
+def _without_secrets(ran: Ran, secrets: Secrets) -> Ran:
+    values = json.loads(json.dumps(dict(ran.values), default=json_safe_default))
+    values = {path: secrets.hidden_at(path, value) for path, value in values.items()}
+    return replace(ran, values=values, error=secrets.hidden(ran.error))
 
 
 # --against

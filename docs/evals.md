@@ -271,7 +271,7 @@ It is YAML or JSON. [Its schema](../src/circuitry/schema/evals.schema.json) is i
 | `cases` | list, required | See below. |
 | `stand_ins` | mapping | Steps that don't run, and the value of each. It can be any value: text, a number, a list, a mapping. |
 | `runs` | list | Steps that do run, although they can do something outside. An `ask` takes its default then: nobody is asked in an eval. |
-| `until` | text | Each run ends after this step, as with `cof run --until`. |
+| `until` | text | Each run ends after this step, as with `cof run --until`. In a loop, that is in its first pass. |
 | `repeat` | number, 5 | How often each case runs, with each model. |
 | `enough` | 0 to 1, 0.9 | The share of right answers that is good enough. |
 | `models` | list | What `--model` takes. |

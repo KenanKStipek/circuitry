@@ -13,6 +13,7 @@ import yaml  # type: ignore[import-untyped]
 
 from ..core.document_text import DocumentText
 from .check import Checked, stand_ins_of
+from .secrets import Secrets
 from .steps import Step
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -349,7 +350,8 @@ def _check_cases(checked: Checked, column: Column, settings: Settings) -> None:
             request_of(checked, number, column, settings, validate_only=True, until_path=None)
         )
         if not result.ok:
-            wrong.append(f"The case {case.name!r} can't run: {result.error}")
+            secrets = Secrets(case.inputs, _effective(settings.config, checked.orch, column).runtime)
+            wrong.append(f"The case {case.name!r} can't run: {secrets.hidden(result.error)}")
     if wrong:
         raise CannotStart(*wrong)
 

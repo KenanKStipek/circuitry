@@ -469,6 +469,18 @@ def test_no_secret_is_shown(here: Here) -> None:
     assert "hunter2" not in written and "another-one" not in written
 
 
+def test_no_secret_is_in_an_error(here: Here) -> None:
+    here.server(lambda question, model, before: 500)
+    secret = "hunter2"
+    document = {"interface": {"inputs": {"password": {"type": "integer"}}}, "effects": [
+        prompt("look", template="{{input.password}}")]}  # fmt: skip
+    here.document(document)
+    here.evals({"of": "doc.yml", "cases": [{"name": "a", "inputs": {"password": secret}, "expect": "true"}]})
+    ended = here.eval()
+    assert ended.code == 2 and "can't run" in ended.err
+    assert secret not in ended.out + ended.err
+
+
 def test_a_warning_of_every_run_is_said_once(here: Here) -> None:
     here.server()
     here.document({**DOCUMENT, "effects": [
