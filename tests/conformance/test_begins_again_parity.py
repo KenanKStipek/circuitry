@@ -238,7 +238,8 @@ def test_the_loop_was_killed_beside_a_branch_that_had_failed(
     args = _after_a_kill(case, ends, "book-20")
     assert runs.log().count("bad") == 1
     kept = json.loads((runs.folder() / "state.json").read_text())
-    is_known = "failed_branches" in kept["prime"]["all"]["meta"]  # It had some steps' time to get there.
+    # It had some steps' time to get there, but not for sure.
+    is_known = "failed_branches" in kept["prime"].get("all", {}).get("meta", {})
     case.is_mended()
     log, state, _ = case.goes_on(goes_on, *args, code=1)
     again = [step for amount in (10, 20, 30) for step in ("nap", f"total-{amount}", f"book-{amount}")]
