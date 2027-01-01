@@ -114,6 +114,18 @@ surrealdb = ["surrealdb>=2,<4"]
 playwright = ["playwright>=1.40"]
 screenshot = ["playwright>=1.40"]
 
+# The drivers of the `sql` tool, each of them only for its own kind of database
+# (`sqlite` needs none). docs/plugins/sql.md has the command for one alone.
+sql = [
+    "psycopg[binary]>=3.1",
+    "duckdb>=1.0",
+    # DuckDB 1 gives a time with a zone through it (Python 3.10 gets no later one).
+    "pytz>=2024.1; python_version < '3.11'",
+    "mysql-connector-python>=9.2",
+    "mssql-python>=1.20",
+    "clickhouse-connect>=0.8",
+]
+
 # ML / embeddings / vector search. These pull in heavy transitive deps
 # (PyTorch, transformers, ONNX, tokenizers); installing takes minutes
 # and several GB of disk.

@@ -10,6 +10,13 @@ use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
 
+/// `core/provider_names.py::TOOLS_OF_A_KIND`: tools that are another one now, with
+/// a `kind`. The old name goes on working.
+pub(crate) const TOOLS_OF_A_KIND: [OldTool; 1] = [("postgres", "sql", "postgres")];
+
+/// The old name, the tool, and its `kind`.
+type OldTool = (&'static str, &'static str, &'static str);
+
 /// A step, with its places.
 pub struct PlacedEffect<'a> {
     pub(crate) effect: &'a Dict,
@@ -182,6 +189,35 @@ pub(crate) fn unknown_tool_findings(document: &Value) -> Vec<Finding> {
         });
     });
     found
+}
+
+/// `core/provider_names.py::old_tool_names`: what a run says of each tool in
+/// *document* that has another name now, one sentence however many steps use it.
+pub(crate) fn old_tool_names(document: &Value) -> Vec<String> {
+    let mut used: Vec<(&OldTool, Vec<String>)> = Vec::new();
+    placed_effects(document, &mut |placed| {
+        if normalized(get(placed.effect, "type")).as_deref() != Some("tool") {
+            return;
+        }
+        let name = normalized(get(placed.effect, "provider")).unwrap_or_default();
+        let Some(old) = TOOLS_OF_A_KIND.iter().find(|(old, ..)| *old == name) else {
+            return;
+        };
+        let step = placed.named_path.strip_prefix("prime.");
+        let step = step.unwrap_or(placed.named_path).to_string();
+        match used.iter_mut().find(|(known, _)| *known == old) {
+            Some((_, steps)) => steps.push(step),
+            None => used.push((old, vec![step])),
+        }
+    });
+    let sentence = |((name, tool, kind), steps): (&OldTool, Vec<String>)| {
+        format!(
+            "the tool '{name}' is an old name (steps: {}). Write 'provider: {tool}', and \
+             'kind: {kind}' in its params. The old name goes on working.",
+            steps.join(", ")
+        )
+    };
+    used.into_iter().map(sentence).collect()
 }
 
 /// `core/provider_names.py::misspelled_adapters`: each place where *document*

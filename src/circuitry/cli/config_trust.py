@@ -279,6 +279,8 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
     section = parts[1]
     if section in ("adapters", "plugins") and len(parts) == 4 and parts[3] in _LIMITS:
         return None
+    if parts[1:3] == ["plugins", "sql"] and len(parts) == 5 and parts[4] in _LIMITS:
+        return None  # Of one kind of database.
     if section == "adapters":
         if {"binary", "env", "extra_args"} & set(parts[3:]):
             return "adapter program, its environment or arguments: what Circuitry executes"
@@ -290,6 +292,8 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
             return "MCP server: a command Circuitry starts"
         if parts[2:3] == ["web_search"] and parts[-1] == "base_url":
             return "search service: where searches and its key are sent"
+        if parts[2:3] in (["sql"], ["postgres"]):
+            return "database: where a login and its data are sent, and whether encrypted"
         if "binary" in parts[2:] or "env" in parts[2:]:
             return "tool binary or environment: what Circuitry executes"
         return "tool plugin setting"

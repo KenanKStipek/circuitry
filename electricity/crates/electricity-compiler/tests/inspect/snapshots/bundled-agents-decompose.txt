@@ -6,155 +6,155 @@ reads prime.check.value.errors 140:13-140:37 in interface.outputs.errors.path ->
 reads prime.check.value.warnings 144:13-144:39 in interface.outputs.warnings.path -> effects[1]
 reads prime.result_path.value 150:13-150:36 in interface.outputs.result_path.path -> effects[7]
 reads prime.done.value 156:13-156:29 in interface.outputs.done.path -> effects[8]
-prompt plan 170:11-170:15 [effects[0]] 169:5-949:52
+prompt plan 170:11-170:15 [effects[0]] 169:5-951:52
     state prime.plan
     field type 169:5-169:9 = 169:11-169:17
     field name 170:5-170:9 = 170:11-170:15
     field prompt_type 171:5-171:16 = 171:18-171:24
-    field inputs 172:5-172:11 = 173:7-895:28
-    field schema 896:5-896:11 = 897:7-915:34
-    field template 916:5-916:13 = 916:15-949:52
-    reads input.max_chunks 922:49-922:65 in effects[0].template -> -
-    reads input.source_template 927:10-927:31 in effects[0].template -> -
-    reads input.source_interface 932:10-932:32 in effects[0].template -> -
-    reads input.source_output 937:10-937:29 in effects[0].template -> -
-    reads input.max_chunks 946:63-946:79 in effects[0].template -> -
-tool check 956:11-956:16 [effects[1]] 955:5-959:42
+    field inputs 172:5-172:11 = 173:7-897:28
+    field schema 898:5-898:11 = 899:7-917:34
+    field template 918:5-918:13 = 918:15-951:52
+    reads input.max_chunks 924:49-924:65 in effects[0].template -> -
+    reads input.source_template 929:10-929:31 in effects[0].template -> -
+    reads input.source_interface 934:10-934:32 in effects[0].template -> -
+    reads input.source_output 939:10-939:29 in effects[0].template -> -
+    reads input.max_chunks 948:63-948:79 in effects[0].template -> -
+tool check 958:11-958:16 [effects[1]] 957:5-961:42
     state prime.check
-    field type 955:5-955:9 = 955:11-955:15
-    field name 956:5-956:9 = 956:11-956:16
-    field provider 957:5-957:13 = 957:15-957:28
-    field params 958:5-958:11 = 959:7-959:42
-    reads prime.plan.value.yaml 959:17-959:38 in effects[1].params.yaml -> effects[0]
-tool fits 964:11-964:15 [effects[2]] 963:5-967:158
+    field type 957:5-957:9 = 957:11-957:15
+    field name 958:5-958:9 = 958:11-958:16
+    field provider 959:5-959:13 = 959:15-959:28
+    field params 960:5-960:11 = 961:7-961:42
+    reads prime.plan.value.yaml 961:17-961:38 in effects[1].params.yaml -> effects[0]
+tool fits 966:11-966:15 [effects[2]] 965:5-969:158
     state prime.fits
-    field type 963:5-963:9 = 963:11-963:15
-    field name 964:5-964:9 = 964:11-964:15
-    field provider 965:5-965:13 = 965:15-965:18
-    field params 966:5-966:11 = 967:7-967:158
-    reads prime.check.value.ok 967:14-967:40 in effects[2].params.expr -> effects[1]
-    reads prime.plan.value.chunks 967:57-967:86 in effects[2].params.expr -> effects[0]
-    reads input.max_chunks 967:91-967:113 in effects[2].params.expr -> -
-    reads prime.plan.value.chunks 967:122-967:151 in effects[2].params.expr -> effects[0]
-tool kept 973:11-973:15 [effects[3]] 972:5-980:42
+    field type 965:5-965:9 = 965:11-965:15
+    field name 966:5-966:9 = 966:11-966:15
+    field provider 967:5-967:13 = 967:15-967:18
+    field params 968:5-968:11 = 969:7-969:158
+    reads prime.check.value.ok 969:14-969:40 in effects[2].params.expr -> effects[1]
+    reads prime.plan.value.chunks 969:57-969:86 in effects[2].params.expr -> effects[0]
+    reads input.max_chunks 969:91-969:113 in effects[2].params.expr -> -
+    reads prime.plan.value.chunks 969:122-969:151 in effects[2].params.expr -> effects[0]
+tool kept 975:11-975:15 [effects[3]] 974:5-982:42
     state prime.kept
-    field type 972:5-972:9 = 972:11-972:15
-    field name 973:5-973:9 = 973:11-973:15
-    field provider 974:5-974:13 = 974:15-974:18
-    field params 975:5-975:11 = 976:7-980:42
-    reads prime.plan.value.say 977:17-977:43 in effects[3].params.expr -> effects[0]
-    reads prime.plan.value.chunks 978:19-978:48 in effects[3].params.expr -> effects[0]
-    reads prime.fits.value 979:17-979:39 in effects[3].params.expr -> effects[2]
-    reads prime.check.value 980:18-980:41 in effects[3].params.expr -> effects[1]
-loop - [effects[4]] 997:5-1110:37
-    field type 997:5-997:9 = 997:11-997:15
-    field max_iterations 998:5-998:19 = 998:21-998:22
-    field on_error 999:5-999:13 = 999:15-999:20
-    field while 1000:5-1000:10 = 1001:7-1002:203
-    field body 1003:5-1003:9 = 1004:7-1110:37
-    while cel "state.prime.check.value.ok == false || size(state.prime.check.value.warnings) > 0 || size(state.prime.plan.value.chunks) > state.input.max_chunks || size(state.prime.plan.value.chunks) < 2" 1002:13-1002:203
-    limit max_iterations 3 998:21-998:22
-    reads prime.check.value.ok 1002:14-1002:40 in effects[4].while.expr -> effects[4].body[1]
-    reads prime.check.value.warnings 1002:58-1002:90 in effects[4].while.expr -> effects[4].body[1]
-    reads prime.plan.value.chunks 1002:104-1002:133 in effects[4].while.expr -> effects[4].body[0]
-    reads input.max_chunks 1002:137-1002:159 in effects[4].while.expr -> -
-    reads prime.plan.value.chunks 1002:168-1002:197 in effects[4].while.expr -> effects[4].body[0]
+    field type 974:5-974:9 = 974:11-974:15
+    field name 975:5-975:9 = 975:11-975:15
+    field provider 976:5-976:13 = 976:15-976:18
+    field params 977:5-977:11 = 978:7-982:42
+    reads prime.plan.value.say 979:17-979:43 in effects[3].params.expr -> effects[0]
+    reads prime.plan.value.chunks 980:19-980:48 in effects[3].params.expr -> effects[0]
+    reads prime.fits.value 981:17-981:39 in effects[3].params.expr -> effects[2]
+    reads prime.check.value 982:18-982:41 in effects[3].params.expr -> effects[1]
+loop - [effects[4]] 999:5-1112:37
+    field type 999:5-999:9 = 999:11-999:15
+    field max_iterations 1000:5-1000:19 = 1000:21-1000:22
+    field on_error 1001:5-1001:13 = 1001:15-1001:20
+    field while 1002:5-1002:10 = 1003:7-1004:203
+    field body 1005:5-1005:9 = 1006:7-1112:37
+    while cel "state.prime.check.value.ok == false || size(state.prime.check.value.warnings) > 0 || size(state.prime.plan.value.chunks) > state.input.max_chunks || size(state.prime.plan.value.chunks) < 2" 1004:13-1004:203
+    limit max_iterations 3 1000:21-1000:22
+    reads prime.check.value.ok 1004:14-1004:40 in effects[4].while.expr -> effects[4].body[1]
+    reads prime.check.value.warnings 1004:58-1004:90 in effects[4].while.expr -> effects[4].body[1]
+    reads prime.plan.value.chunks 1004:104-1004:133 in effects[4].while.expr -> effects[4].body[0]
+    reads input.max_chunks 1004:137-1004:159 in effects[4].while.expr -> -
+    reads prime.plan.value.chunks 1004:168-1004:197 in effects[4].while.expr -> effects[4].body[0]
     Body
-      prompt plan 1005:15-1005:19 [effects[4].body[0]] 1004:9-1083:56
+      prompt plan 1007:15-1007:19 [effects[4].body[0]] 1006:9-1085:56
           state prime.plan
-          field type 1004:9-1004:13 = 1004:15-1004:21
-          field name 1005:9-1005:13 = 1005:15-1005:19
-          field prompt_type 1006:9-1006:20 = 1006:22-1006:28
-          field inputs 1007:9-1007:15 = 1008:11-1009:44
-          field schema 1010:9-1010:15 = 1011:11-1029:38
-          field template 1030:9-1030:17 = 1030:19-1083:56
-          reads input.source_template 1041:14-1041:35 in effects[4].body[0].template -> -
-          reads input.source_interface 1046:14-1046:36 in effects[4].body[0].template -> -
-          reads input.source_output 1051:14-1051:33 in effects[4].body[0].template -> -
-          reads prime.check.value.yaml 1056:14-1056:36 in effects[4].body[0].template -> effects[4].body[1]
-          reads prime.check.value.errors 1060:14-1060:38 in effects[4].body[0].template -> effects[4].body[1]
-          reads prime.check.value.warnings 1064:14-1064:40 in effects[4].body[0].template -> effects[4].body[1]
-          reads prime.plan.value.chunks 1069:14-1069:37 in effects[4].body[0].template -> effects[4].body[0]
-          reads input.max_chunks 1071:35-1071:51 in effects[4].body[0].template -> -
+          field type 1006:9-1006:13 = 1006:15-1006:21
+          field name 1007:9-1007:13 = 1007:15-1007:19
+          field prompt_type 1008:9-1008:20 = 1008:22-1008:28
+          field inputs 1009:9-1009:15 = 1010:11-1011:44
+          field schema 1012:9-1012:15 = 1013:11-1031:38
+          field template 1032:9-1032:17 = 1032:19-1085:56
+          reads input.source_template 1043:14-1043:35 in effects[4].body[0].template -> -
+          reads input.source_interface 1048:14-1048:36 in effects[4].body[0].template -> -
+          reads input.source_output 1053:14-1053:33 in effects[4].body[0].template -> -
+          reads prime.check.value.yaml 1058:14-1058:36 in effects[4].body[0].template -> effects[4].body[1]
+          reads prime.check.value.errors 1062:14-1062:38 in effects[4].body[0].template -> effects[4].body[1]
+          reads prime.check.value.warnings 1066:14-1066:40 in effects[4].body[0].template -> effects[4].body[1]
+          reads prime.plan.value.chunks 1071:14-1071:37 in effects[4].body[0].template -> effects[4].body[0]
+          reads input.max_chunks 1073:35-1073:51 in effects[4].body[0].template -> -
     Body
-      tool check 1088:15-1088:20 [effects[4].body[1]] 1087:9-1091:46
+      tool check 1090:15-1090:20 [effects[4].body[1]] 1089:9-1093:46
           state prime.check
-          field type 1087:9-1087:13 = 1087:15-1087:19
-          field name 1088:9-1088:13 = 1088:15-1088:20
-          field provider 1089:9-1089:17 = 1089:19-1089:32
-          field params 1090:9-1090:15 = 1091:11-1091:46
-          reads prime.plan.value.yaml 1091:21-1091:42 in effects[4].body[1].params.yaml -> effects[4].body[0]
+          field type 1089:9-1089:13 = 1089:15-1089:19
+          field name 1090:9-1090:13 = 1090:15-1090:20
+          field provider 1091:9-1091:17 = 1091:19-1091:32
+          field params 1092:9-1092:15 = 1093:11-1093:46
+          reads prime.plan.value.yaml 1093:21-1093:42 in effects[4].body[1].params.yaml -> effects[4].body[0]
     Body
-      tool fits 1093:9-1093:14 [effects[4].body[2]] 1093:9-1093:14 alias
+      tool fits 1095:9-1095:14 [effects[4].body[2]] 1095:9-1095:14 alias
           state prime.fits
-          field type 1093:9-1093:14 = 1093:9-1093:14 alias
-          field name 1093:9-1093:14 = 1093:9-1093:14 alias
-          field provider 1093:9-1093:14 = 1093:9-1093:14 alias
-          field params 1093:9-1093:14 = 1093:9-1093:14 alias
-          reads prime.check.value.ok 1093:9-1093:14 in effects[4].body[2].params.expr -> effects[4].body[1]
-          reads prime.plan.value.chunks 1093:9-1093:14 in effects[4].body[2].params.expr -> effects[4].body[0]
-          reads input.max_chunks 1093:9-1093:14 in effects[4].body[2].params.expr -> -
-          reads prime.plan.value.chunks 1093:9-1093:14 in effects[4].body[2].params.expr -> effects[4].body[0]
+          field type 1095:9-1095:14 = 1095:9-1095:14 alias
+          field name 1095:9-1095:14 = 1095:9-1095:14 alias
+          field provider 1095:9-1095:14 = 1095:9-1095:14 alias
+          field params 1095:9-1095:14 = 1095:9-1095:14 alias
+          reads prime.check.value.ok 1095:9-1095:14 in effects[4].body[2].params.expr -> effects[4].body[1]
+          reads prime.plan.value.chunks 1095:9-1095:14 in effects[4].body[2].params.expr -> effects[4].body[0]
+          reads input.max_chunks 1095:9-1095:14 in effects[4].body[2].params.expr -> -
+          reads prime.plan.value.chunks 1095:9-1095:14 in effects[4].body[2].params.expr -> effects[4].body[0]
     Body
-      tool kept 1098:15-1098:19 [effects[4].body[3]] 1097:9-1110:37
+      tool kept 1100:15-1100:19 [effects[4].body[3]] 1099:9-1112:37
           state prime.kept
-          field type 1097:9-1097:13 = 1097:15-1097:19
-          field name 1098:9-1098:13 = 1098:15-1098:19
-          field provider 1099:9-1099:17 = 1099:19-1099:22
-          field params 1100:9-1100:15 = 1101:11-1110:37
-          reads prime.kept.value.fits 1102:14-1102:41 in effects[4].body[3].params.expr -> effects[4].body[3]
-          reads prime.fits.value 1103:17-1103:39 in effects[4].body[3].params.expr -> effects[4].body[2]
-          reads prime.check.value.warnings 1104:21-1104:53 in effects[4].body[3].params.expr -> effects[4].body[1]
-          reads prime.kept.value.check.warnings 1105:21-1105:58 in effects[4].body[3].params.expr -> effects[4].body[3]
-          reads prime.plan.value.say 1106:23-1106:49 in effects[4].body[3].params.expr -> effects[4].body[0]
-          reads prime.plan.value.chunks 1107:23-1107:52 in effects[4].body[3].params.expr -> effects[4].body[0]
-          reads prime.fits.value 1108:21-1108:43 in effects[4].body[3].params.expr -> effects[4].body[2]
-          reads prime.check.value 1109:22-1109:45 in effects[4].body[3].params.expr -> effects[4].body[1]
-          reads prime.kept.value 1110:15-1110:37 in effects[4].body[3].params.expr -> effects[4].body[3]
-tool failed_call 1118:11-1118:22 [effects[5]] 1117:5-1123:95
+          field type 1099:9-1099:13 = 1099:15-1099:19
+          field name 1100:9-1100:13 = 1100:15-1100:19
+          field provider 1101:9-1101:17 = 1101:19-1101:22
+          field params 1102:9-1102:15 = 1103:11-1112:37
+          reads prime.kept.value.fits 1104:14-1104:41 in effects[4].body[3].params.expr -> effects[4].body[3]
+          reads prime.fits.value 1105:17-1105:39 in effects[4].body[3].params.expr -> effects[4].body[2]
+          reads prime.check.value.warnings 1106:21-1106:53 in effects[4].body[3].params.expr -> effects[4].body[1]
+          reads prime.kept.value.check.warnings 1107:21-1107:58 in effects[4].body[3].params.expr -> effects[4].body[3]
+          reads prime.plan.value.say 1108:23-1108:49 in effects[4].body[3].params.expr -> effects[4].body[0]
+          reads prime.plan.value.chunks 1109:23-1109:52 in effects[4].body[3].params.expr -> effects[4].body[0]
+          reads prime.fits.value 1110:21-1110:43 in effects[4].body[3].params.expr -> effects[4].body[2]
+          reads prime.check.value 1111:22-1111:45 in effects[4].body[3].params.expr -> effects[4].body[1]
+          reads prime.kept.value 1112:15-1112:37 in effects[4].body[3].params.expr -> effects[4].body[3]
+tool failed_call 1120:11-1120:22 [effects[5]] 1119:5-1125:95
     state prime.failed_call
-    field type 1117:5-1117:9 = 1117:11-1117:15
-    field name 1118:5-1118:9 = 1118:11-1118:22
-    field provider 1119:5-1119:13 = 1119:15-1119:18
-    field params 1120:5-1120:11 = 1121:7-1123:95
-    reads prime.plan.meta.error 1122:9-1122:36 in effects[5].params.expr -> effects[0]
-    reads prime.plan.meta.error 1123:66-1123:93 in effects[5].params.expr -> effects[0]
-if - [effects[6]] 1128:5-1143:55
-    field type 1128:5-1128:9 = 1128:11-1128:13
-    field if 1129:5-1129:7 = 1130:7-1131:113
-    field then 1132:5-1132:9 = 1133:7-1143:55
-    if cel "state.prime.check.value != state.prime.kept.value.check || size(state.prime.failed_call.value) > 0" 1131:13-1131:113
-    reads prime.check.value 1131:14-1131:37 in effects[6].if.expr -> effects[1]
-    reads prime.kept.value.check 1131:41-1131:69 in effects[6].if.expr -> effects[3]
-    reads prime.failed_call.value 1131:78-1131:107 in effects[6].if.expr -> effects[5]
+    field type 1119:5-1119:9 = 1119:11-1119:15
+    field name 1120:5-1120:9 = 1120:11-1120:22
+    field provider 1121:5-1121:13 = 1121:15-1121:18
+    field params 1122:5-1122:11 = 1123:7-1125:95
+    reads prime.plan.meta.error 1124:9-1124:36 in effects[5].params.expr -> effects[0]
+    reads prime.plan.meta.error 1125:66-1125:93 in effects[5].params.expr -> effects[0]
+if - [effects[6]] 1130:5-1145:55
+    field type 1130:5-1130:9 = 1130:11-1130:13
+    field if 1131:5-1131:7 = 1132:7-1133:113
+    field then 1134:5-1134:9 = 1135:7-1145:55
+    if cel "state.prime.check.value != state.prime.kept.value.check || size(state.prime.failed_call.value) > 0" 1133:13-1133:113
+    reads prime.check.value 1133:14-1133:37 in effects[6].if.expr -> effects[1]
+    reads prime.kept.value.check 1133:41-1133:69 in effects[6].if.expr -> effects[3]
+    reads prime.failed_call.value 1133:78-1133:107 in effects[6].if.expr -> effects[5]
     Then
-      tool check 1134:15-1134:20 [effects[6].then[0]] 1133:9-1143:55
+      tool check 1136:15-1136:20 [effects[6].then[0]] 1135:9-1145:55
           state prime.check
-          field type 1133:9-1133:13 = 1133:15-1133:19
-          field name 1134:9-1134:13 = 1134:15-1134:20
-          field provider 1135:9-1135:17 = 1135:19-1135:22
-          field params 1136:9-1136:15 = 1137:11-1143:55
-          reads prime.kept.value.check.ok 1138:20-1138:51 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.kept.value.check.ok 1139:24-1139:55 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.failed_call.value 1139:63-1139:92 in effects[6].then[0].params.expr -> effects[5]
-          reads prime.kept.value.check.errors 1140:15-1140:50 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.kept.value.check.ok 1141:26-1141:57 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.failed_call.value 1141:60-1141:89 in effects[6].then[0].params.expr -> effects[5]
-          reads prime.kept.value.check.warnings 1142:15-1142:52 in effects[6].then[0].params.expr -> effects[3]
-          reads prime.kept.value.check.yaml 1143:21-1143:54 in effects[6].then[0].params.expr -> effects[3]
-tool result_path 1150:11-1150:22 [effects[7]] 1149:5-1154:35
+          field type 1135:9-1135:13 = 1135:15-1135:19
+          field name 1136:9-1136:13 = 1136:15-1136:20
+          field provider 1137:9-1137:17 = 1137:19-1137:22
+          field params 1138:9-1138:15 = 1139:11-1145:55
+          reads prime.kept.value.check.ok 1140:20-1140:51 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.kept.value.check.ok 1141:24-1141:55 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.failed_call.value 1141:63-1141:92 in effects[6].then[0].params.expr -> effects[5]
+          reads prime.kept.value.check.errors 1142:15-1142:50 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.kept.value.check.ok 1143:26-1143:57 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.failed_call.value 1143:60-1143:89 in effects[6].then[0].params.expr -> effects[5]
+          reads prime.kept.value.check.warnings 1144:15-1144:52 in effects[6].then[0].params.expr -> effects[3]
+          reads prime.kept.value.check.yaml 1145:21-1145:54 in effects[6].then[0].params.expr -> effects[3]
+tool result_path 1152:11-1152:22 [effects[7]] 1151:5-1156:35
     state prime.result_path
-    field type 1149:5-1149:9 = 1149:11-1149:15
-    field name 1150:5-1150:9 = 1150:11-1150:22
-    field provider 1151:5-1151:13 = 1151:15-1151:19
-    field params 1152:5-1152:11 = 1153:7-1154:35
-tool done 1160:11-1160:15 [effects[8]] 1159:5-1163:42
+    field type 1151:5-1151:9 = 1151:11-1151:15
+    field name 1152:5-1152:9 = 1152:11-1152:22
+    field provider 1153:5-1153:13 = 1153:15-1153:19
+    field params 1154:5-1154:11 = 1155:7-1156:35
+tool done 1162:11-1162:15 [effects[8]] 1161:5-1165:42
     state prime.done
-    field type 1159:5-1159:9 = 1159:11-1159:15
-    field name 1160:5-1160:9 = 1160:11-1160:15
-    field provider 1161:5-1161:13 = 1161:15-1161:18
-    field params 1162:5-1162:11 = 1163:7-1163:42
-    reads prime.kept.value.fits 1163:14-1163:41 in effects[8].params.expr -> effects[3]
+    field type 1161:5-1161:9 = 1161:11-1161:15
+    field name 1162:5-1162:9 = 1162:11-1162:15
+    field provider 1163:5-1163:13 = 1163:15-1163:18
+    field params 1164:5-1164:11 = 1165:7-1165:42
+    reads prime.kept.value.fits 1165:14-1165:41 in effects[8].params.expr -> effects[3]
 input source_template string required 98:5-98:20
 input source_interface string 102:5-102:21
 input source_output string 109:5-109:18

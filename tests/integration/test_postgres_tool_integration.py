@@ -17,7 +17,7 @@ Local server:
 
 In CI this runs against a Postgres 16 service container; see
 ``docs/plugins/postgres.md`` and
-``.github/workflows/postgres-tool-integration.yml``.
+``.github/workflows/sql-tool-integration.yml``.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import decimal
 import importlib.util
 import os
 import uuid
+from typing import Any
 
 import pytest
 
@@ -196,7 +197,8 @@ def test_read_only_rejects_a_write(plugin: PostgresPlugin, table: str) -> None:
     result = plugin.execute(
         params={
             "mode": "execute",
-            "sql": f"INSERT INTO {table} (id, name) VALUES (1, 'ada')",
+            # It begins with a word that asks, so the database has to refuse it.
+            "sql": f"WITH a AS (INSERT INTO {table} (id, name) VALUES (1, 'ada') RETURNING id) SELECT * FROM a",
             "read_only": True,
         }
     )
@@ -204,6 +206,39 @@ def test_read_only_rejects_a_write(plugin: PostgresPlugin, table: str) -> None:
     assert result.ok is False
     assert result.raw["sqlstate"] == "25006"  # read_only_sql_transaction
     assert "read-only" in (result.stderr or "")
+
+
+@pytest.mark.parametrize(
+    ("values", "beside"),
+    [({}, ""), ({"params": {"x": 1}}, ""), ({"params": {"x": 1}}, "%%(x)s")],
+    ids=["no values", "a value that isn't in the text", "a value that only seems to be"],
+)
+def test_a_commit_in_the_middle_doesnt_end_read_only(
+    plugin: PostgresPlugin, table: str, values: dict[str, Any], beside: str
+) -> None:
+    """Until 0.5.0 a text without values went to the server as it was: the COMMIT
+    ended the transaction that only reads, and the table was made."""
+    hole = f"{table}_hole"
+    with pytest.raises(ValueError, match="several statements in one `sql`"):
+        plugin.execute(
+            params={"sql": f"SELECT 1; COMMIT; CREATE TABLE {hole} (a int)", "read_only": True}
+        )
+    # Where the tool takes it for one statement, the server itself doesn't: here
+    # a setting changes what a backslash is, and so where the text ends.
+    result = plugin.execute(
+        params={
+            "mode": "transaction",
+            "statements": [
+                {"sql": "SELECT set_config('standard_conforming_strings', 'off', true)"},
+                {"sql": f"SELECT 'a\\'' ; COMMIT; CREATE TABLE {hole} (a int); --{beside}'", **values},
+            ],
+            "read_only": True,
+        }
+    )
+    assert result.ok is False
+    assert "multiple commands" in (result.stderr or "")
+    there = plugin.execute(params={"sql": f"SELECT to_regclass('{hole}') AS hole"})
+    assert there.value == [{"hole": None}]
 
 
 def test_statement_syntax_error_is_actionable_and_not_retryable(

@@ -91,6 +91,7 @@ from ..core.prompt_record import prompt_sent_errors
 from ..core.provider_names import (
     PlacedEffect,
     misspelled_adapters,
+    old_tool_names,
     unknown_tool_findings,
 )
 from ..core.reflector import INNER_DOCUMENTS_KEY
@@ -132,6 +133,7 @@ from ..default_models import (
     unchosen_model,
 )
 from ..plugins.factory import build_plugin
+from ..plugins.sql import SqlPlugin
 from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
 from ..secrets import runtime_env_secret_paths
@@ -1414,7 +1416,11 @@ def run(req: RunRequest) -> RunResult:
         if not req.validate_only:
             # A tool ignores it, so the run goes on with something else than
             # what was meant: worth to be known before it is done (#1267).
-            misspelled = [*misspelled_params(param_findings.warnings), *misspelled]
+            misspelled = [
+                *misspelled_params(param_findings.warnings),
+                *old_tool_names(orch, is_left_out=is_left_out),
+                *misspelled,
+            ]
             if req.on_warning is not None:
                 for name in misspelled:
                     req.on_warning(name)
@@ -3050,8 +3056,8 @@ def preflight(
                 )
             )
             continue
-        if isinstance(tool, WebSearchPlugin):
-            # What it needs depends on the engine, which an effect can name.
+        if isinstance(tool, (WebSearchPlugin, SqlPlugin)):
+            # What it needs depends on the engine, or the kind, that an effect names.
             checked: list[CheckResult] = []
             for params, overlaid in tool_params_in(orch, tool.name):
                 result = tool.check(params, overlaid=overlaid)
@@ -3180,8 +3186,8 @@ def _classify_missing_tool(
         tool = build_plugin(plugin_name=tool_name, runtime=runtime or {})
     except (RuntimeError, ValueError):
         return False, result
-    if isinstance(tool, WebSearchPlugin):
-        # One result for each engine: only the steps that ask that one.
+    if isinstance(tool, (WebSearchPlugin, SqlPlugin)):
+        # One result for each engine, or kind: only the steps that ask that one.
         usages = [u for u in usages if tool.check(u.params, overlaid=u.overlaid) == result]
     if not usages:
         return None

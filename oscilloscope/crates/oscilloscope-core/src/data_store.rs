@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 pub type GroupsByHand = BTreeMap<String, bool>;
 
 /// The tool providers whose steps are the run's calls out.
-const CALLS_OUT_PROVIDERS: [&str; 4] = ["http", "mcp", "postgres", "surrealdb"];
+const CALLS_OUT_PROVIDERS: [&str; 5] = ["http", "mcp", "postgres", "sql", "surrealdb"];
 
 /// For how long after its write a value's time is an age.
 pub const FRESH_S: f64 = 10.0;
@@ -1428,6 +1428,11 @@ fn call_name(row: &Row, node: &NodeMeta<'_>, provider: &str, ctx: &TrackCtx<'_>)
             }
             address.map(|address| format!("{mode} {address}"))
         }
+        // The state has the file of a database, and never the address of a server.
+        "sql" => of("params_rendered", "kind").map(|kind| {
+            let file = of("params_rendered", "path").map(|path| format!(" {path}"));
+            format!("{mode} {kind}{}", file.unwrap_or_default())
+        }),
         _ => None,
     };
     one_line(&name.unwrap_or_else(|| match provider {
@@ -2717,6 +2722,7 @@ mod tests {
             ("ask", "mcp", "server: docs, tool: find"),
             ("save", "surrealdb", "mode: query"),
             ("count", "postgres", "mode: query"),
+            ("due", "sql", "kind: sqlite, path: shop.db"),
             ("post", "http", "url: \"https://api.example.com/v1/jobs\""),
             ("local", "shell", "command: \"true\""),
         ];
@@ -2751,6 +2757,11 @@ mod tests {
         );
         let save = call("surrealdb", db, json!([]));
         let count = call("postgres", json!({"mode": "query"}), json!(7));
+        let due = call(
+            "sql",
+            json!({"kind": "sqlite", "path": "shop.db"}),
+            json!([]),
+        );
         let mut post = call(
             "http",
             json!({"method": "post", "url": "https://api.example.com/v1/jobs"}),
@@ -2765,6 +2776,7 @@ mod tests {
             "ask": ask,
             "save": save,
             "count": count,
+            "due": due,
             "post": post,
             "local": call("shell", json!({"command": "true"}), json!("ok")),
         }});
@@ -2798,10 +2810,11 @@ mod tests {
                 "   docs › find | 5 B | ✓ · found",
                 "   query db.example.com/shop/orders | 2 B | ✓ · 0 items",
                 "   query postgres | 1 B | ✓ · 7",
+                "   query sqlite shop.db | 2 B | ✓ · 0 items",
                 " ✗ POST api.example.com/v1/jobs |  | 503 · HTTP 503: try later",
             ]
         );
-        assert_eq!((shown.calls_out, shown.plan_calls_out), (5, true));
+        assert_eq!((shown.calls_out, shown.plan_calls_out), (6, true));
         let entry = shown.selected.unwrap();
         assert_eq!(entry.reference.as_deref(), Some("{{prime.get.value}}"));
         let Body::Call { request, reply } = entry.body else {
@@ -2841,7 +2854,7 @@ mod tests {
             "❯● POST api.example.com/v1/jobs |  | no reply yet"
         );
         assert_eq!(list.rows.last().unwrap().written, None);
-        assert_eq!(shown.calls_out, 5);
+        assert_eq!(shown.calls_out, 6);
         let entry = shown.selected.unwrap();
         assert_eq!(entry.holds, "nothing yet: the call is running");
         assert_eq!((entry.written, entry.took_s), (None, None));
@@ -3007,7 +3020,7 @@ mod tests {
         };
         assert_eq!(found("db.EXAMPLE").0, ["query db.example.com/shop/orders"]);
         assert_eq!(found("try later").0, ["POST api.example.com/v1/jobs"]);
-        assert_eq!(found("no such text"), (vec![], 5));
+        assert_eq!(found("no such text"), (vec![], 6));
 
         let (plan, state) = two_agents();
         let edit = "prime.repos.iter_0.edit".to_string();

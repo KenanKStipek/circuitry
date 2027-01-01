@@ -1073,7 +1073,7 @@ The built-in prime constrains the plan's step descriptions and every generated e
 | `max_steps` | integer | no | `8` | Alias for `max_effects` |
 | `max_repairs` | integer | no | `3` | How often the planner is asked again when its plan is [refused](#refused-plans), 0 to 10, for each planning cycle. `0`: a refused plan fails the reflector at once |
 | `prime_template` | string | no | built-in | Custom prime template for planning, rendered with Mustache (see below). The built-in prime enforces ASD-STE100 Simplified Technical English on generated plan text; supplying your own opts out |
-| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
+| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names the generated plan may use beyond what this document already uses itself, statically. A reflector's plan is always generated, so it is checked against a tool-provider allowance: the providers this document already uses (`type: tool` effects anywhere in it, including a literal `use: inline:` child's own text) plus this list. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
 | `label` | string | no | — | Mustache template rendered when this reflector starts, against the run's own state — see [Labelling an effect](#labelling-an-effect) |
 
 **Example:**
@@ -1403,8 +1403,9 @@ Over the limit the step fails at once, and isn't tried again, whatever `retries`
 | Each of the two streams of a program, `stdout` and `stderr`, while it prints. Over the limit the program is stopped with everything it started, as on a timeout, also under `allow_nonzero`. `meta.stdout` and `meta.stderr` have what it had printed, and the one that went over ends with `[cut here: more than 10 MB came]`; `meta.exit_code` is `null` | Every tool that runs a program: `shell`, `git`, `gh`, `ripgrep`, `pytest`, `ffmpeg`, `docker`, `gpg`, `diff_patch`, `pdf_render` and the rest of that family |
 | The body of an answer, an error's too, as it is once unpacked. One whose `Content-Length` is over the limit is refused before it is read | `http`, `web_fetch`, `webhook`, `linear`, `rss`, `web_search`, `weather`, `comfyui` (an image only with `image_output: base64`), `s3` `mode: get` without `path`. `http` never asks for a packed body and doesn't unpack one, so it counts such a body as it came |
 | A file that becomes the value, or a text that a library read | `fs` `mode: read`, `csv` with `from_path`, `gzip` unpacking a value, `pdf_extract` `mode: text`, `wikipedia` `summary` and `text`, `playwright` `text` and `html`, the text of an `mcp` result |
+| The rows that come back, as JSON text, those of all statements of a `transaction` together. Over the limit nothing of the transaction counts, so a write whose `RETURNING` gives too much is taken back. `mode: execute` brings no rows back, so nothing is counted there | `sql` |
 
-What goes to a file isn't counted: `http` with `save_to` has its own `max_bytes`. The `agent` tool, the databases and the other tools that aren't in the table have no such limit yet, and `systemone` refuses an answer of more than 32 MB by itself.
+What goes to a file isn't counted: `http` with `save_to` has its own `max_bytes`. The `agent` tool, `surrealdb`, `postgres` (the old name of `sql`) and the other tools that aren't in the table have no such limit yet, and `systemone` refuses an answer of more than 32 MB by itself.
 
 A document that isn't trusted (a library entry, a generated plan) may lower the limit for its own steps. It can't raise it over what the config says, or over 10 MB when the config says nothing: a larger number counts as that.
 
@@ -1433,9 +1434,9 @@ carries the same classification into the replay (#337). Each provider's capabili
 |---|---|
 | `shell` | `shell`, `agent`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ripgrep`, `pytest`, `awk`, `sed`, `pandoc`, `mediainfo`, `imagemagick`, `exiftool`, `7z`, `ping`, `traceroute`, `linter`, `ocr`, `gpg`, `diff_patch`, `pdf_render`, `ffmpeg`, `service` |
 | `python_eval` | `python_eval`; `vector_search`, whose store can hold Python that chromadb runs as it opens it; `embed` and `rerank` with a model from a local folder, which can bring Python along |
-| `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot` |
-| `fs-read` | `pdf_extract`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
-| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
+| `fs-write` | `agent`, `fs`, `tar`, `zip`, `gzip`, `vector_search`, `gdrive`, `screenshot`; `sql` with `kind: duckdb`, and with `kind: sqlite` unless it is `read_only` |
+| `fs-read` | `pdf_extract`; `sql` with `kind: sqlite` or `kind: duckdb`; `csv`, `xml`, `html_extract` and `hash` with `from_path`; `s3` when it uploads a `path`; `comfyui` with a `reference_image`; `playwright` and `screenshot` on a `file://` page, and `rss` on anything but a web address |
+| `network` | `agent`, `comfyui`, `http`, `email_smtp`, `port_check`, `dns`, `whois`, `rss`, `wikipedia`, `webhook`, `web_fetch`, `web_search`, `weather`, `s3`, `surrealdb`, `sql` with any kind but `sqlite`, `postgres`, `systemone`, `mcp`, `linear`, `slack`, `discord`, `github`, `jira`, `notion`, `gcalendar`, `gdrive`, `playwright`, `screenshot`, `docker`, `kubectl`, `gh`, `git`, `yt_dlp`, `ping`, `traceroute`, `service`, `embed`, `rerank`, `vector_search` |
 | `env` | `env_vars`; a model that is a server's address (below) |
 | `ask` | `ask` |
 
@@ -2265,7 +2266,7 @@ Config inheritance: the child executes with the exact same resolved `runtime.*` 
 | `label` | string | no | — | Mustache template rendered when this use starts, against the same context the child's own inputs render against — see [Labelling an effect](#labelling-an-effect) |
 | `resume` | string | no | `continue` | `continue` or `restart`: what [`cof run --resume`](#resume-restart) does with this `use` when its saved node did not finish without error. `continue` continues inside its child when the saved state holds the child's record; `restart` always runs the child from its start in a fresh state. A finished one is skipped either way. |
 | `description` | string | no | — | |
-| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. See [Generated documents and tools](#generated-documents-and-tools). |
+| `allow_tools` | array of string | no | `[]` | Literal list of tool-plugin provider names a generated inline child may use beyond what this document already uses itself, statically. Only applies when `inline`'s structure only exists because it was rendered (e.g. `inline: "{{{prime.plan.value}}}"`) — an author-written `inline` whose structure is literal, with only scalar values templated in, is unaffected. Must be a literal list of plain strings naming known providers — a Mustache template, a `{from: ...}` reference, or an unknown name is a `cof check` error. `sql` is every kind of database; without it, the plan may use the kinds that this document uses. See [Generated documents and tools](#generated-documents-and-tools). |
 
 \* Exactly one of `ref` / `path` / `inline` / `orchestration` must be present.
 
@@ -2578,6 +2579,11 @@ to limits an author-written document isn't:
    effect's own literal `allow_tools:` adds. `allow_tools` must be a literal
    list of plain strings naming known providers; a Mustache template, a
    `{from: ...}` reference, or an unknown name is a `cof check` error.
+   The `kind` of a `sql` step counts as a part of the tool's name: a document
+   with `kind: sqlite` lets its plan use SQLite, and no other database. Where the
+   document leaves the kind to the run (a template, `{from: ...}`, `params_json`),
+   and with `allow_tools: [sql]`, it is every kind. `postgres`, the old name, is the
+   same as `sql` with `kind: postgres`.
    `ask` differs from all other tools: a generated document may ask a person
    only with `allow_tools: [ask]`, also where the document that generated it
    asks something itself.

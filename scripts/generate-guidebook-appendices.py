@@ -295,11 +295,19 @@ def options() -> str:
     return "".join(out).rstrip() + "\n"
 
 
+def tools_to_choose_from() -> dict[str, dict[str, ToolParams]]:
+    """Each tool by its group, without the old names that only go on working."""
+    return {
+        group: {name: table for name, table in tools.items() if not table.old_name_of}
+        for group, tools in tools_by_group().items()
+    }
+
+
 def tools_by_purpose() -> str:
     """The table of tools as the wizard's rules have it: a paragraph for each
     group. Of a program that goes by its own name, that name says enough."""
     paragraphs = []
-    for group, tools in tools_by_group().items():
+    for group, tools in tools_to_choose_from().items():
         purposes = {name: _purpose(table) for name, table in tools.items()}
         phrases = [
             name if purpose == f"runs `{name}`" else f"{name} {purpose}"
@@ -327,7 +335,7 @@ def wizard_tool_texts() -> dict[str, str]:
     each one takes: only of those that `wanted`, a step of its own, has found."""
     briefs = [
         f"{{{{#{name}}}}}\n{tool_brief(name, table)}\n{{{{/{name}}}}}\n"
-        for tools in tools_by_group().values()
+        for tools in tools_to_choose_from().values()
         for name, table in tools.items()
     ]
     wanted = "prime.turn.decide.wanted.value"
@@ -339,7 +347,7 @@ def wizard_tool_texts() -> dict[str, str]:
 
 def _with_tool_names(document: str) -> str:
     """The wizard with the names of all tools where it looks for those it needs."""
-    names = ", ".join(f"'{name}'" for tools in tools_by_group().values() for name in tools)
+    names = ", ".join(f"'{name}'" for tools in tools_to_choose_from().values() for name in tools)
 
     def listed(found: re.Match[str]) -> str:
         lines = textwrap.wrap(f"[{names}]", 80, break_on_hyphens=False)

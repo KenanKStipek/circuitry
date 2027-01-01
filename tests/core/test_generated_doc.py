@@ -211,6 +211,50 @@ def test_static_tool_providers_does_not_follow_path_or_ref() -> None:
     assert static_tool_providers(orch) == frozenset()
 
 
+def _sql(kind: object = None, **more: object) -> dict:
+    return {"type": "tool", "name": "t", "provider": "sql", "params": {"kind": kind} if kind else {}, **more}
+
+
+@pytest.mark.parametrize(
+    ("step", "provides"),
+    [
+        (_sql("sqlite"), {"sql:sqlite"}),
+        (_sql(" SQLite "), {"sql:sqlite"}),
+        (_sql("sqlite", params_json="{{{input.more}}}"), {"sql:sqlite"}),
+        (_sql("{{input.kind}}"), {"sql"}),
+        (_sql({"from": "input.kind"}), {"sql"}),
+        (_sql(params_json="{{{input.more}}}"), {"sql"}),
+        (_sql(), set()),
+        (_sql("oracle"), set()),
+        ({**_sql(), "provider": "postgres"}, {"postgres"}),
+    ],
+)
+def test_the_kind_of_sql_is_a_part_of_its_name(step: dict, provides: set[str]) -> None:
+    assert static_tool_providers({"effects": [step]}) == provides
+    root = compile_orchestration(orch={"effects": [step]}, root_name="prime")
+    assert static_tool_providers_from_definitions(root) == provides
+
+
+@pytest.mark.parametrize(
+    ("allowed", "may"),
+    [
+        ("sql", {"postgres", "sql:postgres", "sql:sqlite", "sql:duckdb", "sql"}),
+        ("sql:sqlite", {"sql:sqlite", "sql"}),
+        ("sql:postgres", {"postgres", "sql:postgres", "sql"}),
+        ("postgres", {"postgres", "sql:postgres", "sql"}),
+        ("json", set()),
+    ],
+)
+def test_which_kinds_of_sql_a_plan_may_use(allowed: str, may: set[str]) -> None:
+    """``sql`` alone is a step whose kind the run fills in: before the step, it is looked
+    at again."""
+    for one in ("postgres", "sql:postgres", "sql:sqlite", "sql:duckdb", "sql"):
+        provider, _, kind = one.partition(":")
+        effect = {**_sql(kind or "{{prime.a.value}}"), "provider": provider}
+        errors = generated_document_errors({"effects": [effect]}, allowed_providers=frozenset({allowed}))
+        assert (errors == []) is (one in may), (one, errors)
+
+
 # ── generated_document_errors ────────────────────────────────────────────
 
 

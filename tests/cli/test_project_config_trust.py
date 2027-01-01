@@ -531,6 +531,10 @@ def test_remove_trust(tmp_path: Path) -> None:
         ("runtime.plugins.max_output_mb", False),
         ("runtime.plugins.git.max_output_mb", False),
         ("runtime.plugins.postgres.statement_timeout_ms", False),
+        ("runtime.plugins.sql.mysql.statement_timeout_ms", False),
+        ("runtime.plugins.sql.mysql.host", True),
+        ("runtime.plugins.sql.mysql.allow_insecure", True),
+        ("runtime.plugins.sql.statement_timeout_ms.host", True),
         # The name of a limit somewhere else, and one that nobody knows.
         ("runtime.adapters.claude_code.env.timeout_seconds", True),
         ("runtime.adapters.timeout_seconds", True),
@@ -549,6 +553,7 @@ def test_host_sensitive_reason(key: str, sensitive: bool) -> None:
         ("runtime.adapters.claude_code.binary", "what Circuitry executes"),
         ("runtime.adapters.ollama.base_url", "where prompts and credentials are sent"),
         ("runtime.secrets.token.command", "a command Circuitry starts"),
+        ("runtime.plugins.sql.mysql.host", "where a login and its data are sent"),
         ("runtime.secrets.token.env", "what Circuitry reads from this computer"),
     ],
 )

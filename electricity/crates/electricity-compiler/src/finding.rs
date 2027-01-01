@@ -88,6 +88,12 @@ pub(crate) enum Correction {
     BareInput(Range<usize>),
     /// These bytes of the value, written as this instead.
     Rewrite(Range<usize>, String),
+    /// The tool of the step, written as `tool`, with `kind` as the first of its
+    /// `params`.
+    ToolOfAKind {
+        tool: &'static str,
+        kind: &'static str,
+    },
 }
 
 /// `written` is where a name of the state should be. What it should be depends

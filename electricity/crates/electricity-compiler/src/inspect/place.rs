@@ -96,15 +96,36 @@ impl<'d> At<'d> {
     /// *new* in place of the bytes *range* of this scalar's text, if they are
     /// written in the file as they are read, at this place alone.
     pub fn edit(&self, range: Range<usize>, new: String) -> Option<Fix> {
+        let written = self.written_at(range)?;
+        Some(Fix {
+            span: self.document.span(&written),
+            text: new,
+        })
+    }
+
+    /// Where in the document those bytes are, under the same condition.
+    pub fn written_at(&self, range: Range<usize>) -> Option<Range<usize>> {
         if self.through_alias || range.is_empty() {
             return None;
         }
         let read = self.text()?.get(range.clone())?;
         let written = self.document.text_map(self.node?)?.source(range);
-        (self.document.text().get(written.clone())? == read).then(|| Fix {
-            span: self.document.span(&written),
-            text: new,
-        })
+        (self.document.text().get(written.clone())? == read).then_some(written)
+    }
+
+    /// The whole text that this node is in.
+    pub fn source(&self) -> &'d str {
+        self.document.text()
+    }
+
+    pub fn span_of(&self, range: Range<usize>) -> Span {
+        self.document.span(&range)
+    }
+
+    /// Where the first key that is written in this mapping itself begins.
+    pub fn first_own_key(&self) -> Option<usize> {
+        let (key, _) = self.node?.pairs().first()?;
+        Some(key.range.start)
     }
 
     fn child(&self, node: &'d Node, path: String) -> At<'d> {

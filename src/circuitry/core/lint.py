@@ -25,15 +25,17 @@ Warnings surface through ``cof validate`` / ``cof check`` and the MCP
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from ..ask.step import is_ask
 from .cel_lint import cel_warnings, input_kinds
-from .finding import Finding, Replace
+from .finding import Finding, Replace, ToolOfAKind
 from .path_lint import CHILD_KEYS, StatePaths
 from .prompt_compose import prompt_file_text
+from .provider_names import TOOLS_OF_A_KIND
 
 __all__ = [
     "CANONICAL_EFFECT_TYPES",
@@ -344,6 +346,7 @@ def _check_effect(
     warnings.extend(paths.warnings(effect, where))
 
     if effect_type == "tool":
+        _check_tool_name(effect, where=where, warnings=warnings)
         _check_tool_args(effect.get("params"), where=where, warnings=warnings)
 
     if effect_type == "loop" and "min_iterations" in effect and isinstance(effect.get("each"), Mapping):
@@ -373,6 +376,34 @@ def _check_effect(
                 key="threshold",
             )
         )
+
+
+#: What the two tools read in another way: the old one leaves it to psycopg.
+_READ_IN_ANOTHER_WAY = re.compile(r"%%|%\([^()]*\)[bt]")
+
+
+def _check_tool_name(effect: Mapping[str, Any], *, where: str, warnings: list[str]) -> None:
+    provider = effect.get("provider")
+    name = provider.strip().lower() if isinstance(provider, str) else ""
+    if name not in TOOLS_OF_A_KIND:
+        return
+    tool, kind = TOOLS_OF_A_KIND[name]
+    params = effect.get("params")
+    params = params if isinstance(params, Mapping) else {}
+    statements = params.get("statements")
+    entries = [params, *(statements if isinstance(statements, list) else ())]
+    texts = [entry.get("sql") for entry in entries if isinstance(entry, Mapping)]
+    is_the_same = not any(isinstance(t, str) and _READ_IN_ANOTHER_WAY.search(t) for t in texts)
+    warnings.append(
+        Finding(
+            f"{where}: the tool '{name}' is an old name. Write 'provider: {tool}', and "
+            f"'kind: {kind}' in its params. The old name goes on working.",
+            "deprecated",
+            where,
+            key="provider",
+            fix=ToolOfAKind(tool, kind) if is_the_same else None,
+        )
+    )
 
 
 def _check_tool_args(params: Any, *, where: str, warnings: list[str]) -> None:

@@ -116,6 +116,9 @@ PLUGIN_CAPABILITIES: dict[str, frozenset[str]] = {
     "s3": frozenset({NETWORK}),
     "surrealdb": frozenset({NETWORK}),
     "postgres": frozenset({NETWORK}),
+    # By its kind, which its params say (:func:`tool_capabilities`): a server, a
+    # file, or both. This is what it is without them.
+    "sql": frozenset({FS_WRITE, FS_READ, NETWORK}),
     "systemone": frozenset({NETWORK}),
     "mcp": frozenset({NETWORK}),
     "linear": frozenset({NETWORK}),
@@ -302,7 +305,7 @@ def tool_capabilities(
 ) -> frozenset[str]:
     """What one use of tool *plugin_name* needs: its tags, ``fs-read`` when its
     *params* have it read a local file, and ``python_eval`` when they have it
-    load a model from a local folder.
+    load a model from a local folder. For ``sql`` it is what its ``kind`` needs.
 
     *params* are the document's own (:func:`written_params`), before a template
     renders, or, when *final*, the ones it is about to run with. *overlaid* says that
@@ -313,6 +316,10 @@ def tool_capabilities(
     needed = capabilities_of(plugin_name)
     name = (plugin_name or "").strip().lower()
     given = params if isinstance(params, Mapping) else {}
+    if name == "sql":
+        from .sql import capabilities
+
+        return capabilities(given, overlaid=overlaid, final=final)
     if _reads_a_file(name, given, overlaid=overlaid, final=final):
         needed |= {FS_READ}
     if _loads_a_folder(name, given, final=final):

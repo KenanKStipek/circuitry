@@ -21,6 +21,7 @@ import pytest
 
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import RunRequest, run
+from circuitry.core.output_limit import OutputLimit, output_limited_to
 from circuitry.plugins import build_plugin
 from circuitry.plugins.postgres import PostgresPlugin
 
@@ -106,6 +107,11 @@ class FakeConnection:
         self.read_only: bool | None = None
         self.committed = False
         self.rolled_back = False
+        # A text without values is shown to the server before it is run.
+        self.info = types.SimpleNamespace(encoding="utf-8")
+        self.pgconn = types.SimpleNamespace(
+            prepare=lambda _name, _text: types.SimpleNamespace(status="COMMAND_OK")
+        )
 
     def transaction(self) -> FakeTransaction:
         return FakeTransaction(self)
@@ -141,6 +147,9 @@ def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     module.connect = db.connect  # type: ignore[attr-defined]
     module.Error = FakeDbError  # type: ignore[attr-defined]
     module.rows = types.SimpleNamespace(dict_row=object())  # type: ignore[attr-defined]
+    module.pq = types.SimpleNamespace(  # type: ignore[attr-defined]
+        ExecStatus=types.SimpleNamespace(FATAL_ERROR="FATAL_ERROR")
+    )
     module.types = types.SimpleNamespace(  # type: ignore[attr-defined]
         json=types.SimpleNamespace(Jsonb=FakeJsonb)
     )
@@ -256,6 +265,14 @@ def test_transaction_rolls_back_on_its_second_statement(fake_db: FakeDb) -> None
 # --------------------------------------------------------------------------
 # Type conversion
 # --------------------------------------------------------------------------
+
+
+def test_its_rows_have_no_limit(fake_db: FakeDb) -> None:
+    """As before. `sql`, its new name, has the one for a step."""
+    fake_db.script = [([{"a": "x" * 1000}], 1, ["a"])]
+    with output_limited_to(OutputLimit(0.0001)):
+        result = _plugin().execute(params={"sql": "SELECT a FROM t"})
+    assert result.value == [{"a": "x" * 1000}]
 
 
 def test_row_values_are_converted_to_json_safe_types(fake_db: FakeDb) -> None:

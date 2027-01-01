@@ -72,6 +72,7 @@ pub const PLUGIN_NAMES: &[&str] = &[
     "service",
     "shell",
     "slack",
+    "sql",
     "surrealdb",
     "system_info",
     "systemone",

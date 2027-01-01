@@ -1168,16 +1168,19 @@ def test_prime_says_once_where_secrets_come_from() -> None:
 
 
 def test_prime_names_every_tool_with_its_purpose() -> None:
-    """TOOLS BY PURPOSE has each built-in tool once, and no other: its entries
-    are what `scripts/generate-guidebook-appendices.py` writes."""
+    """TOOLS BY PURPOSE has each built-in tool once, and no other, nor one under
+    its old name: its entries are what `scripts/generate-guidebook-appendices.py` writes."""
     from circuitry.plugins.factory import PLUGIN_REGISTRY
+    from circuitry.plugins.tool_params import params_of
 
     named: list[str] = []
     for line in re.sub(r"\n  ", " ", _prime_section("TOOLS BY PURPOSE")).splitlines():
         if ": " in line:
             entries = line.split(": ", 1)[1].rstrip(".").split("; ")
             named += [entry.split(" ", 1)[0] for entry in entries]
-    assert sorted(named) == sorted(PLUGIN_REGISTRY)
+    assert sorted(named) == sorted(
+        name for name in PLUGIN_REGISTRY if not params_of(name).old_name_of
+    )
 
 
 def test_prime_prefers_a_tool_over_a_shell_command() -> None:
@@ -1204,7 +1207,7 @@ def test_prime_program_tools_are_the_ones_that_only_run_a_program() -> None:
 def test_prime_has_the_params_of_the_tools_people_need_most() -> None:
     listed = {*_prime_tool_rows(), *_prime_program_tools()}
     needed = (
-        "http slack pdf_extract pdf_render git gh postgres notion gcalendar gdrive "
+        "http slack pdf_extract pdf_render git gh sql notion gcalendar gdrive "
         "jira linear discord s3 xml pandoc ffmpeg agent ripgrep"
     )
     assert set(needed.split()) <= listed

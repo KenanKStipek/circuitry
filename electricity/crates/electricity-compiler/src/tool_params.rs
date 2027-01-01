@@ -43,6 +43,8 @@ pub(crate) struct Param {
     /// A value of another kind is refused just before the tool is called, too,
     /// whatever way it came.
     pub strict: bool,
+    /// How it is written, for the sentence about a value of another kind.
+    pub written: Option<String>,
     /// A list or a mapping can be meant as JSON text here.
     pub or_json: bool,
     pub any_entries: bool,
@@ -100,6 +102,14 @@ impl OneOf {
     }
 }
 
+/// Values that the tool takes, but not in the same step.
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    /// All of these have to be so. The last one is what the step has to change.
+    pub when: Vec<When>,
+    pub says: String,
+}
+
 #[derive(Debug)]
 pub(crate) struct ToolParams {
     /// The parameter that chooses the mode, for a tool that has modes.
@@ -107,6 +117,7 @@ pub(crate) struct ToolParams {
     pub modes: Vec<String>,
     pub params: Vec<Param>,
     pub one_of: Vec<OneOf>,
+    pub refusals: Vec<Refusal>,
 }
 
 impl ToolParams {
@@ -149,6 +160,12 @@ fn tool_params(table: &Dict) -> ToolParams {
         modes: modes.collect(),
         params: dicts(table, "params").map(param).collect(),
         one_of: dicts(table, "one_of").map(one_of).collect(),
+        refusals: dicts(table, "refusals")
+            .map(|refusal| Refusal {
+                when: dicts(refusal, "when").filter_map(a_when).collect(),
+                says: text(refusal, "says").unwrap_or_default(),
+            })
+            .collect(),
     }
 }
 
@@ -169,6 +186,7 @@ fn param(param: &Dict) -> Param {
         takes_too: texts(param, "takes_too"),
         leaves_out: is_set("leaves_out"),
         strict: is_set("strict"),
+        written: text(param, "written"),
         or_json: is_set("or_json"),
         any_entries: is_set("any_entries"),
         only_with: when(param, "only_with"),
@@ -177,7 +195,10 @@ fn param(param: &Dict) -> Param {
 }
 
 fn when(param: &Dict, key: &str) -> Option<When> {
-    let when = get(param, key)?.as_dict()?;
+    a_when(get(param, key)?.as_dict()?)
+}
+
+fn a_when(when: &Dict) -> Option<When> {
     Some(When {
         param: text(when, "param")?,
         values: list(when, "values").to_vec(),

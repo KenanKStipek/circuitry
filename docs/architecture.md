@@ -167,7 +167,7 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, commands, and local verific
   checks that the files `electricity/scripts/generate_*.py` write from
   Circuitry's own code are still current; `rust-release-build.yml` is the
   reusable workflow both Rust workspaces' release builds call;
-  `postgres-integration.yml`, `postgres-tool-integration.yml` and
+  `postgres-integration.yml`, `sql-tool-integration.yml` and
   `surrealdb-integration.yml` run the integration suite against those
   backends on push to `main` and on a pull request that touches their own
   paths; `release.yml` publishes a tagged

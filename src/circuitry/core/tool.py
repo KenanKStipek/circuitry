@@ -43,8 +43,9 @@ from ..plugins.base import ToolResult
 from ..plugins.cel import CelPlugin
 from ..plugins.ffmpeg import FfmpegPlugin
 from ..plugins.http import HttpPlugin
-from ..plugins.postgres import CANNOT_CONNECT
 from ..plugins.shell import ShellPlugin
+from ..plugins.sql import SqlPlugin, goes_to_a_server
+from ..plugins.sql.job import cannot_connect
 from ..plugins.web_search import WebSearchPlugin
 from ..reply_limit import SetTimeout
 from ..secrets import (
@@ -187,9 +188,9 @@ def _without_its_address(
         return result
     provider, raw, stderr = defn.provider.strip().lower(), result.raw, result.stderr
     if stderr:
-        # psycopg names the host and the login, without a `://`.
-        no_connection = provider == "postgres" and stderr.startswith(CANNOT_CONNECT)
-        instead = f"{CANNOT_CONNECT}." if no_connection else None
+        # A driver names the host and the login, without a `://`.
+        no_connection = provider in ("postgres", "sql") and stderr.startswith(cannot_connect(provider))
+        instead = f"{cannot_connect(provider)}." if no_connection else None
         stderr = as_the_document_reads_it(stderr, runtime_config, instead=instead)
     if provider in ("surrealdb", "web_search"):
         raw = {key: value for key, value in raw.items() if key != "url"}
@@ -941,7 +942,12 @@ class ToolRuntime:
         # to run, so no such gap can skip the capability ceiling.
         require_within_ceiling(
             f"tool '{self.defn.provider}'",
-            capabilities_of(self.defn.provider),
+            # What `sql` is depends on its `kind`.
+            tool_capabilities(
+                "sql", self.defn.params, overlaid=self.defn.params_json is not None
+            )
+            if self.defn.provider.strip().lower() == "sql"
+            else capabilities_of(self.defn.provider),
             self.runtime_config,
         )
 
@@ -1143,6 +1149,10 @@ class ToolRuntime:
                     from ..plugins.s3_tool import reject_limited_get_path
 
                     reject_limited_get_path(params)
+                if self.defn.provider.strip().lower() == "sql":
+                    from ..plugins.sql import reject_url_from_the_run
+
+                    reject_url_from_the_run(self.defn.params, params)
 
                 rendered = {**top_level, **params}
 
@@ -1359,6 +1369,8 @@ class ToolRuntime:
                     users_server = self.defn.provider.strip().lower() in _USERS_SERVERS or (
                         isinstance(plugin, WebSearchPlugin)
                         and plugin.goes_to_the_users_server(plugin_params)
+                    ) or (
+                        isinstance(plugin, SqlPlugin) and goes_to_a_server(plugin_params)
                     )
                     hidden = without_the_users_addresses(
                         self.runtime_config if users_server else None

@@ -102,6 +102,7 @@
       "tools": [
         "postgres",
         "s3",
+        "sql",
         "surrealdb"
       ]
     },
@@ -4788,8 +4789,9 @@
     },
     "postgres": {
       "group": "Databases and storage",
-      "about": "Runs SQL on Postgres.",
+      "about": "The old name of `sql` with `kind: postgres`. It goes on working.",
       "electricity": false,
+      "old_name_of": "sql",
       "keys": [
         "DATABASE_URL"
       ],
@@ -4830,7 +4832,7 @@
           "kinds": [
             "text"
           ],
-          "about": "The statement. A value stands in it as `%(name)s`, and comes from `params`.",
+          "about": "One statement. A value stands in it as `%(name)s`, and comes from `params`.",
           "needed": true,
           "modes": [
             "query",
@@ -4866,7 +4868,7 @@
           "kinds": [
             "bool"
           ],
-          "about": "The database then refuses to change anything.",
+          "about": "The step can then change nothing: the database refuses it, and a statement has to begin with a word that asks, such as SELECT.",
           "needed": false,
           "default": false,
           "takes_too": [
@@ -5936,6 +5938,197 @@
         }
       ],
       "example": "- type: tool\n  name: tell\n  provider: slack\n  params:\n    channel: \"#general\"\n    text: \"The report is ready.\"\n"
+    },
+    "sql": {
+      "group": "Databases and storage",
+      "about": "Runs SQL on a database.",
+      "electricity": false,
+      "extra": "sql",
+      "keys": [
+        "DATABASE_URL",
+        "MYSQL_URL",
+        "MSSQL_URL",
+        "CLICKHOUSE_URL"
+      ],
+      "setup": "`sqlite` needs nothing at all. Each other kind needs a driver of its own, and `cof check` has the command for just that one. A server also needs its address in the environment.",
+      "mode_param": "mode",
+      "modes": [
+        {
+          "name": "query",
+          "about": "Runs a statement, and gives its rows."
+        },
+        {
+          "name": "execute",
+          "about": "Runs a statement, and gives how many rows it changed."
+        },
+        {
+          "name": "transaction",
+          "about": "Runs several statements. If one fails, none of them counts."
+        }
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "kinds": [
+            "text"
+          ],
+          "about": "What to do.",
+          "needed": false,
+          "default": "query",
+          "values": [
+            "query",
+            "execute",
+            "transaction"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "kind",
+          "kinds": [
+            "text"
+          ],
+          "about": "Which database it is.",
+          "needed": true,
+          "values": [
+            "postgres",
+            "sqlite",
+            "duckdb",
+            "mysql",
+            "mssql",
+            "clickhouse"
+          ],
+          "any_case": true
+        },
+        {
+          "name": "sql",
+          "kinds": [
+            "text"
+          ],
+          "about": "One statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`.",
+          "needed": true,
+          "modes": [
+            "query",
+            "execute"
+          ]
+        },
+        {
+          "name": "params",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "The values for the statement, by name. The database never takes them for SQL.",
+          "needed": false,
+          "modes": [
+            "query",
+            "execute"
+          ],
+          "default_about": "none"
+        },
+        {
+          "name": "statements",
+          "kinds": [
+            "list[mapping]"
+          ],
+          "about": "The statements, each with its `sql` and its `params`.",
+          "needed": true,
+          "modes": [
+            "transaction"
+          ]
+        },
+        {
+          "name": "path",
+          "kinds": [
+            "text"
+          ],
+          "about": "The file of the database. `execute` and `transaction` make one that isn't there.",
+          "needed": false,
+          "strict": true,
+          "only_with": {
+            "param": "kind",
+            "values": [
+              "sqlite",
+              "duckdb"
+            ],
+            "refused": true
+          },
+          "needed_with": {
+            "param": "kind",
+            "values": [
+              "sqlite"
+            ]
+          }
+        },
+        {
+          "name": "url",
+          "kinds": [
+            "mapping"
+          ],
+          "about": "Another environment variable with the address, for a second database: `{env: SHOP_DB}`. Never the address itself, as it has a password in it. Write the name out: a template, a `{from: ...}` and `params_json` can't set it.",
+          "needed": false,
+          "default_about": "the usual variable",
+          "written": "{env: SHOP_DB}",
+          "only_with": {
+            "param": "kind",
+            "values": [
+              "postgres",
+              "mysql",
+              "mssql",
+              "clickhouse"
+            ],
+            "refused": true
+          },
+          "trusted_only": "A document from a library, and a plan that a model makes during a run, can't set it."
+        },
+        {
+          "name": "read_only",
+          "kinds": [
+            "bool"
+          ],
+          "about": "The step can then change nothing: the database refuses it, and a statement has to begin with a word that asks, such as SELECT.",
+          "needed": false,
+          "default": false,
+          "takes_too": [
+            "any"
+          ]
+        }
+      ],
+      "refusals": [
+        {
+          "when": [
+            {
+              "param": "kind",
+              "values": [
+                "mssql"
+              ]
+            },
+            {
+              "param": "read_only",
+              "values": [
+                true
+              ]
+            }
+          ],
+          "says": "`kind: mssql` has no `read_only`, as SQL Server has nothing that makes sure of it. Leave it out, and use a login that may only read (its role is db_datareader)."
+        },
+        {
+          "when": [
+            {
+              "param": "kind",
+              "values": [
+                "clickhouse"
+              ]
+            },
+            {
+              "param": "mode",
+              "values": [
+                "transaction"
+              ]
+            }
+          ],
+          "says": "`kind: clickhouse` has no `mode: transaction`, as ClickHouse has no transactions. Use a step with `mode: execute` for each statement."
+        }
+      ],
+      "example": "- type: tool\n  name: late_orders\n  provider: sql\n  params:\n    kind: sqlite\n    path: shop.db\n    sql: \"SELECT id, due FROM orders WHERE due < %(day)s\"\n    params: {day: \"2026-05-01\"}\n    read_only: true\n"
     },
     "surrealdb": {
       "group": "Databases and storage",

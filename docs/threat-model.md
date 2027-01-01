@@ -648,7 +648,7 @@ starts. On Windows, cof asks about a path only where it ends outside the
 library's folder. electricity asks there also where it goes through another
 folder and comes back by `..`, but not where a link outside leads back. A tool
 that logs in somewhere
-does there what that login may: with `postgres`, a database superuser's can read
+does there what that login may: with `sql`, a database superuser's can read
 files and run programs on the database's own machine, and `comfyui` runs the
 document's own workflow with every node that server has. What a document asks the
 user's own model is not gated: a prompt can hold anything the document has
@@ -930,7 +930,16 @@ beyond it is refused, not silently ignored. A provider that isn't a real
 plugin at all is not refused here — it still fails the ordinary way (an
 "Unknown plugin" error) once the generated document actually tries to
 dispatch it, since adding an unknown name to `allow_tools` would itself be
-a `cof check` error.
+a `cof check` error. The `kind` of a `sql` step counts as a part of the tool's
+name: where the document uses `sql` with a SQLite file, a plan in it can use
+SQLite, and neither the server whose address is in the environment nor DuckDB,
+which reads and writes any file. Where the document leaves the kind to the run (a
+template, a `{from: ...}`, `params_json`), and with a literal
+`allow_tools: [sql]`, it is every kind. A kind that the plan itself leaves to
+the run is looked at right before the step. `postgres` is the old name of `sql`
+with `kind: postgres`, and counts as the same. What the plan does inside of a
+kind isn't limited further: another SQLite file is the same kind. It can't name
+another variable for a server's address (`url`).
 
 **Decomposition plans.** A decomposition plan (`runtime.complexity.decomposition`)
 is generated too and runs with limits of its own: when the context it runs

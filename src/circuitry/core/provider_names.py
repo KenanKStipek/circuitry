@@ -3,12 +3,15 @@ names that nothing has (#1086, #1110)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, NamedTuple
 
 from ..generated_doc import _best_effort_yaml, _normalize_name
 from .document_check import only_close_name
 from .finding import Finding, Replace, Rewrite
+
+#: Tools that are another one now, with a ``kind``. The old name goes on working.
+TOOLS_OF_A_KIND = {"postgres": ("sql", "postgres")}
 
 
 class PlacedEffect(NamedTuple):
@@ -100,6 +103,30 @@ def unknown_tool_findings(document: Any) -> list[str]:
         meant = only_close_name(provider, PLUGIN_REGISTRY)
         fix = Replace(meant) if meant is not None else None
         found.append(Finding(sentence, "unknown-tool", f"{placed.place}.provider", fix=fix))
+    return found
+
+
+def old_tool_names(
+    document: Any, *, is_left_out: Callable[[PlacedEffect], bool] = lambda _: False
+) -> list[Finding]:
+    """What a run says of each tool in *document* that has another name now: one
+    sentence, however many steps use it. (A check says it of each step:
+    ``core.lint``.)"""
+    steps: dict[str, list[PlacedEffect]] = {}
+    for placed in placed_effects(document):
+        is_tool = _normalize_name(placed.effect.get("type")) == "tool"
+        name = _normalize_name(placed.effect.get("provider")) if is_tool else None
+        if name in TOOLS_OF_A_KIND and not is_left_out(placed):
+            steps.setdefault(name, []).append(placed)
+    found = []
+    for name, used_by in steps.items():
+        tool, kind = TOOLS_OF_A_KIND[name]
+        names = ", ".join(placed.named_path.removeprefix("prime.") for placed in used_by)
+        sentence = (
+            f"the tool '{name}' is an old name (steps: {names}). Write 'provider: {tool}', and "
+            f"'kind: {kind}' in its params. The old name goes on working."
+        )
+        found.append(Finding(sentence, "deprecated", used_by[0].inline_in or used_by[0].place))
     return found
 
 

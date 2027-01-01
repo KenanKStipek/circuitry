@@ -27,3 +27,13 @@ notion-client==3.1.0
 # checks the finished file (Python 3.11 or newer); tests/docs/test_guidebook_press.py checks the check.
 pypdf==7.4.2
 pillow==13.0.0; python_version >= "3.11"
+# Reads the addresses of the `postgres` kind of the `sql` tool: no error may have a
+# piece of one. (No server is needed for that.)
+psycopg==3.3.11
+psycopg-binary==3.3.11
+# The `duckdb` kind of the `sql` tool is tested with the real library; the
+# servers only in sql-tool-integration.yml. DuckDB 2 needs Python 3.11, and the
+# one before it gives a time with a zone through pytz.
+duckdb==2.0.1; python_version >= "3.11"
+duckdb==1.5.6; python_version < "3.11"
+pytz==2026.6; python_version < "3.11"
