@@ -45,6 +45,7 @@ jobs:
       fail-fast: true
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -56,7 +57,7 @@ jobs:
           pip install -e ".[tools,toon]" -c electricity/scripts/generator-constraints.txt
           pip install -r requirements-dev.txt
       - name: Run tests
-        run: pytest -q -n 4 --dist worksteal -m 'not integration'
+        run: pytest -q -n 4 --dist worksteal -m 'not integration' --part ${{ matrix.part }}/3
 
   verify-version:
     name: Verify tag matches pyproject version

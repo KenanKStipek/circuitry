@@ -48,15 +48,19 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # All tests for each version of Python, in three parts beside each other: in one
+  # go they took 35 to 50 minutes, and one that failed by chance as long again.
   test:
+    name: test (${{ matrix.python-version }}, part ${{ matrix.part }} of 3)
     needs: build-electricity
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        part: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -93,28 +97,65 @@ jobs:
       - name: Run tests
         env:
           ELECTRICITY_BINARY: ${{ github.workspace }}/electricity-bin/electricity
+          COVERAGE_FILE: ${{ github.workspace }}/coverage-part-${{ matrix.part }}
         # Four at a time: the runner has four cores. Measuring coverage slows
         # every test down, so only the version whose report is kept does it.
         run: >-
-          pytest -q -n 4 --dist worksteal -m 'not integration'
-          ${{ matrix.python-version == '3.11' && '--cov=circuitry --cov-report=term-missing --cov-report=xml:coverage.xml' || '' }}
+          pytest -q -n 4 --dist worksteal -m 'not integration' --part ${{ matrix.part }}/3
+          ${{ matrix.python-version == '3.11' && '--cov=circuitry --cov-report=' || '' }}
 
-      - name: Upload coverage artifact
+      - name: Upload what this part covered
         if: matrix.python-version == '3.11'
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-report
-          path: coverage.xml
+          name: coverage-part-${{ matrix.part }}
+          path: coverage-part-${{ matrix.part }}
+          if-no-files-found: error
+          retention-days: 1
 
       # requirements-dev.txt has version 3, which the run above used. Before
       # 2.6 the client queries databases, from 2.6 on their data sources.
       - name: Run the notion tests with notion-client 2
-        if: matrix.python-version == '3.11'
+        if: matrix.python-version == '3.11' && matrix.part == 1
         run: |
           for client in "notion-client>=2.0,<2.6" "notion-client>=2.6,<3"; do
             pip install "$client"
             pytest -q tests/plugins/test_notion.py
           done
+
+  coverage:
+    name: coverage of all parts
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download what the parts covered
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-part-*
+          path: parts
+          merge-multiple: true
+
+      - name: Put them together
+        run: |
+          pip install -r requirements-dev.txt
+          coverage combine parts/coverage-part-*
+          coverage xml -o coverage.xml
+          coverage report --show-missing
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
 
   lint-typecheck:
     runs-on: ubuntu-latest
