@@ -4677,6 +4677,48 @@ and a file out of the library cache can't be the text.
 
 ---
 
+## Counting How Often It Is Right (`cof eval`)
+
+`cof eval` runs a document on cases that are written down once, several times and with each
+model, and counts how often what comes out is right. The cases are in a file of their own:
+
+```yaml
+of: refund.yml                # beside this file
+until: leaving                # each run ends after this step
+stand_ins: {reply: ""}        # this step doesn't run, and has this value
+repeat: 10                    # 5 without it
+enough: 0.9                   # the share that is good enough
+cases:
+  - name: says it plainly
+    inputs: {mail: "Cancel my account. I am going to your competitor."}
+    expect: "state.prime.leaving.value.result == true"
+```
+
+```bash
+cof check refund.evals.yml
+cof eval refund.evals.yml --model ollama/qwen2.5:7b-instruct --model ollama/molmo3:8b
+```
+
+- **`expect`** is a condition in CEL on the state of the run, like that of an `if`, or a list
+  of which all have to hold.
+- **A step that can do something outside of the run needs a stand-in**, by the table that the
+  [consent for a document](./threat-model.md#9-capability-consent-for-a-document-that-is-not-the-users-own)
+  uses: every tool that does more than compute or read a file, every `ask`, an `if` or a loop
+  with `mode: decision`, and a prompt whose `params` let an agent use tools. Or the file names
+  it under `runs:`. Otherwise nothing starts. Any other step can have one as well.
+- **A stand-in is the value of its step.** The step never begins: nothing of it is rendered, no
+  `expect` of it is asked, and nothing that is in it runs. Its `meta` has `stand_in: true`.
+- **Steps are named** by their name, or by a path for one of several (`later.pay`), without
+  `prime.` and without the passes of a loop. The steps of a used document are in the path of its
+  `use`.
+- **The runs leave no trace**: not for `--last`, not in `runtime.persistence`, and no runtime
+  plugin hears of them.
+
+[`cof eval`](./evals.md) goes through an example, and has every key and option, the format of
+the results, and the exit codes.
+
+---
+
 ## Patterns & Antipatterns
 
 ### Chain vs Tree

@@ -117,13 +117,14 @@ circuitry/
 │   │   ├── store/            hierarchical state with deterministic path resolution
 │   │   ├── complexity.py · router.py · decompose.py    the complexity layer
 │   │   └── primes.py         the planning directives (reflector, wizard, decomposition)
-│   ├── schema/               orchestration.schema.json, profile.schema.json
+│   ├── schema/               orchestration.schema.json, profile.schema.json, evals.schema.json
 │   ├── adapters/             model providers behind one Adapter protocol
 │   ├── plugins/              70+ tool providers (fs, http, ffmpeg, github, slack, mcp, …)
 │   ├── runtime_plugins/      31 observers: persistence backends, pub/sub, telemetry exporters
 │   ├── curation/             the bundled library — learn/ utilities/ patterns/ recipes/ agents/
 │   ├── bundled/              the reference, plugin docs and example config the wheel ships
-│   ├── cli/                  cof (Typer + Rich): config, profiles, doctor, score, library sources
+│   ├── cli/                  cof (Typer + Rich): config, profiles, doctor, score, eval, library sources
+│   ├── evals/                cof eval: the cases, the runs, and what they say
 │   ├── tui/                  cof tui (Textual)
 │   ├── mcp/                  circuitry-mcp — the MCP server
 │   ├── service/              REST trigger and scheduler

@@ -376,6 +376,7 @@ class ConditionalRuntime:
         from .prompt import PromptDefinition, PromptRuntime
         from .reflector import ReflectorDefinition, ReflectorRuntime
         from .report import ReportDefinition, ReportRuntime
+        from .stand_in import StandInDefinition, run_stand_in
         from .tool import ToolDefinition, ToolRuntime
         from .use import UseDefinition, UseRuntime
         from .yield_effect import YieldDefinition, YieldRuntime
@@ -825,6 +826,9 @@ class ConditionalRuntime:
                             depth=self.depth + 1,
                             ancestors=self._ancestors,
                         ).execute(store=child_store, ctx=ctx)
+
+                    elif isinstance(effect, StandInDefinition):
+                        run_stand_in(effect, store=child_store)
 
                     elif isinstance(effect, ReportDefinition):
                         ReportRuntime(

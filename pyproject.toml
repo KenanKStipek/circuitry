@@ -369,6 +369,7 @@ circuitry = [
     "man/man1/cof-answer.1",
     "man/man1/cof-check.1",
     "man/man1/cof-doctor.1",
+    "man/man1/cof-eval.1",
     "man/man1/cof-eject.1",
     "man/man1/cof-fetch.1",
     "man/man1/cof-gen.1",
