@@ -476,7 +476,12 @@ class Graph:
         over = self._add(Node("run", use.path, use, failed=failed, stop=to.stop,
                               roles=roles, slot=slot, what="failed", other=begin))  # fmt: skip
         self.nodes[entry].other = begin
-        child = self._group(use.child, _Exits(entry, over, to.stop))
+        stop = to.stop
+        if stop is not None and roles:
+            stop = self._add(
+                Node("mark", use.path, use, ok=stop, stop=stop, roles=roles, what="failed")
+            )
+        child = self._group(use.child, _Exits(entry, over, stop))
         empty = tuple((slot, UNSET) for slot in self.slots_of(use.cells))
         self.nodes[begin].ok = self._set(empty, child)
         if tries is None:

@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from circuitry.core import rules_outline
 from circuitry.core.prompt import PromptDefinition
@@ -38,7 +38,7 @@ class CantBeMade(Exception):
 class _Recorder(rules_outline._Builder):
     """Remembers which definition each part of the outline is made of."""
 
-    made: list[tuple[Any, Any]] = []
+    made: ClassVar[list[tuple[Any, Any]]] = []
 
     def effect(self, effect: Any, place: Any) -> Any:
         found = super().effect(effect, place)
@@ -171,9 +171,10 @@ class _Plan:
 
     def write(self, folder: Path) -> None:
         for name, number in {**self.least, **self.exact}.items():
-            if number < self.least.get(name, 0) or name not in self.case.inputs:
-                if len(range(number)) != len(self.case.inputs.get(name, range(number))):
-                    raise CantBeMade("a list with two lengths")
+            if name not in self.case.inputs:
+                continue  # The document writes it out.
+            if number < self.least.get(name, 0):
+                raise CantBeMade("a list with two lengths")
             self.case.inputs[name] = list(range(number))
         self.case.plan = self.models
         for path, answers in self.answers.items():

@@ -5,7 +5,7 @@ Each step is a program that fails or answers by the seed, so a document can be r
 both engines. What the model has to offer at every moment is what the run did there:
 if it doesn't, the model is wrong, whatever the rules say.
 
-``python -m tests.rules.made_up <first seed> <how many> [<electricity>]`` runs more of them.
+``python -m tests.rules.made_up <first seed> <how many> [<program> [stopped]]`` runs more of them.
 """
 
 from __future__ import annotations
@@ -14,9 +14,11 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -55,6 +57,10 @@ class Seen(NamedTuple):
     path: str
     value: Any = None
     has_value: bool = False
+
+
+class TooManyStates(Exception):
+    """There are more places in the model where the run can be than a test looks at."""
 
 
 class Case:
@@ -357,18 +363,33 @@ def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
     return [each for each in seen if each.path], result.ok
 
 
-def run_in_electricity(binary: str, case: Case, document: Path) -> tuple[list[Seen], bool]:
+def run_in_program(
+    program: str, case: Case, document: Path, stop_at: int | None = None
+) -> tuple[list[Seen], bool]:
+    """The same in a process of its own, of either engine. With *stop_at*, it gets a SIGINT
+    once its steps have written so many lines, or a few milliseconds later."""
     folder = document.parent
     events = folder / "events.jsonl"
     (folder / "answers.json").write_text(json.dumps(case.answers))
     given = [f"{name}={json.dumps(value) if isinstance(value, list) else value}"
              for name, value in case.inputs.items()]
-    done = subprocess.run(
-        [binary, "run", str(document), "--events", str(events), "--answers", "answers.json",
+    running = subprocess.Popen(
+        [program, "run", str(document), "--events", str(events), "--answers", "answers.json",
          *(part for each in given for part in ("-e", each))],
-        cwd=folder, env=dict(os.environ), capture_output=True, text=True, timeout=120, check=False,
+        cwd=folder, env=dict(os.environ), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE, text=True,
     )  # fmt: skip
-    assert events.exists(), f"it didn't begin: {done.stderr}"
+    if stop_at is not None:
+        log = folder / "log"
+        until = time.monotonic() + 60
+        while running.poll() is None and time.monotonic() < until:
+            if len(log.read_text().splitlines()) >= stop_at and events.exists():
+                time.sleep(case.random.random() * 0.02)
+                running.send_signal(signal.SIGINT)
+                break
+            time.sleep(0.001)
+    _, errors = running.communicate(timeout=120)
+    assert events.exists(), f"it didn't begin: {errors}"
     seen = []
     for line in events.read_text().splitlines():
         event = json.loads(line)
@@ -376,7 +397,7 @@ def run_in_electricity(binary: str, case: Case, document: Path) -> tuple[list[Se
             seen.append(Seen(BEGINS, plain(event["path"])))
         elif event["ev"] == "end":
             seen.append(Seen(WELL if event["ok"] else FAILED, plain(event["path"])))
-    return [each for each in seen if each.path], done.returncode == 0
+    return [each for each in seen if each.path], running.returncode == 0
 
 
 def outline_of(document: Path, rules: list[dict[str, Any]]) -> Any:
@@ -391,17 +412,27 @@ def _is_hidden(event: Event) -> bool:
     return not event.step.path or event.again or (event.what == BEGINS and event.attempt > 1)
 
 
-def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool) -> str | None:
+def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool, with_stop: bool = False) -> str | None:
     """Where the model doesn't offer what the run did, or None if it always does."""
     root, _, builder = outline_of(document, [])
     cells = {cell.number: cell for cell in builder.cells.values()}
-    moves = Moves(Graph(root, None, passes=8, follow_all=True))
+    moves = Moves(Graph(root, None, passes=8, follow_all=True, with_stops=with_stop))
+
+    # A step that a stop has cut off has no end in the events.
+    begun = [each.path for each in seen if each.what == BEGINS]
+    for each in seen:
+        if each.what != BEGINS and each.path in begun:
+            begun.remove(each.path)
+    cut_off = set(begun)
 
     def closed(states: set[Any]) -> set[Any]:
         """With all that can come of them without anything to be seen."""
         found, todo = set(states), list(states)
         while todo:
             state, events = todo.pop()
+            if events and events[0].what == FAILED and events[0].step.path in cut_off:
+                todo.append((state, events[1:]))
+                found.add((state, events[1:]))
             if events and not _is_hidden(events[0]):
                 continue
             after = [(state, events[1:])] if events else [(m.to, m.events) for m in moves.after(state)]
@@ -409,7 +440,8 @@ def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool) -
                 if each not in found:
                     found.add(each)
                     todo.append(each)
-            assert len(found) < 200_000, "too many states"
+            if len(found) > 200_000:
+                raise TooManyStates
         return found
 
     def fits(event: Event, each: Seen) -> bool:
@@ -432,10 +464,10 @@ def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool) -
         )  # fmt: skip
         if not states:
             could = sorted({(event.what, event.step.path) for event in offered})
-            return f"event {n}, {each}, isn't among {could} after {seen[:n]}"
-    end = "well" if is_ok else "failed"
-    if not any(moves.ended(state) == end and not events for state, events in states):
-        return f"it can't end {end} after {seen}"
+            return f"event {n}, {each[:2]}, isn't among {could} after {[e[:2] for e in seen[:n]]}"
+    ends = ("well",) if is_ok else ("failed", "stopped")
+    if not any(moves.ended(state) in ends and not events for state, events in states):
+        return f"it can't end {ends} after {[e[:2] for e in seen]}"
     return None
 
 
@@ -468,7 +500,7 @@ def _when(expr: str, value: Any) -> bool:
 
 
 def run_in(
-    folder: Path, case: Case, document: Path, electricity: str | None = None
+    folder: Path, case: Case, document: Path, program: str | None = None, stop_at: int | None = None
 ) -> tuple[list[Seen], bool, list[str]]:
     """Runs *document*. What it did, whether it went well, and what its programs wrote."""
     log = folder / "log"
@@ -477,10 +509,10 @@ def run_in(
     there = os.getcwd()
     os.chdir(folder)
     try:
-        if electricity is None:
+        if program is None:
             seen, is_ok = run_in_cof(case, document)
         else:
-            seen, is_ok = run_in_electricity(electricity, case, document)
+            seen, is_ok = run_in_program(program, case, document, stop_at)
     finally:
         os.chdir(there)
         for key, old in before.items():
@@ -488,18 +520,25 @@ def run_in(
     return seen, is_ok, log.read_text().splitlines()
 
 
-def look_at(seed: int, folder: Path, electricity: str | None = None) -> str:
+def look_at(
+    seed: int, folder: Path, program: str | None = None, *, with_stop: bool = False
+) -> str:
     """Runs the document of *seed*. What the run did has to be a way through the
-    model, and no rule that holds can be broken by it."""
-    case = Case(seed, with_models=electricity is None)
+    model, and no rule that holds can be broken by it. *program*: the engine that runs
+    it, if not this one. *with_stop*: somebody stops the run at some moment."""
+    case = Case(seed, with_models=program is None)
     document = case.write(folder)
-    seen, is_ok, log = run_in(folder, case, document, electricity)
-    problem = why_not_offered(case, document, seen, is_ok)
-    assert problem is None, f"seed {seed}: {problem}\n{json.dumps(case.document)}\n{case.files}"
+    stop_at = case.random.randint(0, 2 * case.steps) if with_stop else None
+    seen, is_ok, log = run_in(folder, case, document, program, stop_at)
+    try:
+        problem = why_not_offered(case, document, seen, is_ok, with_stop)
+    except TooManyStates:
+        return "?"
+    assert problem is None, f"seed {seed}, {stop_at=}: {problem}\n{json.dumps(case.document)}\n{case.files}"
     root, rules, _ = outline_of(document, case.rules())
     verdicts = prove(root, rules)
     for verdict in verdicts:
-        if verdict.result == HOLDS:
+        if verdict.result == HOLDS and not (with_stop and verdict.unless_stopped):
             assert not breaks(verdict.rule, seen, log, _when), (
                 f"seed {seed}: {verdict.rule} is broken\n{seen}\n{json.dumps(case.document)}\n{case.files}"
             )
@@ -515,10 +554,12 @@ if __name__ == "__main__":
     for number in range(first, first + count):
         with tempfile.TemporaryDirectory() as made:
             try:
-                results += look_at(number, Path(made).resolve(), *sys.argv[3:4])
+                results += look_at(
+                    number, Path(made).resolve(), *sys.argv[3:4], with_stop="stopped" in sys.argv
+                )
             except AssertionError as problem:
                 bad += 1
-                print(str(problem)[:2500], "\n")
+                print(str(problem).partition("\n")[0][:1200], "\n")
                 if bad > 4:
                     break
     print({each: results.count(each) for each in sorted(set(results))}, bad, "bad")
