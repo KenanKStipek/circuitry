@@ -1,6 +1,6 @@
 """Linear (linear.app) GraphQL tool plugin.
 
-Optional dep: ``requests``. Install with ``pip install circuitry-cof[linear]``.
+Optional dep: ``requests``. Its extra is ``linear``.
 
 Linear has no first-party Python SDK; this plugin issues GraphQL
 requests directly against ``api.linear.app/graphql``.
@@ -23,6 +23,7 @@ from typing import Any
 from ..cli.redaction import redact
 from ..core.output_limit import limited_requests
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool, _as_int, _of_kind, http_error_excerpt
 from .tool_params import Mode, Param, ToolParams
 
@@ -85,8 +86,7 @@ class LinearPlugin:
             import requests  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "linear: requests not installed. "
-                "Install with: pip install requests"
+                f"linear: requests not installed. {how_to_add('requests')}"
             ) from exc
 
         api_key = os.environ.get("LINEAR_API_KEY", "")

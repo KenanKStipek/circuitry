@@ -1,7 +1,6 @@
 """SurrealDB tool plugin via the official ``surrealdb`` SDK.
 
-Optional dep: ``surrealdb``. Install with
-``pip install circuitry-cof[surrealdb]``.
+Optional dep: ``surrealdb``. Its extra is ``surrealdb``.
 
 Auth: credentials are read from the environment ONLY — ``SURREAL_USER`` +
 ``SURREAL_PASS``, or a pre-issued JWT in ``SURREAL_TOKEN``. They are never
@@ -31,6 +30,7 @@ from urllib.parse import urlsplit
 from .. import http_conventions
 from ..curl_support import redact_host_url
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from ..surrealdb_sdk import (
     is_record_range,
     open_client,
@@ -53,11 +53,8 @@ def _load_sdk() -> Any:
     try:
         from surrealdb import Surreal  # type: ignore[import-not-found]
     except ImportError as exc:
-        # Rich renders `[...]` as console markup, so the extras form is
-        # spelled out rather than written as circuitry-cof[surrealdb].
         raise RuntimeError(
-            "surrealdb: surrealdb SDK not installed. "
-            "Install with: pip install surrealdb"
+            f"surrealdb: surrealdb SDK not installed. {how_to_add('surrealdb')}"
         ) from exc
     return Surreal
 
@@ -463,7 +460,8 @@ class SurrealDBPlugin:
                 ok=False,
                 missing=missing,
                 message=(
-                    "pip install surrealdb; export SURREAL_USER / SURREAL_PASS "
+                    ("" if _sdk_available() else f"{how_to_add('surrealdb')}; ")
+                    + "export SURREAL_USER / SURREAL_PASS "
                     "(or SURREAL_TOKEN); surreal start --user root --pass root"
                 ),
             )

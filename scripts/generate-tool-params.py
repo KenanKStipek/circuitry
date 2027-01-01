@@ -37,6 +37,7 @@ from circuitry.plugins.tool_params import (  # noqa: E402
     params_of,
     tools_by_group,
 )
+from circuitry.python_libraries import libraries_of, without_version  # noqa: E402
 
 #: The pages with a tool's table between two markers.
 PAGES = (DOCS / "orchestration-reference.md", *sorted((DOCS / "plugins").glob("*.md")))
@@ -67,8 +68,35 @@ How to read the tables:
 - A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters of `cel` and `ask` can't be a text: their row says so, and a text there is an error.
 - A template always gives a text. To pass a list or a mapping from another step, write `{from: <path>}`, such as `ids: {from: prime.names.value}`: [Params by reference](orchestration-reference.md#params-by-reference).
 - `cof check` compares every step with these tables, and a run does it before its first step: [what it says, and when](orchestration-reference.md#tool-params-checked).
-- A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
+- Some tools need a library that doesn't come with Circuitry: the text above the table names it. `cof doctor` says which tools are ready on your computer.
+
+## How to add a library
+
+A library has to be in the same environment as `cof`. Wherever `cof` tells you that one is missing, it also has the command for your computer: copy it, and run your document again. `cof info tool:<name>` has the command, too.
+
+By hand, it depends on how `cof` was installed. With `duckdb`, for example:
+
+| How `cof` was installed | How to add `duckdb` |
+| --- | --- |
+| With [our installer](../README.md#install-and-run), or with pipx | `pipx inject circuitry-cof duckdb` |
+| In an environment of your own, or from a checkout | `/path/to/that/python -m pip install duckdb` |
+| As a tool of uv | `uv tool install <what you installed cof from> --with duckdb` |
+
+- `pip install duckdb` alone puts the library somewhere else, where `cof` doesn't see it.
+- A name with brackets goes into quotes: `"psycopg[binary]"`.
+- You can name several libraries at once. This adds what most of the small tools need:
+
+  ```sh
+  pipx inject circuitry-cof {small}
+  ```
+
+- uv takes out everything that its command doesn't name, so name what you have added before as well, each with a `--with`. The command that `cof` shows does that. If it shows you two, run the first, and then ask `cof` again.
+- The tools `playwright` and `screenshot` also need a browser. The same Python gets it, once: `/path/to/that/python -m playwright install chromium`. `cof info tool:playwright` has the whole command.
 """
+
+
+#: Behind what a tool needs.
+HOW_TO_ADD = " ([how to add a library](#how-to-add-a-library))"
 
 
 def tools_json() -> str:
@@ -87,14 +115,15 @@ def tools_json() -> str:
 
 
 def tools_page() -> str:
-    parts = [INTRO]
+    small = " ".join(without_version(library) for library in libraries_of("tools"))
+    parts = [INTRO.replace("{small}", small)]
     for group, tools in tools_by_group().items():
         names = ", ".join(f"[`{name}`](#{name})" for name in tools)
         parts.append(f"## {group}\n\n{names}\n")
         for name, table in tools.items():
             page = f"plugins/{name}.md"
             more = f"[Its own page]({page}) has more." if (DOCS / page).exists() else ""
-            parts.append(tool_markdown(name, table, level=3, more=more))
+            parts.append(tool_markdown(name, table, level=3, more=more, where=HOW_TO_ADD))
     return "\n".join(parts)
 
 

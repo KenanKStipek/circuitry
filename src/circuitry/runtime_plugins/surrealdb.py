@@ -1,6 +1,6 @@
 """SurrealDB B-prime persistence runtime plugin.
 
-Optional dep: ``surrealdb``. Install with ``pip install circuitry-cof[surrealdb]``.
+Optional dep: ``surrealdb``. Its extra is ``surrealdb``.
 
 SurrealDB is schemaless and multi-model, so this plugin talks SurrealQL
 through the official SDK's ``query()`` method rather than DBAPI cursor
@@ -186,7 +186,6 @@ class SurrealdbPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:surrealdb"],
-                message="pip install surrealdb",
             )
         return CheckResult(ok=True, missing=[])
 

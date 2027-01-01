@@ -1,7 +1,6 @@
 """Kafka pub/sub runtime plugin.
 
-Optional dep: ``confluent-kafka``. Install with
-``pip install circuitry-cof[kafka]``.
+Optional dep: ``confluent-kafka``. Its extra is ``kafka``.
 
 Publishes JSON-encoded lifecycle events to the configured topic.
 

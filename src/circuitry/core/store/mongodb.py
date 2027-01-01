@@ -1,6 +1,6 @@
 """MongoDB state persistence backend.
 
-Optional dep: ``pymongo``. Install with ``pip install circuitry-cof[mongodb]``.
+Optional dep: ``pymongo``. Its extra is ``mongodb``.
 
 One document per run, ``_id = run_id``, in the configured database and
 collection. ``load_latest_state`` returns the most recent document for an
@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from ...python_libraries import how_to_add
 from ..saved_state import json_safe_default
 
 _REDACTED = "***REDACTED***"
@@ -180,8 +181,8 @@ class MongodbStatePersistence:
             from pymongo import MongoClient  # type: ignore[import-not-found]
         except ImportError as e:
             raise RuntimeError(
-                "pymongo is required for mongodb persistence. Install with: "
-                "pip install pymongo"
+                "pymongo is required for mongodb persistence. "
+                f"{how_to_add('pymongo')}"
             ) from e
 
         return MongoClient(self.uri)

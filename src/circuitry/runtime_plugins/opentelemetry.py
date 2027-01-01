@@ -15,7 +15,7 @@ duration is the effect's real wall time, not zero.
 Optional deps: ``opentelemetry-api`` and ``opentelemetry-sdk`` plus an
 exporter — defaults to OTLP HTTP if ``OTEL_EXPORTER_OTLP_ENDPOINT`` is
 set, else falls back to a console exporter (for local debugging).
-Install with ``pip install circuitry-cof[opentelemetry]``.
+Their extra is ``opentelemetry``.
 
 Configuration is honored via the standard OTEL_* env vars
 (``OTEL_EXPORTER_OTLP_ENDPOINT``, ``OTEL_SERVICE_NAME``, etc).
@@ -32,6 +32,7 @@ from datetime import datetime
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,8 @@ class OpentelemetryPlugin:
             except ImportError:
                 logger.warning(
                     "opentelemetry: OTLP exporter unavailable, falling back to "
-                    "console. Install opentelemetry-exporter-otlp-proto-http."
+                    "console. %s",
+                    how_to_add("opentelemetry-exporter-otlp-proto-http"),
                 )
                 exporter = ConsoleSpanExporter()
         else:

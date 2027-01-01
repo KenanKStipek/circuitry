@@ -1,6 +1,6 @@
 """Redis persistence runtime plugin.
 
-Optional dep: ``redis``. Install with ``pip install circuitry-cof[redis]``.
+Optional dep: ``redis``. Its extra is ``redis``.
 
 Stores the JSON-serialised snapshot at ``run:<run_id>`` with optional
 TTL.

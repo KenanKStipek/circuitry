@@ -24,7 +24,30 @@ How to read the tables:
 - A number, and `true` or `false`, can also be a text, as a template gives it: `limit: "{{input.limit}}"`. A few parameters of `cel` and `ask` can't be a text: their row says so, and a text there is an error.
 - A template always gives a text. To pass a list or a mapping from another step, write `{from: <path>}`, such as `ids: {from: prime.names.value}`: [Params by reference](orchestration-reference.md#params-by-reference).
 - `cof check` compares every step with these tables, and a run does it before its first step: [what it says, and when](orchestration-reference.md#tool-params-checked).
-- A tool with an extra needs more than Circuitry itself: the text above its table has the command that installs it. `cof doctor` says which tools are ready on your computer.
+- Some tools need a library that doesn't come with Circuitry: the text above the table names it. `cof doctor` says which tools are ready on your computer.
+
+## How to add a library
+
+A library has to be in the same environment as `cof`. Wherever `cof` tells you that one is missing, it also has the command for your computer: copy it, and run your document again. `cof info tool:<name>` has the command, too.
+
+By hand, it depends on how `cof` was installed. With `duckdb`, for example:
+
+| How `cof` was installed | How to add `duckdb` |
+| --- | --- |
+| With [our installer](../README.md#install-and-run), or with pipx | `pipx inject circuitry-cof duckdb` |
+| In an environment of your own, or from a checkout | `/path/to/that/python -m pip install duckdb` |
+| As a tool of uv | `uv tool install <what you installed cof from> --with duckdb` |
+
+- `pip install duckdb` alone puts the library somewhere else, where `cof` doesn't see it.
+- A name with brackets goes into quotes: `"psycopg[binary]"`.
+- You can name several libraries at once. This adds what most of the small tools need:
+
+  ```sh
+  pipx inject circuitry-cof dnspython python-whois pdfplumber lxml beautifulsoup4 psutil wikipedia-api feedparser requests trafilatura RestrictedPython
+  ```
+
+- uv takes out everything that its command doesn't name, so name what you have added before as well, each with a `--with`. The command that `cof` shows does that. If it shows you two, run the first, and then ask `cof` again.
+- The tools `playwright` and `screenshot` also need a browser. The same Python gets it, once: `/path/to/that/python -m playwright install chromium`. `cof info tool:playwright` has the whole command.
 
 ## Values and text
 
@@ -832,7 +855,7 @@ The server has to be in your config, under `runtime.plugins.mcp.servers`. Only `
 
 Evaluates restricted Python.
 
-Install it with `pip install "circuitry-cof[python_eval]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `RestrictedPython` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -959,7 +982,7 @@ Both `cof` and electricity run it.
 
 Drives a browser.
 
-Install it with `pip install "circuitry-cof[playwright]"`. Get the browser once with `playwright install chromium`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `playwright` ([how to add a library](#how-to-add-a-library)). It also needs a browser, which you get once. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -991,7 +1014,7 @@ Install it with `pip install "circuitry-cof[playwright]"`. Get the browser once 
 
 Reads an RSS or Atom feed.
 
-Install it with `pip install "circuitry-cof[rss]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `feedparser` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -1011,7 +1034,7 @@ Install it with `pip install "circuitry-cof[rss]"`. Only `cof` runs it: electric
 
 Takes a picture of a web page.
 
-Install it with `pip install "circuitry-cof[screenshot]"`. Get the browser once with `playwright install chromium`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `playwright` ([how to add a library](#how-to-add-a-library)). It also needs a browser, which you get once. Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -1057,7 +1080,7 @@ It runs the program `curl`, which has to be on your computer. Only `cof` runs it
 
 Reads the main text of a web page.
 
-Install it with `pip install "circuitry-cof[web_fetch]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the libraries `requests` and `trafilatura` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1115,7 +1138,7 @@ It runs the program `curl`, which has to be on your computer. `brave`, `tavily` 
 
 Posts to a webhook.
 
-Install it with `pip install "circuitry-cof[webhook]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `requests` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -1143,7 +1166,7 @@ Install it with `pip install "circuitry-cof[webhook]"`. Only `cof` runs it: elec
 
 Reads a Wikipedia article.
 
-Install it with `pip install "circuitry-cof[wikipedia]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `wikipedia-api` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1197,7 +1220,7 @@ It runs the program `yt-dlp`, which has to be on your computer. Both `cof` and e
 
 Posts to Discord.
 
-Install it with `pip install "circuitry-cof[discord]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `discord.py` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -1255,7 +1278,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 Reads and writes Google Calendar.
 
-Install it with `pip install "circuitry-cof[gcalendar]"`. It reads `GOOGLE_APPLICATION_CREDENTIALS` from the environment. The variable has the path of the key file of a Google service account, and the calendar has to be shared with that account. Only `cof` runs it: electricity doesn't have it yet.
+It needs the libraries `google-api-python-client` and `google-auth` ([how to add a library](#how-to-add-a-library)). It reads `GOOGLE_APPLICATION_CREDENTIALS` from the environment. The variable has the path of the key file of a Google service account, and the calendar has to be shared with that account. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1291,7 +1314,7 @@ Install it with `pip install "circuitry-cof[gcalendar]"`. It reads `GOOGLE_APPLI
 
 Reads and writes Google Drive.
 
-Install it with `pip install "circuitry-cof[gdrive]"`. It reads `GOOGLE_APPLICATION_CREDENTIALS` from the environment. The variable has the path of the key file of a Google service account, and the files have to be shared with that account. Only `cof` runs it: electricity doesn't have it yet.
+It needs the libraries `google-api-python-client` and `google-auth` ([how to add a library](#how-to-add-a-library)). It reads `GOOGLE_APPLICATION_CREDENTIALS` from the environment. The variable has the path of the key file of a Google service account, and the files have to be shared with that account. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1325,7 +1348,7 @@ Install it with `pip install "circuitry-cof[gdrive]"`. It reads `GOOGLE_APPLICAT
 
 Uses GitHub's API.
 
-Install it with `pip install "circuitry-cof[github]"`. It reads `GITHUB_TOKEN` from the environment. Without the key you can still read public repositories, but not often. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `PyGithub` ([how to add a library](#how-to-add-a-library)). It reads `GITHUB_TOKEN` from the environment. Without the key you can still read public repositories, but not often. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1360,7 +1383,7 @@ Install it with `pip install "circuitry-cof[github]"`. It reads `GITHUB_TOKEN` f
 
 Reads and writes Jira.
 
-Install it with `pip install "circuitry-cof[jira]"`. It reads `JIRA_URL`, `JIRA_USER` and `JIRA_TOKEN` from the environment. These are the address of your site (`https://acme.atlassian.net`), your email address, and a token that Atlassian gives you. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `atlassian-python-api` ([how to add a library](#how-to-add-a-library)). It reads `JIRA_URL`, `JIRA_USER` and `JIRA_TOKEN` from the environment. These are the address of your site (`https://acme.atlassian.net`), your email address, and a token that Atlassian gives you. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1394,7 +1417,7 @@ Install it with `pip install "circuitry-cof[jira]"`. It reads `JIRA_URL`, `JIRA_
 
 Reads and writes Linear.
 
-Install it with `pip install "circuitry-cof[linear]"`. It reads `LINEAR_API_KEY` from the environment. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `requests` ([how to add a library](#how-to-add-a-library)). It reads `LINEAR_API_KEY` from the environment. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1425,7 +1448,7 @@ Install it with `pip install "circuitry-cof[linear]"`. It reads `LINEAR_API_KEY`
 
 Reads and writes Notion.
 
-Install it with `pip install "circuitry-cof[notion]"`. It reads `NOTION_TOKEN` from the environment. The key is from an integration of yours, and the database has to be shared with it. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/notion.md) has more.
+It needs the library `notion-client` ([how to add a library](#how-to-add-a-library)). It reads `NOTION_TOKEN` from the environment. The key is from an integration of yours, and the database has to be shared with it. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/notion.md) has more.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1468,7 +1491,7 @@ In `create_page`, `data_source_id` or `parent_id` has to be there. The first one
 
 Posts to Slack.
 
-Install it with `pip install "circuitry-cof[slack]"`. It reads `SLACK_BOT_TOKEN` from the environment. The key belongs to an app of yours in Slack, which has to be in the channel. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `slack-sdk` ([how to add a library](#how-to-add-a-library)). It reads `SLACK_BOT_TOKEN` from the environment. The key belongs to an app of yours in Slack, which has to be in the channel. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1502,7 +1525,7 @@ Install it with `pip install "circuitry-cof[slack]"`. It reads `SLACK_BOT_TOKEN`
 
 The old name of `sql` with `kind: postgres`. It goes on working.
 
-It reads `DATABASE_URL` from the environment. Install the driver with `pip install "psycopg[binary]"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/postgres.md) has more.
+It needs the library `psycopg[binary]` ([how to add a library](#how-to-add-a-library)). It reads `DATABASE_URL` from the environment. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/postgres.md) has more.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1532,7 +1555,7 @@ It reads `DATABASE_URL` from the environment. Install the driver with `pip insta
 
 Lists, gets and puts objects in S3.
 
-Install it with `pip install "circuitry-cof[s3-tool]"`. It logs in as the `aws` command does: with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or with your AWS profile. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `boto3` ([how to add a library](#how-to-add-a-library)). It logs in as the `aws` command does: with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or with your AWS profile. Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1569,7 +1592,7 @@ In `put`, exactly one of `content` or `path` has to be there.
 
 Runs SQL on a database.
 
-Install it with `pip install "circuitry-cof[sql]"`. It reads `DATABASE_URL`, `MYSQL_URL`, `MSSQL_URL` and `CLICKHOUSE_URL` from the environment. `sqlite` needs nothing at all. Each other kind needs a driver of its own, and `cof check` has the command for just that one. A server also needs its address in the environment. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/sql.md) has more.
+`postgres` needs `psycopg[binary]`, `duckdb` needs `duckdb`, `mysql` needs `mysql-connector-python`, `mssql` needs `mssql-python` and `clickhouse` needs `clickhouse-connect` ([how to add a library](#how-to-add-a-library)). It reads `DATABASE_URL`, `MYSQL_URL`, `MSSQL_URL` and `CLICKHOUSE_URL` from the environment. `sqlite` needs nothing at all. Each other kind needs a driver of its own, and `cof check` has the command for just that one. A server also needs its address in the environment. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/sql.md) has more.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1608,7 +1631,7 @@ Install it with `pip install "circuitry-cof[sql]"`. It reads `DATABASE_URL`, `MY
 
 Queries SurrealDB.
 
-Install it with `pip install "circuitry-cof[surrealdb]"`. It reads `SURREAL_USER` and `SURREAL_PASS` from the environment. In place of the two you can set `SURREAL_TOKEN`. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/surrealdb.md) has more.
+It needs the library `surrealdb` ([how to add a library](#how-to-add-a-library)). It reads `SURREAL_USER` and `SURREAL_PASS` from the environment. In place of the two you can set `SURREAL_TOKEN`. Only `cof` runs it: electricity doesn't have it yet. [Its own page](plugins/surrealdb.md) has more.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1740,7 +1763,7 @@ Only the first one of `filter_complex` and `vf_drawtext` that is there counts.
 
 Picks parts out of HTML.
 
-Install it with `pip install "circuitry-cof[html_extract]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the libraries `beautifulsoup4` and `lxml` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1862,7 +1885,7 @@ It runs the program `pandoc`, which has to be on your computer. Both `cof` and e
 
 Reads the text of a PDF.
 
-Install it with `pip install "circuitry-cof[pdf_extract]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `pdfplumber` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1911,7 +1934,7 @@ It runs `weasyprint` or `wkhtmltopdf`: the first one that is on your computer. B
 
 Reads and queries XML.
 
-Install it with `pip install "circuitry-cof[xml]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `lxml` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -1946,7 +1969,7 @@ Install it with `pip install "circuitry-cof[xml]"`. Only `cof` runs it: electric
 
 Turns text into vectors.
 
-Install it with `pip install "circuitry-cof[embed]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `sentence-transformers` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -1967,7 +1990,7 @@ Install it with `pip install "circuitry-cof[embed]"`. Only `cof` runs it: electr
 
 Orders texts by how well they answer.
 
-Install it with `pip install "circuitry-cof[rerank]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `sentence-transformers` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -2022,7 +2045,7 @@ Exactly one of `state` or `state_file` has to be there.
 
 Searches by meaning.
 
-Install it with `pip install "circuitry-cof[vector_search]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `chromadb` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | `mode` | What it does |
 | --- | --- |
@@ -2069,7 +2092,7 @@ In `delete`, `ids_to_delete` or `where` has to be there, or both.
 
 Looks up a name.
 
-Install it with `pip install "circuitry-cof[dns]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `dnspython` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -2198,7 +2221,7 @@ Only `cof` runs it: electricity doesn't have it yet.
 
 Lists the running processes.
 
-Install it with `pip install "circuitry-cof[psutil]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `psutil` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -2219,7 +2242,7 @@ Install it with `pip install "circuitry-cof[psutil]"`. Only `cof` runs it: elect
 
 Describes the machine.
 
-Install it with `pip install "circuitry-cof[psutil]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `psutil` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |
@@ -2259,7 +2282,7 @@ It runs `traceroute` or `tracert`: the first one that is on your computer. Both 
 
 Looks up who owns a domain.
 
-Install it with `pip install "circuitry-cof[whois]"`. Only `cof` runs it: electricity doesn't have it yet.
+It needs the library `python-whois` ([how to add a library](#how-to-add-a-library)). Only `cof` runs it: electricity doesn't have it yet.
 
 | Parameter | Value | Without it | What it does |
 | --- | --- | --- | --- |

@@ -1,7 +1,6 @@
 """Google Firestore persistence runtime plugin.
 
-Optional dep: ``google-cloud-firestore``. Install with
-``pip install circuitry-cof[firestore]``.
+Optional dep: ``google-cloud-firestore``. Its extra is ``firestore``.
 
 Stores one document per run at ``<collection>/<run_id>``. Auth via
 ``GOOGLE_APPLICATION_CREDENTIALS`` (service account) or the standard

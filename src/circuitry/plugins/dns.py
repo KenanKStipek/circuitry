@@ -1,6 +1,6 @@
 """DNS lookup tool plugin via dnspython.
 
-Optional dep: ``dnspython``. Install with ``pip install circuitry-cof[dns]``.
+Optional dep: ``dnspython``. Its extra is ``dns``.
 
 Returns ``value`` = list of records as strings (preserving native
 representation: A → IPv4, MX → "10 mail.example.com", etc.).
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import WRITTEN_AS_TEXT, Param, ToolParams
 
@@ -54,8 +55,7 @@ class DnsPlugin:
             import dns.resolver  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "dns: dnspython not installed. "
-                "Install with: pip install dnspython"
+                f"dns: dnspython not installed. {how_to_add('dnspython')}"
             ) from exc
 
         domain = params.get("domain")
@@ -107,6 +107,5 @@ class DnsPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:dnspython"],
-                message="pip install dnspython",
             )
         return CheckResult(ok=True, missing=[])

@@ -4663,7 +4663,7 @@
       "about": "Drives a browser.",
       "electricity": false,
       "extra": "playwright",
-      "setup": "Get the browser once with `playwright install chromium`.",
+      "setup": "It also needs a browser, which you get once.",
       "mode_param": "mode",
       "modes": [
         {
@@ -4795,7 +4795,7 @@
       "keys": [
         "DATABASE_URL"
       ],
-      "setup": "Install the driver with `pip install \"psycopg[binary]\"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
+      "setup": "In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",
       "mode_param": "mode",
       "modes": [
         {
@@ -5439,7 +5439,7 @@
       "about": "Takes a picture of a web page.",
       "electricity": false,
       "extra": "screenshot",
-      "setup": "Get the browser once with `playwright install chromium`.",
+      "setup": "It also needs a browser, which you get once.",
       "params": [
         {
           "name": "url",

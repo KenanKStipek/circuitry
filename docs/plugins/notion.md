@@ -1,7 +1,9 @@
 # `notion` tool plugin: read and add rows in Notion
 
+It needs the library `notion-client`: `cof info tool:notion` has the command that
+adds it to your `cof`.
+
 ```bash
-pip install "circuitry-cof[notion]"
 export NOTION_TOKEN=...   # an integration's token, from https://www.notion.so/my-integrations
 ```
 

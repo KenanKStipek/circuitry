@@ -1,7 +1,6 @@
 """Sandboxed Python evaluation tool plugin via RestrictedPython.
 
-Optional dep: ``RestrictedPython``. Install with
-``pip install circuitry-cof[python_eval]``.
+Optional dep: ``RestrictedPython``. Its extra is ``python_eval``.
 
 Runs a small Python expression or statement block under
 RestrictedPython's compile_restricted, with a curated builtins map and
@@ -96,6 +95,7 @@ from ..core.cancellation import (
     process_token,
 )
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import Mode, Param, ToolParams
 
@@ -326,8 +326,8 @@ def _run_sandboxed_inner(
             result_conn,
             "error",
             RuntimeError(
-                "python_eval: RestrictedPython not installed. "
-                f"Install with: pip install RestrictedPython ({exc})"
+                f"python_eval: RestrictedPython not installed ({exc}). "
+                f"{how_to_add('RestrictedPython')}"
             ),
         )
         return
@@ -436,8 +436,7 @@ class PythonEvalPlugin:
             import RestrictedPython  # noqa: F401  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "python_eval: RestrictedPython not installed. "
-                "Install with: pip install RestrictedPython"
+                f"python_eval: RestrictedPython not installed. {how_to_add('RestrictedPython')}"
             ) from exc
         if _FORK_CONTEXT is None:
             raise RuntimeError(
@@ -528,6 +527,5 @@ class PythonEvalPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:RestrictedPython"],
-                message="pip install RestrictedPython",
             )
         return CheckResult(ok=True, missing=[])

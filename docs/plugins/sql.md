@@ -4,14 +4,14 @@ Runs SQL on a database, and gives you the rows. `kind` says which database it is
 
 | `kind` | The database | Where it is | The driver |
 | --- | --- | --- | --- |
-| [`postgres`](#postgres) | Postgres, and CockroachDB | `DATABASE_URL`, or `PGHOST` and the others | `pip install "psycopg[binary]"` |
+| [`postgres`](#postgres) | Postgres, and CockroachDB | `DATABASE_URL`, or `PGHOST` and the others | `psycopg[binary]` |
 | [`sqlite`](#sqlite) | SQLite, a database in one file | `path` | none |
-| [`duckdb`](#duckdb) | DuckDB, in one file, or questions about files of other kinds | `path`, or nothing | `pip install "duckdb"` |
-| [`mysql`](#mysql) | MySQL, and MariaDB | `MYSQL_URL`, or `MYSQL_HOST` and the others | `pip install "mysql-connector-python"` |
-| [`mssql`](#mssql) | Microsoft SQL Server | `MSSQL_URL` | `pip install "mssql-python"` |
-| [`clickhouse`](#clickhouse) | ClickHouse | `CLICKHOUSE_URL`, or `CLICKHOUSE_HOST` and the others | `pip install "clickhouse-connect"` |
+| [`duckdb`](#duckdb) | DuckDB, in one file, or questions about files of other kinds | `path`, or nothing | `duckdb` |
+| [`mysql`](#mysql) | MySQL, and MariaDB | `MYSQL_URL`, or `MYSQL_HOST` and the others | `mysql-connector-python` |
+| [`mssql`](#mssql) | Microsoft SQL Server | `MSSQL_URL` | `mssql-python` |
+| [`clickhouse`](#clickhouse) | ClickHouse | `CLICKHOUSE_URL`, or `CLICKHOUSE_HOST` and the others | `clickhouse-connect` |
 
-Each driver is only loaded by a step that needs it. `pip install "circuitry-cof[sql]"` installs all of them. `cof doctor` says which kinds are ready on your computer, and `cof check` and a run look for what the kinds in the document need before the first step.
+Each driver is only loaded by a step that needs it. [How to add a library](../tools.md#how-to-add-a-library) has the command, and `cof info tool:sql` has it for each of them, and for all at once. `cof doctor` says which kinds are ready on your computer, and `cof check` and a run look for what the kinds in the document need before the first step.
 
 ```yaml
 - type: tool
@@ -181,8 +181,9 @@ What can never work is an error before anything is sent: a value in quotes, two 
 
 ## postgres
 
+The driver is the library [`psycopg[binary]`](../tools.md#how-to-add-a-library).
+
 ```bash
-pip install "psycopg[binary]"
 export DATABASE_URL="postgresql://ada:...@db.example.com/shop"
 ```
 
@@ -208,9 +209,7 @@ Nothing to install, and nothing to set: `path` is the file. A path that isn't ab
 
 ## duckdb
 
-```bash
-pip install duckdb
-```
+The driver is the library [`duckdb`](../tools.md#how-to-add-a-library).
 
 `path` is the file of the database. Without `path`, DuckDB works in memory, for a question about files of other kinds:
 
@@ -232,8 +231,9 @@ pip install duckdb
 
 ## mysql
 
+The driver is the library [`mysql-connector-python`](../tools.md#how-to-add-a-library).
+
 ```bash
-pip install mysql-connector-python
 export MYSQL_URL="mysql://ada:...@db.example.com/shop"
 ```
 
@@ -249,8 +249,9 @@ For MariaDB, too. In place of `MYSQL_URL` you can set `MYSQL_HOST`, `MYSQL_PORT`
 
 ## mssql
 
+The driver is the library [`mssql-python`](../tools.md#how-to-add-a-library).
+
 ```bash
-pip install mssql-python
 export MSSQL_URL="mssql://ada:...@db.example.com/shop"
 ```
 
@@ -263,8 +264,9 @@ The driver brings Microsoft's ODBC driver along. On a small Linux, such as a con
 
 ## clickhouse
 
+The driver is the library [`clickhouse-connect`](../tools.md#how-to-add-a-library).
+
 ```bash
-pip install clickhouse-connect
 export CLICKHOUSE_URL="https://ada:...@db.example.com:8443/shop"
 ```
 

@@ -1,7 +1,6 @@
 """HTML extraction tool plugin via BeautifulSoup4 + lxml.
 
-Optional deps: ``beautifulsoup4`` and ``lxml``. Install with
-``pip install circuitry-cof[html_extract]``.
+Optional deps: ``beautifulsoup4`` and ``lxml``. Their extra is ``html_extract``.
 
 Returns ``value`` = list of strings (one per matched node).
 """
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool, _as_int
 from .tool_params import Mode, Param, ToolParams
 
@@ -63,8 +63,7 @@ class HtmlExtractPlugin:
             from bs4.element import Tag  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "html_extract: beautifulsoup4 not installed. "
-                "Install with: pip install beautifulsoup4 lxml"
+                f"html_extract: beautifulsoup4 not installed. {how_to_add('beautifulsoup4', 'lxml')}"
             ) from exc
 
         text = params.get("input")
@@ -120,6 +119,6 @@ class HtmlExtractPlugin:
             return CheckResult(
                 ok=False,
                 missing=missing,
-                message="pip install beautifulsoup4 lxml",
+                message=how_to_add("beautifulsoup4", "lxml"),
             )
         return CheckResult(ok=True, missing=[])

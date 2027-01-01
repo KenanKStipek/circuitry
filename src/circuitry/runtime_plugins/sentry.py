@@ -5,8 +5,7 @@ Captures exceptions on run failure as Sentry events with the run's
 breadcrumbs so the failure event includes the trail of completed
 effects leading up to the error.
 
-Optional dep: ``sentry-sdk``. Install with
-``pip install circuitry-cof[sentry]``.
+Optional dep: ``sentry-sdk``. Its extra is ``sentry``.
 
 Auth: ``SENTRY_DSN`` env var (or ``runtime_plugins.sentry.dsn``).
 """

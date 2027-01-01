@@ -1,6 +1,6 @@
 """Discord tool plugin via discord.py's SyncWebhook.
 
-Optional dep: ``discord.py``. Install with ``pip install circuitry-cof[discord]``.
+Optional dep: ``discord.py``. Its extra is ``discord``.
 
 The synchronous webhook interface is the simplest non-bot integration —
 it doesn't require maintaining a running gateway connection. For full
@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult, _as_bool
 from .tool_params import Param, ToolParams
 
@@ -93,8 +94,7 @@ class DiscordPlugin:
             import discord  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "discord: discord.py not installed. "
-                "Install with: pip install discord.py"
+                f"discord: discord.py not installed. {how_to_add('discord.py')}"
             ) from exc
 
         url = params.get("webhook_url")
@@ -132,6 +132,5 @@ class DiscordPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:discord.py"],
-                message="pip install discord.py",
             )
         return CheckResult(ok=True, missing=[])

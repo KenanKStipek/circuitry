@@ -19,10 +19,9 @@ orchestration's own `runtime:` block, subject to the trust rules in
 }
 ```
 
-Most need an optional dependency; install it with the plugin's own extra,
-e.g. `pip install circuitry-cof[postgres]`. A missing dependency is a
-`library:<dep>` preflight failure naming the install command, the same as
-any other optional plugin. Two plugins — `jsonl-file` and `sqlite` — need
+Most need an optional dependency, such as `psycopg2-binary` for `postgres`. A
+missing dependency is a `library:<dep>` preflight failure with the command that
+adds it to your `cof`, the same as for a tool: [how to add a library](tools.md#how-to-add-a-library). Two plugins — `jsonl-file` and `sqlite` — need
 nothing beyond the standard library and are the easiest way to try
 persistence without installing anything.
 
@@ -109,8 +108,8 @@ All seven SQL plugins (`postgres`, `mysql`, `mssql`, `cockroachdb`, `duckdb`,
 Persists each run as one `runs` row plus one `effects` row per effect,
 mirroring the SQL B-prime schema above but written through SurrealQL via
 the official `surrealdb` SDK rather than a DBAPI cursor — the same
-driver-model split as `clickhouse`. It shares the `surrealdb` extra
-(`pip install circuitry-cof[surrealdb]`) with the `circuitry.plugins.surrealdb`
+driver-model split as `clickhouse`. It shares the library
+`surrealdb` with the `circuitry.plugins.surrealdb`
 *tool* plugin.
 
 ### Schema

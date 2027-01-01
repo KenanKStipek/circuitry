@@ -4,7 +4,7 @@ Pushes JSON-encoded lifecycle events to Loki's HTTP push endpoint at
 ``/loki/api/v1/push``. Each event becomes a log line tagged with
 ``run_id`` and ``event`` labels.
 
-Optional dep: ``requests``. Install with ``pip install circuitry-cof[loki]``.
+Optional dep: ``requests``. Its extra is ``loki``.
 
 Required:
   - ``LOKI_URL`` env or ``runtime_plugins.loki.url`` (e.g.

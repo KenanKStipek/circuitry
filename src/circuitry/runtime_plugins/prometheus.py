@@ -18,8 +18,7 @@ Metrics emitted:
   - Counter ``circuitry_reports_total{level="info|warning"}``.
   - Histogram ``circuitry_tokens_sent`` / ``circuitry_tokens_received``.
 
-Optional dep: ``prometheus-client``. Install with
-``pip install circuitry-cof[prometheus]``.
+Optional dep: ``prometheus-client``. Its extra is ``prometheus``.
 """
 
 from __future__ import annotations

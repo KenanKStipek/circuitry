@@ -11,6 +11,7 @@ from ..core.finding import Finding
 from ..core.json_load import DuplicateKeyError as JsonDuplicateKeyError
 from ..core.json_load import load_json
 from ..core.yaml_load import DuplicateKeyError, load_yaml
+from ..python_libraries import how_to_add
 
 try:
     from toon_format import decode as _toon_decode
@@ -69,7 +70,7 @@ def load_orchestration_file(
         if _toon_decode is None:
             raise ImportError(
                 "The 'toon-format' package is required to load .toon files. "
-                "Install it with: pip install 'circuitry-cof[toon]'"
+                f"{how_to_add('toon-format')}"
             )
         data = _toon_decode(raw)
     else:
@@ -94,7 +95,7 @@ def serialize_orchestration(data: dict[str, Any], fmt: str) -> str:
         if _toon_encode is None:
             raise ImportError(
                 "The 'toon-format' package is required to serialize to TOON. "
-                "Install it with: pip install 'circuitry-cof[toon]'"
+                f"{how_to_add('toon-format')}"
             )
         return _toon_encode(data)
     raise ValueError(f"Unsupported output format: {fmt!r}. Supported: yaml, json, toon")

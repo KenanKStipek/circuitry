@@ -1,6 +1,6 @@
 """NATS pub/sub runtime plugin via nats-py.
 
-Optional dep: ``nats-py``. Install with ``pip install circuitry-cof[nats]``.
+Optional dep: ``nats-py``. Its extra is ``nats``.
 
 NATS uses an asynchronous client API. To keep the pub/sub base class
 synchronous, this plugin runs an event loop on a dedicated thread for

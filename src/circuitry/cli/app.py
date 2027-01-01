@@ -3038,7 +3038,7 @@ def _print_tool(name: str, *, json_out: bool) -> None:
 
     from ..core.document_check import only_close_name
     from ..plugins.factory import PLUGIN_REGISTRY
-    from ..plugins.tool_page import tool_json, tool_markdown
+    from ..plugins.tool_page import adding, tool_json, tool_markdown
     from ..plugins.tool_params import params_of
 
     tool = name.strip().lower()
@@ -3053,6 +3053,9 @@ def _print_tool(name: str, *, json_out: bool) -> None:
         console.print_json(json.dumps({"name": tool, **tool_json(table)}, ensure_ascii=False))
         return
     console.print(Markdown(tool_markdown(tool, table)))
+    for line in adding(table):
+        # Not in the page, which would break a long command in two.
+        console.print(line, markup=False, highlight=False, soft_wrap=True)
 
 
 def _detect_backends(cfg: CircuitryConfig) -> set[str]:
@@ -4001,18 +4004,18 @@ def mcp_cmd():
     _mcp_main()
 
 
-@app.command("tui", help="Launch the terminal UI (requires the 'tui' extra).")
+@app.command("tui", help="Launch the terminal UI (needs the library textual).")
 def tui_cmd():
     """
     Open the Textual UI unconditionally, even when stdout is not a terminal.
 
     A bare `cof` opens the same UI automatically when stdin and stdout are
-    both terminals and the extra is installed; this command forces it.
+    both terminals and the library textual is installed; this command forces it.
     """
-    from ..tui import MISSING_EXTRA_MESSAGE, run_tui, textual_available
+    from ..tui import how_to_get_textual, run_tui, textual_available
 
     if not textual_available():
-        console.print(MISSING_EXTRA_MESSAGE, markup=False, highlight=False)
+        console.print(how_to_get_textual(), markup=False, highlight=False, soft_wrap=True)
         raise typer.Exit(1)
     run_tui()
 

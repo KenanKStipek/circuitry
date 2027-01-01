@@ -1,7 +1,6 @@
 """Wikipedia article fetch tool plugin via wikipedia-api.
 
-Optional dep: ``wikipedia-api``. Install with
-``pip install circuitry-cof[wikipedia]``.
+Optional dep: ``wikipedia-api``. Its extra is ``wikipedia``.
 
 The effect's ``timeout_seconds`` is forwarded to the underlying ``httpx``
 client as its per-request timeout (its own default is 10s) — it bounds
@@ -24,6 +23,7 @@ from typing import Any
 
 from ..core.output_limit import held_to_limit
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from .base import ToolResult
 from .tool_params import WRITTEN_AS_TEXT, Mode, Param, ToolParams
 
@@ -80,8 +80,7 @@ class WikipediaPlugin:
             import wikipediaapi  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "wikipedia: wikipedia-api not installed. "
-                "Install with: pip install wikipedia-api"
+                f"wikipedia: wikipedia-api not installed. {how_to_add('wikipedia-api')}"
             ) from exc
 
         title = params.get("title")
@@ -129,6 +128,5 @@ class WikipediaPlugin:
             return CheckResult(
                 ok=False,
                 missing=["library:wikipedia-api"],
-                message="pip install wikipedia-api",
             )
         return CheckResult(ok=True, missing=[])
