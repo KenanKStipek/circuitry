@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -842,6 +843,17 @@ def test_a_step_with_too_many_rows_fails_and_isnt_tried_again(
     assert step["meta"]["error"].endswith("raise the limit with params.max_output_mb.")
     assert calls == [1]
     assert execute({**SHOP, "sql": "SELECT count(*) AS n FROM o"}).value == [{"n": 2}]
+
+
+def test_execute_counts_the_rows_and_doesnt_keep_them(shop: Path) -> None:
+    sql = "WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a WHERE n < 2000) SELECT printf('%.*c', 10000, 'x') FROM a"
+    tracemalloc.start()
+    try:
+        assert execute({**SHOP, "mode": "execute", "sql": sql}).value == 2000
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert most < 2_000_000, "the rows have 20 MB"
 
 
 # DuckDB

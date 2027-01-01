@@ -76,10 +76,16 @@ class Session(ABC):
     #: What the rows of the whole step may have, as JSON text, and what they have so far.
     limit: OutputLimit | None = None
     _brought_back = 0
+    #: False for ``mode: execute``, which only says how many there are.
+    wants_rows = True
 
     def rows_of(self, columns: list[str], rows: Iterable[Any]) -> list[dict[str, Any]]:
         """*rows*, each of them by the names of its *columns*. Ends with the one that goes
-        over the limit, so hand them over as they come."""
+        over the limit, so hand them over as they come. Without :attr:`wants_rows`, as
+        many that have nothing in them."""
+        if not self.wants_rows:
+            nothing: dict[str, Any] = {}
+            return [nothing for _ in rows]
         return [self.counted(row) for row in named(columns, rows)]
 
     def counted(self, row: dict[str, Any]) -> dict[str, Any]:
@@ -301,7 +307,8 @@ def run_job(
         session = connect()
     except Exception as exc:
         return failed(cannot_connect(tool) + " ({}).", exc, retryable=True)
-    if has_limit and job.mode != "execute":  # Which brings no rows back.
+    session.wants_rows = job.mode != "execute"
+    if has_limit and session.wants_rows:
         session.limit = step_output_limit()
     try:
         with session.transaction():

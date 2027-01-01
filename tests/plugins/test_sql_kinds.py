@@ -649,6 +649,27 @@ def test_an_error_after_the_first_result_of_sql_server_is_one(database: Database
     assert database.ask(f"SELECT count(*) AS n FROM {table}") == 4
 
 
+def test_a_procedure_writes_first_and_then_gives_rows(database: Database, table: str) -> None:
+    """On SQL Server, a statement that only says how many rows it changed has a result, too."""
+    if database.here.kind not in ("mssql", "mysql"):
+        pytest.skip("no procedure gives rows there")
+    add, ask = f"INSERT INTO {table} (id) VALUES (1), (2)", f"SELECT id FROM {table} ORDER BY id"
+    body, call = (f"AS {add} {ask}", "EXEC {}") if database.here.kind == "mssql" else (f"() BEGIN {add}; {ask}; END", "CALL {}()")
+    made = database.run(f"CREATE PROCEDURE {table}_p {body}", mode="execute")
+    assert made.ok, made.stderr
+    try:
+        sql = call.format(f"{table}_p")
+        result = database.run(sql)
+        assert result.value == [{"id": 1}, {"id": 2}], result.stderr
+        assert (result.raw["rowcount"], result.raw["columns"]) == (2, ["id"])
+        twice = database.run(mode="transaction", statements=[{"sql": f"DELETE FROM {table}"}, {"sql": sql}])
+        assert twice.value == [[], [{"id": 1}, {"id": 2}]], twice.stderr
+        assert database.run(f"DELETE FROM {table}", mode="execute").ok
+        assert database.run(sql, mode="execute").value == 2
+    finally:
+        database.run(f"DROP PROCEDURE {table}_p", mode="execute")
+
+
 @pytest.mark.parametrize("what", ["slow", "endless"])
 def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database, what: str) -> None:
     """The token of the run says so, as after a signal."""

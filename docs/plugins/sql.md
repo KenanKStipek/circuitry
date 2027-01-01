@@ -257,7 +257,7 @@ export MSSQL_URL="mssql://ada:...@db.example.com/shop"
 The driver brings Microsoft's ODBC driver along. On a small Linux, such as a container, that one needs three libraries: `apt-get install libltdl7 libkrb5-3 libgssapi-krb5-2` on Debian and Ubuntu. `MSSQL_URL` can also be in Microsoft's own form, `Server=db.example.com,1433;Database=shop;UID=ada;PWD=...;`.
 
 - **There is no `read_only`**, as SQL Server has nothing that makes sure of it. Use a login that may only read (its role is `db_datareader`).
-- **One `sql` can hold several statements there.** SQL Server needs nothing between them, so the tool can't count them: `SELECT 1 DROP TABLE orders` is two. It refuses a `;` between two, and `COMMIT`, `ROLLBACK`, `BEGIN TRANSACTION` and `SAVE TRANSACTION` anywhere in the text. A column with such a name goes into brackets: `[commit]`. An error in any of them fails the step, and nothing of it counts. The rows are those of the first one.
+- **One `sql` can hold several statements there.** SQL Server needs nothing between them, so the tool can't count them: `SELECT 1 DROP TABLE orders` is two. It refuses a `;` between two, and `COMMIT`, `ROLLBACK`, `BEGIN TRANSACTION` and `SAVE TRANSACTION` anywhere in the text. A column with such a name goes into brackets: `[commit]`. An error in any of them fails the step, and nothing of it counts. The rows are those of the first one that gives any, so a procedure can write first and then give you what it has written. With `execute`, the number is that of the first one.
 - A certificate that the server has made itself is refused. `TrustServerCertificate=yes` in the address, or after the `?` of a URL, accepts it.
 - To get JSON out of a table, `FOR JSON` gives it as a text.
 

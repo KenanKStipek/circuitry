@@ -74,15 +74,18 @@ class _Session(Session):
         try:
             with interrupted_in_time(cursor.cancel, self._deadline):
                 cursor.execute(text, values) if values else cursor.execute(text)
-                ran = self._first_result(cursor)
+                ran = self._result(cursor)
                 # An error after the first result only comes when the next one is asked for.
                 while cursor.nextset():
                     go_on(self._deadline)
+                    if self.wants_rows and ran.columns is None and cursor.description:
+                        # What a procedure changes before its SELECT has a result of its own.
+                        ran = self._result(cursor)
             return ran
         finally:
             cursor.close()
 
-    def _first_result(self, cursor: Any) -> Ran:
+    def _result(self, cursor: Any) -> Ran:
         if not cursor.description:
             return Ran([], cursor.rowcount, None)
         columns = [str(column[0]) for column in cursor.description]
