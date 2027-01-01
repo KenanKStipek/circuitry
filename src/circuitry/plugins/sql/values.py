@@ -26,9 +26,16 @@ def jsonable(value: Any) -> Any:
         return bytes(value).hex()
     if isinstance(value, dict):
         return {str(k): jsonable(v) for k, v in value.items()}
-    if isinstance(value, list | tuple | set):
+    if isinstance(value, set | frozenset):
+        return sorted(map(jsonable, value), key=str)
+    if isinstance(value, list | tuple):
         return [jsonable(item) for item in value]
     return str(value)
+
+
+def rows_of(columns: list[str], rows: Any) -> list[dict[str, Any]]:
+    """*rows*, each of them by the names of its *columns*."""
+    return [dict(zip(columns, map(jsonable, row), strict=True)) for row in rows]
 
 
 def json_text(value: dict[Any, Any] | list[Any]) -> str:

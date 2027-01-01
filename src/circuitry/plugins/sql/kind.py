@@ -23,10 +23,6 @@ from ...preflight import CheckResult
 from .job import ASKING_WORDS, Failure, Job, Session, failure_of, refusal_of
 from .statement import Dialect, Statement
 
-#: Why a mode or a parameter isn't possible for a kind: what of the step, and a
-#: whole sentence with what to do instead.
-Cannot = Mapping[str, str]
-
 
 @dataclass(frozen=True)
 class Place:
@@ -64,7 +60,7 @@ class Kind(ABC):
     #: What ``runtime.plugins.sql.<kind>`` can have, with what each one does.
     settings: ClassVar[Mapping[str, str]] = {}
     #: The modes, and ``read_only``, that it can't do, each with a sentence.
-    cannot: ClassVar[Cannot] = {}
+    cannot: ClassVar[Mapping[str, str]] = {}
     asking_words: ClassVar[tuple[str, ...]] = ASKING_WORDS
     #: What its SQL can do beside asking the database, of ``plugins.capabilities``,
     #: and the same where the step only reads.
@@ -93,7 +89,11 @@ class Kind(ABC):
     def refusal(self, statement: Statement, mode: str, *, read_only: bool) -> str | None:
         """Why *statement* is never sent, whatever the database would say to it."""
         return refusal_of(
-            statement, mode, read_only=read_only, asking_words=self.asking_words
+            statement,
+            mode,
+            read_only=read_only,
+            asking_words=self.asking_words,
+            has_transactions="transaction" not in self.cannot,
         ) or (self.refusal_to_read(statement) if read_only else None)
 
     def refusal_to_read(self, statement: Statement) -> str | None:
@@ -116,6 +116,21 @@ class Kind(ABC):
             missing=[f"library:{self.module}"],
             message=self._install_hint(),
         )
+
+
+def file_to_open(path: Path, job: Job) -> bool:
+    """Whether the step makes the file at *path*, which isn't there yet. Raises for
+    one that can't be opened, as a driver would make it, or say less."""
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder, not a database")
+    if path.exists():
+        return False
+    if job.mode == "query" or job.read_only:
+        raise FileNotFoundError(f"there is no file {path}")
+    folder = path.absolute().parent
+    if not folder.is_dir():
+        raise FileNotFoundError(f"there is no folder {folder} to make {path.name} in")
+    return True
 
 
 @dataclass(frozen=True)
@@ -243,6 +258,15 @@ class ServerKind(Kind):
             missing.append(f"host:{address.host}:{address.port}")
             hints.append(f"{address.host}:{address.port} is not accepting connections")
         return CheckResult(ok=not missing, missing=missing, message="; ".join(hints) or None)
+
+
+def refuse_unencrypted(kind: Kind, place: Place, how: str) -> None:
+    """For a server on another computer, whose connection isn't encrypted."""
+    if not place.settings.get("allow_insecure"):
+        raise ValueError(
+            f"the password and the data would go to another computer without encryption. {how} Or "
+            f"set runtime.plugins.sql.{kind.name}.allow_insecure to true in your config"
+        )
 
 
 def milliseconds_for(place: Place, job: Job) -> int:

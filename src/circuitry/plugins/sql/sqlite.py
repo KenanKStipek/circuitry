@@ -11,10 +11,19 @@ import uuid
 from typing import Any
 
 from ...core.cancellation import get_token
-from .job import ASKING_WORDS, Failure, Job, Ran, Session, Step, failure_of
-from .kind import Kind, Place
+from .job import (
+    ASKING_WORDS,
+    TOOK_TOO_LONG,
+    Failure,
+    Job,
+    Ran,
+    Session,
+    Step,
+    failure_of,
+)
+from .kind import Kind, Place, file_to_open
 from .statement import Dialect, Statement
-from .values import jsonable, without_mappings
+from .values import rows_of, without_mappings
 
 #: What ``PRAGMA`` can ask for. The first ones take the name of a table; the
 #: others would set something if they had a value.
@@ -81,7 +90,7 @@ class _Session(Session):
         if cursor.description is None:
             return Ran([], cursor.rowcount, None)
         columns = [str(column[0]) for column in cursor.description]
-        rows = [dict(zip(columns, map(jsonable, row), strict=True)) for row in cursor.fetchall()]
+        rows = rows_of(columns, cursor.fetchall())
         return Ran(rows, cursor.rowcount if cursor.rowcount >= 0 else len(rows), columns)
 
     def commit(self) -> None:
@@ -117,14 +126,7 @@ class SqliteKind(Kind):
     def connect(self, place: Place, job: Job) -> Session:
         path = place.path
         assert path is not None
-        makes_it = job.mode != "query" and not job.read_only
-        if path.is_dir():
-            raise ValueError(f"{path} is a folder, not a database")
-        if not path.exists():
-            if not makes_it:
-                raise FileNotFoundError(f"there is no file {path}")
-            if not path.absolute().parent.is_dir():
-                raise FileNotFoundError(f"there is no folder {path.absolute().parent} to make {path.name} in")
+        makes_it = file_to_open(path, job)
         access = "ro" if job.read_only else "rwc" if makes_it else "rw"
         connection = sqlite3.connect(
             f"{path.absolute().as_uri()}?mode={access}",
@@ -144,7 +146,7 @@ class SqliteKind(Kind):
 
     def failure(self, exc: BaseException) -> Failure:
         if isinstance(exc, sqlite3.OperationalError) and str(exc) == "interrupted":
-            return Failure("it took longer than the step may (`timeout_ms`)")
+            return Failure(TOOK_TOO_LONG)
         if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc):
             return Failure(f"something else has the file, and didn't let it go: {exc}")
         if isinstance(exc, OverflowError):

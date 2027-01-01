@@ -1,0 +1,233 @@
+"""MySQL and MariaDB, through Oracle's own driver in Python alone.
+
+Only its prepared cursor hands the values over beside the text: the ordinary one
+writes them into it. And only the driver in pure Python says what an error of a
+prepared statement is: the faster one in C, which it takes by itself, makes each
+of them "MySQL server has gone away".
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import math
+import re
+from collections.abc import Mapping
+from typing import Any, ClassVar
+
+from .job import TOOK_TOO_LONG, Failure, Job, Ran, Session, Step, failure_of
+from .kind import Place, ServerKind, milliseconds_for, refuse_unencrypted
+from .statement import RUNS_WHAT_IT_EXPLAINS, Dialect, Statement
+from .values import rows_of, without_mappings
+
+#: The number that MySQL has for its type JSON.
+_JSON = 245
+#: "This command is not supported in the prepared statement protocol yet".
+_CANT_BE_PREPARED = 1295
+#: From MySQL, or the driver, and from MariaDB.
+_TOOK_TOO_LONG = (3024, 1969)
+#: What changes how a text in quotes is read: this tool has to read it as the
+#: server does.
+_OTHER_QUOTES = frozenset({"ANSI", "ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"})
+#: What the address can have after its `?`.
+_OPTIONS = ("ssl_ca", "ssl_cert", "ssl_key", "ssl_verify_cert", "ssl_verify_identity", "unix_socket")
+
+
+def _value(value: Any) -> Any:
+    if isinstance(value, datetime.timedelta):  # A TIME, which can be over a day.
+        seconds = int(abs(value).total_seconds())
+        sign = "-" if value < datetime.timedelta() else ""
+        rest = f".{value.microseconds:06}" if value.microseconds else ""
+        return f"{sign}{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}{rest}"
+    return value
+
+
+def _from_json(value: Any) -> Any:
+    if value is None:
+        return None
+    return json.loads(bytes(value) if isinstance(value, bytearray) else value)
+
+
+class _Session(Session):
+    def __init__(self, connection: Any, job: Job, milliseconds: int) -> None:
+        self._connection = connection
+        self._read_only = job.read_only
+        [[version, mode]] = self._ask("SELECT VERSION(), @@sql_mode")
+        modes = [name for name in str(mode).split(",") if name and name not in _OTHER_QUOTES]
+        self._tell(f"SET SESSION sql_mode = '{','.join(modes)}'")
+        if "mariadb" in str(version).lower():
+            self._tell(f"SET SESSION max_statement_time = {milliseconds / 1000}")
+        else:
+            self._tell(f"SET SESSION max_execution_time = {milliseconds}")
+
+    def _tell(self, text: str) -> None:
+        """For statements of this tool's own."""
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(text)
+        finally:
+            cursor.close()
+
+    def _ask(self, text: str) -> list[Any]:
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(text)
+            rows: list[Any] = cursor.fetchall()
+            return rows
+        finally:
+            cursor.close()
+
+    def begin(self) -> None:
+        if self._read_only:
+            # For the whole session, as a statement like CREATE TABLE ends the
+            # transaction by itself, and would then go through.
+            self._tell("SET SESSION TRANSACTION READ ONLY")
+        self._tell("START TRANSACTION READ ONLY" if self._read_only else "START TRANSACTION")
+
+    def commit(self) -> None:
+        self._connection.commit()
+
+    def rollback(self) -> None:
+        self._connection.rollback()
+
+    def run(self, step: Step) -> Ran:
+        text = step.statement.text(lambda _name: "?")
+        _refuse_what_the_driver_would_change(text)
+        for name, value in step.values.items():
+            if isinstance(value, int) and not -(2**63) <= value < 2**64:
+                raise ValueError(f"the value of {name!r} is a whole number that is too large for MySQL")
+        values = tuple(
+            without_mappings(step.values[part.name])
+            for part in step.statement.parts
+            if not isinstance(part, str)
+        )
+        cursor = self._connection.cursor(prepared=True)
+        try:
+            cursor.execute(text, values)
+        except Exception as exc:
+            cursor.close()
+            if getattr(exc, "errno", None) != _CANT_BE_PREPARED or values or self._read_only:
+                raise
+            # No values, so there is nothing that could get into the text.
+            cursor = self._connection.cursor()
+            cursor.execute(text)
+        try:
+            if not cursor.description:
+                return Ran([], cursor.rowcount, None)
+            columns = [str(column[0]) for column in cursor.description]
+            read = [
+                _from_json if column[1] == _JSON else _value for column in cursor.description
+            ]
+            rows = [
+                [take(value) for take, value in zip(read, row, strict=True)]
+                for row in cursor.fetchall()
+            ]
+            return Ran(rows_of(columns, rows), len(rows), columns)
+        finally:
+            cursor.close()
+
+    def close(self) -> None:
+        self._connection.close()
+
+
+def _refuse_what_the_driver_would_change(text: str) -> None:
+    """The driver takes a ``%s`` for a place of a value, where it doesn't see that it
+    is in quotes."""
+    if "%s" not in text:
+        return
+    from mysql.connector import cursor  # type: ignore[import-not-found]
+
+    place = getattr(cursor, "RE_SQL_FIND_PARAM", re.compile(rb"%s"))
+    if place.search(text.encode("utf-8", "replace")):
+        raise ValueError(
+            "the driver of MySQL would take the `%s` in this statement for the place of a value. "
+            "Put the text that it is in into `params`, or a space after a `%` that is a sign"
+        )
+
+
+class MysqlKind(ServerKind):
+    name = "mysql"
+    title = "MySQL, and MariaDB"
+    dialect = Dialect(
+        text_quotes="'\"",
+        name_quotes="`",
+        backslash_in="'\"",
+        has_hash_comments=True,
+        dashes_need_a_space=True,
+        runs_marked_comments=True,
+    )
+    module = "mysql.connector"
+    package = "mysql-connector-python"
+    variables = (
+        "MYSQL_URL",
+        "MYSQL_HOST",
+        "MYSQL_PORT",
+        "MYSQL_USER",
+        "MYSQL_PASSWORD",
+        "MYSQL_DATABASE",
+    )
+    parts: ClassVar[Mapping[str, str]] = {
+        "MYSQL_HOST": "host",
+        "MYSQL_PORT": "port",
+        "MYSQL_USER": "user",
+        "MYSQL_PASSWORD": "password",
+        "MYSQL_DATABASE": "database",
+    }
+    default_port = 3306
+    schemes = ("mysql", "mariadb")
+
+    def refusal_to_read(self, statement: Statement) -> str | None:
+        if RUNS_WHAT_IT_EXPLAINS.match(statement.words):
+            return "with `read_only`, EXPLAIN ANALYZE can't be used: it runs what it explains."
+        if re.search(r"\bINTO (?:OUTFILE|DUMPFILE)\b", statement.words):
+            return "with `read_only`, a statement can't write a file (INTO OUTFILE, INTO DUMPFILE)."
+        return None
+
+    def connect(self, place: Place, job: Job) -> Session:
+        mysql = self.driver()
+        address = self.needed_address(place)
+        for option in address.options:
+            if option not in _OPTIONS:
+                raise ValueError(f"the address has an option {option!r}. It can have: {', '.join(_OPTIONS)}")
+        options: dict[str, Any] = {
+            name: value.lower() == "true" if name.startswith("ssl_verify") else value
+            for name, value in address.options.items()
+        }
+        if address.host.startswith("/"):
+            options["unix_socket"] = address.host
+        milliseconds = milliseconds_for(place, job)
+        connection = mysql.connect(
+            host=address.host,
+            port=address.port,
+            user=address.user,
+            password=address.password or "",
+            database=address.database,
+            use_pure=True,
+            # Without its own default, which older MariaDBs don't know.
+            charset="utf8mb4",
+            collation="utf8mb4_general_ci",
+            # One text is one statement, whatever is in it.
+            client_flags=[-mysql.constants.ClientFlag.MULTI_STATEMENTS],
+            connection_timeout=int(place.settings.get("connect_timeout_s") or 10),
+            # The server ends a statement itself. This is for one that it can't end,
+            # as MySQL does it for SELECT alone.
+            read_timeout=math.ceil(milliseconds / 1000) + 5,
+            **options,
+        )
+        try:
+            is_here = address.is_this_computer or "unix_socket" in options
+            if not is_here and not connection.is_secure:
+                refuse_unencrypted(self, place, "Set up TLS on the server.")
+            return _Session(connection, job, milliseconds)
+        except BaseException:
+            connection.close()
+            raise
+
+    def failure(self, exc: BaseException) -> Failure:
+        said = failure_of(exc)
+        if getattr(exc, "errno", None) in _TOOK_TOO_LONG:
+            return said._replace(message=TOOK_TOO_LONG)
+        return said
+
+
+KIND = MysqlKind()

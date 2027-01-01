@@ -4,6 +4,8 @@ and how it is done: the same for every kind, and for the tool ``postgres``."""
 from __future__ import annotations
 
 import re
+import threading
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -35,6 +37,10 @@ _TRANSACTION = re.compile(
     """,
     re.VERBOSE,
 )
+
+
+#: How an error says that the step's own limit ended a statement.
+TOOK_TOO_LONG = "it took longer than the step may (`timeout_ms`)"
 
 
 class Step(NamedTuple):
@@ -92,6 +98,28 @@ class Session(ABC):
         self.commit()
 
 
+@contextmanager
+def interrupted_in_time(interrupt: Callable[[], Any], deadline: float) -> Iterator[None]:
+    """Around a statement whose driver only comes back when it is done: calls
+    *interrupt* when the time is over (``time.monotonic()``), or the run is ended."""
+    token = get_token()
+    goes_on = token.in_cleanup()
+    is_done = threading.Event()
+
+    def watch() -> None:
+        while not is_done.wait(0.05):
+            if time.monotonic() > deadline or (not goes_on and token.is_set()):
+                interrupt()
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        is_done.set()
+        watcher.join()
+
+
 class Failure(NamedTuple):
     """What a driver's error says."""
 
@@ -141,16 +169,21 @@ def _statements(
 
 
 def refusal_of(
-    statement: Statement, mode: str, *, read_only: bool, asking_words: Sequence[str] = ASKING_WORDS
+    statement: Statement,
+    mode: str,
+    *,
+    read_only: bool,
+    asking_words: Sequence[str] = ASKING_WORDS,
+    has_transactions: bool = True,
 ) -> str | None:
     """Why *statement* can't be sent, whatever the database would say to it."""
     if statement.is_several:
-        return (
-            "there are several statements in one `sql`. Write each one as an entry of "
-            "`statements`, with `mode: transaction`."
-            if mode != "transaction"
-            else "there are several statements in one `sql`. Write an entry for each."
-        )
+        instead = "Write each one as an entry of `statements`, with `mode: transaction`."
+        if mode == "transaction":
+            instead = "Write an entry for each."
+        elif not has_transactions:
+            instead = "Write a step for each."
+        return f"there are several statements in one `sql`. {instead}"
     words = statement.words
     if not words:
         return "there is no statement in it."

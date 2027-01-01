@@ -23,7 +23,7 @@ from ...core.output_limit import MAX_OUTPUT_MB
 from ...preflight import CheckResult
 from ..base import LIMITED_WRITE_FIX, ToolResult, _as_bool
 from ..tool_params import Mode, Param, Refusal, ToolParams, When
-from . import postgres, sqlite
+from . import clickhouse, duckdb, mssql, mysql, postgres, sqlite
 from .job import job_of, mode_of, run_job
 from .kind import Kind, Place
 from .statement import read
@@ -34,6 +34,10 @@ KINDS: dict[str, Kind] = {
     for kind in (
         postgres.KIND,
         sqlite.KIND,
+        duckdb.KIND,
+        mysql.KIND,
+        mssql.KIND,
+        clickhouse.KIND,
     )
 }
 

@@ -77,6 +77,9 @@ class Statement:
         return sum(1 for part in self.code.split(";") if part.strip()) > 1
 
 
+#: ``EXPLAIN`` that runs what it explains.
+RUNS_WHAT_IT_EXPLAINS = re.compile(r"EXPLAIN ?(?:ANALY[SZ]E\b|\([^)]*\bANALY[SZ]E\b)")
+
 #: What can have whole statements in it: a trigger, a function, a procedure.
 _HAS_A_BODY = re.compile(r"(?:CREATE|ALTER)\b[^;]*\bBEGIN\b")
 

@@ -1,0 +1,146 @@
+"""DuckDB: a file, or nothing but the memory, and its SQL can also ask files of
+other kinds (``SELECT * FROM 'orders.csv'``)."""
+
+from __future__ import annotations
+
+import os.path
+import threading
+import time
+from collections import defaultdict
+from typing import Any
+
+from ...core.cancellation import get_token
+from .job import (
+    ASKING_WORDS,
+    TOOK_TOO_LONG,
+    Failure,
+    Job,
+    Ran,
+    Session,
+    Step,
+    failure_of,
+    interrupted_in_time,
+)
+from .kind import Kind, Place, file_to_open
+from .statement import RUNS_WHAT_IT_EXPLAINS, Dialect, Statement
+from .values import rows_of, without_mappings
+
+#: DuckDB opens a file once in a process: a step that only reads it and one that
+#: writes, at the same time, would fail. So the steps on one file take turns.
+_TURNS: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+
+
+class _TimeIsOver(Exception):
+    pass
+
+
+def _take_a_turn(path: str, deadline: float) -> threading.Lock:
+    turn = _TURNS[path]
+    while not turn.acquire(blocking=False):
+        if time.monotonic() > deadline:
+            raise _TimeIsOver("another step of this run has the file, and the time of this one is over")
+        get_token().sleep_or_raise(0.01)
+    return turn
+
+
+class _Session(Session):
+    def __init__(
+        self, duckdb: Any, connection: Any, job: Job, deadline: float, turn: threading.Lock | None
+    ) -> None:
+        self._duckdb = duckdb
+        self._connection = connection
+        self._read_only = job.read_only
+        self._deadline = deadline
+        self._turn = turn
+
+    def begin(self) -> None:
+        self._connection.begin()
+
+    def commit(self) -> None:
+        self._connection.commit()
+
+    def rollback(self) -> None:
+        self._connection.rollback()
+
+    def run(self, step: Step) -> Ran:
+        names = {name: f"value_{number}" for number, name in enumerate(step.statement.names, 1)}
+        text = step.statement.text(lambda name: f"${names[name]}")
+        values = {names[name]: without_mappings(value) for name, value in step.values.items()}
+        types = self._duckdb.StatementType
+        found = self._duckdb.extract_statements(text)
+        if self._read_only and any(one.type not in (types.SELECT, types.EXPLAIN) for one in found):
+            # A connection that only reads still writes files: `COPY ... TO`.
+            raise ValueError("with `read_only`, a statement can only ask, and this one does something else")
+        connection = self._connection
+        with interrupted_in_time(connection.interrupt, self._deadline):
+            connection.execute(text, values) if values else connection.execute(text)
+            columns = [str(column[0]) for column in connection.description or ()]
+            rows = connection.fetchall() if columns else []
+        expected = {kind for one in found for kind in one.expected_result_type}
+        results = self._duckdb.ExpectedResultType
+        if expected == {results.NOTHING}:
+            return Ran([], -1, None)
+        changes = results.CHANGED_ROWS in expected
+        if changes and columns == ["Count"] and "RETURNING" not in step.statement.words:
+            return Ran([], rows[0][0] if rows else -1, None)
+        return Ran(rows_of(columns, rows), len(rows), columns)
+
+    def close(self) -> None:
+        try:
+            self._connection.close()
+        finally:
+            if self._turn is not None:
+                self._turn.release()
+
+
+class DuckdbKind(Kind):
+    name = "duckdb"
+    title = "DuckDB, a database in one file, or questions about files of other kinds"
+    dialect = Dialect(has_e_texts=True, has_dollar_texts=True, has_nested_comments=True)
+    module = "duckdb"
+    package = "duckdb"
+    is_file = True
+    asking_words = (*ASKING_WORDS, "FROM", "SUMMARIZE")
+    needs = frozenset({"fs-read", "fs-write", "network"})
+    needs_to_read = needs
+
+    def refusal_to_read(self, statement: Statement) -> str | None:
+        if RUNS_WHAT_IT_EXPLAINS.match(statement.words):
+            return "with `read_only`, EXPLAIN ANALYZE can't be used: it runs what it explains."
+        return None
+
+    def connect(self, place: Place, job: Job) -> Session:
+        duckdb = self.driver()
+        deadline = time.monotonic() + job.timeout_seconds
+        turn = None
+        if place.path is None:
+            connection = duckdb.connect(":memory:")
+        else:
+            file_to_open(place.path, job)
+            turn = _take_a_turn(os.path.realpath(place.path), deadline)
+            try:
+                # Asked again: the step before this one may have made it.
+                file_to_open(place.path, job)
+                connection = duckdb.connect(str(place.path), read_only=job.read_only)
+            except BaseException:
+                turn.release()
+                raise
+        session = _Session(duckdb, connection, job, deadline, turn)
+        try:
+            # Or a time with a zone comes in that of this computer.
+            connection.execute("SET TimeZone = 'UTC'")
+        except BaseException:
+            session.close()
+            raise
+        return session
+
+    def failure(self, exc: BaseException) -> Failure:
+        said = failure_of(exc)
+        if type(exc).__name__ == "InterruptException":
+            return Failure(TOOK_TOO_LONG)
+        if "Could not set lock on file" in said.message:
+            return Failure("another program has the file open")
+        return said
+
+
+KIND = DuckdbKind()
