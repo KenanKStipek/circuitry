@@ -97,6 +97,7 @@ class Case:
         self.names = 0
         self.steps = 0
         self.questions = 0
+        self.loops = 0
         #: What the questions are answered with, by the path of the step.
         self.answers: dict[str, Any] = {}
         self.files: dict[str, str] = {}
@@ -283,7 +284,8 @@ class Case:
             if self._one(0.3):
                 node["min_iterations"] = 1
         else:
-            items = f"items{self.names}_{self.steps}"
+            self.loops += 1
+            items = f"items{self.loops}"
             if self.lists is None:
                 self.inputs[items] = self._items()
             else:

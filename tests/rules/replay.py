@@ -250,6 +250,9 @@ def make_happen(seed: int, number: int, folder: Path) -> str:
     seen, _, log = run_in(folder, case, document)
     if breaks(rule, seen, log, _when):
         return "broken"
+    if any(step.startswith(f"{path}.") for path in plan.programs for step in case.paths):
+        # Of which of them is what the programs noted?
+        plan.unsure.add("a program and a loop of one name")
     way = [(m.said.what, search.graph.nodes[m.said.node].path, m.said.detail) for m in search.way]
     assert plan.unsure, (
         f"seed {seed}: no run breaks {rule}\n{way}\n{seen}\n{plan.programs} {plan.models} {plan.exact}\n"
