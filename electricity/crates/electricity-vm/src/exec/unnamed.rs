@@ -181,12 +181,20 @@ fn step_names(op: &Op) -> Vec<Value> {
 /// *place*, unless it is about something else: after `--force` with an edited
 /// document, another `if` or loop can stand there.
 pub(crate) fn saved_record(store: &Store, place: &RecordPlace, op: &Op) -> Option<NodeRef> {
+    let record = saved_record_of_kind(store, place, op)?;
+    has(store, &record, "steps", &Value::List(step_names(op))).then_some(record)
+}
+
+/// The same if the steps in *op* have changed since.
+pub(crate) fn saved_record_of_kind(store: &Store, place: &RecordPlace, op: &Op) -> Option<NodeRef> {
     let child = |node: &NodeRef, name: &str| store.child(node, &key(name)).ok().flatten();
     let records = child(&child(&place.node, "meta")?, "unnamed")?;
     let record = child(&records, &place.key)?;
-    let same = |field: &str, expected: Value| matches!(store.peek(&record, &key(field)), Some(Slot::Value(ref saved)) if *saved == expected);
-    (same("type", Value::from(kind_of(op)?)) && same("steps", Value::List(step_names(op))))
-        .then_some(record)
+    has(store, &record, "type", &Value::from(kind_of(op)?)).then_some(record)
+}
+
+fn has(store: &Store, record: &NodeRef, field: &str, expected: &Value) -> bool {
+    matches!(store.peek(record, &key(field)), Some(Slot::Value(ref saved)) if saved == expected)
 }
 
 /// `core/resume.py::start_unnamed_record`: a new record at *place*, with

@@ -3999,7 +3999,8 @@ a sum that goes from pass to pass has no amount twice. Two things the state can'
   the step that begins again finds nothing in its own place.
 - **What was there before a loop without a name, in a state from version 0.4.1 or an older one.**
   If the loop had got to its second pass, its steps find what they had left there themselves, as they did in that
-  version, and a warning names them.
+  version, and a warning names them. It is the same if you go on with `--force` after you have renamed or
+  removed a step of the loop.
 
 <a id="branches-that-share-a-name"></a>
 In a `flow: tree` group that didn't finish, branches that have a step's name in common begin

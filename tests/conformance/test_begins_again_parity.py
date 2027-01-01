@@ -277,6 +277,28 @@ def test_a_state_that_does_not_say_when_the_loop_began(ends: str, goes_on: str, 
     assert "prime.total: the state doesn't say what this was before the steps that begin again now" in said
 
 
+@pytest.mark.parametrize("change", ["a step more", "another name"])
+@pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
+def test_a_loop_whose_steps_have_changed_since(change: str, ends: str, goes_on: str, runs: _Runs) -> None:  # noqa: F811
+    """What is noted still counts if it is about the same steps. If not, the run says what it doesn't know."""
+    steps = [_step("draft"), _step("review", "good"), _step("publish")]
+    case = _Case(runs, [_loop(_UNTIL_GOOD, *steps), _step("mail")])
+    state = case.fails(ends, _INPUT, "publish")
+    case.is_mended()
+    steps = [*steps, _step("tell")] if change == "a step more" else [*steps[:2], _step("release")]
+    case._effects[0] = _loop(_UNTIL_GOOD, *steps)
+    case._write(case.work, _INPUT)
+    log, state, said = case.resumes(goes_on, state, "--force")
+    unknown = "the state doesn't say what this was before the steps that begin again now"
+    if change == "a step more":
+        assert log == ["draft", "review", "publish", "tell", "mail"]
+        assert _comparable(state["prime"]) == _comparable(case.in_one_go(ends, _INPUT))
+        assert unknown not in said
+    else:
+        assert log == ["mail"]
+        assert f"prime.review: {unknown}" in said and f"prime.release: {unknown}" not in said
+
+
 @pytest.mark.parametrize(("ends", "goes_on"), _PAIRS)
 def test_until_a_step_in_the_loop_and_then_resume(ends: str, goes_on: str, runs: _Runs) -> None:  # noqa: F811
     case = _Case(runs, [_if("true", _step("prep"), _TOTAL, _step("sent"))])

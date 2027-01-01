@@ -2127,7 +2127,9 @@ left itself (#1273, #1274, #1276; `core/resume.py` from `_begins_again` on, `exe
   a step that begins again (`take_back`). If the last write is of no such step, it stays. For an
   unnamed chain loop, the writes from `first_n` of its record on are its own. Without
   `first_n` (an older state, or `--from` into a loop that had ended), those of its places are. If no other version is
-  kept then, the node stays as it is, and there is a warning.
+  kept then, the node stays as it is, and there is a warning. So it is for each node with a `meta` of an
+  unnamed loop that had begun (any record of a loop at its place, whatever its `steps`) if the group's `writes`
+  don't fit the document any more (`--force`), or an older state has none.
 - In a group without `writes`, a node with a `meta.created_at` from the beginning of the first run on
   is the run's own, and goes. One without `created_at`, an older one, and one with `edited`
   stay. That time is `runtime.last_run.first_started_at`, which only a run has that goes on

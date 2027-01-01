@@ -708,8 +708,16 @@ def _begins_again(
     from .dynamic import region_effect_names
 
     names = region_effect_names(effect.body)
-    record = saved_unnamed_record(node, place, kind="loop", steps=names)
-    if record is not None and has_writes(node):
+    # It had begun, also if its steps have changed since (`--force`).
+    record = saved_unnamed_record(node, place, kind="loop", steps=None)
+    if record is None:
+        return True
+    if not has_writes(node):
+        for name in sorted(names):
+            left = store.state.get(name)
+            if isinstance(left, dict) and "meta" in left:
+                _say_unknown(store, name)
+    else:
         first = record.get("n" if is_parallel(effect) else FIRST_N)
         first = first if type(first) is int and first > 0 else None
 
@@ -724,7 +732,7 @@ def _begins_again(
                 if not _take_back_known(node, store.state, place, name, is_later, first):
                     _say_unknown(store, name)
                 _show_around(store, name)
-        forget_unnamed_record(node, place)
+    forget_unnamed_record(node, place)
     return True
 
 
@@ -1107,13 +1115,14 @@ def nested_record_key(parent: str | None, region: str, index: int) -> str | None
 
 
 def saved_unnamed_record(
-    node: Any, key: str | None, *, kind: str, steps: Iterable[str]
+    node: Any, key: str | None, *, kind: str, steps: Iterable[str] | None
 ) -> dict[str, Any] | None:
     """What *node* recorded about the unnamed ``if`` or loop at *key* (#1116).
 
     None when the record is of something else: after ``--force`` with an
     edited document, another ``if`` or loop can stand at the same place. Its
-    *kind* (``if``/``loop``) and the names of its *steps* both have to fit.
+    *kind* (``if``/``loop``) and the names of its *steps* both have to fit,
+    or only the kind if *steps* is None.
     """
     if key is None or not isinstance(node, dict):
         return None
@@ -1122,7 +1131,7 @@ def saved_unnamed_record(
     record = records.get(key) if isinstance(records, dict) else None
     if not isinstance(record, dict):
         return None
-    if record.get("type") != kind or record.get("steps") != sorted(steps):
+    if record.get("type") != kind or (steps is not None and record.get("steps") != sorted(steps)):
         return None
     return record
 
