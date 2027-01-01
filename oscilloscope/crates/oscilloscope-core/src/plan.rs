@@ -112,6 +112,11 @@ pub fn compile_for_run(
     Ok(plan)
 }
 
+/// The `runtime:` block of *config*.
+pub(crate) fn config_runtime(config: Option<&Path>) -> Option<electricity_value::Value> {
+    plan_check_options(config, &RunInputs::default()).config_runtime
+}
+
 #[allow(clippy::field_reassign_with_default)]
 fn plan_check_options(
     config: Option<&Path>,

@@ -115,6 +115,16 @@ pub fn to_replace(path: &Path, file: &Path) -> io::Result<Option<Metadata>> {
     Ok(((found.dev(), found.ino()) == (named.dev(), named.ino())).then_some(found))
 }
 
+/// Whether a file may be created in *folder*.
+pub fn may_create_in(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(folder) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `folder` ends with a NUL, and is there for as long as the call takes.
+    unsafe { libc::access(folder.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
 /// Gives *file* the owner and the permissions of the one with *before*.
 pub fn own_as(file: &File, before: &Metadata) -> io::Result<()> {
     let now = file.metadata()?;

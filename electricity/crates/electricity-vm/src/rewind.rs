@@ -231,6 +231,11 @@ fn cleanup_of(region: &Region) -> &[Op] {
     }
 }
 
+/// The names that only the steps of the `finally:` of *op* write, a `dynamic` or the root.
+pub fn names_only_in_finally(op: &Op) -> BTreeSet<String> {
+    &names_of_ops(cleanup_of(group_region(op))) - &names_of_ops(effects_of(op))
+}
+
 fn is_tree(region: &Region) -> bool {
     match region {
         Region::TryFinally { body, .. } => is_tree(body),

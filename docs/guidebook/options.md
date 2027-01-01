@@ -16,7 +16,7 @@ Execute an orchestration.
 | `--out`, `-o` OUT | Write resulting state JSON to this path. |
 | `--pretty` | Pretty-print JSON when writing/printing. |
 | `--print` | Print resulting state JSON to stdout. |
-| `--dry-run` | Skip adapter calls; validate/plan only. |
+| `--dry-run` | Go through the document without asking a model or running a tool. Saves nothing but to an `--out` that is named with it, and is never the last run. |
 | `--json` | Machine-readable output only (minimal logs). |
 | `--quiet` | Suppress non-essential output. With `--out` and without `--json`, a run that succeeds prints nothing. |
 | `--verbose`, `-v` | Show detailed progress; with `--tail` or `--json`, and into a pipe, on stderr. |
@@ -163,7 +163,7 @@ Fetch and run a shared library orchestration.
 | `--out`, `-o` OUT | Write resulting state JSON to this path. |
 | `--pretty` | Pretty-print JSON when writing/printing. |
 | `--print` | Print resulting state JSON to stdout. |
-| `--dry-run` | Skip adapter calls; validate/plan only. |
+| `--dry-run` | Go through the document without asking a model or running a tool. Saves nothing but to an `--out` that is named with it, and is never the last run. |
 | `--json` | Machine-readable output only (minimal logs). |
 | `--quiet` | Suppress non-essential output. With `--out` and without `--json`, a run that succeeds prints nothing. |
 | `--verbose`, `-v` | Show detailed progress; with `--tail` or `--json`, and into a pipe, on stderr. |

@@ -60,7 +60,8 @@ def test_check_and_run_say_it_and_skip_preflight_skips_it(tmp_path: Path) -> Non
 
     code, said = _cof(tmp_path, "run", "doc.yml", "--out", "out.json")
     assert code == 1 and f"Preflight failed: library_ref:nowhere: not ready — {NOWHERE}" in said
-    assert "prime" not in json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert ".." not in said.split("Preflight failed", 1)[1]
+    assert not (tmp_path / "out.json").exists()
     code, said = _cof(tmp_path, "run", "doc.yml", "--out", "out.json", "--skip-preflight")
     assert code == 1 and "Preflight" not in said
     prime = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["prime"]

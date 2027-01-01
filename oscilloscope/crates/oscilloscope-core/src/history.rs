@@ -760,7 +760,8 @@ impl FileLock {
     /// mid-compaction.
     fn try_acquire(path: &Path) -> std::io::Result<Option<Self>> {
         let mut options = OpenOptions::new();
-        options.create(true).append(true);
+        // Windows locks no file that is open only to append.
+        options.read(true).append(true).create(true);
         let file = private(&mut options).open(path)?;
         Ok(try_lock(&file)?.then_some(FileLock { file }))
     }

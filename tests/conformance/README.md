@@ -33,7 +33,8 @@ cases/<name>/
   <name>.yaml               # optional — a mock-HTTP-server fixture, named by case.json's "mock_http_fixture"
   expected.json             # the captured --out state (success), or {"error": "..."} (failure)
   expected.pretty.json      # only when case.json sets "also_pretty": true
-  expected.out.json         # failure cases only -- the --out `cof run` still writes on a load/check failure
+  expected.out.json         # failure cases only -- the --out of a run that failed at a step (a case that is
+                            # refused before its first step has none, and neither engine writes one)
   expected.events.jsonl     # success cases only -- the --events stream `cof run` wrote for this case
   expected.warnings.txt    # always written (empty when there are none) -- cof run's own stderr WARNING:/ERROR: lines (issue #442)
   expected.run_warnings.txt # only when case.json sets "compare_run_warnings": true -- cof run's own stderr Warning: ... lines
@@ -354,17 +355,15 @@ property C23 exists to check (`assert_out_serialization` round-trips a
 file's own content through the exact `json.dumps` call that should have
 produced it and asserts byte equality).
 
-`cof run` writes `--out` on any failure too, not only on success
-(run-wiring step 20, issue #431) — a load/check failure before any effect
-ever dispatches gets a minimal seeded state plus whatever of
-`runtime`/`effective_settings` had already resolved by then; a run failure
-(a tool exhausting its retries, a `dynamic`'s `stop_on_error`, a failed
-`finally:`) gets the full state as it stood when the run gave up. Either
-way it varies by which step failed. Every failure case therefore also
-commits `expected.out.json`, captured and redacted the same way a success
-case's `expected.json` is, and both runners compare their own `--out`
-against it (under `normalize()`, like any other state) in addition to the
-error text. `also_pretty` is success-only — `harness.load_case` rejects it
+`cof run` writes `--out` for a run that failed, too (a tool exhausting its
+retries, a `dynamic`'s `stop_on_error`, a failed `finally:`): the full state
+as it stood when the run gave up. Such a case therefore also commits
+`expected.out.json`, captured and redacted the same way a success case's
+`expected.json` is, and both runners compare their own `--out` against it
+(under `normalize()`, like any other state) in addition to the error text. A
+run that never got to its first step (a load/check failure) leaves `--out`
+alone (#1275): its case has no `expected.out.json`, and both runners check
+that no file was written. `also_pretty` is success-only — `harness.load_case` rejects it
 on a failure case.
 
 ## Message shapes

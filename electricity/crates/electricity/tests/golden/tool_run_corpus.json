@@ -1963,28 +1963,9 @@
     "name": "allowlist_refusal",
     "result": {
       "returncode": 1,
-      "stdout": "{\n  \"ok\": false,\n  \"error\": \"Allowlist enforcement failed: tool 'json' not in enabled_tools allowlist (enabled: [])\",\n  \"warnings\": [],\n  \"state_out\": \"<root>/expected.out.json\"\n}\n",
+      "stdout": "{\n  \"ok\": false,\n  \"error\": \"Allowlist enforcement failed: tool 'json' not in enabled_tools allowlist (enabled: [])\",\n  \"warnings\": [],\n  \"state_out\": null\n}\n",
       "stderr": "",
-      "state": {
-        "input": {},
-        "runtime": {
-          "last_run": {
-            "completed_at": "<TIMESTAMP>",
-            "totals": {
-              "wall_time_s": "<DURATION>",
-              "effects_run": 0,
-              "tokens_sent": 0,
-              "tokens_received": 0,
-              "cost_usd": null
-            }
-          },
-          "plugins": {
-            "configured": [],
-            "loaded": [],
-            "events": []
-          }
-        }
-      },
+      "state": null,
       "events": [],
       "live_state": null
     }

@@ -1131,7 +1131,9 @@ def test_a_second_signal_right_after_the_first_leaves_no_process(
 
 def _outcome(case_dir: Path, ended: subprocess.CompletedProcess[str]) -> dict[str, Any]:
     """What both engines have to agree on, once a run was interrupted."""
-    state = json.loads((case_dir / "out.json").read_text(encoding="utf-8"))
+    out = case_dir / "out.json"
+    # A run that never began writes none.
+    state = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
     events = case_dir / "events.jsonl"
     text = events.read_text(encoding="utf-8") if events.exists() else None
     return {
@@ -1187,7 +1189,7 @@ def test_a_signal_while_an_adapter_is_checked_before_the_run(
     tmp_path: Path, electricity_binary: Path, signum: signal.Signals,
 ) -> None:
     """#1153: the run is interrupted, whatever the check would say, and nothing of
-    the document has run. `--out` is written, and `--events` isn't begun."""
+    the document has run. Neither `--out` nor `--events` is written."""
     env = _sandboxed_env(tmp_path)
     outcomes = {}
     with socket.create_server(("127.0.0.1", 0)) as model:

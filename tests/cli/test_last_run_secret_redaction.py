@@ -25,13 +25,12 @@ def _redirect_global_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
 
 
 def _write_noop(tmp_path: Path) -> Path:
-    """A single prompt that --dry-run skips. Needs an adapter to resolve, so
-    we always pair it with `_write_config()`."""
+    """A single step that asks no model."""
     orch = tmp_path / "noop.yml"
     orch.write_text(
         """
 effects:
-  - type: prompt
+  - type: yield
     name: greet
     template: "Hello, {{name}}."
 """.strip()
@@ -42,7 +41,7 @@ effects:
 
 
 def _write_config(tmp_path: Path) -> Path:
-    """An ollama config that --dry-run never actually contacts."""
+    """An ollama config that no run here ever contacts."""
     cfg = tmp_path / "config.json"
     cfg.write_text(
         json.dumps(
@@ -80,7 +79,6 @@ def test_secret_env_var_is_redacted_in_last_run(
             "name=World",
             "-e",
             "OPENAI_API_KEY=sk-test-1234567890abcdef1234567890abcdef",
-            "--dry-run",
             "--quiet",
         ],
     )
@@ -118,7 +116,6 @@ def test_non_secret_env_var_passes_through(
             "name=World",
             "-e",
             "topic=cats",
-            "--dry-run",
             "--quiet",
         ],
     )

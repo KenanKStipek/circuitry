@@ -44,9 +44,9 @@ Primary embedded entrypoint for local orchestration files.
 Key parameters:
 - `orchestration_path`: YAML path
 - `state` or `state_path`: initial input state
-- `dry_run`: skip model invocation and emit deterministic placeholder outputs
+- `dry_run`: skip model invocation and emit deterministic placeholder outputs. Nothing is saved but to an `out_path` that is given with it, which can't be the file at `state_path`
 - `validate_only`: run the same checks `cof check`/`validate_orchestration` run by default — structural check, compile, preflight — and stop there: `RunResult.ok` is `False` for any document those reject, with the same errors; it never builds the adapter or dispatches an effect
-- `out_path`: write resulting state to disk (`pretty` controls formatting, same as `cof run --pretty`)
+- `out_path`: write resulting state to disk (`pretty` controls formatting, same as `cof run --pretty`). A run that is refused before its first step leaves the file alone, and one that can't be written is a reason to refuse it
 - `adapter`: an already-constructed adapter to run against, instead of the one
   the config resolves — the seam a host uses to supply its own model transport
   (and a test uses to script one). Only the adapter-reachability preflight
@@ -126,7 +126,7 @@ Runtime exception that includes the failed `RunResult` as `.result`.
 
 ### `RunResult`
 
-The dataclass `run_orchestration` and `run_shared_orchestration` return: `ok`, `state`, `error`, `warnings`, `out_path`, `interrupted` (with `sigterm` or `sighup` when a signal other than Ctrl-C did it), `limit` (`time`, `tokens` or `cost_usd` when one of the run's [limits](./orchestration-reference.md#limits-for-a-whole-run) stopped it), and, for a run that ended well, `declared_outputs` (each name in the document's `interface.outputs` with its path in the state) and `cleanup_effects` (the names of the effects in a `finally:`).
+The dataclass `run_orchestration` and `run_shared_orchestration` return: `ok`, `state`, `error`, `warnings`, `out_path` (`None` if the state was saved nowhere), `began` (`False` for a run that was refused before its first step), `interrupted` (with `sigterm` or `sighup` when a signal other than Ctrl-C did it), `limit` (`time`, `tokens` or `cost_usd` when one of the run's [limits](./orchestration-reference.md#limits-for-a-whole-run) stopped it), and, for a run that ended well, `declared_outputs` (each name in the document's `interface.outputs` with its path in the state) and `cleanup_effects` (the names of the effects in a `finally:`).
 
 - Module: `src/circuitry/cli/runtime_shim.py`
 

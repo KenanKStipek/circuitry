@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 const MAX_N: i64 = 1 << 53;
 
-fn key(name: &str) -> Value {
+pub(crate) fn key(name: &str) -> Value {
     Value::Str(name.to_string())
 }
 
@@ -109,7 +109,7 @@ pub(crate) fn fits(writes: &Dict, effects: &[Op], cleanup: &[Op], prefix: &str) 
 
 /// `core/resume.py::_of_pass`: what the names of the list that *place* is in begin with.
 /// A loop has those of each pass, since a pass has no `meta`.
-fn of_pass(place: &str) -> &str {
+pub(crate) fn of_pass(place: &str) -> &str {
     match place.split_once('.') {
         Some((first, _)) if is_pass(first) => &place[..=first.len()],
         _ => "",

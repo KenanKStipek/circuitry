@@ -33,6 +33,8 @@ You see that the voice from `agent/voice.md` is in its place, and that the issue
 
 An `if` with a rule decides by those empty values. The agent's rule asks whether the issue is a bug. Nobody has said so, and the dry run goes to `else`. It never comes near `agent/bug.yml`. (An `if` that asks a model takes `then`, and a `while` that asks one makes no more passes than it has to.)
 
+A dry run saves its state only where you ask it to, with `--out` as here. It isn't your last run afterwards: `--last` and `--resume last` still mean the real one.
+
 So a dry run is for reading. It is quick, and it costs nothing. Use it when you have written a prompt, before you send it for the first time.
 
 ## Answers from a file

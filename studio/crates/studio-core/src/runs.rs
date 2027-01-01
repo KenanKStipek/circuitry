@@ -9,12 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use oscilloscope_core::diff::parse_instant;
 use oscilloscope_core::format::ClockZone;
 use oscilloscope_core::history::{self, HistoryRecord};
 use oscilloscope_core::observe::now_rfc3339;
 use oscilloscope_core::plan::{self, RunInputs};
+use oscilloscope_core::refused::{self, RefusedStart};
 use oscilloscope_core::registry::{self, RegistryEntry};
 use oscilloscope_core::system;
+use oscilloscope_core::text_of_run::{copy_in, hash_of};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -1105,12 +1108,17 @@ impl State {
                 }
                 After::Over => {}
             }
+            let is_refused = own.leave_state_if_refused();
             self.records.extend(own.end(computer));
             // From now on the open view has the note from here: when it ended, and whether it was
             // asked to stop since the last look.
             let name = own.folder.name();
             let open = self.open.as_mut();
             if let Some(open) = open.filter(|open| open.run.source.id == name) {
+                if is_refused {
+                    // It can have been read without the state that is there now.
+                    open.run = Watched::new(Source::of_folder(&own.folder), computer);
+                }
                 open.run.source.note = Some(own.folder.note.clone());
                 // It can have been read as over since the last look, without the time of its end.
                 open.is_other = true;
@@ -1216,6 +1224,31 @@ impl Own {
             return;
         }
         self.entry = Some(entry);
+    }
+
+    /// Leaves a state for a run that its engine refused before the first step, as osi does: the
+    /// history and osi's Runs have it from there. Whether there was one to leave.
+    fn leave_state_if_refused(&self) -> bool {
+        let RunFolder { path, note } = &self.folder;
+        // One that somebody stopped in time wasn't refused.
+        if note.stop_asked || !refused::was_refused(path) {
+            return false;
+        }
+        let Some(started) = parse_instant(&note.started_at) else {
+            return false;
+        };
+        let known = note.texts.iter().find(|text| text.used_by.is_empty());
+        let known = known.map(|text| text.hash.clone());
+        // The document can have been written since, or be gone.
+        let copy = copy_in(path, &note.document);
+        let start = RefusedStart {
+            document: &note.document,
+            document_hash: known.or_else(|| hash_of(&note.document, Some(&copy), None)),
+            label: note.label.as_deref(),
+            folder: path,
+            started: started.into(),
+        };
+        refused::leave_state(&start).is_ok()
     }
 
     /// The engine is gone: notes it, and gives the record for osi's history.
@@ -1515,6 +1548,75 @@ mod tests {
             assert!(line.ended.is_some() && line.time.is_some(), "{line:?}");
             assert!(desk.runs.open(&line.id).is_ok());
         }
+    }
+
+    /// Neither engine writes a state for it, and the Studio can look much later.
+    #[test]
+    fn a_run_that_was_refused_is_in_the_history_with_its_own_time_and_text() {
+        const REPORT: &str = "{\"ok\": false, \"error\": \"promt isn't a type\"}";
+        let hash = |text: &str| format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(text));
+        for (text, label) in [("effects: []\n", None), ("effects: [\n", Some("nightly"))] {
+            let desk = Desk::new(NOBODY);
+            let mut state = desk.runs.shared.state();
+            let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
+            let note = &mut state.own[0].folder.note;
+            note.started_at = hour_ago.to_rfc3339();
+            note.label = label.map(str::to_string);
+            let RunFolder { path, note } = state.own[0].folder.clone();
+            std::fs::write(copy_in(&path, &note.document), text).unwrap();
+            std::fs::write(&note.document, "effects: [] # another one\n").unwrap();
+            let mut printed = std::fs::File::create(path.join("stdout.txt")).unwrap();
+            std::io::Write::write_all(&mut printed, REPORT.as_bytes()).unwrap();
+            let at = hour_ago + chrono::Duration::seconds(2);
+            printed.set_modified(at.into()).unwrap();
+            state.open = Some(Open {
+                run: Watched::new(Source::of_folder(&state.own[0].folder), &desk.runs.computer),
+                sent: None,
+                is_other: false,
+            });
+            desk.has_ended.store(true, Ordering::Release);
+            // The open view sees its end before there is a state.
+            let Some(News::Run(view)) = state.read_open() else {
+                panic!("no view");
+            };
+            assert_eq!(view.run.status, RunStatus::Failed);
+            state.look_after_own();
+            let Some(News::RunChange(change)) = state.read_open() else {
+                panic!("no change");
+            };
+            let run = change.run.unwrap();
+            assert_eq!(run.status, RunStatus::Failed);
+            assert!(run.error.unwrap().contains("promt") && !run.name.is_empty());
+
+            let folder = &desk.runs.computer.places.history;
+            let records = history::read_records(folder, &note.document.to_string_lossy());
+            let [record] = &records[..] else {
+                panic!("{records:?}");
+            };
+            assert_eq!(record.outcome, history::Outcome::Failed);
+            assert_eq!(record.label.as_deref(), label);
+            assert_eq!(record.document_hash, Some(hash(text)));
+            assert!((1.9..2.1).contains(&record.wall_s), "{record:?}");
+            assert_eq!(record.run_dir.as_deref(), path.to_str());
+            // osi opens it from there.
+            let saved = std::fs::read(path.join("state.json")).unwrap();
+            let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+            assert_eq!(saved["runtime"]["last_run"]["run_id"], record.run_id);
+        }
+    }
+
+    /// A run that somebody stopped before it began wasn't refused.
+    #[test]
+    fn a_run_that_was_stopped_before_it_began_has_no_state() {
+        let desk = Desk::new(NOBODY);
+        let mut state = desk.runs.shared.state();
+        let own = &mut state.own[0];
+        own.folder.note.stop_asked = true;
+        let printed = own.folder.path.join("stdout.txt");
+        std::fs::write(printed, "{\"ok\": false, \"error\": \"interrupted\"}").unwrap();
+        assert!(!own.leave_state_if_refused());
+        own.folder.note.stop_asked = false;
+        assert!(own.leave_state_if_refused());
     }
 
     #[test]

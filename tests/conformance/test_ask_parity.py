@@ -407,7 +407,8 @@ class Engines:
         return {
             "code": code,
             "said": json.loads(said),
-            "state": json.loads(out.read_text(encoding="utf-8")),
+            # A run that never began writes none.
+            "state": json.loads(out.read_text(encoding="utf-8")) if out.exists() else {},
             "events": events.read_text(encoding="utf-8") if events.exists() else "",
         }
 

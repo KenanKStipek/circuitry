@@ -37,6 +37,7 @@ pub mod plan;
 pub mod questions;
 pub mod rail;
 pub mod record;
+pub mod refused;
 pub mod registry;
 pub mod render;
 pub mod runs;
