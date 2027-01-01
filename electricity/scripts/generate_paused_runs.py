@@ -25,6 +25,13 @@ DOCUMENT = "effects:\n  - {type: prompt, name: draft, template: {file: prompt.tx
 FILES = {"doc.yml": DOCUMENT, "prompt.txt": "Hello"}
 ARGUMENTS = {"orchestration": "doc.yml"}
 
+#: The variables that runs had. Nobody has those of ``NOT_SET``, and everybody has ``PATH``.
+NOT_SET = ("PAUSED_RUN_A", "PAUSED_RUN_B")
+VARIABLES = {
+    "a variable isn't set any more": [NOT_SET[0], "PATH"],
+    "two variables aren't set any more": [*NOT_SET, "PATH"],
+    "its variable is set": ["PATH"],
+}
 #: What the folder has now, None if it has gone, and what repeats the run.
 CASES: dict[str, tuple[dict[str, str] | None, dict[str, Any]]] = {
     "as it was": (FILES, ARGUMENTS),
@@ -38,6 +45,7 @@ CASES: dict[str, tuple[dict[str, str] | None, dict[str, Any]]] = {
         {**FILES, "doc.yml": DOCUMENT + "# more\n"},
         {**ARGUMENTS, "as": "other.yml"},
     ),
+    **dict.fromkeys(VARIABLES, (FILES, ARGUMENTS)),
 }
 
 
@@ -59,6 +67,7 @@ def cases() -> list[dict[str, Any]]:
                 for file, text in files.items():
                     (work / file).write_text(text, encoding="utf-8")
             about = {"run_id": "1f0c2a9b-77", "arguments": arguments, "document_hash": digest}
+            about |= {"variables": VARIABLES[name]} if name in VARIABLES else {}
             run = WaitingRun(work, {**about, "cwd": str(work)}, [], True)
             why = why_not(run)
             why = None if why is None else why.replace(str(work), "<work>")

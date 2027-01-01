@@ -273,9 +273,26 @@ test("a paused run is forgotten only after a question", async () => {
   expect(forgetRun.mock.calls).toEqual([["elsewhere-1"]]);
 });
 
+test("a question of a paused run says which document begins again", async () => {
+  const paused = { run_id: "elsewhere-2", cannot_go_on: null, begins_again: ["part.yml"] };
+  const [, patch] = await askedElsewhere(true);
+  const { studio } = await open("", {
+    ...standInQuestions(
+      () => [{ ...patch!, line: { ...patch!.line, paused } }],
+      () => {},
+    ),
+    showRuns: noRuns,
+  });
+  await settle();
+  studio.goToQuestion("elsewhere-2/1");
+  await settle();
+  const says = "part.yml has changed since: it begins again, and asks its questions again.";
+  expect(document.body.textContent).toContain(`your answer starts it again. ${says}`);
+});
+
 test("an answer whose run doesn’t start is kept, and the run only has to go on", async () => {
   let isAnswered = false;
-  const paused = { run_id: "elsewhere-2", cannot_go_on: null };
+  const paused = { run_id: "elsewhere-2", cannot_go_on: null, begins_again: [] };
   const [, patch] = await askedElsewhere(true);
   const answered = [{ run: null, run_name: "amber-finch", document: "issue.yml", paused }];
   const goOnWith = vi.fn<Core["goOnWith"]>(async () => "failed");

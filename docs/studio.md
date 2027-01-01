@@ -240,8 +240,9 @@ If the computer restarts while a run waits for you, or the run's engine is gone 
 
 - **Your answer starts it again.** The form says so before you type. The Studio shows the new run on the Flow, and what was done isn't done again. Nothing starts by itself, whatever you open or look at. Where something around the question begins again, such as a loop without a name, you are asked again, and [your answer isn't used](plugins/ask.md#after-a-restart).
 - **The earlier run** then says which one it went on in, and the new one says which run it goes on with.
-- **If it can't go on,** the Studio says why instead of showing the form, for example because its document has changed since.
-- **If it doesn't start,** for example because a key is missing, your answer is kept. The run is still under **Waiting for You**, and `g`, or **▶ Go On** on the Flow, tries again without asking you again.
+- **If it can't go on,** the Studio says why instead of showing the form, for example because its document has changed since, or because a key that it needs isn't set any more.
+- **If the run was in a document that it uses, and that one has changed,** the form says so. That document begins again, and asks its questions again.
+- **If it doesn't start,** for example because its model can't be reached, your answer is kept. The run is still under **Waiting for You**, and `g`, or **▶ Go On** on the Flow, tries again without asking you again.
 - **`x`, Forget This Run…,** removes the run with its question. What it would have tidied up at its end isn't done then.
 
 It is the same for a run that you started in `osi` or in a terminal, and a run of the Studio can go on there too. [How it works](plugins/ask.md#after-a-restart) has the details.

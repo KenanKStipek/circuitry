@@ -687,6 +687,45 @@ fn a_run_that_was_put_aside_says_why_it_cannot_go_on_before_anybody_types_and_is
     assert!(page.runs.forget(RUN).is_err());
 }
 
+/// The engines read the person's own `.env`, so what is in it is there.
+#[test]
+fn a_run_that_was_put_aside_names_a_variable_that_is_not_set() {
+    let desk = Desk::new();
+    put_aside(&desk, FORM);
+    std::fs::write(desk.places.home.join("notes.yml"), "effects: []\n").unwrap();
+    let about = desk.places.questions.join(RUN).join("run.json");
+    let text = std::fs::read_to_string(&about).unwrap();
+    let text = text.replacen('{', r#"{"variables": ["PAY_TOKEN"], "#, 1);
+    std::fs::write(&about, text).unwrap();
+    let lacks = "It needs the environment variable PAY_TOKEN, which isn't set here.";
+    let why_not = || {
+        let paused = desk.open().wait_for_a_question().paused.unwrap();
+        paused.cannot_go_on.unwrap_or_default()
+    };
+    assert_eq!(why_not(), lacks);
+    let folder = desk.places.home.join(".config/circuitry");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(".env"), "PAY_TOKEN=abc\n").unwrap();
+    // Whether an engine is there is another thing.
+    assert!(!why_not().contains("PAY_TOKEN"));
+}
+
+/// The state has its name as the run found it, from its own folder.
+#[test]
+fn a_question_says_which_document_its_run_begins_again() {
+    let desk = Desk::new();
+    put_aside(&desk, FORM);
+    let home = &desk.places.home;
+    std::fs::write(home.join("notes.yml"), "effects: []\n").unwrap();
+    std::fs::write(home.join("part.yml"), "effects: []\n").unwrap();
+    let state = r#"{"prime": {"part": {"meta": {"created_at": "2099-01-01T00:00:00+00:00",
+        "resolved_path": "part.yml", "orchestration_sha256": "of another text"}}}}"#;
+    let kept = desk.places.questions.join(RUN).join("state.json");
+    std::fs::write(kept, state).unwrap();
+    let paused = desk.open().wait_for_a_question().paused.unwrap();
+    assert_eq!(paused.begins_again, ["part.yml"]);
+}
+
 #[cfg(unix)]
 mod after_a_restart {
     use std::os::fd::AsRawFd;

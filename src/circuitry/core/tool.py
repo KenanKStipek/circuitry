@@ -22,7 +22,9 @@ from ..adapters._retry import (
     next_backoff_delay_ms,
     status_is_retryable,
 )
+from ..ask.sources import Answer
 from ..ask.step import REFUSED_STEP_KEYS, is_ask, refused_step_keys
+from ..ask.waiting import Question
 from ..capability_gate import (
     LIBRARY_ROOT_KEY,
     as_the_document_reads_it,
@@ -117,6 +119,17 @@ def _attempt_entry(
 def _waits_for_a_person(store: Store, meta: dict[str, Any], question: dict[str, Any]) -> None:
     meta["question"] = question
     store.publish()
+
+
+def _take_answer(
+    store: Store, meta: dict[str, Any], name: str, question: Question
+) -> Answer | None:
+    """The answer that the run has for the step *name*. One of ``--answers`` is used up
+    whatever becomes of the step, and a run that goes on has to know that."""
+    answer = store.answer_for(name, question)
+    if answer is not None and answer.source == "answers":
+        meta["question"] = {"from": answer.source}
+    return answer
 
 
 def _write_attempts(meta: dict[str, Any], attempts: list[dict[str, Any]]) -> None:
@@ -1356,7 +1369,7 @@ class ToolRuntime:
                                 params=plugin_params,
                                 step=self.defn.name,
                                 by_model=self.runtime_config.get(_IS_GENERATED_KEY) is True,
-                                take=partial(store.answer_for, self.defn.name),
+                                take=partial(_take_answer, store, meta, self.defn.name),
                                 on_open=partial(_waits_for_a_person, store, meta),
                                 where=step_label("tool", store, self.defn.name),
                             )
@@ -1416,7 +1429,7 @@ class ToolRuntime:
                     result = _without_its_address(self.defn, result, self.runtime_config)
 
             except BaseException as e:
-                if asks:
+                if asks and "id" in (meta.get("question") or {}):
                     # Nobody is asked any more, and there is no answer.
                     meta.pop("question", None)
                 if not isinstance(e, Exception):

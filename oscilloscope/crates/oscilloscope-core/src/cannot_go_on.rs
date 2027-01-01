@@ -98,6 +98,13 @@ impl CannotGoOn {
                 folder_has_gone(&last_of(Path::new(folder)))
             }
             CannotGoOn::Run(WhyNot::NotSaved) => self.reason_in(0, None),
+            CannotGoOn::Run(WhyNot::VariablesNotSet(names)) if names.len() > 1 => {
+                format!(
+                    "{} and {} more aren't set",
+                    one_line(&names[0]),
+                    names.len() - 1
+                )
+            }
             _ => self.reason_in(usize::MAX, None),
         }
     }
@@ -130,6 +137,21 @@ impl CannotGoOn {
             }
             CannotGoOn::Run(WhyNot::DocumentHasChanged { document, .. }) => {
                 name_and(&name_of(document), " has changed", room)
+            }
+            CannotGoOn::Run(WhyNot::VariablesNotSet(names)) => {
+                let is_or_are = match names.len() {
+                    1 => " isn't set",
+                    _ => " aren't set",
+                };
+                let whole = names.join(", ");
+                let more = format!("{} and {} more", names[0], names.len() - 1);
+                let fits = display_width(&whole) + display_width(is_or_are) <= room;
+                let names = if fits || names.len() == 1 {
+                    whole
+                } else {
+                    more
+                };
+                name_and(&one_line(&names), is_or_are, room)
             }
         }
     }
@@ -314,6 +336,27 @@ mod tests {
         assert_eq!(line(&not_saved, "", 80), whole);
         let short = "Notes can't go on: nobody saved how to repeat it";
         assert_eq!(line(&not_saved, "Notes", whole.len()), short);
+    }
+
+    #[test]
+    fn a_variable_that_is_not_set_is_named() {
+        let not_set = |names: &[&str]| {
+            let names = names.iter().map(|name| name.to_string());
+            CannotGoOn::Run(WhyNot::VariablesNotSet(names.collect()))
+        };
+        let one = not_set(&["PAY_TOKEN"]);
+        assert_eq!(
+            line(&one, "Notes", 80),
+            "Notes can't go on: PAY_TOKEN isn't set"
+        );
+        let whole = "It needs the environment variable PAY_TOKEN, which isn't set here.";
+        assert_eq!(one.to_string(), whole);
+        let three = not_set(&["PAY_TOKEN", "SHOP_KEY", "WEB_KEY"]);
+        let whole = "can't go on: PAY_TOKEN, SHOP_KEY, WEB_KEY aren't set";
+        assert_eq!(line(&three, "", whole.len()), whole);
+        let short = "can't go on: PAY_TOKEN and 2 more aren't set";
+        assert_eq!(line(&three, "", whole.len() - 1), short);
+        assert_eq!(line(&three, "Notes", short.len()), short);
     }
 
     /// The names of files can come from anywhere.

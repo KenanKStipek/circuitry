@@ -1674,13 +1674,16 @@ pub async fn run_orchestration_with_config(
             electricity_compiler::library::consent_runtime(&loaded.document, cfg.runtime.as_ref())
         }
     };
-    let limits = match electricity_compiler::library::enforce_consent(
+    let earlier = req.goes_on_with.as_ref();
+    let earlier = earlier.map(|run| paused_run::consent_of(run, consent_runtime.as_ref()));
+    let granted = match electricity_compiler::library::enforce_consent(
         loaded.entry(),
         &loaded.document,
         consent_runtime.as_ref(),
         &allowed,
+        earlier.as_ref(),
     ) {
-        Ok(limits) => limits,
+        Ok(granted) => granted,
         Err(refusal) => fail!(refusal),
     };
 
@@ -2029,8 +2032,8 @@ pub async fn run_orchestration_with_config(
         effective.runtime.as_ref(),
         &cfg,
         &orchestration_dir,
-        &req.allow_capabilities,
-        limits.as_ref(),
+        &Vec::from_iter(granted.allowed.iter().cloned()),
+        granted.limits.as_ref(),
         effective.unchosen_model.as_deref(),
     );
 
@@ -2583,6 +2586,17 @@ pub async fn run_orchestration_with_config(
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();
     let known_tools = preflight::known_tool_names(&preflight_results, preflight_runtime.as_ref());
     let known_tools: Vec<&str> = known_tools.iter().map(String::as_str).collect();
+    // Of the environment: a run that goes on with this one needs those that are set now.
+    let mut needed_variables: std::collections::BTreeSet<String> =
+        preflight::variables_of_adapters(
+            &loaded.document,
+            &preflight_results,
+            preflight_runtime.as_ref(),
+            &adapters,
+            &resolved_adapter_name,
+        )
+        .into_iter()
+        .collect();
     let (hard_results, not_ready) = electricity_config::preflight::classify_preflight_results(
         &loaded.document,
         preflight_results,
@@ -2619,8 +2633,9 @@ pub async fn run_orchestration_with_config(
     let lines = (!req.no_ask).then(questions::stdin_lines).flatten();
     let answers = electricity_ask::Answers::new(&given, req.no_ask).or_from(lines);
     let saved = req.resume.then(|| store.snapshot(&store.root));
-    if let (Some(saved), Some(_)) = (&saved, &req.goes_on_with) {
-        answers.go_on_from(saved, program.root.name.as_deref().unwrap_or("prime"));
+    if let (Some(saved), Some(run)) = (&saved, &req.goes_on_with) {
+        let root = program.root.name.as_deref().unwrap_or("prime");
+        answers.go_on_from(saved, root, paused_run::try_since(run));
     }
     let asked = questions::Asked {
         loaded: &loaded,
@@ -2637,6 +2652,7 @@ pub async fn run_orchestration_with_config(
     let (may_ask, keeps_state) = match asked.check(&answers) {
         Ok(checked) => {
             warnings.extend(checked.warning);
+            needed_variables.extend(checked.variables);
             let keeps_state = req.goes_on_with.is_some() || checked.may_ask || checked.has_unseen;
             (checked.may_ask, keeps_state)
         }
@@ -2780,7 +2796,15 @@ pub async fn run_orchestration_with_config(
     let questions_folder = (!req.no_ask).then(|| {
         let label = run_label.as_deref();
         let hash = peeked_value(&store, &last_run_node, &Value::from("document_hash"));
-        let about = questions::about_the_run(req, &program, label, &started_at, hash);
+        let about = questions::about_the_run(
+            req,
+            &program,
+            label,
+            &started_at,
+            hash,
+            &needed_variables,
+            &granted,
+        );
         QuestionsOfRun::new(run_id.as_str(), about).with_state(kept_state.clone())
     });
     let questions_folder = match (questions_folder, &req.goes_on_with) {

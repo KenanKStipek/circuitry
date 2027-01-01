@@ -396,6 +396,29 @@ pub fn limits_of(
     runtime: Option<&Value>,
     allowed: &BTreeSet<String>,
 ) -> Result<Limits, String> {
+    let found = limits_or_missing(path, digest, files, required, runtime, allowed);
+    found.map_err(|missing| {
+        let option = electricity_config::allow_option(&missing, &BTreeSet::new(), None);
+        refusal(label, path, &missing, &option)
+    })
+}
+
+fn refusal(label: &str, path: &Path, missing: &BTreeSet<String>, option: &str) -> String {
+    match bundled::is_bundled(path) {
+        true => bundled::refusal_message(label, missing, option),
+        false => electricity_config::refusal_message(label, missing, option),
+    }
+}
+
+/// [`limits_of`], or what nobody has consented to.
+fn limits_or_missing(
+    path: &Path,
+    digest: &str,
+    files: BTreeMap<String, String>,
+    required: &BTreeSet<String>,
+    runtime: Option<&Value>,
+    allowed: &BTreeSet<String>,
+) -> Result<Limits, BTreeSet<String>> {
     let consented = run_place::home_dir()
         .map(|home| electricity_config::trust_store_path(&home))
         .and_then(|store| electricity_config::consented_capabilities(digest, &store))
@@ -403,10 +426,7 @@ pub fn limits_of(
     let ceiling: BTreeSet<String> = consented.union(allowed).cloned().collect();
     let missing: BTreeSet<String> = required.difference(&ceiling).cloned().collect();
     if !missing.is_empty() {
-        return Err(match bundled::is_bundled(path) {
-            true => bundled::refusal_message(label, &missing),
-            false => electricity_config::refusal_message(label, &missing),
-        });
+        return Err(missing);
     }
     Ok(Limits {
         ceiling,
@@ -448,6 +468,51 @@ pub fn needed_by(path: &Path, document: &Value, runtime: Option<&Value>) -> BTre
     required
 }
 
+/// `cli/document_consent.py::EarlierRun`: a run that was put aside, as far as the one that
+/// goes on with it has to know what its `--allow-capabilities` gave.
+pub struct EarlierRun {
+    pub capabilities: BTreeSet<String>,
+    /// The documents that were asked about then ([`noted`]), as they were.
+    pub documents: BTreeMap<String, String>,
+    /// Library entries that it had begun, and that have changed since. Only a template can
+    /// name one, and nothing else finds it before the run gets there.
+    pub changed: Vec<PathBuf>,
+    /// What goes on with it.
+    pub command: String,
+}
+
+impl EarlierRun {
+    /// What it gave to the document that is *noted* so now.
+    fn gave(&self, noted: Option<&(String, String)>) -> BTreeSet<String> {
+        match noted.is_some_and(|(name, digest)| self.documents.get(name) == Some(digest)) {
+            true => self.capabilities.clone(),
+            false => BTreeSet::new(),
+        }
+    }
+}
+
+/// `cli/document_consent.py::_noted`: how a run that is put aside says which document was
+/// asked about. One of Circuitry's own library is called the same by both engines, and is a
+/// part of the program.
+fn noted(path: &Path, digest: &str) -> Option<(String, String)> {
+    if bundled::is_bundled(path) {
+        let file = document_path(path);
+        let name = relative_label(&bundled::root(), &file);
+        return Some((format!("bundled {name}"), String::new()));
+    }
+    (!digest.is_empty()).then(|| (path.display().to_string(), digest.to_string()))
+}
+
+/// `cli/document_consent.py::Granted`: what one run's document may do.
+pub struct Granted {
+    /// None for the user's own document, which may do anything.
+    pub limits: Option<Limits>,
+    /// What `--allow-capabilities` gives to any other document, now or to the earlier run.
+    pub allowed: BTreeSet<String>,
+    /// The documents that were asked about, for a run that goes on with this one.
+    pub documents: BTreeMap<String, String>,
+}
+
 /// The gate for one library document before a run
 /// (`cli/document_consent.py::enforce_consent`): [`limits_of`] it, with all that is
 /// [`needed_by`] it. *is_root*: it is the document that is run, so a profile
@@ -456,16 +521,19 @@ fn gate(
     path: &Path,
     document: &Value,
     runtime: Option<&Value>,
-    allowed: &BTreeSet<String>,
+    given: &BTreeSet<String>,
+    earlier: Option<&EarlierRun>,
     is_root: bool,
+    granted: &mut Granted,
 ) -> Result<Limits, String> {
     let required = needed_by(path, document, runtime);
-    if required.is_empty() {
-        return Ok(Limits {
-            ceiling: allowed.clone(),
-            approved_files: BTreeMap::new(),
-            came_in: library_root(path, runtime),
-        });
+    let without_limits = |ceiling: BTreeSet<String>| Limits {
+        ceiling,
+        approved_files: BTreeMap::new(),
+        came_in: library_root(path, runtime),
+    };
+    if required.is_empty() && !is_root {
+        return Ok(without_limits(given.clone()));
     }
     // A document that can't be read again matches no record (fails closed).
     let approval = approval_for(path, document, runtime).unwrap_or_default();
@@ -473,8 +541,26 @@ fn gate(
         true => &approval.as_root,
         false => &approval.digest,
     };
-    let (label, files) = (path.display().to_string(), approval.files);
-    limits_of(&label, path, digest, files, &required, runtime, allowed)
+    let noted = noted(path, digest);
+    let mut allowed = given.clone();
+    allowed.extend(
+        earlier
+            .map(|run| run.gave(noted.as_ref()))
+            .unwrap_or_default(),
+    );
+    if is_root {
+        granted.allowed.clone_from(&allowed);
+    }
+    granted.documents.extend(noted);
+    if required.is_empty() {
+        return Ok(without_limits(allowed));
+    }
+    let found = limits_or_missing(path, digest, approval.files, &required, runtime, &allowed);
+    found.map_err(|missing| {
+        let goes_on = earlier.map(|run| run.command.as_str());
+        let option = electricity_config::allow_option(&missing, given, goes_on);
+        refusal(&path.display().to_string(), path, &missing, &option)
+    })
 }
 
 /// `cli/document_consent.py::ref_child_requirements`: every library entry that
@@ -517,19 +603,37 @@ pub fn consent_runtime(document: &Value, runtime: Option<&Value>) -> Option<Valu
 /// the user's own, which may do anything. A text is always that. What the user's own document uses
 /// from a library is gated here too, each entry on its own. *runtime* is the
 /// config's own `runtime:` block, with the libraries that the user's own
-/// document names.
+/// document names. *earlier* is the run that this one goes on with after a restart.
 pub fn enforce_consent(
     entry: Entry<'_>,
     document: &Value,
     runtime: Option<&Value>,
-    allowed: &BTreeSet<String>,
-) -> Result<Option<Limits>, String> {
+    given: &BTreeSet<String>,
+    earlier: Option<&EarlierRun>,
+) -> Result<Granted, String> {
     Registry::from_runtime(runtime)?;
+    let mut granted = Granted {
+        limits: None,
+        allowed: given.clone(),
+        documents: BTreeMap::new(),
+    };
     if let Some(path) = entry.file().filter(|path| is_cached(path, runtime)) {
-        return gate(path, document, runtime, allowed, true).map(Some);
+        let limits = gate(path, document, runtime, given, earlier, true, &mut granted)?;
+        granted.limits = Some(limits);
+        return Ok(granted);
     }
-    for (file, used) in entries_used(entry, document, runtime) {
-        gate(&file, &used, runtime, allowed, false)?;
+    let mut used = entries_used(entry, document, runtime);
+    if let Some(earlier) = earlier {
+        let known: Vec<PathBuf> = used.iter().map(|(file, _)| document_path(file)).collect();
+        for file in &earlier.changed {
+            if !known.contains(&document_path(file)) {
+                used.extend(crate::load_document(file).ok().map(|it| (file.clone(), it)));
+            }
+        }
+        granted.allowed.extend(earlier.capabilities.iter().cloned());
     }
-    Ok(None)
+    for (file, used) in used {
+        gate(&file, &used, runtime, given, earlier, false, &mut granted)?;
+    }
+    Ok(granted)
 }

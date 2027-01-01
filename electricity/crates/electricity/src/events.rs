@@ -428,7 +428,9 @@ impl EventLog {
             .and_then(Value::as_dict)
             .and_then(|meta| meta.get(&Value::from("question")))
             .and_then(Value::as_dict);
-        if let Some(question) = question {
+        // Without a time, it is one of `--answers` that the step couldn't take.
+        let has_time = |it: &&Dict| it.contains_key(&Value::from("waited_ms"));
+        if let Some(question) = question.filter(has_time) {
             self.on_answer(path, &id_value, question);
         }
         let mut payload = Dict::new();

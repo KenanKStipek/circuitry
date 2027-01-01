@@ -1,6 +1,7 @@
 //! `cli/kept_steps.py`, ported: what a run that goes on with a saved state (`--resume`,
 //! `--from`) says about the steps that it keeps: that there was nothing left to do, and
-//! that the document of a finished `use` has changed since.
+//! that the document of a finished `use` has changed since; and, before a run goes on after
+//! a restart, which documents that it had begun have changed.
 
 use electricity_compiler::library;
 use electricity_compiler::project_root::child_confinement_root;
@@ -91,7 +92,7 @@ pub(crate) fn changed_documents(
     for kept in uses {
         let is_another = *has_changed
             .entry((kept.document, kept.sha256))
-            .or_insert_with(|| is_another(&kept, runtime));
+            .or_insert_with(|| is_another(&kept, runtime, Path::new("")));
         if is_another
             && !changed
                 .iter()
@@ -107,6 +108,54 @@ pub(crate) fn changed_documents(
         )
     };
     changed.into_iter().map(warn).collect()
+}
+
+/// The document of each `use` in *node* that had begun, hasn't ended, and would run another
+/// text now, and the library entry that it is or belongs to. What is inside of one begins
+/// again with it. The run worked in *folder*, and can have noted a path from there.
+pub(crate) fn begun_and_changed(
+    node: &Dict,
+    folder: &Path,
+    runtime: Option<&Value>,
+    came_in: Option<&Path>,
+    entry: Option<&Path>,
+    found: &mut Vec<(PathBuf, Option<PathBuf>)>,
+) {
+    let meta = meta_of(node);
+    let (mut inside, mut entry) = (came_in.map(Path::to_path_buf), entry);
+    let ran = meta.and_then(|meta| {
+        let document = text(meta, "resolved_path")?;
+        let file = seen_from(folder, document);
+        Some((meta, document, file, text(meta, "orchestration_sha256")?))
+    });
+    if let Some((meta, document, file, sha256)) = &ran {
+        if text(meta, "completed_at").is_some_and(|ended| !ended.is_empty()) {
+            return;
+        }
+        let is_fetched = fetched_as(meta).is_some();
+        let is_cached = library::is_cached(file, runtime);
+        if is_fetched || is_cached {
+            entry = entry.or(Some(file));
+        }
+        let begun = KeptUse {
+            path: String::new(),
+            meta,
+            document,
+            sha256,
+            came_in: inside.clone(),
+        };
+        if is_another(&begun, runtime, folder) {
+            found.push((file.clone(), entry.map(Path::to_path_buf)));
+            return;
+        }
+        if is_fetched || inside.is_none() && is_cached {
+            inside = Some(library::library_root(file, runtime));
+        }
+    }
+    let is_loop = meta.is_some_and(|meta| get(meta, "completed_passes").is_some());
+    for (_, node) in below(node).filter(|(name, _)| !(is_loop && *name == "last")) {
+        begun_and_changed(node, folder, runtime, inside.as_deref(), entry, found);
+    }
 }
 
 fn find_kept_uses<'a>(
@@ -149,13 +198,22 @@ fn fetched_as(meta: &Dict) -> Option<&Dict> {
     get(meta, "library_ref").and_then(Value::as_dict)
 }
 
-/// Whether the document isn't the one any more that *kept* ran. False if it can't be read:
-/// then there is none to compare.
-fn is_another(kept: &KeptUse, runtime: Option<&Value>) -> bool {
-    let file = Path::new(kept.document);
+/// Where *path* is that a run in *folder* has noted. What is a part of this program is in no
+/// folder.
+fn seen_from(folder: &Path, path: &str) -> PathBuf {
+    match electricity_compiler::bundled::is_bundled(Path::new(path)) {
+        true => PathBuf::from(path),
+        false => folder.join(path),
+    }
+}
+
+/// Whether the document isn't the one any more that *kept* ran, in *folder*. False if it can't
+/// be read: then there is none to compare.
+fn is_another(kept: &KeptUse, runtime: Option<&Value>, folder: &Path) -> bool {
+    let file = &seen_from(folder, kept.document);
     let pin = fetched_as(kept.meta);
     let confinement_root = match pin.and_then(|pin| text(pin, "cache_path")) {
-        Some(fetched) => PathBuf::from(fetched),
+        Some(fetched) => seen_from(folder, fetched),
         None => {
             let document = electricity_compiler::prompt_files::document_path(file);
             let folder = document.parent().unwrap_or(&document);

@@ -50,13 +50,15 @@ pub(super) fn refused_of(tool: &ToolOp) -> Option<ToolError> {
 
 /// The value of the step *name* at *path*, and its `meta.question`. It may wait
 /// for the answer: *on_open* gets the record as it is then, and the milliseconds
-/// of the countdown.
+/// of the countdown. *on_given* is called once `--answers` has given it, whatever becomes of
+/// the step: that answer is used up.
 pub(super) async fn answer(
     params: Value,
     name: &str,
     path: &str,
     frame: &Frame,
     on_open: &dyn Fn(&Dict, Option<u64>),
+    on_given: &dyn Fn(),
 ) -> Result<(ToolResult, Value), ToolError> {
     let mut params = params.as_dict().cloned().unwrap_or_default();
     params.shift_remove(&Value::from(MAX_OUTPUT_MB));
@@ -87,6 +89,9 @@ pub(super) async fn answer(
             taken.map_err(value_error)?
         }
     };
+    if matches!(answer, Some(Answer::Given(_))) {
+        on_given();
+    }
     let value = value_of(&form, answer.as_ref(), Some(&places)).map_err(value_error)?;
     let from = answer.as_ref().map_or("", Answer::source);
     let (mut record, waited_ms) = match &answer {

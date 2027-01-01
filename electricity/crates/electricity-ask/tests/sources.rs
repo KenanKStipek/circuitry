@@ -101,3 +101,37 @@ async fn the_default_counts_with_no_ask_and_after_a_stop() {
         Ok(Some(Answer::Default))
     );
 }
+
+#[tokio::test]
+async fn a_run_goes_on_behind_the_answers_that_its_steps_have_used_up() {
+    let dict = |of: Vec<(&str, Value)>| {
+        let of = of.into_iter().map(|(key, value)| (Value::from(key), value));
+        Value::Dict(Dict::from_iter(of))
+    };
+    let (now, before) = ("2026-12-31T10:00:00+00:00", "2026-12-31T08:00:00+00:00");
+    for (ended, error, was_cut_off, next_one) in [
+        (Some(now), None, false, "second"),
+        (Some(now), Some("pink isn't one of them"), false, "second"),
+        // It was cut off, so it begins again.
+        (None, None, false, "first"),
+        (Some(now), Some("stopped"), true, "first"),
+        // It had failed before this try, which does it again.
+        (Some(before), Some("pink isn't one of them"), false, "first"),
+    ] {
+        let list = Value::List(vec![text("first"), text("second")]);
+        let answers = answers(&[("prime.a", list)], false);
+        let mut meta = vec![
+            ("completed_at", ended.map_or(Value::None, text)),
+            ("error", error.map_or(Value::None, text)),
+            ("question", dict(vec![("from", text("answers"))])),
+        ];
+        meta.extend(was_cut_off.then_some(("cut_off", Value::Bool(true))));
+        let state = dict(vec![(
+            "prime",
+            dict(vec![("a", dict(vec![("meta", dict(meta))]))]),
+        )]);
+        answers.go_on_from(&state, "prime", "2026-12-31T09:00:00+00:00");
+        let found = take(&answers, "prime.a", None).await;
+        assert_eq!(found, given(next_one), "{ended:?}, {error:?}");
+    }
+}

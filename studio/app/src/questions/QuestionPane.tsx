@@ -1,4 +1,4 @@
-import { createEffect, onSettled, Show, untrack } from "solid-js";
+import { createEffect, For, onSettled, Show, untrack } from "solid-js";
 import { matchesKeys, showKeys } from "../commands/keys";
 import { Pane } from "../frame/Pane";
 import { Quoted, visible } from "../kit/quoted";
@@ -130,6 +130,9 @@ function Opened(props: { one: Answering }) {
             <Show when={one.line().paused}>
               <p>
                 <b>It isn’t running:</b> your answer starts it again.
+                <For each={one.line().paused!.begins_again}>
+                  {(name) => <> {visible(name)} has changed since: it begins again, and asks its questions again.</>}
+                </For>
               </p>
             </Show>
             <Countdown one={one} now={watching.clock()} />

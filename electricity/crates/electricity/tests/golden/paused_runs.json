@@ -113,5 +113,62 @@
    "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d"
   },
   "why_not": null
+ },
+ {
+  "case": "a variable isn't set any more",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d",
+   "variables": [
+    "PAUSED_RUN_A",
+    "PATH"
+   ]
+  },
+  "why_not": "It needs the environment variable PAUSED_RUN_A, which isn't set here."
+ },
+ {
+  "case": "two variables aren't set any more",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d",
+   "variables": [
+    "PAUSED_RUN_A",
+    "PAUSED_RUN_B",
+    "PATH"
+   ]
+  },
+  "why_not": "It needs these environment variables, which aren't set here: PAUSED_RUN_A, PAUSED_RUN_B"
+ },
+ {
+  "case": "its variable is set",
+  "files": {
+   "doc.yml": "effects:\n  - {type: prompt, name: draft, template: {file: prompt.txt}}\n",
+   "prompt.txt": "Hello"
+  },
+  "run": {
+   "run_id": "1f0c2a9b-77",
+   "arguments": {
+    "orchestration": "doc.yml"
+   },
+   "document_hash": "19dac87cabad57460a981abfc45a6806ccb7e87bee5abdfc0aa67c562c5cf90d",
+   "variables": [
+    "PATH"
+   ]
+  },
+  "why_not": null
  }
 ]

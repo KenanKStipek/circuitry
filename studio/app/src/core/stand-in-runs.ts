@@ -219,7 +219,7 @@ export function standInRuns(
       const form = forms.find(({ name }) => name === (item.name === "approve" ? "release" : "single"))!;
       const { name, document } = started.get(run)!.view.run;
       const more = { document, step: item.id, title: form.form.title, asked_at: new Date().toISOString() };
-      const paused = isPutAside && run === ASKS ? { run_id: run, cannot_go_on: null } : null;
+      const paused = isPutAside && run === ASKS ? { run_id: run, cannot_go_on: null, begins_again: [] } : null;
       asked.push({ line: { id, run, run_name: name, by_model: false, countdown: null, paused, ...more }, form });
       if (paused) change(run, { ...NOTHING_NEW, id: run, run: { ...started.get(run)!.view.run, status: "paused" } });
       tellQuestions();

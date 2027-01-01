@@ -263,6 +263,10 @@ impl Adapter for ReplicateAdapter {
         Some(self.reply_limit(timeout).told())
     }
 
+    fn key_variable(&self) -> Option<&str> {
+        Some(&self.api_key_env)
+    }
+
     async fn check(&self) -> CheckResult {
         let mut missing = Vec::new();
         if std::env::var(&self.api_key_env)

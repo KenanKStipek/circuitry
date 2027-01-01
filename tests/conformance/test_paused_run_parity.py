@@ -973,6 +973,211 @@ def test_a_list_of_answers_goes_on_where_it_was(runs: _Runs, first: str, second:
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_an_answer_of_a_list_that_was_refused_is_used_up(runs: _Runs, first: str, second: str) -> None:
+    picks = _ASKS.replace("name: go", "name: tone").replace("provider: ask", "provider: ask, on_error: skip")
+    (runs.work / "doc.yml").write_text(
+        _PASSES.replace(f"- {_ASKS}\n", f"- {picks}\n      - {_ASKS}\n", 1)
+        .replace("publish-{{page}}", "publish-{{page}}-{{prime.tone.value}}")
+    )
+    (runs.work / "answers.yml").write_text("prime.pages.tone: [pink, stop, go, stop]\n")
+    run = runs.start(first, "doc.yml", "--answers", "answers.yml")
+    runs.asked()
+    runs.dies(run)
+    state = json.loads((runs.folder() / "state.json").read_text())
+    assert state["prime"]["pages"]["iter_0"]["tone"]["meta"]["question"] == {"from": "answers"}
+    runs.answer()
+    run = runs.start(second, "--resume", runs.folder().name, "--events", "events.jsonl")
+    for page in "bcd":
+        runs.wait_for(f"draft-{page}")
+        runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert [each for each in runs.log() if each.startswith("publish")] == [
+        "publish-a-", "publish-b-stop", "publish-c-go", "publish-d-stop",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_step_whose_answer_was_refused_has_no_answer_in_the_events(runs: _Runs, engine: str) -> None:
+    picks = _ASKS.replace("provider: ask", "provider: ask, on_error: skip")
+    (runs.work / "doc.yml").write_text(f"effects:\n  - {picks}\n")
+    (runs.work / "answers.yml").write_text("prime.go: pink\n")
+    code, said = runs.end(runs.start(engine, "doc.yml", "--answers", "answers.yml", "--events", "events.jsonl"))
+    assert code == 0, said
+    lines = [json.loads(line) for line in (runs.work / "events.jsonl").read_text().splitlines()]
+    assert [(line["ev"], line.get("ok")) for line in lines if line.get("path") == "prime.go"] == [
+        ("start", None), ("end", False),
+    ]  # fmt: skip
+
+
+_PAYS = f"""
+runtime: {{secrets: {{token: {{env: PAY_TOKEN}}, other: {{env: OTHER_TOKEN}}, unused: {{env: UNUSED_TOKEN}}}}}}
+effects:
+  - {_ASKS}
+  - type: tool
+    name: pay
+    provider: http
+    on_error: skip
+    params: {{url: "http://127.0.0.1:9/", headers: {{A: {{secret: token}}, B: {{secret: other}}}}}}
+  - {_writes("paid", "paid")}
+"""
+
+
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_secret_that_is_not_set_any_more_is_named_before_the_first_step(
+    runs: _Runs, first: str, second: str
+) -> None:
+    (runs.work / "doc.yml").write_text(_PAYS)
+    # The other one was never set, so it stops nobody.
+    run = runs.start(first, "doc.yml", PAY_TOKEN="abc-123", UNUSED_TOKEN="def-456")
+    runs.asked()
+    runs.dies(run)
+    about = (runs.folder() / "run.json").read_text()
+    assert json.loads(about)["variables"] == ["PAY_TOKEN"]
+    assert "abc-123" not in about
+    runs.answer()
+    lacks = "It needs the environment variable PAY_TOKEN, which isn't set here."
+    _code, said = runs.answering("--json", cwd=runs.work)
+    assert lacks in said
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name))
+    assert code == 1
+    assert lacks in said
+    assert (runs.folder() / "1" / "answer.json").exists()
+    assert runs.log() == []
+    code, said = runs.end(runs.start(second, "--resume", runs.folder().name, PAY_TOKEN="abc-123"))
+    assert code == 0, said
+    assert runs.log() == ["paid"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_a_run_notes_the_names_of_the_variables_that_it_can_not_do_without(runs: _Runs, engine: str) -> None:
+    """Those of a used document and of a tool, too. An adapter that the run can do without isn't one."""
+    secrets = ", ".join(f"{name}: {{env: {name.upper()}}}" for name in ("web", "tool", "unused"))
+    runtime = f"runtime: {{secrets: {{{secrets}}}, plugins: {{shell: {{env: {{T: {{secret: tool}}}}}}}}}}\n"
+    (runs.work / "doc.yml").write_text(f"""{runtime}adapter: groq
+model: m
+effects:
+  - {_ASKS}
+  - {{type: prompt, name: a, template: Hi}}
+  - {{type: prompt, name: b, provider: mistral, template: Hi, on_error: skip}}
+  - {{type: use, name: c, path: part.yml}}
+""")
+    (runs.work / "part.yml").write_text(f"""{runtime}effects:
+  - {_writes("log", "part")}
+  - {{type: tool, name: get, provider: http, params: {{url: "http://127.0.0.1:9/", headers: {{A: {{secret: web}}}}}}}}
+""")
+    keys = dict.fromkeys(("WEB", "TOOL", "UNUSED", "GROQ_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY"), "abc-123")
+    run = runs.start(engine, "doc.yml", **keys)
+    runs.asked()
+    about = json.loads((runs.folder() / "run.json").read_text())
+    assert about["variables"] == ["GROQ_API_KEY", "TOOL", "WEB"]
+    runs.dies(run)
+
+
+def _uses_a_library(runs: _Runs, *, is_named_by_a_template: bool = False) -> Path:
+    """`doc.yml` uses an entry that asks and writes. The file of that entry."""
+    library = runs.work / "library"
+    library.mkdir()
+    entry = library / "helper.yml"
+    entry.write_text(f"effects:\n  - {_ASKS}\n  - {_writes('sent', 'sent')}\n")
+    sources = [{"type": "folder", "name": "own", "path": str(library)}]
+    (runs.work / "config.json").write_text(json.dumps({"runtime": {"library": {"sources": sources}}}))
+    (runs.work / "doc.yml").write_text(f"""
+effects:
+  - {_writes("first", "first")}
+  - {{type: yield, name: entry, template: helper}}
+  - type: use
+    name: part
+    allow_tools: [ask, shell]
+    inline: "effects: [{{type: use, name: in, ref: '{{{{prime.entry.value}}}}', allow_tools: [ask, shell]}}]"
+""" if is_named_by_a_template else f"effects:\n  - {_writes('first', 'first')}\n  - {{type: use, name: part, ref: helper}}\n")
+    return entry
+
+
+_GIVES = ("doc.yml", "--config", "config.json", "--allow-capabilities", "ask,shell")
+
+
+@pytest.mark.parametrize("is_named_by_a_template", [False, True])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_a_run_was_allowed_counts_when_it_goes_on(
+    runs: _Runs, first: str, second: str, is_named_by_a_template: bool
+) -> None:
+    _uses_a_library(runs, is_named_by_a_template=is_named_by_a_template)
+    run = runs.start(first, *_GIVES)
+    # It can die more than once.
+    for engine in (second, first):
+        runs.asked()
+        runs.dies(run)
+        run = runs.start(engine, "--resume", runs.folder().name)
+    runs.asked()
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == ["first", "sent"]
+
+
+@pytest.mark.parametrize("is_named_by_a_template", [False, True])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_library_document_that_has_changed_needs_consent_again(
+    runs: _Runs, first: str, second: str, is_named_by_a_template: bool
+) -> None:
+    entry = _uses_a_library(runs, is_named_by_a_template=is_named_by_a_template)
+    run = runs.start(first, *_GIVES)
+    runs.asked()
+    runs.dies(run)
+    entry.write_text(entry.read_text() + "# Another one.\n")
+    run_id = runs.folder().name
+    code, said = runs.end(runs.start(second, "--resume", run_id))
+    assert code == 1
+    allow = f"--resume {run_id[:8]} --allow-capabilities ask,shell"
+    assert f"helper.yml' needs capabilities nobody has consented to: ask, shell. Run `cof trust {entry}`" in said
+    assert f"or go on with `{second} run {allow}`." in said
+    assert runs.folder().name == run_id
+    run = runs.start(second, *allow.split())
+    until = time.monotonic() + _DEADLINE_S
+    while [it.name for it in runs.questions.iterdir()] == [run_id] or not runs.waiting():
+        assert time.monotonic() < until and run.poll() is None, "it never asked again"
+        time.sleep(0.02)
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == ["first", "sent"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_list_says_which_document_begins_again(runs: _Runs, engine: str, tmp_path: Path) -> None:
+    (runs.work / "doc.yml").write_text(
+        "effects:\n"
+        "  - {type: use, name: done, path: done.yml}\n"
+        "  - {type: use, name: part, path: part.yml}\n"
+        "  - {type: use, name: later, path: later.yml}\n"
+    )
+    for name in ("done", "later"):
+        (runs.work / f"{name}.yml").write_text(f"effects:\n  - {_writes(name, name)}\n")
+    (runs.work / "part.yml").write_text("effects:\n  - {type: use, name: in, path: asks.yml}\n")
+    (runs.work / "asks.yml").write_text(f"effects:\n  - {_ASKS}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    # The state has the names as the run found them, from its own folder. Here they are others.
+    for name in ("part", "asks"):
+        (tmp_path / f"{name}.yml").write_text("effects: []\n")
+    _code, said = runs.answering("--json", cwd=tmp_path)
+    assert "begins_again" not in said
+    for name in ("done", "later", "asks"):
+        file = runs.work / f"{name}.yml"
+        file.write_text(file.read_text() + "# Another one.\n")
+    changed = runs.work.resolve() / "asks.yml"
+    again = f"{changed} has changed since. It begins again, and asks its questions again."
+    for folder in (tmp_path, runs.work):
+        [asked] = json.loads(runs.answering("--json", cwd=folder)[1])
+        assert asked["begins_again"] == [again]
+        assert "cannot_go_on" not in asked
+        assert again in runs.answering(cwd=folder)[1]
+    assert again in runs.answering(runs.folder().name, "go", "--no-start", cwd=tmp_path)[1]
+
+
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)

@@ -261,6 +261,38 @@ pub fn known_adapter_names(
     known
 }
 
+/// `cli/runtime_shim.py::variables_of_adapters`: the environment variables with the keys of
+/// the adapters that are ready in *results*, the ones of [`run_preflight`], as far as the run
+/// wouldn't start without them.
+pub fn variables_of_adapters(
+    document: &Value,
+    results: &[PreflightResult],
+    runtime: Option<&Value>,
+    adapters: &AdapterRegistry,
+    run_adapter: &str,
+) -> Vec<String> {
+    let runtime_value = runtime.cloned().unwrap_or(Value::None);
+    let variable_of = |at: usize| {
+        let (label, result) = &results[at];
+        let name = label.strip_prefix("adapter:").filter(|_| result.ok)?;
+        let adapter = adapters.build(name, &runtime_value).ok()?;
+        let variable = adapter.key_variable().filter(|name| !name.is_empty())?;
+        let mut without = results.to_vec();
+        without[at].1 = PreflightCheckResult {
+            ok: false,
+            missing: vec![format!("env:{variable}")],
+            message: None,
+        };
+        let known = known_adapter_names(&without, runtime, adapters);
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let (hard, _soft) =
+            preflight::classify_preflight_results(document, without, &known, Some(run_adapter));
+        let stops_it = hard.iter().any(|(found, its)| found == label && !its.ok);
+        stops_it.then(|| variable.to_string())
+    };
+    (0..results.len()).filter_map(variable_of).collect()
+}
+
 /// The tools that *results* failed on and that do build: they are there, and
 /// only not ready.
 pub fn known_tool_names(results: &[PreflightResult], runtime: Option<&Value>) -> Vec<String> {

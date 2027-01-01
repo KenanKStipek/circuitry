@@ -30,7 +30,12 @@ from ..allowlist_gate import AllowlistError, install_allowlists, require_adapter
 from ..ask.folder import QuestionsOfRun, WaitingRun
 from ..ask.kept_state import KeptState
 from ..ask.lines import stdin_lines
-from ..ask.questions import questions_of, unknown_answer, without_answer
+from ..ask.questions import (
+    questions_of,
+    unknown_answer,
+    variables_for_secrets,
+    without_answer,
+)
 from ..ask.sources import Answers
 from ..ask.terminal import own_terminal
 from ..ask.waiting import PausedTime, People
@@ -175,7 +180,12 @@ from .kept_steps import changed_documents, nothing_to_do
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
-from .paused_run import as_finished
+from .paused_run import (
+    allowed_in_run_json,
+    as_finished,
+    consent_of,
+    variables_in_run_json,
+)
 from .profiles import (
     HOST_KEYS,
     ProfileSettings,
@@ -844,6 +854,7 @@ def run(req: RunRequest) -> RunResult:
             allow_capabilities=req.allow_capabilities,
             prompt=req.capability_prompt,
             file_cache=file_cache,
+            earlier=consent_of(req.goes_on_with, consent_runtime) if req.goes_on_with is not None else None,
         )
 
         if req.profile_name and req.profile_record is not None:
@@ -1033,15 +1044,14 @@ def run(req: RunRequest) -> RunResult:
         install_capability_ceiling(runtime_config, granted.ceiling, granted.files)
         # So a `use: ref:` child only known once a Mustache tag renders
         # (unreachable to the static walk above) still honors this run's
-        # own `--allow-capabilities` when `UseRuntime` re-checks it. Always
+        # own `--allow-capabilities` (and that of the run that it goes on with)
+        # when `UseRuntime` re-checks it. Always
         # overwritten, never left alone, for the same reason as the ceiling
         # above: a stray `_capability_allow` a trusted document's own
         # `runtime:` block happened to carry must never survive into the
         # shared runtime_config and widen what a `use: ref:` child is
         # allowed without the user's own `--allow-capabilities` (#275).
-        runtime_config[CAPABILITY_ALLOW_KEY] = (
-            sorted(req.allow_capabilities) if req.allow_capabilities else []
-        )
+        runtime_config[CAPABILITY_ALLOW_KEY] = sorted(granted.allowed)
         # A run always starts at the top of its own call stack and at
         # decomposition depth 0: the blanket strip above already dropped
         # any user-supplied `_use_call_stack`/`_decomposition_depth`, so
@@ -1527,6 +1537,8 @@ def run(req: RunRequest) -> RunResult:
             }
             state["runtime"]["last_run"]["reused"] = rewound.reused
 
+        #: Of the environment: a run that goes on with this one needs those that are set now.
+        needed_variables: set[str] = set()
         # Preflight (Story 1). Resolved but before the run-default adapter is
         # actually built, before any LLM / tool effect runs. ``--skip-preflight``
         # opts out for advanced use; ``--dry-run`` also skips it since the
@@ -1570,6 +1582,14 @@ def run(req: RunRequest) -> RunResult:
                     + ". Re-run with --skip-preflight to bypass."
                 )
             warnings.extend(format_preflight_warnings(soft_results))
+            needed_variables |= variables_of_adapters(
+                document,
+                preflight_results,
+                runtime_for_preflight,
+                file_cache=file_cache,
+                run_adapter=resolved_adapter,
+                still_runs=rest,
+            )
             warnings.extend(
                 image_asset_warnings(
                     orch,
@@ -1637,6 +1657,8 @@ def run(req: RunRequest) -> RunResult:
                     # What had failed before this is from an earlier try (`--resume`).
                     "try_since": started_at if try_since is None else try_since,
                     **({"within": within} if within else {}),
+                    **variables_in_run_json(needed_variables),
+                    **allowed_in_run_json(granted.allowed, granted.documents),
                     "arguments": dict(req.arguments or {}),
                 },
                 kept=kept_state,
@@ -1653,7 +1675,7 @@ def run(req: RunRequest) -> RunResult:
             )
         answers = Answers(req.answers, no_ask=req.no_ask, lines=lines, people=people)
         if req.goes_on_with is not None:
-            answers.go_on_from(state, root_def.name or "prime")
+            answers.go_on_from(state, root_def.name or "prime", since=try_since or "")
         if not req.dry_run:
             overrides = profile.effects if profile is not None else {}
             questions_in = partial(
@@ -1667,6 +1689,7 @@ def run(req: RunRequest) -> RunResult:
                 },
             )
             questions = questions_in(orch)
+            needed_variables |= variables_for_secrets(questions, effective.runtime or {})
             if not questions.is_empty:
                 empty_program_stdin()
             keeps_state = kept_state is not None and (
@@ -3289,6 +3312,38 @@ def classify_preflight_results(
             (label, CheckResult(ok=False, missing=result.missing, message=message))
         )
     return hard, soft
+
+
+def variables_of_adapters(
+    orchestration_path: Document,
+    results: list[tuple[str, CheckResult]],
+    runtime: dict[str, Any] | None,
+    *,
+    file_cache: dict[Path, bytes] | None,
+    run_adapter: str | None,
+    still_runs: dict[str, Any] | None,
+) -> set[str]:
+    """The environment variables with the keys of the adapters that are ready in *results*,
+    the ones of :func:`preflight`, as far as the run wouldn't start without them."""
+    needed: set[str] = set()
+    for at, (label, result) in enumerate(results):
+        if not result.ok or not label.startswith("adapter:"):
+            continue
+        try:
+            adapter = build_adapter(adapter_name=label.removeprefix("adapter:"), runtime=runtime or {})
+        except (RuntimeError, ValueError):
+            continue
+        variable = getattr(adapter, "api_key_env", None)
+        if not isinstance(variable, str) or not variable:
+            continue
+        without = [*results[:at], (label, CheckResult(ok=False, missing=[f"env:{variable}"])), *results[at + 1 :]]
+        hard, _soft = classify_preflight_results(
+            orchestration_path, without, runtime,
+            file_cache=file_cache, run_adapter=run_adapter, still_runs=still_runs,
+        )  # fmt: skip
+        if any(found == label and not its.ok for found, its in hard):
+            needed.add(variable)
+    return needed
 
 
 def format_preflight_warnings(

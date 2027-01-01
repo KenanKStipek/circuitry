@@ -374,6 +374,8 @@ pub struct Waits {
     pub paused_now_s: Option<f64>,
     /// Why a run that isn't there can't go on, whoever answers.
     pub cannot_go_on: Option<CannotGoOn>,
+    /// The documents that it begins again, because they have changed since.
+    pub begins_again: Vec<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -405,6 +407,7 @@ impl Waits {
             self.open
                 .retain(|open| asked.iter().any(|asked| asked.step == open.path));
             self.cannot_go_on.clone_from(&run.cannot_go_on);
+            self.begins_again.clone_from(&run.begins_again);
         }
         for open in &mut self.open {
             let found = asked.iter().find(|asked| asked.step == open.path);
@@ -2128,6 +2131,7 @@ fn waits(
         paused_s: seconds(paused.between(0, end)),
         paused_now_s: since.map(|since| seconds(end.saturating_sub(since))),
         cannot_go_on: None,
+        begins_again: Vec::new(),
         paused,
     }
 }

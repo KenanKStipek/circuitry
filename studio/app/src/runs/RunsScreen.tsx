@@ -1,5 +1,5 @@
 import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
-import type { AnsweredRun, QuestionLine, RunLine } from "../core/core";
+import type { AnsweredRun, PausedRun, QuestionLine, RunLine } from "../core/core";
 import { SIGNS, STATUS_WORDS } from "../drawing/look";
 import { Pane } from "../frame/Pane";
 import { Split } from "../frame/Split";
@@ -214,6 +214,13 @@ export function lastWords(line: RunLine): string {
   return line.group === "finished" && line.ended ? `ended ${line.ended} · ${how}` : how;
 }
 
+/** Why a paused run can't go on, or what of it begins again. */
+function aboutPaused(paused: PausedRun | null): string {
+  if (paused === null) return "";
+  if (paused.cannot_go_on !== null) return visible(paused.cannot_go_on);
+  return paused.begins_again.map((name) => `${visible(name)} has changed since, and begins again`).join("\n");
+}
+
 /** What a run asks, and since when. A click goes to where it is answered. */
 function Question(props: { question: QuestionLine }) {
   const studio = useStudio();
@@ -245,7 +252,7 @@ function Question(props: { question: QuestionLine }) {
         <span>{props.question.run_name}</span>
         <span>{props.question.document}</span>
         <span class="run-number">{waitText(watching.clock() - Date.parse(props.question.asked_at))}</span>
-        <span class="run-end" title={visible(props.question.paused?.cannot_go_on ?? "")}>
+        <span class="run-end" title={aboutPaused(props.question.paused)}>
           {end()}
         </span>
       </div>
@@ -276,7 +283,7 @@ function Answered(props: { run: AnsweredRun }) {
         <span>{props.run.run_name}</span>
         <span>{props.run.document}</span>
         <span class="run-number" />
-        <span class="run-end" title={visible(cannot() ?? "")}>
+        <span class="run-end" title={aboutPaused(props.run.paused)}>
           {cannot() === null ? "paused, not running" : "can’t go on"}
         </span>
       </div>

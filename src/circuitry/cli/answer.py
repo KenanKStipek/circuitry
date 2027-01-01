@@ -111,11 +111,12 @@ def answer_cmd(
             err_console.print(f"[red]Error:[/red] {escape(str(exc))}", highlight=False, soft_wrap=True)
         raise typer.Exit(1) from None
     if goes_on is not None and no_start:
-        from .paused_run import why_not
+        from .paused_run import begins_again, why_not
 
         engine, why = goes_on.data.get("engine", "cof"), why_not(goes_on)
         how = f"goes on with: {engine} run --resume {_id(goes_on)}" if why is None else f"can't go on: {why}"
-        console.print(escape(f"{_which(goes_on)} {how}"), highlight=False, soft_wrap=True)
+        for line in (f"{_which(goes_on)} {how}", *begins_again(goes_on)):
+            console.print(escape(line), highlight=False, soft_wrap=True)
     elif goes_on is not None:
         _go_on(goes_on)
 
@@ -252,7 +253,7 @@ def _answer(
 ) -> WaitingRun | None:
     """The run, if it is a paused one that goes on now."""
     from ..ask.folder import leave_answer, send
-    from .paused_run import why_not
+    from .paused_run import begins_again, why_not
 
     given, value = _valid(run, question, given)
     if not run.is_paused:
@@ -266,7 +267,8 @@ def _answer(
         _tell(run, question, outcome, value, json_out=json_out)
     if json_out:
         why = why_not(run)
-        how = {"goes_on_with": _command(run)[0]} if why is None else {"cannot_go_on": why}
+        how: dict[str, Any] = {"goes_on_with": _command(run)[0]} if why is None else {"cannot_go_on": why}
+        how |= {"begins_again": again} if (again := begins_again(run)) else {}
         console.print_json(json.dumps({"ok": True, "outcome": "waits", **_names_of(run, question), **how}))
         return None
     err_console.print(escape(_has_its_answer(run, question, value)), highlight=False, soft_wrap=True)
@@ -503,7 +505,7 @@ def _is_paused_now(run: WaitingRun) -> bool:
 
 
 def _as_json(run: WaitingRun, question: WaitingQuestion | None) -> dict[str, Any]:
-    from .paused_run import why_not
+    from .paused_run import begins_again, why_not
 
     kept = ("run_id", "document", "name", "label", "engine", "cwd", "started_at")
     told: dict[str, Any] = {key: run.data[key] for key in kept if key in run.data}
@@ -514,12 +516,13 @@ def _as_json(run: WaitingRun, question: WaitingQuestion | None) -> dict[str, Any
     if run.is_paused:
         why = why_not(run)
         told |= {"paused": True, **({} if why is None else {"cannot_go_on": why})}
+        told |= {"begins_again": again} if (again := begins_again(run)) else {}
     return told
 
 
 def _list(found: list[Waiting]) -> None:
     from ..ask.plain import duration
-    from .paused_run import why_not
+    from .paused_run import begins_again, why_not
 
     for number, (run, question) in enumerate(found, 1):
         label = run.data.get("label")
@@ -542,6 +545,7 @@ def _list(found: list[Waiting]) -> None:
         lines.append(f"   {', '.join(about)}")
         if why is not None:
             lines.append(f"   It can't go on: {why}")
+        lines += [f"   {again}" for again in (begins_again(run) if run.is_paused else [])]
         for line in lines:
             console.print(escape(line), highlight=False, soft_wrap=True)
 
@@ -607,9 +611,11 @@ def _ask(found: list[Waiting], *, starts: bool = True) -> WaitingRun | None:
     """Show the form of one of them in this terminal, until it has an answer. The run, if
     it is a paused one that goes on now."""
     from ..ask.folder import NEWER_VERSION, FolderError
+    from .paused_run import begins_again
 
     # Nothing goes on that nobody has named.
-    if len(found) > 1 or found[0][1] is None:
+    was_listed = len(found) > 1 or found[0][1] is None
+    if was_listed:
         _list(found)
         typed = typer.prompt("The number of the one to answer", default="", show_default=False, err=True).strip()
         if not typed:
@@ -620,6 +626,9 @@ def _ask(found: list[Waiting], *, starts: bool = True) -> WaitingRun | None:
     [(run, question)] = found
     if run.is_paused and (starts or question is None):
         _checked(run)
+    if run.is_paused and not was_listed:
+        for again in begins_again(run):
+            err_console.print(escape(again), highlight=False, soft_wrap=True)
     if question is None:
         return run
     if question.is_of_a_newer_version:

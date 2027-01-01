@@ -342,6 +342,15 @@ impl OpenAiCompatibleConfig {
         }
     }
 
+    /// `api_key_env` of the adapter in Python.
+    pub(crate) fn key_variable(&self) -> Option<&str> {
+        let names = [&self.api_key_env, &self.extra_key_env];
+        names
+            .into_iter()
+            .map(String::as_str)
+            .find(|name| !name.is_empty())
+    }
+
     /// The key from the environment; empty for an endpoint that takes none.
     pub(crate) fn api_key(&self) -> Result<String, AdapterError> {
         if self.api_key_env.is_empty() {
@@ -1047,6 +1056,10 @@ impl Adapter for OpenAiCompatibleAdapter {
 
     fn call_limit(&self, timeout: Option<&SetTimeout>) -> Option<CallLimit> {
         Some(self.cfg.reply_limit(&self.provider_name, timeout).told())
+    }
+
+    fn key_variable(&self) -> Option<&str> {
+        self.cfg.key_variable()
     }
 
     async fn check(&self) -> CheckResult {

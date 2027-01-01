@@ -27,6 +27,7 @@ from ..core.cycle_check import (
 from ..core.document_text import Document
 from ..core.library_ref import build_registry
 from ..core.resume import is_over
+from ..secrets import env_secret_refs, secret_ref, variables_of_secrets
 from .form import _did_you_mean
 from .sources import ANY_PASS, Answers, _parts_after
 from .step import is_ask, written_form
@@ -63,6 +64,10 @@ class Questions:
     plans_may_ask: bool = False
     #: If a document is used that is only known when the run gets there.
     has_unseen: bool = False
+    #: The secrets that the headers of its `http` steps name.
+    secrets: set[str] = field(default_factory=set)
+    #: The providers of its tool steps.
+    tools: set[str] = field(default_factory=set)
 
     @property
     def is_empty(self) -> bool:
@@ -114,7 +119,11 @@ class _Walk:
                 found.plans_may_ask |= _lets_a_plan_ask(effect)
                 if kind == "tool":
                     provider = self._providers.get(".".join(own.address)) if is_root else None
-                    if is_ask(provider or effect.get("provider")):
+                    provider = str(provider or effect.get("provider")).strip().lower()
+                    found.tools.add(provider)
+                    if provider == "http":
+                        found.secrets |= _named_in_headers(effect)
+                    if is_ask(provider):
                         found.asked.append(_question(effect, own))
                 elif kind == "reflector":
                     found.unknown.append(own.path)
@@ -139,6 +148,8 @@ class _Walk:
     def _add(to: Questions, used: Questions, at: _At) -> None:
         to.plans_may_ask |= used.plans_may_ask
         to.has_unseen |= used.has_unseen
+        to.secrets |= used.secrets
+        to.tools |= used.tools
         to.unknown += [(*at.path, *below) for below in used.unknown]
         to.asked += [
             replace(
@@ -178,6 +189,25 @@ class _Walk:
             self._read[key] = not_known
             self._read[key] = self.document(load_orch(file.named), file.path.parent, file.came_in)
         return self._read[key]
+
+
+def _named_in_headers(effect: Mapping[str, Any]) -> set[str]:
+    params = effect.get("params")
+    headers = params.get("headers") if isinstance(params, dict) else None
+    values = headers.values() if isinstance(headers, dict) else ()
+    return {ref.name for value in values if (ref := secret_ref(value))}
+
+
+def variables_for_secrets(questions: Questions, runtime: Mapping[str, Any]) -> set[str]:
+    """The environment variables from which the secrets come that these documents need.
+    Where a step isn't known before it runs, it can need each of ``runtime.secrets``."""
+    if questions.unknown:
+        return variables_of_secrets(None, runtime)
+    plugins = runtime.get("plugins")
+    settings = [plugins.get(tool) for tool in questions.tools] if isinstance(plugins, dict) else []
+    envs = [env_secret_refs(its.get("env")) for its in settings if isinstance(its, dict)]
+    names = questions.secrets | {ref.name for env in envs for ref in env.values()}
+    return variables_of_secrets(names, runtime)
 
 
 def questions_of(

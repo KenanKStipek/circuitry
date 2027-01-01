@@ -76,12 +76,13 @@ impl Answers {
         Answers { people, ..self }
     }
 
-    /// The run goes on with *state*, whose steps are below *root*. What of a list its
-    /// finished steps have had isn't given again.
-    pub fn go_on_from(&self, state: &Value, root: &str) {
+    /// The run goes on with *state*, whose steps are below *root*. What of a list those have
+    /// had that aren't done again isn't given again, whether they could take it or not. A
+    /// failure from before *since* is done again.
+    pub fn go_on_from(&self, state: &Value, root: &str, since: &str) {
         let mut paths = Vec::new();
         if let Some(node) = state.as_dict().and_then(|it| it.get(&Value::from(root))) {
-            answered_from_the_file(node, &mut vec![root], &mut paths);
+            answered_from_the_file(node, &mut vec![root], since, &mut paths);
         }
         let mut asked = self.asked.borrow_mut();
         for path in paths {
@@ -214,10 +215,23 @@ impl Answers {
     }
 }
 
-/// The paths of the finished steps in *node* with an answer of `--answers`.
+/// Whether a run that goes on leaves the step with this *meta* as it is
+/// (`core/resume.py::is_over`).
+fn has_ended(meta: &Dict, since: &str) -> bool {
+    let text = |key: &str| {
+        let value = meta.get(&Value::from(key)).and_then(Value::as_str);
+        value.unwrap_or_default()
+    };
+    let was_stopped = ["refused", "cut_off"].map(|mark| meta.contains_key(&Value::from(mark)));
+    let ended = text("completed_at");
+    !ended.is_empty() && (text("error").is_empty() || ended >= since && was_stopped == [false; 2])
+}
+
+/// The paths of the steps in *node* that have ended with an answer of `--answers`.
 fn answered_from_the_file<'a>(
     node: &'a Value,
     path: &mut Vec<&'a str>,
+    since: &str,
     found: &mut Vec<Vec<&'a str>>,
 ) {
     let Some(node) = node.as_dict() else {
@@ -226,13 +240,9 @@ fn answered_from_the_file<'a>(
     let empty = Dict::new();
     let meta = node.get(&Value::from("meta")).and_then(Value::as_dict);
     let meta = meta.unwrap_or(&empty);
-    let has = |key: &str| {
-        let value = meta.get(&Value::from(key)).and_then(Value::as_str);
-        value.is_some_and(|text| !text.is_empty())
-    };
     let question = meta.get(&Value::from("question")).and_then(Value::as_dict);
     let source = question.and_then(|it| it.get(&Value::from("from")));
-    if source.and_then(Value::as_str) == Some("answers") && has("completed_at") && !has("error") {
+    if source.and_then(Value::as_str) == Some("answers") && has_ended(meta, since) {
         found.push(path.clone());
     }
     let is_tree = matches!(
@@ -263,7 +273,7 @@ fn answered_from_the_file<'a>(
     for (name, below) in node {
         if let Some(name) = name.as_str().filter(is_step) {
             path.push(name);
-            answered_from_the_file(below, path, found);
+            answered_from_the_file(below, path, since, found);
             path.pop();
         }
     }

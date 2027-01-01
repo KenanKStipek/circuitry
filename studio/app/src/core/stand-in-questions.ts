@@ -110,7 +110,7 @@ export async function askedElsewhere(isPaused = false): Promise<StandInQuestion[
     const other = { run: null, run_name: ["quiet-heron", "amber-finch"][at - 1]!, document, step, title: recorded.form.title };
     const fails = recorded.looked.problems.length > 0;
     const countdown = at === 1 ? { ends_at: isPaused ? null : ago(-20), left: 1200, fails } : null;
-    const paused = isPaused ? { run_id: `elsewhere-${at}`, cannot_go_on: at === 2 ? CHANGED : null } : null;
+    const paused = isPaused ? { run_id: `elsewhere-${at}`, cannot_go_on: at === 2 ? CHANGED : null, begins_again: [] } : null;
     return {
       line: { ...other, id: `elsewhere-${at}/1`, asked_at: ago(12 / at), by_model: at === 2, countdown, paused },
       form: recorded,

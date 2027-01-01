@@ -241,13 +241,12 @@ pub(crate) fn python_stem(file: &Path) -> String {
 
 /// What [`electricity_config::refusal_message`] is for a document of the bundled
 /// library, whose path is one that `cof trust` can't open.
-pub fn refusal_message(label: &str, missing: &BTreeSet<String>) -> String {
-    let names = |between: &str| missing.iter().cloned().collect::<Vec<_>>().join(between);
+pub fn refusal_message(label: &str, missing: &BTreeSet<String>, option: &str) -> String {
+    let names: Vec<&str> = missing.iter().map(String::as_str).collect();
     format!(
         "'{label}' needs capabilities nobody has consented to: {}. It comes with Circuitry: say \
-         yes to it once in a `cof run`, or pass `--allow-capabilities {}` for a scripted/CI run.",
-        names(", "),
-        names(","),
+         yes to it once in a `cof run`, or {option}.",
+        names.join(", "),
     )
 }
 

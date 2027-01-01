@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ from ..core.programs_of_run import RUN_ID
 # Every command loads this module, and only few of them the questions.
 if TYPE_CHECKING:
     from ..ask.folder import WaitingRun
+    from .document_consent import EarlierRun
 
 
 class CannotGoOn(Exception):
@@ -125,6 +127,32 @@ def work_in_its_folder(run: WaitingRun) -> None:
         raise CannotGoOn(f"The folder that this run worked in can't be used: {folder}: {exc.strerror}") from exc
 
 
+def variables_in_run_json(needed: Collection[str]) -> dict[str, Any]:
+    """What ``run.json`` has of the environment variables that a run has *needed*: the names
+    of those that are set, and no value. One that never was set stops nobody later."""
+    names = sorted(name for name in needed if os.environ.get(name))
+    return {"variables": names} if names else {}
+
+
+def _lacks_variables(run: WaitingRun) -> str | None:
+    """What is missing here of :func:`variables_in_run_json`."""
+    names = run.data.get("variables")
+    names = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+    missing = [name for name in names if not os.environ.get(name)]
+    if not missing:
+        return None
+    if len(missing) == 1:
+        return f"It needs the environment variable {missing[0]}, which isn't set here."
+    return f"It needs these environment variables, which aren't set here: {', '.join(missing)}"
+
+
+def check_variables_of(run: WaitingRun) -> None:
+    """Before anything of the run begins. Raises :class:`CannotGoOn`."""
+    lacks = _lacks_variables(run)
+    if lacks is not None:
+        raise CannotGoOn(f"This run can't go on: {lacks}")
+
+
 def why_not(run: WaitingRun) -> str | None:
     """Why *run* can't go on, as far as that shows without starting it."""
     folder = str(run.data.get("cwd", ""))
@@ -139,11 +167,55 @@ def why_not(run: WaitingRun) -> str | None:
         return f"Its document has gone: {text}"
     # What stands for another document is only compared when the run goes on.
     if not arguments.get("as") and _has_changed(text, run.data.get("document_hash")):
-        return (
-            f"{text} has changed since. To go on all the same: "
-            f"cof run --resume {str(run.data['run_id'])[:8]} --force"
-        )
-    return None
+        return f"{text} has changed since. To go on all the same: {_resumes(run)} --force"
+    return _lacks_variables(run)
+
+
+def _resumes(run: WaitingRun) -> str:
+    return f"cof run --resume {str(run.data['run_id'])[:8]}"
+
+
+def begins_again(run: WaitingRun) -> list[str]:
+    """What a person has to know about a *run* that goes on: which documents that it uses,
+    and had begun, have changed since."""
+    files = dict.fromkeys(file for file, _entry in _begun_and_changed(run))
+    return [f"{file} has changed since. It begins again, and asks its questions again." for file in files]
+
+
+def _begun_and_changed(run: WaitingRun, runtime: dict[str, Any] | None = None) -> list[tuple[Path, Path | None]]:
+    from .kept_steps import begun_and_changed
+
+    try:
+        state = state_of(run)
+    except CannotGoOn:
+        return []
+    root = state.get(run.data.get("name") or "prime")
+    return list(begun_and_changed(root, Path(str(run.data.get("cwd", ""))), runtime))
+
+
+def allowed_in_run_json(capabilities: Collection[str], documents: dict[str, str]) -> dict[str, Any]:
+    """What ``run.json`` has of ``--allow-capabilities``, and of the *documents* that were
+    asked about then, each with its digest."""
+    return {"allowed": {"capabilities": sorted(capabilities), "documents": documents}} if capabilities else {}
+
+
+def consent_of(run: WaitingRun, runtime: dict[str, Any] | None) -> EarlierRun:
+    """What *run* was given (:func:`allowed_in_run_json`), for the one that goes on with it."""
+    from .document_consent import EarlierRun
+
+    allowed = run.data.get("allowed")
+    allowed = allowed if isinstance(allowed, dict) else {}
+    capabilities, documents = allowed.get("capabilities"), allowed.get("documents")
+    capabilities = [str(name) for name in capabilities] if isinstance(capabilities, list) else []
+    document = Path(str(run.data.get("cwd", "")), str(arguments_of(run)["orchestration"]))
+    is_another = not arguments_of(run).get("as") and _has_changed(document, run.data.get("document_hash"))
+    entries = (entry for _file, entry in _begun_and_changed(run, runtime) if entry is not None)
+    return EarlierRun(
+        capabilities=frozenset(capabilities),
+        documents=documents if isinstance(documents, dict) else {},
+        changed=list(dict.fromkeys(entries)) if capabilities else [],
+        command=_resumes(run) + (" --force" if is_another else ""),
+    )
 
 
 def _has_changed(document: Path, digest: Any) -> bool:

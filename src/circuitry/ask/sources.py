@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from ..core.cancellation import get_token
 from ..core.loop import PASS_KEY
-from ..core.resume import effect_completed_ok
+from ..core.resume import is_over
 from ..core.tree_passes import begun_passes, has_finished_passes
 from ..core.yaml_load import load_yaml
 from .form import Form, Places, check_answer, default_answer, joined
@@ -67,10 +67,11 @@ class Answers:
         self._asked: dict[str, int] = {}
         self._lock = threading.Lock()
 
-    def go_on_from(self, state: Mapping[str, Any], root: str) -> None:
-        """The run goes on with *state*, whose steps are below *root*. What of a list its
-        finished steps have had isn't given again."""
-        for path in _answered_from_the_file(state.get(root), [root]):
+    def go_on_from(self, state: Mapping[str, Any], root: str, *, since: str) -> None:
+        """The run goes on with *state*, whose steps are below *root*. What of a list those
+        have had that aren't done again isn't given again, whether they could take it or
+        not. *since* is ``core.resume.try_since``."""
+        for path in _answered_from_the_file(state.get(root), [root], since):
             key = self.key_of(path)
             if key is not None:
                 self._asked[key] = self._asked.get(key, 0) + 1
@@ -132,14 +133,14 @@ class Answers:
         return given[index]
 
 
-def _answered_from_the_file(node: Any, path: list[str]) -> Iterator[list[str]]:
-    """The paths of the finished steps in *node* with an answer of ``--answers``."""
+def _answered_from_the_file(node: Any, path: list[str], since: str) -> Iterator[list[str]]:
+    """The paths of the steps in *node* that have ended with an answer of ``--answers``."""
     if not isinstance(node, Mapping):
         return
     meta = node.get("meta")
     meta = meta if isinstance(meta, Mapping) else {}
     question = meta.get("question")
-    if isinstance(question, Mapping) and question.get("from") == "answers" and effect_completed_ok(node):
+    if isinstance(question, Mapping) and question.get("from") == "answers" and is_over(node, since):
         yield path
     is_tree = has_finished_passes(meta)
     if "iter_1" in node and "completed_passes" not in meta and not is_tree:
@@ -151,7 +152,7 @@ def _answered_from_the_file(node: Any, path: list[str]) -> Iterator[list[str]]:
     others = {"value", "meta", *({"last"} if "iter_0" in node or is_tree else ())}
     for name, below in node.items():
         if name not in others and (name in begun or not is_tree):
-            yield from _answered_from_the_file(below, [*path, str(name)])
+            yield from _answered_from_the_file(below, [*path, str(name)], since)
 
 
 class PlacesOfRun:

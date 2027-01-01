@@ -9,11 +9,11 @@ use electricity_compiler::Entry;
 use electricity_compiler::bundled::{self, is_bundled};
 use electricity_compiler::library::{approval_for, is_cached, library_root, limits_of, needed_by};
 use electricity_compiler::use_children::iter_use_children;
-use electricity_config::dotenv::dotenv_values;
 use electricity_config::{resolve_config_for_run, trust_store_path};
 use electricity_platform::environment::variable_name;
 use electricity_platform::run_place::RunPlace;
 use electricity_value::Value;
+use oscilloscope_core::user_env::add_user_env;
 use serde_json::json;
 
 use crate::engine::write_private;
@@ -47,14 +47,7 @@ pub fn run_place(computer: &Computer, started_in: &Path) -> RunPlace {
             Some((name, value.to_str()?.to_string()))
         })
         .collect();
-    let file = home.join(".config").join("circuitry").join(".env");
-    if is_only_theirs(&file) {
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        for (name, value) in dotenv_values(&text, &variables) {
-            let name = variable_name(name);
-            variables.entry(name).or_insert(value.unwrap_or_default());
-        }
-    }
+    add_user_env(home, &mut variables);
     // The Studio's own folder stands for none, and a path from the run's folder leads nowhere then.
     let config = variables.get("CIRCUITRY_CONFIG").map(Path::new);
     if started_in == computer.places.studio_state && config.is_some_and(Path::is_relative) {
@@ -94,20 +87,6 @@ pub fn library_name(path: &Path, started_in: &Path, computer: &Computer) -> Opti
     let config = resolve_config_for_run(None, started_in, home.as_deref(), &variables);
     let runtime = config.ok().and_then(|it| it.config.runtime);
     is_cached(path, runtime.as_ref()).then(|| "<its name in cof list>".to_string())
-}
-
-/// The engines don't read an `.env` that somebody else can write to.
-#[cfg(unix)]
-fn is_only_theirs(file: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: `getuid` has no preconditions and never fails.
-    let own = unsafe { libc::getuid() };
-    std::fs::metadata(file).is_ok_and(|file| file.uid() == own && file.mode() & 0o022 == 0)
-}
-
-#[cfg(not(unix))]
-fn is_only_theirs(file: &Path) -> bool {
-    file.is_file()
 }
 
 impl LibraryDocument {
