@@ -1,0 +1,477 @@
+"""The tool ``sql`` on real databases: one set of tests for every kind.
+
+``sqlite`` always runs, ``duckdb`` where it is installed. The servers are marked
+``integration``, and each one runs where its address is set
+(``.github/workflows/sql-tool-integration.yml``)::
+
+    export CIRCUITRY_RUN_INTEGRATION=1
+    export DATABASE_URL=postgresql://postgres:pw@127.0.0.1:5432/postgres
+    export MYSQL_URL=mysql://root:pw@127.0.0.1:3306/test
+    export MARIADB_URL=mysql://root:pw@127.0.0.1:3307/test
+    export CLICKHOUSE_URL=http://default:pw@127.0.0.1:8123/default
+    export MSSQL_URL='mssql://sa:...@127.0.0.1:1433/master?TrustServerCertificate=yes'
+    pytest -m integration tests/plugins/test_sql_kinds.py
+
+A further kind gets all of them with an entry in :data:`PLACES`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+
+from circuitry.plugins.base import ToolResult
+from circuitry.plugins.factory import build_plugin
+from circuitry.plugins.sql import KINDS, make_plugin
+from circuitry.plugins.sql.job import Job, Step, run_job
+from circuitry.plugins.sql.statement import code_alone
+
+#: A text that would do harm, or get lost, wherever it was put into the statement.
+EVIL = "x'; DROP TABLE o; -- \" ` $$ \\ \\' ü 🐘 \n \t %s %(name)s {a:String} ? :a @a"
+
+
+@dataclass(frozen=True)
+class Here:
+    """What is different from one database to the other, in the tests."""
+
+    kind: str
+    #: The environment variable with its address, for a server.
+    variable: str = ""
+    settings: dict[str, Any] = field(default_factory=dict)
+    #: A statement that says what the server itself has of it, with a value in it.
+    sees_itself: str = ""
+    #: One that takes longer than a second.
+    slow: str = ""
+    #: What can be in a row beside texts and numbers, and how it has to come.
+    row: str = ""
+    comes_as: dict[str, Any] = field(default_factory=dict)
+    #: How an entry of JSON text is asked for.
+    json_entry: str = ""
+    #: The type for any text.
+    text: str = "VARCHAR(200)"
+
+
+POSTGRES_ROW = (
+    "SELECT CAST('10.10' AS DECIMAL(9,2)) AS n, DATE '2026-01-02' AS d, "
+    "TIMESTAMP '2026-01-02 03:04:05' AS t, TIMESTAMPTZ '2026-01-02 03:04:05+01' AS z, "
+    "TIME '03:04:05' AS c, CAST('00000000-0000-0000-0000-000000000005' AS UUID) AS u, "
+)
+ROW = {
+    "n": "10.10", "d": "2026-01-02", "t": "2026-01-02T03:04:05", "z": "2026-01-02T02:04:05+00:00",
+    "c": "03:04:05", "u": "00000000-0000-0000-0000-000000000005", "b": "6162",
+}  # fmt: skip
+MYSQL = Here(
+    "mysql",
+    "MYSQL_URL",
+    slow="SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c",
+    row=(
+        "SELECT CAST('10.10' AS DECIMAL(9,2)) AS n, DATE '2026-01-02' AS d, "
+        "TIMESTAMP '2026-01-02 03:04:05' AS t, TIME '03:04:05' AS c, x'6162' AS b"
+    ),
+    comes_as={key: ROW[key] for key in "ndtcb"},
+    json_entry="JSON_EXTRACT(%(j)s, '$.k[1]')",
+)
+
+PLACES: dict[str, Here] = {
+    "postgres": Here(
+        "postgres",
+        "DATABASE_URL",
+        {"sslmode": "prefer", "allow_insecure": True},
+        sees_itself="SELECT query AS seen, %(v)s::text AS v FROM pg_stat_activity WHERE pid = pg_backend_pid()",
+        slow="SELECT pg_sleep(5)",
+        row=POSTGRES_ROW + "CAST('ab' AS BYTEA) AS b, '{\"k\": [1.50]}'::jsonb AS j",
+        comes_as=ROW | {"j": {"k": [1.5]}},
+        json_entry="%(j)s->'k'->1",
+    ),
+    "sqlite": Here(
+        "sqlite",
+        slow="WITH RECURSIVE a(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM a) SELECT count(*) FROM a",
+        row="SELECT 1.5 AS n, '2026-01-02' AS d, x'6162' AS b",
+        comes_as={"n": 1.5, "d": "2026-01-02", "b": "6162"},
+        json_entry="json_extract(%(j)s, '$.k[1]')",
+    ),
+    "duckdb": Here(
+        "duckdb",
+        slow="SELECT count(*) FROM range(1000000000000) a, range(1000) b",
+        row=POSTGRES_ROW + "CAST('ab' AS BLOB) AS b, {'k': [1.50]} AS j",
+        comes_as=ROW | {"j": {"k": ["1.50"]}},
+        json_entry="(%(j)s::JSON)->'$.k[1]'",
+    ),
+    "mysql": MYSQL,
+    "mariadb": Here(**{**MYSQL.__dict__, "variable": "MARIADB_URL"}),
+    "mssql": Here(
+        "mssql",
+        "MSSQL_URL",
+        sees_itself=(
+            "SELECT t.text AS seen, %(v)s AS v FROM sys.dm_exec_requests r "
+            "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id = @@SPID"
+        ),
+        slow="SELECT COUNT_BIG(*) FROM sys.all_columns a, sys.all_columns b, sys.all_columns c",
+        row=(
+            "SELECT CAST('10.10' AS DECIMAL(9,2)) AS n, CAST('2026-01-02' AS DATE) AS d, "
+            "CAST('2026-01-02 03:04:05' AS DATETIME2) AS t, CAST('03:04:05' AS TIME) AS c, "
+            "CAST('2026-01-02 02:04:05 +00:00' AS DATETIMEOFFSET) AS z, 0x6162 AS b, "
+            "CAST('00000000-0000-0000-0000-000000000005' AS UNIQUEIDENTIFIER) AS u"
+        ),
+        comes_as=ROW,
+        json_entry="JSON_VALUE(%(j)s, '$.k[1]')",
+        text="NVARCHAR(200)",
+    ),
+    "clickhouse": Here(
+        "clickhouse",
+        "CLICKHOUSE_URL",
+        slow="SELECT count() FROM numbers(1000000000000)",
+        row=(
+            "SELECT CAST('10.10' AS Decimal(9,2)) AS n, toDate('2026-01-02') AS d, "
+            "toDateTime('2026-01-02 03:04:05', 'UTC') AS t, "
+            "toUUID('00000000-0000-0000-0000-000000000005') AS u, map('k', [1]) AS j"
+        ),
+        comes_as={key: ROW[key] for key in "ndtu"} | {"j": {"k": [1]}},
+        json_entry="JSONExtractInt(%(j)s, 'k', 2)",
+    ),
+}
+
+
+def test_every_kind_has_a_place_to_be_tried_in() -> None:
+    assert {here.kind for here in PLACES.values()} == set(KINDS)
+
+
+@dataclass(frozen=True)
+class Database:
+    here: Here
+    params: dict[str, Any]
+    runtime: dict[str, Any]
+
+    def run(self, sql: str = "", *, timeout: int = 30, **params: Any) -> ToolResult:
+        plugin = build_plugin(plugin_name="sql", runtime=self.runtime)
+        given = {"sql": sql} if sql else {}
+        return plugin.execute(params={**self.params, **given, **params}, timeout_seconds=timeout)
+
+    def ask(self, sql: str, **values: Any) -> Any:
+        """The first value of the first row."""
+        result = self.run(sql, params=values) if values else self.run(sql)
+        assert result.ok, result.stderr
+        return next(iter(result.value[0].values()))
+
+    def send(self, *statements: str, mode: str = "query", read_only: bool = True) -> ToolResult:
+        """Sends what this tool would never send, to see what the database says."""
+        kind = KINDS[self.here.kind]
+        steps = [Step(sql, code_alone(sql, kind.dialect), {}) for sql in statements]
+        plugin = make_plugin(self.runtime["plugins"])
+        place = plugin._place(kind, self.params)
+        job = Job(mode, tuple(steps), read_only, 30)
+        return run_job("sql", job, lambda: kind.connect(place, job), failure=kind.failure)
+
+
+def _param(name: str) -> Any:
+    return pytest.param(name, marks=pytest.mark.integration) if PLACES[name].variable else name
+
+
+@pytest.fixture(params=[_param(name) for name in PLACES])
+def database(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Database:
+    here = PLACES[request.param]
+    kind = KINDS[here.kind]
+    if here.variable and os.getenv("CIRCUITRY_RUN_INTEGRATION") != "1":
+        pytest.skip("set CIRCUITRY_RUN_INTEGRATION=1, and the address of the server")
+    if here.variable and not os.getenv(here.variable):
+        pytest.skip(f"{here.variable} isn't set")
+    if not kind.is_installed():
+        pytest.skip(f'pip install "{kind.package}"')
+    monkeypatch.chdir(tmp_path)
+    runtime = {"plugins": {"sql": {here.kind: here.settings}}}
+    params: dict[str, Any] = {"kind": here.kind}
+    if here.variable:
+        params["url"] = {"env": here.variable}
+    else:
+        params["path"] = "shop.db"
+        made = build_plugin(plugin_name="sql", runtime=runtime).execute(
+            params={**params, "mode": "execute", "sql": "CREATE TABLE made (id INT)"}
+        )
+        assert made.ok, made.stderr
+    return Database(here, params, runtime)
+
+
+@pytest.fixture
+def table(database: Database) -> Iterator[str]:
+    name = f"circuitry_{uuid.uuid4().hex[:12]}"
+    made = database.run(
+        f"CREATE TABLE {name} (id INT PRIMARY KEY, name {database.here.text})", mode="execute"
+    )
+    assert made.ok, made.stderr
+    yield name
+    database.run(f"DROP TABLE IF EXISTS {name}", mode="execute")
+
+
+def test_a_value_comes_back_as_it_was(database: Database) -> None:
+    result = database.run(
+        "SELECT %(a)s AS a, %(b)s AS b, %(a)s AS again, %(c)s AS c", params={"a": EVIL, "b": 7, "c": 1.5}
+    )
+    assert result.ok, result.stderr
+    assert result.value == [{"a": EVIL, "b": 7, "again": EVIL, "c": 1.5}]
+    assert result.raw == {"mode": "query", "rowcount": 1, "columns": ["a", "b", "again", "c"]}
+
+
+def test_nothing_and_yes_and_no_are_values(database: Database) -> None:
+    result = database.run("SELECT %(a)s AS a, %(b)s AS b", params={"a": None, "b": True})
+    assert result.ok, result.stderr
+    assert result.value == [{"a": None, "b": True}]
+
+
+def test_the_server_sees_the_value_beside_the_text(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = database.here
+    if not here.variable:
+        pytest.skip("there is no server: the library binds it")
+    mark = f"value{uuid.uuid4().hex}"
+    if here.kind == "mysql":
+        seen = _log_of_mysql(database, mark)
+    elif here.kind == "clickhouse":
+        seen = _sent_to_clickhouse(database, mark, monkeypatch)
+    else:
+        result = database.run(here.sees_itself, params={"v": mark})
+        assert result.ok, result.stderr
+        assert result.value[0]["v"] == mark
+        seen = result.value[0]["seen"]
+    assert seen
+    assert mark not in seen
+
+
+def _log_of_mysql(database: Database, mark: str) -> str:
+    """What it was given to prepare. (Its log fills the values in only for what it
+    then runs.)"""
+    what = uuid.uuid4().hex
+    for setting in ("log_output = 'TABLE'", "general_log = 1"):
+        assert database.run(f"SET GLOBAL {setting}", mode="execute").ok
+    try:
+        assert database.ask(f"SELECT %(v)s AS v, '{what}' AS what", v=mark) == mark
+    finally:
+        database.run("SET GLOBAL general_log = 0", mode="execute")
+    log = database.run(
+        "SELECT command_type AS how, CONVERT(argument USING utf8mb4) AS text FROM mysql.general_log "
+        "WHERE argument LIKE %(what)s AND argument NOT LIKE '%general_log%'",
+        params={"what": f"%{what}%"},
+    )
+    assert log.ok, log.stderr
+    assert {row["how"] for row in log.value} == {"Prepare", "Execute"}
+    return "\n".join(row["text"] for row in log.value if row["how"] == "Prepare")
+
+
+def _sent_to_clickhouse(database: Database, mark: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The texts that it gets. Its log doesn't help: it shows what the server has
+    made of a text and its values, as one text."""
+    server = urlsplit(os.environ[database.here.variable])
+    texts: list[str] = []
+    asked: list[str] = []
+
+    class PassesOn(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            asked.append(self.path)
+            texts.append(body.decode())
+            there = HTTPConnection(server.hostname or "", server.port, timeout=30)
+            there.request("POST", self.path, body, dict(self.headers))
+            reply = there.getresponse()
+            content = reply.read()
+            self.send_response(reply.status)
+            for name, value in reply.getheaders():
+                if name.lower() not in ("transfer-encoding", "connection", "content-length"):
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), PassesOn) as between:
+        threading.Thread(target=between.serve_forever, daemon=True).start()
+        login = server.netloc.rpartition("@")[0]
+        address = f"http://{login}@127.0.0.1:{between.server_port}{server.path}"
+        monkeypatch.setenv("BETWEEN", address)
+        try:
+            result = database.run("SELECT %(v)s AS v", params={"v": mark}, url={"env": "BETWEEN"})
+        finally:
+            between.shutdown()
+    assert result.ok, result.stderr
+    assert result.value == [{"v": mark}]
+    assert any(f"param_value_1={mark}" in path for path in asked)
+    assert any("{value_1:String}" in text for text in texts)
+    return "\n".join(texts)
+
+
+def test_a_mapping_and_a_list_go_in_as_json(database: Database) -> None:
+    found = database.ask(f"SELECT {database.here.json_entry} AS entry", j={"k": ["ü", 7]})
+    assert str(found) == "7"
+    if database.here.kind != "postgres":
+        assert json.loads(database.ask("SELECT %(l)s AS l", l=[1, "ü"])) == [1, "ü"]
+
+
+def test_a_percent_sign_is_one(database: Database) -> None:
+    assert database.ask("SELECT 'a%' AS a") == "a%"
+    assert database.ask("SELECT 'a%%' AS a") == "a%%"
+    assert database.ask("SELECT 'a%% %s b%' AS a, %(v)s AS v", v=1) == "a% %s b%"
+    assert database.ask("SELECT 7 % 4 AS a") == 3
+
+
+def test_the_row_of_a_database_is_json(database: Database) -> None:
+    result = database.run(database.here.row)
+    assert result.ok, result.stderr
+    assert json.loads(json.dumps(result.value)) == [database.here.comes_as]
+
+
+def test_what_is_written_is_there(database: Database, table: str) -> None:
+    for number in (1, 2):
+        result = database.run(
+            f"INSERT INTO {table} (id, name) VALUES (%(id)s, %(name)s)",
+            mode="execute",
+            params={"id": number, "name": EVIL},
+        )
+        assert result.ok, result.stderr
+        assert result.value == 1
+        assert result.raw == {"mode": "execute", "rowcount": 1, "columns": None}
+    found = database.run(
+        f"SELECT id, name FROM {table} WHERE name LIKE %(q)s ORDER BY id", params={"q": "x';%"}
+    )
+    assert found.value == [{"id": 1, "name": EVIL}, {"id": 2, "name": EVIL}]
+    assert database.run(f"SELECT id FROM {table} WHERE id = 9").value == []
+    assert database.run(f"SELECT id FROM {table} WHERE id = 9").raw["columns"] == ["id"]
+
+
+def test_how_many_rows_it_changed(database: Database, table: str) -> None:
+    if database.here.kind == "clickhouse":
+        pytest.skip("it only says how many it has written")
+    assert database.run(f"INSERT INTO {table} (id) VALUES (1), (2), (3)", mode="execute").value == 3
+    assert database.run(f"UPDATE {table} SET name = 'a' WHERE id > 1", mode="execute").value == 2
+    assert database.run(f"DELETE FROM {table} WHERE id = 9", mode="execute").value == 0
+
+
+def _has_transactions(database: Database) -> bool:
+    return "transaction" not in KINDS[database.here.kind].cannot
+
+
+def test_all_statements_of_a_transaction_count_or_none(database: Database, table: str) -> None:
+    if not _has_transactions(database):
+        with pytest.raises(ValueError, match="has no `mode: transaction`"):
+            database.run(mode="transaction", statements=[{"sql": "SELECT 1"}])
+        return
+    add = f"INSERT INTO {table} (id, name) VALUES (%(id)s, %(name)s)"
+    done = database.run(
+        mode="transaction",
+        statements=[
+            {"sql": add, "params": {"id": 1, "name": "a"}},
+            {"sql": f"SELECT name FROM {table} WHERE id = %(id)s", "params": {"id": 1}},
+        ],
+    )
+    assert done.ok, done.stderr
+    assert done.value == [[], [{"name": "a"}]]
+    assert done.raw == {"mode": "transaction", "rowcount": [1, 1], "columns": [None, ["name"]]}
+    failed = database.run(
+        mode="transaction",
+        statements=[
+            {"sql": add, "params": {"id": 2, "name": "b"}},
+            {"sql": add, "params": {"id": 1, "name": "there already"}},
+        ],
+    )
+    assert not failed.ok
+    assert failed.value is None
+    assert (failed.stderr or "").startswith("sql transaction failed: ")
+    assert failed.raw["retryable"] is False
+    assert database.run(f"SELECT id FROM {table}").value == [{"id": 1}]
+
+
+def _can_promise_to_read(database: Database) -> bool:
+    return "read_only" not in KINDS[database.here.kind].cannot
+
+
+def test_a_step_that_only_reads_can_read(database: Database, table: str) -> None:
+    if not _can_promise_to_read(database):
+        with pytest.raises(ValueError, match="use a login that may only read"):
+            database.run("SELECT 1", read_only=True)
+        return
+    for sql in (f"SELECT id FROM {table}", f"(SELECT id FROM {table})", f"WITH a AS (SELECT id FROM {table}) SELECT * FROM a"):
+        if sql.startswith("(") and database.here.kind == "sqlite":
+            continue  # Its SQL has no parentheses there.
+        result = database.run(sql, read_only=True)
+        assert result.ok, result.stderr
+        assert result.value == []
+
+
+def test_the_database_itself_refuses_a_step_that_only_reads_to_write(
+    database: Database, table: str
+) -> None:
+    """Whatever this tool would make of the statement."""
+    if not _can_promise_to_read(database):
+        pytest.skip("it has no read_only")
+    for sql in (
+        f"INSERT INTO {table} (id) VALUES (1)",
+        f"CREATE TABLE {table}_new (id INT PRIMARY KEY)",
+        f"DROP TABLE {table}",
+    ):
+        for mode in ("query", "execute"):
+            assert not database.send(sql, mode=mode).ok, sql
+    assert database.run(f"SELECT id FROM {table}").value == []
+    assert not database.run(f"SELECT id FROM {table}_new").ok
+
+
+def test_a_commit_in_the_middle_opens_nothing(database: Database, table: str) -> None:
+    """Until 0.5.0 the tool ``postgres`` sent this text as it was: the COMMIT ended
+    the transaction that only reads, and the table was made."""
+    if not _can_promise_to_read(database):
+        pytest.skip("it has no read_only")
+    text = f"SELECT 1; COMMIT; CREATE TABLE {table}_hole (id INT PRIMARY KEY)"
+    with pytest.raises(ValueError, match="several statements in one `sql`"):
+        database.run(text, read_only=True)
+    database.send(text)
+    database.send("SELECT 1", "COMMIT", f"CREATE TABLE {table}_hole (id INT PRIMARY KEY)")
+    assert not database.run(f"SELECT id FROM {table}_hole").ok
+
+
+def test_an_error_of_the_sql_says_so(database: Database) -> None:
+    for sql in ("SELEC 1", "SELECT * FROM there_is_no_such_table"):
+        result = database.run(sql)
+        assert not result.ok
+        assert result.value is None
+        assert (result.stderr or "").startswith("sql query failed: ")
+        assert set(result.raw) == {"mode", "sqlstate", "retryable"}
+        assert result.raw["retryable"] is False
+    assert "there_is_no_such_table" in (result.stderr or "")
+
+
+def test_a_statement_ends_when_the_time_of_the_step_is_over(database: Database) -> None:
+    before = time.monotonic()
+    result = database.run(database.here.slow, timeout=1)
+    assert time.monotonic() - before < 15
+    assert not result.ok
+    assert "timeout" in (result.stderr or "")
+
+
+def test_nobody_there_is_an_error_to_try_again(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = database.here
+    if here.variable:
+        scheme = KINDS[here.kind].schemes[-1]  # type: ignore[attr-defined]
+        monkeypatch.setenv("NOBODY", f"{scheme}://ada:sekrit@127.0.0.1:1/shop")
+        result = database.run("SELECT 1", url={"env": "NOBODY"})
+    else:
+        result = database.run("SELECT 1", path="nobody.db")
+        assert not Path("nobody.db").exists()
+    assert not result.ok
+    assert (result.stderr or "").startswith("sql: cannot connect (")
+    assert result.raw["retryable"] is True
+    assert "sekrit" not in str(result)

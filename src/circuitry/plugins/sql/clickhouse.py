@@ -87,6 +87,10 @@ class _Session(Session):
             result = self._client.query(text, **given)
             columns = [str(name) for name in result.column_names]
             rows = result.result_rows
+            if not columns and first[0] in ("SELECT", "WITH"):
+                # Without a row it doesn't say how they are called.
+                described = self._client.query(f"DESCRIBE ({text.rstrip().rstrip(';')}\n)", **given)
+                columns = [str(row[0]) for row in described.result_rows]
             return Ran(rows_of(columns, rows), len(rows), columns)
         done = self._client.command(text, **given)
         summary = getattr(done, "summary", None)
