@@ -8,6 +8,7 @@
 //! and it fires neither hook (issue #431: "no hooks for
 //! an unnamed `if`").
 
+use super::begin_again;
 use super::condition_model::Judgement;
 use super::dynamic::now_iso;
 use super::ended::note_cut_off;
@@ -417,6 +418,34 @@ async fn decide_and_run<'a>(
     // which write those fields themselves, before `on_error` runs.
     let mut model_reply_after: Option<Judgement<'a>> = None;
     let effect_path = frame.effect_path(&op.path);
+    let branches = begin_again::Branches {
+        store,
+        frame,
+        path: &effect_path,
+        nodes: branch_parent,
+        parts: [
+            ("then", region_ops(then_)),
+            ("else", else_.as_deref().map_or(&[][..], region_ops)),
+        ]
+        .into_iter()
+        .filter_map(|(part, ops)| match (named, place) {
+            (Some((node, _)), _) => {
+                Some((RecordRegion::of_part(node, part, Default::default()), ops))
+            }
+            (None, place) => Some((place?.region(part), ops)),
+        })
+        .collect(),
+    };
+    let mut branches_chain = ctx_chain;
+    let begun_chain;
+    let asked_chain;
+    let ctx_chain = match &branch_resume {
+        BranchResume::Saved { resume, .. } if resume.is_saved() => {
+            asked_chain = branches.left_out_of(ctx_chain);
+            &asked_chain
+        }
+        _ => ctx_chain,
+    };
     let result = match cond {
         _ if matches!(branch_resume, BranchResume::Placed { .. }) => {
             matches!(branch_resume, BranchResume::Placed { then: true, .. })
@@ -700,21 +729,17 @@ async fn decide_and_run<'a>(
             resume,
         } if branch.as_deref() == Some(branch_label) => (resume, next),
         BranchResume::Saved { resume, .. } => {
-            let records = match (named, place) {
-                (Some((node, _)), _) => Some(RecordRegion::of_part(
-                    node,
-                    branch_label,
-                    Default::default(),
-                )),
-                (None, place) => place.map(|place| place.region(branch_label)),
-            };
-            if let (true, Some(records)) = (resume.is_saved(), records) {
-                unnamed::forget_ends(store, branch_parent, branch_ops, 0, &records);
+            if resume.is_saved() {
+                // An earlier try took the other one, or none: what it left there goes, too.
+                begun_chain = branches.forget(branches_chain);
+                branches_chain = &begun_chain;
             }
             (Resume::No, None)
         }
     };
+    let ctx_chain = branches_chain;
     let continues = branch_resume != Resume::No;
+    let goes_on = branch_resume.clone();
     let mut region = RegionResume::new(branch_resume);
 
     if let Some((_, meta)) = named {
@@ -765,6 +790,18 @@ async fn decide_and_run<'a>(
         (None, Some(place)) => Some(place.region(branch_label)),
         (None, None) => None,
     };
+    if let (true, Some(records)) = (goes_on.is_saved(), &records) {
+        let first = saved_next.map(|next| next as usize);
+        begin_again::forget_what_runs_again(
+            store,
+            frame,
+            branch_parent,
+            branch_ops,
+            records,
+            &goes_on,
+            first,
+        );
+    }
     let branch = if result {
         Some(then_)
     } else {
@@ -806,7 +843,7 @@ async fn decide_and_run<'a>(
     for (index, child_op) in branch_ops.iter().enumerate() {
         if saved_next.is_some_and(|next| next as usize == index) {
             if let Some(records) = records.as_ref().filter(|_| region.asks_nodes()) {
-                unnamed::forget_ends(store, branch_parent, branch_ops, index, records);
+                begin_again::forget_ends(store, frame, branch_parent, branch_ops, index, records);
             }
             region.ran();
         }

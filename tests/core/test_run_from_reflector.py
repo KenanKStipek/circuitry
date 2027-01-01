@@ -19,6 +19,7 @@ from run_from_cases import (
     saved,
     start,
 )
+from test_run_from_step import settled
 
 ONE_PLAN = REFLECTOR_READS_ITS_LAST_PLAN.replace("max_iterations: 2", "max_iterations: 1")
 #: The planner of each pass reads the plan of the pass before.
@@ -150,9 +151,26 @@ def test_a_value_set_in_an_earlier_plan_beside_a_start_after_it(tmp_path: Path) 
 
 
 def test_a_reflector_that_planned_anew_after_a_failure(tmp_path: Path) -> None:
+    whole, asked_first = start(tmp_path, ONE_PLAN)
     failed, _ = start(tmp_path, ONE_PLAN, adapter=FailsOnceAtP2())
     assert not failed.ok
     resumed, asked = start(tmp_path, ONE_PLAN, saved(failed), resume=True)
+    assert resumed.ok, resumed.error
+    # Nothing of the plan that had failed was there any more (#1276).
+    assert asked.asked == asked_first.asked[1:]
+    assert settled(saved(resumed)["prime"]) == settled(saved(whole)["prime"])
+    path = "prime.plan.inner.propose"
+    again, asked_again = start(tmp_path, ONE_PLAN, saved(resumed), from_path=path)
+    assert again.ok, again.error
+    assert asked_again.asked == asked.asked[1:]
+
+
+def test_a_reflector_that_planned_anew_on_what_a_failed_run_had_left(tmp_path: Path) -> None:
+    """The state doesn't say when the run had begun, as in older versions."""
+    failed, _ = start(tmp_path, ONE_PLAN, adapter=FailsOnceAtP2())
+    state = saved(failed)
+    del state["runtime"]["last_run"]["started_at"]
+    resumed, asked = start(tmp_path, ONE_PLAN, state, resume=True)
     assert resumed.ok, resumed.error
     assert "PLAN after effects:" in asked.asked[1]  # It read the plan that had failed.
     path = "prime.plan.inner.propose"

@@ -339,7 +339,7 @@ Per-effect-type `meta` (confirmed field sets from live runs):
 - **loop** (named only — unnamed loops write no node of their own, see §2.4):
   `mode ("each"|model/cel string for while), each_in_path?, each_as?,
   max_iterations?, min_iterations, labels, completed_passes[], failed_passes?,
-  finished_passes[] and item_digests[] (flow: tree only, see §8.5),
+  finished_passes[] (flow: tree only), item_digests[] (each only, see §8.5),
   progress {done, total, elapsed_s, eta_s}, answer/adapter/model/tokens_* (
   while mode:model only), error, each_in_error? (collection_unresolved only),
   cut_off?`.
@@ -2116,11 +2116,38 @@ If only the `finally:` has a step of the name of one in a branch, the branches a
 `finally:` writes over that node once more, and `before` keeps the branch's version only for the
 first two times (the rule for `before`, below). After that the branch's step runs again.
 
-A named `each` with **`flow: tree`** (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221)
-keeps two lists in its `meta`, in the live state too. `item_digests[N]` is written when pass
+**What begins again** finds what was there before it began the first time, and nothing that it had
+left itself (#1273, #1274, #1276; `core/resume.py` from `_begins_again` on, `exec/begin_again.rs`).
+
+- It is one step; a loop without a name; a reflector without a plan to go on in; every later step of
+  a list whose first unfinished one runs; the branches of an `if`, when it takes another one than
+  before; the passes that run again, and those that a shorter list no longer has; a `finally:`. In a named
+  loop, `last` and `collected` go when a resumed run gets to it.
+- In a group with `meta.writes` (below), a node goes back to the newest version that isn't of
+  a step that begins again (`take_back`). If the last write is of no such step, it stays. For an
+  unnamed chain loop, the writes from `first_n` of its record on are its own. Without
+  `first_n` (an older state, or `--from` into a loop that had ended), those of its places are. If no other version is
+  kept then, the node stays as it is, and there is a warning.
+- In a group without `writes`, a node with a `meta.created_at` from the beginning of the first run on
+  is the run's own, and goes. One without `created_at`, an older one, and one with `edited`
+  stay. That time is `runtime.last_run.first_started_at`, which only a run has that goes on
+  (`--resume`, `--from`, `--set`, `cof answer`); it is handed on from run to run. If the state doesn't
+  have it, nor a `started_at`, nothing is taken away. What such a node had
+  written over isn't known.
+- A node that stays keeps its `value` without `meta`.
+- It happens before the first step of the list, branch or pass begins, since what goes on in a branch
+  or a pass gets copies of the nodes (`forget_what_runs_again`). An `if` that is asked again doesn't see
+  what its old branch had left, but the state keeps it until there is an answer.
+
+Every named `each` (`core/tree_passes.py`, `exec/tree_passes.rs`, #1221, #1274)
+keeps `item_digests` in its `meta`, in the live state too. `item_digests[N]` is written when pass
 N begins: the first 16 hex digits of the SHA-256 of its item's canonical JSON (keys sorted,
 compact separators, `ensure_ascii` off), `null` for a pass that hasn't begun or an item that
-can't be written. `finished_passes` gets N when the pass has ended well, sorted. A resume keeps
+can't be written. If the passes run in turn, a resume compares them before the first pass
+begins: from the first other one on, or the end of the list, no pass is kept, and none is gone on in. Without the list
+(an older state), the passes are kept as they are.
+
+With **`flow: tree`**, there is a second list. `finished_passes` gets N when the pass has ended well, sorted. A resume keeps
 each pass in both lists whose item has the same digest now, goes on inside each other one with
 the same digest, as in the first unfinished pass of a chain loop, and runs the rest from their
 start; their nodes are dropped before anything runs. A pass that isn't in `item_digests` hasn't
@@ -2130,7 +2157,7 @@ passes take no place in `max_concurrency`, `progress.done` begins with their num
 (an older state) every pass runs again. On an interrupt the loop merges what its passes did and
 writes the failure path's record.
 
-The first unfinished pass of such a loop continues **inside** its body when
+The first unfinished pass of a named loop continues **inside** its body when
 the saved state holds its `iter_<N>` node (`core/loop.py` `resume_pass`,
 `_execute_body(resume=True)`, #573): body effects are skipped by the same
 positional rule as a chain `dynamic`'s `effects:` until the first one that
@@ -2167,8 +2194,9 @@ its record (#1116, `core/resume.py` `start_unnamed_record`,
 
 A loop's record also has `pass`, the pass that began last, and in a group that has
 `meta.writes` (below) `n`, the number that the first step of that pass gets; in an unnamed
-`flow: tree` loop, the number of the first step of all. A run that starts in the pass keeps
-it. After `--until` ended a
+`flow: tree` loop, the number of the first step of all. In an unnamed chain loop, `first_n` is
+that number of its first pass. It goes when the loop has ended without an error. A run that starts in the pass keeps
+both. After `--until` ended a
 run in an `if`, its record has `next`, too (see below).
 
 - `<key>` is the effect's index in a group's `effects`; `then.0`/`else.0` in a
@@ -2221,7 +2249,8 @@ loop that can write a node more than once has
   the versions with the newest first, and keeps one only if a step's last `n` is in
   (`n`, `to`]. (For a step of an unnamed `flow: tree` loop, the `n` of the loop's record
   counts, since the loop starts again as a whole. When a `finally:` begins, the step that it writes over counts, too: a run can
-  start from that one.) No `before` at all: nothing was there before the step.
+  start from that one. So does `first_n` of each unnamed chain loop that hasn't ended well: a version that is
+only kept for that has `for_loop: true`, and goes with `first_n`.) No `before` at all: nothing was there before the step.
 - `--resume`: a node belongs to the step at `by`. A step at an earlier place of the same
   name has ended, and its version says how, if it is there; one at a later place hasn't
   begun. A resumed run only goes into a container if the node is its own.
@@ -2334,7 +2363,7 @@ its form), and what is reused. A corpus that Python writes compares the two
   runs in the same `inner` node, and its planner can read what the one before left there. No
   copy of that is kept. So a start is refused in a plan if the reflector has planned again
   since, and in a planning that had one before it: iteration 1 or later, or iteration 0
-  after a `--resume`, when `meta.iterations` still has the plans of the failed run. A start
+  after a `--resume`, if `meta.iterations` still has the plans of the failed run (as in a state from 0.4.1). A start
   is refused, too, in a plan that never ran, since what stands under `generated` in its place
   is from another one: its record has `stop`, or an `error` that begins with `invalid_plan` or
   `parse_failed`, or with `generated_exec_failed` while the plan's node has no `meta.inputs`.

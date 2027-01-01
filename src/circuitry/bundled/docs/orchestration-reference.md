@@ -772,7 +772,7 @@ Repeats a `body` of effects for each element of a collection (`each`) or while a
 - From *inside* the body: `prime.<body_effect>.value` — the current pass. See [Referencing a sibling within an iteration](#referencing-a-sibling-within-an-iteration).
 - From *inside* the body, the **previous** completed pass: `prime.<name>.prev.<body_effect>.value` (and `.meta`) — chain flow only (`each` and `while`); absent on the first pass, so a template renders it empty and CEL's `has()` reads false. A `flow: tree` body referencing it is a `cof check` error: tree passes run in parallel, so there is no previous one.
 - While the loop runs: `prime.<name>.meta.progress` = `{done, total, elapsed_s, eta_s}`. `total` is the collection length for `each` (chain or tree flow alike) and `max_iterations` (or `null` when uncapped) for `while`. `eta_s` is the average pass time so far times the remaining passes — `null` before the first pass completes, or whenever `total` itself is unknown. Published the same way the rest of a running loop's state is (see #299/#291 above): as each pass finishes, not only once the loop ends. A pass of a `flow: tree` loop that reads its own loop's `meta` gets it as it was when that pass began (in `cof`).
-- With `flow: tree`: `prime.<name>.meta.finished_passes`, the numbers of the passes that have ended well so far, in ascending order, and `prime.<name>.meta.item_digests`, a digest of the item of each pass that has begun (`null` for the others). [`--resume`](#resuming-a-run-cof-run---resume) goes on with them.
+- With `each`: `prime.<name>.meta.item_digests`, a digest of the item of each pass that has begun (`null` for the others). With `flow: tree`, also `prime.<name>.meta.finished_passes`, the numbers of the passes that have ended well so far, in ascending order. [`--resume`](#resuming-a-run-cof-run---resume) goes on with them.
 - Termination: `prime.<name>.value.termination.reason` — see [Loop termination](#loop-termination) below.
 
 | Field | Type | Required | Default | Constraints |
@@ -3967,8 +3967,11 @@ every later node in that chain reruns too, even one that itself looks
 finished. A later node's saved content either postdates the point this run
 actually diverged from (stale, from an earlier `--state`/persistence
 carryover) or was produced after an absorbed failure the chain is now
-redoing differently — neither is safe to reuse. Until such a node reruns, it keeps
-its `value` and has no `meta`, so the state never shows it as finished. A **tree**-flow dynamic's
+redoing differently — neither is safe to reuse. What the stopped run had left of
+those steps [goes](#what-begins-again) before the first of them runs. What was there before that
+run, from `--state`, and a value that `--set` gave stay, so that a step before them can read
+it: until such a node reruns, it keeps its `value` and has no `meta`, so the state never shows it
+as finished. A **tree**-flow dynamic's
 children are each checked (and skipped) independently instead, since they
 have no "later in the chain" to protect. A branch that didn't finish goes on
 inside, by the same rules as anywhere else, if it has a name or is an `if`.
@@ -3980,6 +3983,21 @@ neither is what came after it. Its failure stays what it was, for `on_error`, fo
 for the exit code. A `finally:` goes on where it was as well. [After a
 restart](./plugins/ask.md#after-a-restart) has the details. All of the rest here is the same for
 both.
+
+<a id="what-begins-again"></a>
+**What begins again** finds what was there before it began the first time, and nothing that it
+had left itself. So a run that goes on ends like a run in one go. That counts for a step, for a
+loop without a name, for an `if` that takes its other branch now, for a pass with
+another item, for a loop that has become shorter, and for a reflector that makes its first plan again.
+A `while` without a name asks its first question without the answers of the stopped run, and
+a sum that goes from pass to pass has no amount twice. Two things the state can't always say:
+
+- **A value from `--state` that the stopped run had written over.** It is there again if several
+  steps of the group [can write that node](#writes), or a loop without a name that hadn't ended. Otherwise
+  the step that begins again finds nothing in its own place.
+- **What was there before a loop without a name, in a state from version 0.4.1 or an older one.**
+  If the loop had got to its second pass, its steps find what they had left there themselves, as they did in that
+  version, and a warning names them.
 
 <a id="branches-that-share-a-name"></a>
 In a `flow: tree` group that didn't finish, branches that have a step's name in common begin
@@ -4016,7 +4034,8 @@ started, and evaluating it against a half-updated state could end the loop
 with the pass half done. Every later pass runs from its start, condition
 first, as in a fresh run. A pass with no saved `iter_<N>` node (the run
 stopped before it started, for example in the `while` condition check) also
-runs from its start, condition first.
+runs from its start, condition first. In an `each` loop, [a pass belongs to its
+item](#passes-and-items): from the first pass on that has another item now, all of them run again.
 
 An `if` or a loop that runs again says nothing about the question that it
 asked in the earlier run, with `--state` alone as well. If a condition gets no
@@ -4032,16 +4051,22 @@ begun, by the same rule as above, and runs the others. A pass that failed goes o
 as well. The kept passes take no place in `max_concurrency`, and `collect:`, `last` and
 `meta.progress` have them as after a run in one go.
 
+<a id="passes-and-items"></a>
+In both kinds of `each` loops:
+
 - **A pass belongs to its item.** If the list has another item at that place now, the pass
-  runs again from its start. A list that has become longer runs the new ones, and what a
-  shorter one no longer has goes. To compare them, `meta.item_digests` has 16 digits of the
+  runs again from its start. If the passes run in turn, so do all after it, also those that had
+  finished, because each can read the one before. A list that has become longer runs the new ones, and
+  what a shorter one no longer has goes. To compare them, `meta.item_digests` has 16 digits of the
   SHA-256 of each item, and not the item itself. An item that is the same but stands at
   another place counts as another one.
-- **A state from an older version** has no `finished_passes`. Such a loop begins again,
-  with what its finished passes did.
+- **A state from an older version** has less. With `flow: tree`, it has no `finished_passes` if it is
+  from 0.4.1. Such a loop begins again, with what its finished passes did. If the passes
+  run in turn, it has no `item_digests`. Such a loop goes on with the passes that it has, whatever their items are now.
 
 An **unnamed** loop has no `iter_<N>` record at all (each pass overwrites the
-last at the same path), so it reruns whole when it didn't finish, in chain and in tree flow.
+last at the same path), so it reruns whole when it didn't finish, in chain and in tree flow. It
+[begins with what was there](#what-begins-again) before its first pass.
 An `ask` in it asks again then, whatever was answered, and `cof check` warns of it.
 A finished one is skipped whole, named or not.
 
@@ -4050,13 +4075,13 @@ that didn't finish evaluates its condition again (a `mode: model`
 or `mode: decision` condition asks the model again). If the condition selects the branch the
 saved node took (`meta.branch`), that branch continues at its first
 unfinished effect, by the same positional rule; if it selects the other
-branch, that branch runs from its start. This is the same for an **unnamed** `if`, whose record is in the group around
+branch, that branch runs from its start, and what the first one had left goes. This is the same for an **unnamed** `if`, whose record is in the group around
 it (below). A `reflector` whose node already finished without error is skipped whole
 too, keeping its saved value and the record of its generated plan. One
 that was in a generated plan when its run was killed, waited for an answer or
 ended there by `--until` goes on in that plan, by the same positional rule, and
 the plan isn't made again. One that failed or was interrupted, or was still
-planning, begins again with its first planning.
+planning, begins again with its first planning, which finds nothing of the earlier plans.
 
 <a id="unnamed-records"></a>
 **An `if` or a loop without a name** has no node of its own. The group around
@@ -4079,7 +4104,8 @@ it keeps its record instead, in `meta.unnamed`, under the place of the effect:
 `if` the key begins with the branch (`then.0`), in a named loop with the pass
 (`iter_2.0`), and in another unnamed one with that one's own key (`1.then.0`,
 `1.body.2`). A loop's record has `passes`, the number of passes that finished,
-in the place of `branch`, and `pass`, the pass that began last. If
+in the place of `branch`, and `pass`, the pass that began last. Until it has ended without
+an error, it can have `first_n`, too: the [number](#writes) of the first step of its first pass. If
 [`--until`](#run-from-a-step) ended the run in an `if`, its record has `next`, the
 place in the branch of the first step that the run didn't get to. `steps` are the
 names of the steps in it. A resumed run uses a record only if the type and these names are still the same: with
@@ -4115,7 +4141,8 @@ which the steps of this group began. Here the first step of the loop at place 2 
 to begin, and wrote over the `check` of the step at place 1, the second one. Before that,
 there was no `check`.
 `before` keeps only what a run needs that [starts from a step](#run-from-a-step), each at
-the last time that it began, and not a history of every pass. An entry without `node`
+the last time that it began, and not a history of every pass. As long as a loop without a name hasn't
+ended well, it also has what was there before its first pass, marked with `for_loop`. An entry without `node`
 says that nothing was there. A pass of a named loop has no `meta`, so its names are in
 that of the loop, as `iter_2.check`. A resumed run reads there which of the steps have
 finished. A prompt that has a whole group in it, as `{{prime.fix}}` does, also has these

@@ -52,6 +52,7 @@ from run_from_cases import (
     moods,
     steps,
 )
+from test_run_from_step import settled
 
 #: What is wrong with a text that isn't YAML, each engine's parser says in its own words.
 RUNS = {
@@ -64,8 +65,8 @@ RUNS = {
 
 
 class _Ollama(BaseHTTPRequestHandler):
-    #: The prompt that it doesn't answer.
-    fails_at: str | None = None
+    #: The prompts that it doesn't answer.
+    fails_at: tuple[str, ...] = ()
 
     def do_GET(self) -> None:
         self._answer(200, {"models": [{"name": "m"}]})
@@ -74,7 +75,7 @@ class _Ollama(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = asked["prompt"]
         try:
-            if prompt == self.fails_at or NO_ANSWER in prompt:
+            if prompt in self.fails_at or NO_ANSWER in prompt:
                 raise RuntimeError("no reply")
             text = Replies().generate(prompt=prompt).text
         except RuntimeError as e:
@@ -326,6 +327,15 @@ def test_two_steps_with_one_name_after_a_run_that_got_to_the_first(
             assert end["state"]["prime"]["z"]["value"] == "<z <outer>>"
 
 
+def _broken(engines: Engines, state: Any, *fails_at: str, **how: Any) -> Any:
+    """A run in which these prompts get no answer."""
+    _Ollama.fails_at = fails_at
+    try:
+        return engines.both(state, *(["--resume", "x"] if how else []), **how)
+    finally:
+        _Ollama.fails_at = ()
+
+
 def test_a_reflector_that_reads_its_last_plan(
     tmp_path: Path, electricity_binary: Path, ollama: str
 ) -> None:
@@ -333,11 +343,7 @@ def test_a_reflector_that_reads_its_last_plan(
     inputs = {"input": {}}
     whole = engines.both(inputs)["state"]
     planned_once = engines.both(inputs, until_path="prime.plan.generated.iter_0.p1")["state"]
-    _Ollama.fails_at = "p2"
-    try:
-        broken = engines.both(inputs)["state"]
-    finally:
-        _Ollama.fails_at = None
+    broken = _broken(engines, inputs, "p2")["state"]
     resumed = engines.both(broken, "--resume", "x", resume=True)["state"]
     planning = engines.both(inputs, until_path="prime.plan.inner.propose")["state"]
     assert engines.both(planning, "--resume", "x", resume=True)["error"] is None
@@ -355,6 +361,20 @@ def test_a_reflector_that_reads_its_last_plan(
         told = engines.both(state, from_path=f"prime.plan.{path}")
         assert (lost in str(told["error"])) == refused, (name, path, told["error"])
         assert refused or told["error"] is None, (name, path, told["error"])
+
+
+def test_a_reflector_that_begins_again_finds_no_plan_of_the_run_before(
+    tmp_path: Path, electricity_binary: Path, ollama: str
+) -> None:
+    """Its first planning reads the last plan, and there is none yet (#1276)."""
+    document = REFLECTOR_READS_ITS_LAST_PLAN.replace("max_iterations: 2", "max_iterations: 1")
+    engines = Engines(tmp_path, electricity_binary, ollama, document)
+    whole = engines.both({"input": {}})["state"]
+    for fails_at in ("p1", "p2"):
+        broken = _broken(engines, {"input": {}}, fails_at)
+        assert broken["error"] is not None
+        resumed = engines.both(broken["state"], "--resume", "x", resume=True)["state"]
+        assert settled(resumed["prime"]) == settled(whole["prime"]), fails_at
 
 
 @pytest.mark.parametrize("on_error", ["continue", "break"])
@@ -923,11 +943,7 @@ def _random_runs(folder: Path, binary: Path, url: str, seed: int, starts: int = 
     assert whole["error"] is None, whole["error"]
     asked = dict(prompts(whole["state"]["prime"]))
     there = sorted(asked)
-    _Ollama.fails_at = rng.choice(sorted(asked.values()))
-    try:
-        broken = engines.both({"input": INPUT})["state"]
-    finally:
-        _Ollama.fails_at = None
+    broken = _broken(engines, {"input": INPUT}, rng.choice(sorted(asked.values())))["state"]
     engines.both(broken, "--resume", "x", resume=True)
     left = [whole["state"], broken]
     part = engines.both(broken if rng.random() < 0.3 else {"input": INPUT}, until_path=rng.choice(there))
@@ -960,6 +976,53 @@ def test_random_documents(
         monkeypatch.chdir(tmp_path / str(seed))
         try:
             _random_runs(tmp_path / str(seed), electricity_binary, ollama, seed)
+        except AssertionError as e:
+            raise AssertionError(f"seed {seed}: {e}") from e
+
+
+#: A step that fails the first time: after it, nothing is kept.
+_FIRST = "effects:\n- {type: prompt, name: first, template: P0, on_error: skip}\n"
+_OTHER_INPUTS = ({"one": [], "two": ["y"]}, {"one": ["y", "x"], "two": ["z", "x"]}, {"one": ["x"], "two": []})
+
+
+def _goes_on_like_a_run_in_one_go(folder: Path, binary: Path, url: str, seed: int) -> None:
+    """Its conditions depend on what the steps before have left, and on the inputs."""
+    rng = random.Random(seed)
+    text = document(rng, folder, asks_state=True).replace("effects:\n", _FIRST, 1)
+    engines = Engines(folder, binary, url, text)
+    whole = engines.both({"input": INPUT})
+    assert whole["error"] is None, whole["error"]
+    end = settled(whole["state"]["prime"])
+    questions = sorted(asked for _, asked in prompts(whole["state"]["prime"]))
+    # Everything runs again, with other inputs.
+    broken = _broken(engines, {"input": rng.choice(_OTHER_INPUTS)}, "P0", rng.choice(questions))
+    state = {**broken["state"], "input": INPUT}
+    assert settled(engines.both(state, "--resume", "x", resume=True)["state"]["prime"]) == end
+    # It goes on where it failed, once or twice.
+    broken = _broken(engines, {"input": INPUT}, rng.choice(questions))
+    for _ in range(2):
+        if broken["error"] is None:
+            return
+        state = broken["state"]
+        assert settled(engines.both(state, "--resume", "x", resume=True)["state"]["prime"]) == end
+        broken = _broken(engines, state, rng.choice(questions), resume=True)
+
+
+@pytest.mark.parametrize("seeds", [range(n, n + 5) for n in range(0, 40, 5)], ids=str)
+def test_random_documents_go_on_like_a_run_in_one_go(
+    tmp_path: Path,
+    electricity_binary: Path,
+    ollama: str,
+    seeds: range,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What begins again finds what was there before it, and nothing that it had left (#1273)."""
+    for seed in seeds:
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        monkeypatch.chdir(folder)
+        try:
+            _goes_on_like_a_run_in_one_go(folder, electricity_binary, ollama, seed)
         except AssertionError as e:
             raise AssertionError(f"seed {seed}: {e}") from e
 

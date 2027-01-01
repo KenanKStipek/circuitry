@@ -50,11 +50,15 @@ from .resume import (
     can_go_on,
     effect_completed_ok,
     failure_to_hand_on,
+    first_started_at,
     forget_effects,
     forget_ends,
-    forget_ends_below,
+    forget_names,
+    forget_shared,
     forget_unnamed_record,
     forget_unnamed_records,
+    forget_what_runs_again,
+    forget_what_runs_again_in,
     has_writes,
     is_from_before,
     is_over,
@@ -505,6 +509,9 @@ class DynamicRuntime:
         child_store.noted = start_writes(
             dyn, self.defn.effects, self.defn.finally_effects, goes_on=bool(self.resume)
         )
+        if self.resume is True and since is None:
+            # It runs again as a whole, whatever the body does.
+            self._forget_cleanup(region_effect_names(self.defn.finally_effects), child_store)
         if ctx_override is None:
             # A document of its own: its paths begin with this name.
             child_store.scope_names = (self.defn.name,)
@@ -559,6 +566,12 @@ class DynamicRuntime:
                     # effect doesn't count: it's a deterministic no-op this run
                     # regardless of resume, not a sign the position is stale.
                     region = RegionResume(self.resume, self.runtime_config)
+                    if region.asks_nodes:
+                        forget_what_runs_again(
+                            self.defn.effects,
+                            store=child_store,
+                            runtime_config=self.runtime_config,
+                        )
                     stop = RegionStop(
                         self.runtime_config,
                         region,
@@ -684,6 +697,8 @@ class DynamicRuntime:
                             begin_again = sharing
                             self._forget_branches(sharing, child_store)
                         for idx, effect in enumerate(self.defn.effects):
+                            if idx in begin_again:
+                                continue
                             branch_name = getattr(effect, "name", None)
                             if not isinstance(branch_name, str):
                                 saved = saved_effect_node(
@@ -698,9 +713,22 @@ class DynamicRuntime:
                                                 node if is_completed else deepcopy(node)
                                             )
                                 else:
-                                    # It starts without the nodes of its steps, so what
-                                    # it recorded goes, too.
+                                    # It begins again, without the nodes of its steps.
+                                    forget_names(
+                                        region_effect_names([effect]),
+                                        str(idx),
+                                        store=child_store,
+                                        since=first_started_at(self.runtime_config),
+                                    )
                                     forget_unnamed_record(dyn, str(idx))
+                                if not is_completed:
+                                    # The other branches don't see what runs again in it.
+                                    forget_what_runs_again_in(
+                                        effect,
+                                        str(idx),
+                                        store=isolated_stores[idx],
+                                        runtime_config=self.runtime_config,
+                                    )
                                 continue
                             existing = child_store.state.get(branch_name)
                             if is_over(existing, since):
@@ -709,6 +737,14 @@ class DynamicRuntime:
                                 # It goes on inside, as in a chain. A copy: the other
                                 # branches show the state with this node in it meanwhile.
                                 isolated_stores[idx].state[branch_name] = deepcopy(existing)
+                            elif since is None:
+                                # It begins again. (After a restart, its node says that it had begun.)
+                                forget_names(
+                                    [branch_name],
+                                    str(idx),
+                                    store=child_store,
+                                    since=first_started_at(self.runtime_config),
+                                )
 
                     failed_before: set[int] = set()
                     has_begun: set[int] = set()
@@ -1319,18 +1355,30 @@ class DynamicRuntime:
         container_name = label or self.defn.name
         names = region_effect_names(effects)
         goes_on = since is not None and not self._has_run
-        for name in sorted(names):
-            note_writer(child_store, name, "finally", goes_on=goes_on)
         # Whose end a node has can't be told if another step writes it, too.
         unsure = written_again(self.defn.effects, effects)
-        region = RegionResume(goes_on, self.runtime_config)
+        begin_again: set[str] = set()
         if self.resume and not goes_on:
             # Those that ended did so before the body went on.
-            self._forget_cleanup(names - unsure, child_store)
+            begin_again = names
+            self._forget_cleanup(names, child_store)
         elif goes_on and since is not None:
             # An earlier try did these. Cleanup runs again in each one.
             old = {name for name in names if is_from_before(child_store.state.get(name), since)}
-            self._forget_cleanup(old - unsure, child_store)
+            begin_again = old - unsure
+            self._forget_cleanup(begin_again, child_store)
+        for name in sorted(names):
+            note_writer(
+                child_store, name, "finally", goes_on=goes_on and name not in begin_again
+            )
+
+        def begin_again_from(first: int) -> None:
+            later = region_effect_names(effects[first:]) - region_effect_names(effects[:first])
+            self._forget_cleanup(later, child_store)
+            for name in sorted(later):
+                note_writer(child_store, name, "finally")
+
+        region = RegionResume(goes_on, self.runtime_config)
         for idx, effect in enumerate(effects):
             effect_path = self._effect_path(
                 effect=effect, index=idx, container_name=container_name
@@ -1341,6 +1389,7 @@ class DynamicRuntime:
                 # (stopping a server, releasing a lock) must run again every time
                 # the body finishes, not just the first time it ever ran.
                 if region.asks_nodes and region_effect_names([effect]) & unsure:
+                    begin_again_from(idx)
                     region.ran()
                 outcome = self._execute_effect(
                     effect,
@@ -1348,9 +1397,7 @@ class DynamicRuntime:
                     ctx=ctx,
                     region=region,
                     index=idx,
-                    forgets=lambda at=idx + 1: self._forget_cleanup(
-                        region_effect_names(effects[at:]) - unsure, child_store
-                    ),
+                    forgets=lambda at=idx + 1: begin_again_from(at),
                 )
                 if outcome == "ran":
                     region.ran()
@@ -1362,10 +1409,13 @@ class DynamicRuntime:
                 if store.on_write:
                     store.on_write(store.root_state)
 
-    @staticmethod
-    def _forget_cleanup(names: Collection[str], store: Store) -> None:
-        """No step of a ``finally:`` with one of these *names* has ended yet."""
-        forget_ends_below(store, {name: store.state.get(name) for name in sorted(names)})
+    def _forget_cleanup(self, names: Collection[str], store: Store) -> None:
+        """No step of the ``finally:`` with one of these *names* has begun yet."""
+        if not has_writes(store.record_node):
+            # Nothing says which step a node is from that the body writes, too.
+            names = names - written_again(self.defn.effects, self.defn.finally_effects)
+        since = first_started_at(self.runtime_config)
+        forget_names(names, "finally", store=store, since=since)
 
     def _branches_that_share_a_name(self) -> set[int]:
         """The branches of a tree that have a step's name in common with another one. The
@@ -1394,13 +1444,12 @@ class DynamicRuntime:
     def _forget_branches(self, branches: set[int], store: Store) -> None:
         """*store* keeps nothing of *branches*, which begin again."""
         node = store.record_node
+        since = first_started_at(self.runtime_config)
         with store._lock:
             for idx in branches:
                 forget_unnamed_record(node, str(idx))
-                for name in region_effect_names([self.defn.effects[idx]]):
-                    store.state.pop(name, None)
-                    if has_writes(node):
-                        node["meta"]["writes"].pop(name, None)
+            names = [region_effect_names([self.defn.effects[idx]]) for idx in branches]
+            forget_shared(frozenset().union(*names), store=store, since=since)
 
     @staticmethod
     def _goes_on_without_a_name(effect: EffectDef, saved: Any) -> bool:
@@ -1607,7 +1656,8 @@ class DynamicRuntime:
             if region.asks_nodes and not is_report:
                 forgets()
         elif region.asks_nodes and self.defn.flow == "chain" and not is_report:
-            forget_ends(self.defn.effects, index + 1, store=store)
+            since = first_started_at(self.runtime_config)
+            forget_ends(self.defn.effects, index + 1, store=store, since=since)
 
         if self.verbose and not is_prompt and not is_tool and not is_use and not is_yield and not is_report:
             if cb_start is not None:

@@ -12,7 +12,7 @@ use super::ended::note_cut_off;
 use super::resume::{Level, RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
 use super::tree_passes::TreePasses;
-use super::unnamed::{RecordPlace, RecordRegion};
+use super::unnamed::{RecordPlace, RecordRegion, record_completed_ok};
 use super::{
     CtxChain, CtxSource, cel_decision_inputs, decision_payload, execute_op, key, normalize_labels,
     store_err, wrap_effect_error,
@@ -27,7 +27,7 @@ use electricity_bytecode::{
     Condition, LoopFlow, LoopId, LoopSpec, OnError, Op, PathSegment, Region,
 };
 use electricity_tools::{ErrorCause, PyExc};
-use electricity_value::{IntValue, Value};
+use electricity_value::Value;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use indexmap::IndexMap;
@@ -225,6 +225,42 @@ fn passes_after(node: &NodeRef, last: u32) -> Vec<Value> {
     node.borrow().keys().filter(is_later).cloned().collect()
 }
 
+/// `core/loop.py`'s own `forget_passes_from`: the passes from *first* on begin again, or the
+/// loop has them no more.
+fn forget_passes_from(store: &Store, frame: &Frame, node: &NodeRef, body_ops: &[Op], first: u32) {
+    let passes: Vec<Value> = node.borrow().keys().cloned().collect();
+    for name in passes.iter().filter_map(Value::as_str) {
+        if crate::rewind::pass_number(name).is_some_and(|pass| pass >= first) {
+            super::begin_again::forget_pass(store, frame, node, name, body_ops);
+        }
+    }
+}
+
+/// `core/loop.py`'s own `go_back_to`: the pass *first* and those after it begin again, because
+/// the list has other items there now.
+fn go_back_to(
+    store: &Store,
+    frame: &Frame,
+    node: &NodeRef,
+    meta: &NodeRef,
+    body_ops: &[Op],
+    first: u32,
+    state: &mut RunState,
+) {
+    forget_passes_from(store, frame, node, body_ops, first);
+    state.completed_indices.retain(|pass| *pass < first);
+    state.failed_passes.retain(|pass| *pass < first);
+    state.write_passes(store, meta);
+    if let Some(Slot::Value(Value::List(labels))) = meta.borrow_mut().get_mut(&key("pass_labels")) {
+        labels.truncate(first as usize);
+    }
+    state.iteration_count = state.completed_indices.len() as u32;
+    state
+        .iterations_effects
+        .truncate(state.completed_indices.len());
+    state.last_completed = state.completed_indices.iter().copied().max();
+}
+
 /// Runs a `loop` effect's own `each:`/`while:` body, chain or tree, as
 /// many passes as *spec*/*max_iterations*/*min_iterations* allow. Each
 /// pass resolves its own [`electricity_bytecode::LoopId`] placeholder
@@ -292,9 +328,9 @@ pub(crate) async fn execute_loop(
             super::pop_leaf(&meta, "completed_passes");
             super::pop_leaf(&meta, "failed_passes");
         }
-        if resume == Resume::No || !matches!(flow, LoopFlow::Tree) {
-            super::tree_passes::forget(&meta);
-        }
+        let is_each = matches!(spec, LoopSpec::Each { .. });
+        let is_new = resume == Resume::No;
+        super::tree_passes::forget(&meta, is_new || flow != LoopFlow::Tree, is_new || !is_each);
         let goes_on = resume != Resume::No;
         noted = super::noted::start(store, &node, body_ops, &[], "", goes_on);
         write_loop_mode(store, &meta, spec);
@@ -342,6 +378,8 @@ pub(crate) async fn execute_loop(
     let mut resume_pass: Option<u32> = None;
     let mut resume_prev_writes: Option<IndexMap<Value, Slot>> = None;
     let mut pass_n = None;
+    let mut first_n = None;
+    let is_placed = placed.is_some();
     let mut passes_before: u32 = 0;
     if resume_eligible {
         let meta = meta.as_ref().expect("resume_eligible implies is_named");
@@ -373,10 +411,16 @@ pub(crate) async fn execute_loop(
             resume_pass = Some(resume_from);
         }
         // The later ones all run again, too.
-        for pass in passes_after(node, resume_from) {
-            if let Ok(Some(pass)) = store.child(node, &pass) {
-                super::unnamed::forget_ends_below(store, &pass);
-            }
+        forget_passes_from(store, frame, node, body_ops, resume_from + 1);
+    }
+
+    if let (true, Some(node), Some(meta)) = (resume.is_saved(), &node, &meta) {
+        // A run in one go has them only at the loop's end.
+        super::pop_leaf(node, "last");
+        super::pop_leaf(node, "collected");
+        if tree && !super::tree_passes::has_finished_passes(store, meta) {
+            // Of an older version: it begins again as a whole.
+            forget_passes_from(store, frame, node, body_ops, 0);
         }
     }
 
@@ -406,10 +450,8 @@ pub(crate) async fn execute_loop(
                 }
             } else if let Some(place) = &place {
                 let record = super::unnamed::saved_record(store, place, op);
-                let number = |name: &str| match store.peek(record.as_ref()?, &key(name)) {
-                    Some(Slot::Value(Value::Int(IntValue::Small(n)))) => Some(n),
-                    _ => None,
-                };
+                let number = |name: &str| super::noted::number_in(store, record.as_ref()?, name);
+                first_n = number(super::noted::FIRST_N);
                 let passes = number("passes").and_then(|n| u32::try_from(n).ok());
                 pass_n = number("n").filter(|n| *n > 0);
                 passes_before = passes.unwrap_or(0);
@@ -460,9 +502,13 @@ pub(crate) async fn execute_loop(
         ];
         if place.keeps_record() {
             let record = super::unnamed::start_record(store, &place, op, &outcome)?;
-            if let (true, Some(n)) = (tree, super::noted::next_number(store, &place)) {
-                store.set_leaf(&record, key("n"), Value::from(n));
-                state.passes_place = Some(place.passes(n, parent));
+            if let Some(n) = super::noted::next_number(store, &place) {
+                if tree {
+                    store.set_leaf(&record, key("n"), Value::from(n));
+                    state.passes_place = Some(place.passes(n, parent));
+                } else if let Some(first) = first_n.or((!is_placed).then_some(n)) {
+                    store.set_leaf(&record, key(super::noted::FIRST_N), Value::from(first));
+                }
             }
             state.record = Some(record);
         } else if let (true, Some(since)) = (tree, place.shared_since) {
@@ -609,6 +655,9 @@ pub(crate) async fn execute_loop(
             store.set_leaf(record, key("error"), Value::Str(text));
         }
         store.set_leaf(record, key("completed_at"), Value::Str(now_iso()));
+        if let (true, Some(place)) = (record_completed_ok(store, record), &state.place) {
+            super::noted::end_loop(store, place, record);
+        }
     }
 
     if is_named {
@@ -939,10 +988,15 @@ async fn run_loop_body<'a>(
             let runs = matches!(&collection, Ok(items) if !items.is_empty()) && too_many.is_none();
             if let (Some(meta), false) = (meta, runs) {
                 super::pop_leaf(meta, "progress");
-                if too_many.is_none() && super::tree_passes::has_finished_passes(store, meta) {
+                let is_known = super::tree_passes::passes_with_the_same_items(store, meta, &[]);
+                if let (None, Some(_)) = (&too_many, is_known) {
                     // The loop is over, and has none of the passes that an earlier run left.
-                    TreePasses::go_on(store, write_parent, meta, &[]);
-                    super::tree_passes::forget(meta);
+                    if flow == LoopFlow::Tree {
+                        TreePasses::go_on(store, write_parent, meta, &[]);
+                    } else {
+                        go_back_to(store, frame, write_parent, meta, body_ops, 0, state);
+                    }
+                    super::tree_passes::forget(meta, true, true);
                     super::pop_leaf(meta, "pass_labels");
                 }
             }
@@ -1606,6 +1660,11 @@ async fn execute_body<'a>(
             observer.pass_started(loop_effect_path, iteration as usize, pass_label);
         }
     }
+    if let (true, Some(records)) = (resume.is_saved(), &records) {
+        super::begin_again::forget_what_runs_again(
+            store, pass_frame, write_node, body_ops, records, &resume, None,
+        );
+    }
     let mut region = RegionResume::new(resume);
     let mut stop = RegionStop::new(pass_frame, |first| {
         // A pass of a loop without a name leaves nothing that a resume reuses.
@@ -1721,14 +1780,31 @@ async fn run_each_chain<'a>(
     resume_prev_writes: Option<IndexMap<Value, Slot>>,
 ) -> Result<(), VmError> {
     let total = collection.len() as u32;
+    let (mut resume_from, mut resume_pass) = (resume_from, resume_pass);
+    let mut prev_writes: Option<IndexMap<Value, Slot>> = resume_prev_writes;
     if let Some(m) = meta {
+        let items = max_iterations.map_or(collection, |cap| {
+            &collection[..collection.len().min(cap as usize)]
+        });
+        let others_from = super::tree_passes::passes_with_the_same_items(store, m, items)
+            .filter(|others| state.resume.is_saved() && *others <= resume_from);
+        if let Some(others_from) = others_from {
+            go_back_to(store, frame, write_parent, m, body_ops, others_from, state);
+            (resume_from, resume_pass) = (others_from, None);
+            let last = state
+                .last_completed
+                .map(|last| key(&format!("iter_{last}")));
+            let last = last.and_then(|last| store.child(write_parent, &last).ok().flatten());
+            prev_writes = last.map(|last| local_writes_of(&last, &HashSet::new(), own_names));
+        }
+        let kept = &items[..items.len().min(resume_from as usize)];
+        super::tree_passes::begin_in_turn(store, m, kept);
         store.set_leaf(
             m,
             key("progress"),
             loop_progress(resume_from, Some(total), t0.elapsed().as_secs_f64()),
         );
     }
-    let mut prev_writes: Option<IndexMap<Value, Slot>> = resume_prev_writes;
 
     for (idx_usize, item) in collection.iter().enumerate() {
         let idx = idx_usize as u32;
@@ -1745,6 +1821,10 @@ async fn run_each_chain<'a>(
                 state.unvisited = Some(total - idx);
                 return Ok(());
             }
+        }
+        if let (Some(meta), None) = (meta, &state.stopping) {
+            // Also for a pass that a limit stops before its first step, as in cof.
+            super::tree_passes::next_begins(meta, item);
         }
         if token.stops_before_next(state.stopping.is_some()) {
             return Err(VmError::Cancelled);

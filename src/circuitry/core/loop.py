@@ -43,17 +43,21 @@ from .disabled import is_disabled_node, is_enabled
 from .effect_identity import call_path, model_call, nested_container, step_label
 from .label import render_effect_label
 from .resume import (
+    FIRST_N,
     Cursor,
     RegionResume,
     Resume,
     begin_step,
     beginning_again,
     effect_completed_ok,
+    end_loop,
+    first_started_at,
     forget_effects,
     forget_ends,
-    forget_ends_below,
+    forget_pass,
     forget_unnamed_record,
     forget_unnamed_records,
+    forget_what_runs_again,
     is_parallel,
     nested_record_key,
     next_number,
@@ -72,7 +76,13 @@ from .scope import step_ctx as _step_ctx
 from .stop_after import RegionStop, RunStopped, stop_after
 from .store import Store
 from .templates import render_template
-from .tree_passes import TREE_PASS_FIELDS, TreePasses, has_finished_passes
+from .tree_passes import (
+    TREE_PASS_FIELDS,
+    TreePasses,
+    has_finished_passes,
+    item_digest,
+    passes_with_the_same_items,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -461,6 +471,39 @@ class LoopRuntime:
 
         record: dict[str, Any] | None = None
 
+        def forget_passes_from(first: int) -> None:
+            """The passes from *first* on begin again, or the loop has them no more."""
+            assert node is not None
+            passes = (match for match in map(PASS_KEY.match, list(node)) if match)
+            for name in [match.group(0) for match in passes if int(match.group(1)) >= first]:
+                forget_pass(
+                    name,
+                    self._body_names(),
+                    store=store.child(str(self.defn.name)),
+                    since=first_started_at(self.runtime_config),
+                )
+
+        def go_back_to(first: int) -> None:
+            """The pass *first* and those after it begin again: the list has other items there
+            now."""
+            nonlocal resume_from, resume_pass, iteration_count, last_completed, prev_writes
+            assert node is not None and meta is not None
+            forget_passes_from(first)
+            for passes in (completed_indices, failed_passes):
+                passes[:] = [i for i in passes if i < first]
+            _write_passes(meta, completed_indices, failed_passes)
+            if isinstance(labels := meta.get("pass_labels"), list):
+                del labels[first:]
+            iteration_count = len(completed_indices)
+            del iterations_effects[iteration_count:]
+            resume_from, resume_pass = first, None
+            last_completed = max(completed_indices, default=None)
+            prev_writes = None
+            if last_completed is not None:
+                prev_writes = _local_writes_state(
+                    node[f"iter_{last_completed}"], frozenset(), self._body_names()
+                )
+
         if is_named:
             assert self.defn.name is not None
             node = store.ensure_dict(self.defn.name)
@@ -545,13 +588,6 @@ class LoopRuntime:
                     )
                 if isinstance(node.get(f"iter_{resume_from}"), dict):
                     resume_pass = resume_from
-                # The later ones all run again, too.
-                later = (
-                    pass_node
-                    for name, pass_node in node.items()
-                    if (match := PASS_KEY.match(name)) and int(match.group(1)) > resume_from
-                )
-                forget_ends_below(store, *later)
 
             # `meta.pass_labels` (#861) never outlives the passes this call
             # actually resumes from: a named loop's node is reused across an
@@ -569,9 +605,20 @@ class LoopRuntime:
                 meta.pop("completed_passes", None)
                 meta.pop("failed_passes", None)
             if not self.resume or not is_parallel(self.defn):
-                for field in TREE_PASS_FIELDS:
-                    meta.pop(field, None)
+                meta.pop("finished_passes", None)
+            if (not self.resume or self.defn.each_def is None) and "item_digests" in meta:
+                # `progress` comes after them, as in a loop that is new.
+                del meta["item_digests"]
+                meta.pop("progress", None)
+            if self.resume is True:
+                # A run in one go has them only at the loop's end.
+                node.pop("last", None)
+                node.pop("collected", None)
             self._noted = start_writes(node, self.defn.body, goes_on=bool(self.resume))
+            if self.resume is True and not is_parallel(self.defn):
+                forget_passes_from(resume_from + 1)  # They all run again, too.
+            elif self.resume is True and not has_finished_passes(meta):
+                forget_passes_from(0)  # Of an older version: it begins again as a whole.
             iterations_effects.extend(self._kept_record(node, i) for i in completed_indices)
             pass_labels = meta.get("pass_labels")
             if isinstance(pass_labels, list) and not (
@@ -612,9 +659,14 @@ class LoopRuntime:
                         steps=steps,
                         outcome={"passes": passes_before, "pass": None},
                     )
-                if is_parallel(self.defn) and store.noted:
+                if store.noted:
                     with store._lock:
-                        record["n"] = next_number(store, self.record_key)
+                        if is_parallel(self.defn):
+                            record["n"] = next_number(store, self.record_key)
+                        elif not placed:
+                            record[FIRST_N] = next_number(store, self.record_key)
+                        elif saved and type(saved.get(FIRST_N)) is int:
+                            record[FIRST_N] = saved[FIRST_N]
 
         # Keys the loop's store already carried before the first pass. An
         # unnamed (transparent) loop writes body effects straight into the
@@ -652,6 +704,10 @@ class LoopRuntime:
                     not collection or self._bounds_text(len(collection)) is not None
                 ):
                     meta.pop("progress", None)  # No pass runs.
+                    if not collection and self.defn.flow == "chain" and "item_digests" in meta:
+                        go_back_to(0)
+                        for field in ("item_digests", "pass_labels"):
+                            meta.pop(field, None)
                     if not collection and has_finished_passes(meta):
                         # The loop is over, and has none of the passes that an earlier run left.
                         TreePasses(child_store, []).go_on()
@@ -1101,6 +1157,12 @@ class LoopRuntime:
                     # not 0, so the progress line and meta.progress don't
                     # claim a fresh run is further behind than it is.
                     if meta is not None:
+                        items = collection[: self.defn.max_iterations]
+                        if self.resume is True and isinstance(meta.get("item_digests"), list):
+                            others_from = passes_with_the_same_items(meta["item_digests"], items)
+                            if others_from <= resume_from:
+                                go_back_to(others_from)
+                        meta["item_digests"] = [item_digest(item) for item in items[:resume_from]]
                         meta["progress"] = _loop_progress(_loop_t0, resume_from, total)
                     _progress_enabled = self.progress_display and bool(self.defn.name)
                     _progress_name = self.defn.name or ""
@@ -1130,6 +1192,8 @@ class LoopRuntime:
                             last_begun = idx
                             if record is not None:
                                 self._begin_pass(store, record, idx)
+                            if meta is not None:
+                                meta["item_digests"].append(item_digest(item))
                             iter_ctx = dict(ctx)
                             iter_ctx[self.defn.each_def.as_name] = item
                             iter_ctx["_loop_index"] = idx
@@ -1533,6 +1597,8 @@ class LoopRuntime:
                 self._link_last(node, last_completed)
             if record is not None:
                 record["completed_at"] = _now_iso()
+                if self.record_key is not None and not record["error"]:
+                    end_loop(store, self.record_key)
 
             if is_named and self.defn.name:
                 store.fire_effect_complete(self.defn.name, node or {})
@@ -2126,6 +2192,13 @@ Answer (yes/no):"""
             if self.defn.name
             else lambda _index: None,
         )
+        if region.asks_nodes:
+            forget_what_runs_again(
+                self.defn.body,
+                store=iter_store,
+                prefix=f"iter_{iteration}.",
+                runtime_config=self.runtime_config,
+            )
         # Overlays are always rebuilt from the context the iteration started
         # with, never from the previous overlay — layering copies on copies
         # would freeze whatever the enclosing scope looked like one step ago.
@@ -2260,6 +2333,7 @@ Answer (yes/no):"""
                         body_idx + 1,
                         store=iter_store,
                         prefix=f"iter_{iteration}.",
+                        since=first_started_at(self.runtime_config),
                     )
                 region.ran()
 
