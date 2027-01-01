@@ -26,6 +26,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -567,6 +568,8 @@ def test_rows_have_the_limit_for_one_step(database: Database, full_table: str) -
 def test_rows_that_never_end_stop_at_the_limit_for_one_step(database: Database) -> None:
     if database.here.kind in ("postgres", "clickhouse"):
         pytest.skip("its driver reads all rows before it gives the first one")
+    if database.here.kind == "duckdb" and version("duckdb").startswith(("0.", "1.")):
+        pytest.skip("so does DuckDB before version 2, which Python 3.10 still gets")
     before = time.monotonic()
     with output_limited_to(_of(10_000)), pytest.raises(OutputLimitExceeded):
         database.run(database.here.endless, timeout=40)

@@ -162,7 +162,7 @@ What a database has and JSON doesn't comes as a text:
 - a date or a time in ISO 8601 (`"2026-05-01T09:30:00+00:00"`)
 - a UUID as its text, and bytes in hex
 
-The rows of a step may have 10 MB, as JSON text. With more, the step fails, nothing that it wrote counts, and it isn't tried again. `max_output_mb` in `params` changes that, as for [every tool with this limit](../orchestration-reference.md#tool-output-limit). `sqlite`, `duckdb`, `mysql` and `mssql` stop reading there. The drivers of `postgres` and `clickhouse` first read all rows into the memory, so for very many of them, put a `LIMIT` into the statement.
+The rows of a step may have 10 MB, as JSON text. With more, the step fails, nothing that it wrote counts, and it isn't tried again. `max_output_mb` in `params` changes that, as for [every tool with this limit](../orchestration-reference.md#tool-output-limit). `sqlite`, `duckdb`, `mysql` and `mssql` stop reading there. The drivers of `postgres` and `clickhouse`, and DuckDB before version 2 (the one for Python 3.10), first read all rows into the memory, so for very many of them, put a `LIMIT` into the statement.
 
 Two columns with the same name are one entry in the row, with the value of the last one. Give them names with `AS`.
 
