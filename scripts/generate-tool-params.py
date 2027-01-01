@@ -115,7 +115,7 @@ def tools_json() -> str:
 
 
 def tools_page() -> str:
-    small = " ".join(without_version(library) for library in libraries_of("tools"))
+    small = " ".join(without_version(library) for library in libraries_of("tools", for_a_text=True))
     parts = [INTRO.replace("{small}", small)]
     for group, tools in tools_by_group().items():
         names = ", ".join(f"[`{name}`](#{name})" for name in tools)

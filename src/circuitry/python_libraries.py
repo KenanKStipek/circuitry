@@ -90,10 +90,13 @@ def has_command(text: str) -> bool:
     return re.search(r"\b(?:pip|playwright)'? install |\bpipx inject |\buv tool install ", text) is not None
 
 
-def libraries_of(extra: str) -> tuple[str, ...]:
+def libraries_of(extra: str, *, for_a_text: bool = False) -> tuple[str, ...]:
     """What *extra* of the installed package has in it for this Python, each with
-    its versions. Empty if the package doesn't know it, or isn't installed."""
-    return tuple(text for of, text in _requirements() if of and of == _normal(extra))
+    its versions. Empty if the package doesn't know it, or isn't installed. What is
+    written down *for a text* or a file is the same whichever Python writes it: without
+    a library that only an older one needs."""
+    python = (4, 0) if for_a_text else sys.version_info[:2]
+    return tuple(text for of, text in _requirements(python) if of and of == _normal(extra))
 
 
 def without_version(library: str) -> str:
@@ -110,9 +113,9 @@ def _name_of(library: str) -> str:
     return _normal(found.group()) if found else ""
 
 
-def _requirements() -> Iterator[tuple[str, str]]:
-    """Each library that the installed package names, with its extra, which is empty
-    for what it always needs."""
+def _requirements(python: tuple[int, ...] | None = None) -> Iterator[tuple[str, str]]:
+    """Each library that the installed package names for the version *python*, or for
+    this one, with its extra, which is empty for what it always needs."""
     from importlib import metadata
 
     try:
@@ -122,7 +125,7 @@ def _requirements() -> Iterator[tuple[str, str]]:
     for line in lines:
         text, _, marker = line.partition(";")
         older_than = re.search(r"python_version < ['\"]3\.(\d+)", marker)
-        if older_than and sys.version_info >= (3, int(older_than[1])):
+        if older_than and (python or sys.version_info) >= (3, int(older_than[1])):
             continue
         extra = re.search(r"extra == ['\"]([^'\"]+)", marker)
         yield _normal(extra[1]) if extra else "", text.strip()

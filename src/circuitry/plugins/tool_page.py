@@ -94,8 +94,8 @@ def tool_json(table: ToolParams) -> dict[str, Any]:
         shown["old_name_of"] = table.old_name_of
     if table.extra:
         shown["extra"] = table.extra
-    if libraries := _libraries(table):
-        shown["libraries"] = [without_version(library) for library in libraries]
+    if libraries := _named(table):
+        shown["libraries"] = libraries
     if table.programs:
         shown["programs"] = list(table.programs)
     if table.keys:
@@ -258,7 +258,13 @@ def together(table: ToolParams) -> list[str]:
 
 
 def _libraries(table: ToolParams) -> tuple[str, ...]:
+    """Those that this Python needs for the tool."""
     return table.libraries or libraries_of(table.extra)
+
+
+def _named(table: ToolParams) -> list[str]:
+    """The same for a text or a file, which any Python may write."""
+    return [without_version(it) for it in table.libraries or libraries_of(table.extra, for_a_text=True)]
 
 
 def adding(table: ToolParams) -> list[str]:
@@ -280,7 +286,7 @@ def needs(table: ToolParams, where: str = "") -> list[str]:
     if table.library_for:
         each = [f"`{one}` needs `{library}`" for one, library in table.library_for]
         said.append(f"{', '.join(each[:-1])} and {each[-1]}{where}.")
-    elif libraries := [without_version(library) for library in _libraries(table)]:
+    elif libraries := _named(table):
         noun = "library" if len(libraries) == 1 else "libraries"
         said.append(f"It needs the {noun} {_listed(libraries)}{where}.")
     if len(table.programs) == 1:
