@@ -8,7 +8,7 @@ use super::key;
 use super::resume::Resume;
 use super::unnamed::RecordPlace;
 use crate::store::hydrate_slot;
-use crate::writes::{self, Own, TakenBack, WrittenFrom};
+use crate::writes::{self, Own, TakenBack};
 use crate::{NodeRef, Slot, Store};
 use electricity_bytecode::{LeafKind, NodeKind, Op, ResumeMode};
 use electricity_value::{Dict, IntValue, Value};
@@ -44,6 +44,54 @@ fn loop_n(store: &Store, node: &NodeRef) -> impl Fn(&str) -> i64 {
             _ => 0,
         }
     }
+}
+
+/// `core/resume.py::FIRST_N`: in the record of a loop without a name whose passes run in turn,
+/// until it has ended without an error, the number of the first step of its first pass.
+pub(crate) const FIRST_N: &str = "first_n";
+
+/// The records in *node* of what has no name, with their places.
+fn records_of(store: &Store, node: &NodeRef) -> Vec<(String, NodeRef)> {
+    let child = |node: &NodeRef, name: &str| store.child(node, &key(name)).ok().flatten();
+    let Some(records) = child(node, "meta").and_then(|meta| child(&meta, "unnamed")) else {
+        return Vec::new();
+    };
+    let places: Vec<Value> = records.borrow().keys().cloned().collect();
+    let record = |place: Value| {
+        let record = child(&records, place.as_str()?)?;
+        Some((place.as_str()?.to_string(), record))
+    };
+    places.into_iter().filter_map(record).collect()
+}
+
+/// The number that a *record* has in *field*.
+pub(crate) fn number_in(store: &Store, record: &NodeRef, field: &str) -> Option<i64> {
+    match store.peek(record, &key(field)) {
+        Some(Slot::Value(Value::Int(IntValue::Small(n)))) => Some(n),
+        _ => None,
+    }
+}
+
+/// `core/resume.py::_first_of_open_loops`: in the list whose names begin with *head*.
+fn first_of_open_loops(store: &Store, node: &NodeRef, head: &str) -> Vec<i64> {
+    let records = records_of(store, node).into_iter();
+    records
+        .filter(|(place, _)| writes::of_pass(place) == head)
+        .filter_map(|(_, record)| number_in(store, &record, FIRST_N))
+        .collect()
+}
+
+/// `core/resume.py::end_loop`: the loop without a name at *place* has ended without an error:
+/// what was only kept for it goes.
+pub(crate) fn end_loop(store: &Store, place: &RecordPlace, record: &NodeRef) {
+    if record.borrow_mut().shift_remove(&key(FIRST_N)).is_none() {
+        return;
+    }
+    let head = writes::of_pass(&place.key);
+    let loops = first_of_open_loops(store, &place.node, head);
+    with_writes(store, &place.node, |writes| {
+        writes::end_loop(writes, head, &loops);
+    });
 }
 
 /// `core/resume.py::next_number`, or None if the group doesn't note its writers.
@@ -242,8 +290,17 @@ pub(crate) fn note(store: &Store, parent: &NodeRef, name: &str, place: &RecordPl
         .find_map(|nodes| store.child(nodes, &key(name)).ok().flatten())
         .map(|node| store.saved(&node));
     let loop_n = loop_n(store, &place.node);
+    let loops = first_of_open_loops(store, &place.node, writes::of_pass(&place.key));
     with_writes(store, &place.node, |writes| {
-        writes::note(writes, &place.noted, &place.key, name, there, &loop_n);
+        writes::note(
+            writes,
+            &place.noted,
+            &place.key,
+            name,
+            there,
+            &loop_n,
+            &loops,
+        );
     });
 }
 
@@ -277,25 +334,6 @@ pub(crate) fn note_cleanup(
     }
 }
 
-/// [`writes::written_from`], of the `meta.writes` of *holder*.
-pub(crate) fn written_from(
-    store: &Store,
-    holder: &NodeRef,
-    place: &str,
-    name: &str,
-) -> WrittenFrom {
-    with_writes(store, holder, |writes| {
-        writes::written_from(writes, place, name)
-    })
-    .unwrap_or(WrittenFrom::Unknown)
-}
-
-pub(crate) fn forget_writer(store: &Store, holder: &NodeRef, place: &str, name: &str) {
-    with_writes(store, holder, |writes| {
-        writes::forget_writer(writes, place, name);
-    });
-}
-
 /// `core/resume.py::take_back` for what stands at *place* or after it. False if
 /// `meta.writes` of *holder* has nothing about *name*, whose node is in *nodes*.
 pub(crate) fn take_back_from(
@@ -319,4 +357,65 @@ pub(crate) fn take_back_from(
         Some(TakenBack::Node(None)) => super::pop_leaf(nodes, name),
     }
     true
+}
+
+/// `core/resume.py::has_writes`.
+pub(crate) fn has_writes(store: &Store, node: &NodeRef) -> bool {
+    with_writes(store, node, |_| ()).is_some()
+}
+
+/// `core/resume.py::_take_back_known`, for the step *name* in *nodes*. False if it isn't known
+/// any more what was there. Then nothing changes.
+pub(crate) fn take_back_known(
+    store: &Store,
+    holder: &NodeRef,
+    nodes: &NodeRef,
+    place: &str,
+    name: &str,
+    is_later: &dyn Fn(&str, i64) -> bool,
+    begun: Option<i64>,
+) -> bool {
+    let taken = with_writes(store, holder, |writes| {
+        writes::take_back_known(writes, place, name, is_later, begun)
+    });
+    match taken {
+        Some(TakenBack::Gone) => return false,
+        None | Some(TakenBack::Same) => {}
+        Some(TakenBack::Node(Some(node))) => {
+            nodes.borrow_mut().insert(key(name), hydrate_slot(node));
+        }
+        Some(TakenBack::Node(None)) => super::pop_leaf(nodes, name),
+    }
+    true
+}
+
+/// A copy of the `meta.writes` of *node*, in the `meta` of a node of its own.
+pub(super) fn copy_of_writes(store: &Store, node: &NodeRef) -> NodeRef {
+    let copy = crate::store::new_node();
+    let meta = crate::store::new_node();
+    if let Some(writes) = with_writes(store, node, |writes| writes.clone()) {
+        store.set_leaf(&meta, key("writes"), Value::Dict(writes));
+    }
+    copy.borrow_mut().insert(key("meta"), Slot::Node(meta));
+    copy
+}
+
+/// The place of the step that wrote *name* last, and its number, in the list that *place* is in.
+pub(crate) fn last_writer(
+    store: &Store,
+    holder: &NodeRef,
+    place: &str,
+    name: &str,
+) -> Option<(String, i64)> {
+    with_writes(store, holder, |writes| {
+        let entry = writes::last_write(writes, place, name)?;
+        Some((writes::by(entry)?.to_string(), writes::n(entry)))
+    })
+    .flatten()
+}
+
+pub(crate) fn forget_writer(store: &Store, holder: &NodeRef, place: &str, name: &str) {
+    with_writes(store, holder, |writes| {
+        writes::forget_writer(writes, place, name);
+    });
 }

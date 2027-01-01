@@ -8,6 +8,7 @@
 //! conventions) -- shared, rather than duplicated, between
 //! `dynamic.rs` and `conditional.rs`.
 
+mod begin_again;
 pub(crate) mod child_templates;
 pub mod condition_model;
 pub mod conditional;
@@ -815,6 +816,10 @@ fn dispatch_op<'a>(
                 }
             }
         }
+        if resume.is_saved() && begin_again::begins_again(store, frame, parent, op, place.as_ref())
+        {
+            resume = Resume::No;
+        }
         if let Some(name) = op.name.as_ref().filter(|_| resume.is_saved()) {
             // `core/resume.py::begin_step`: it has only what an earlier run left.
             let node = store.child(parent, &key(name)).ok().flatten();
@@ -827,7 +832,7 @@ fn dispatch_op<'a>(
             let is_report = matches!(&op.kind, NodeKind::Leaf(leaf) if matches!(leaf.as_ref(), LeafKind::Report(_)));
             if asks_nodes && !is_report && !list.is_empty() {
                 if let Some((records, index)) = place.in_list() {
-                    unnamed::forget_ends(store, parent, list, index + 1, &records);
+                    begin_again::forget_ends(store, frame, parent, list, index + 1, &records);
                 }
             }
         }

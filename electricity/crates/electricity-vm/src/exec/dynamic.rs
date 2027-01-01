@@ -33,6 +33,7 @@
 //! a [`super::CtxSource::Live`] entry instead -- see that module's own
 //! doc comment, and `exec::mod`'s own `CtxSource` doc comment, for why.
 
+use super::begin_again::Nodes;
 use super::ended::{CUT_OFF, note_cut_off};
 use super::resume::{RegionResume, Resume};
 use super::stop::{RegionStop, StopAfter};
@@ -307,6 +308,10 @@ pub(crate) fn execute_dynamic<'a>(
         let goes_on = resume != Resume::No;
         let noted = super::noted::start(store, &dyn_node, region_ops(body), cleanup, "", goes_on);
         let records = RecordRegion::of_group(&dyn_node, noted);
+        if resume.is_saved() && !resume.is_after_restart() {
+            // It runs again as a whole, whatever the body does.
+            forget_cleanup(store, frame, &dyn_node, body, cleanup, 0);
+        }
         // Whether a step of the body has begun, and isn't only reused.
         let has_run = Cell::new(false);
         let body_result = match body {
@@ -397,24 +402,37 @@ pub(crate) fn execute_dynamic<'a>(
                 let finally_token = CancellationToken::new();
                 let since = resume.try_since().filter(|_| !has_run.get());
                 let goes_on = since.is_some();
+                let unsure = crate::writes::written_again(region_ops(body), ops);
+                let mut begin_again = BTreeSet::new();
+                if let Some(since) = since {
+                    // An earlier try did these. Cleanup runs again in each one.
+                    begin_again = names_of_ops(ops);
+                    begin_again.retain(|name| {
+                        !unsure.contains(name) && is_from_before(store, &dyn_node, name, since)
+                    });
+                    let nodes = Nodes::of_group(store, frame, &dyn_node);
+                    nodes.forget_names(&begin_again, "finally", ops);
+                } else if resume != Resume::No {
+                    // Those that ended did so before the body went on.
+                    forget_cleanup(store, frame, &dyn_node, body, ops, 0);
+                }
+                let place = records.finally();
                 for name in names_of_ops(ops) {
-                    let place = records.finally();
+                    let goes_on = goes_on && !begin_again.contains(&name);
                     super::noted::note_cleanup(store, &dyn_node, &name, &place, goes_on);
                 }
                 // `--resume` runs all of it again. After a restart, the run had been in
                 // here already if no step of the body ran: what had ended counts, up to a
                 // step whose node another one writes, too.
-                let unsure = crate::writes::written_again(region_ops(body), ops);
-                let kept = match since {
-                    Some(since) => {
-                        forget_cleanup_after_the_first(store, &dyn_node, ops, &unsure, since)
+                let kept = since.map_or(0, |since| {
+                    let (kept, again) =
+                        cleanup_to_go_on_with(store, &dyn_node, ops, &unsure, since);
+                    let names = forget_cleanup(store, frame, &dyn_node, body, ops, again);
+                    for name in names {
+                        super::noted::note_cleanup(store, &dyn_node, &name, &place, false);
                     }
-                    None => 0,
-                };
-                if resume != Resume::No && !goes_on {
-                    // Those that ended did so before the body went on.
-                    forget_cleanup(store, &dyn_node, ops, &unsure);
-                }
+                    kept
+                });
                 let (kept, begun_again) = ops.split_at(kept);
                 let mut result = Ok(());
                 for (ops, resume) in [(kept, resume), (begun_again, Resume::No)] {
@@ -745,6 +763,11 @@ fn execute_chain<'a>(
     has_run: &'a Cell<bool>,
 ) -> BoxExecFuture<'a> {
     Box::pin(async move {
+        if let (true, Some(records)) = (resume.is_saved(), records) {
+            super::begin_again::forget_what_runs_again(
+                store, frame, write_node, ops, records, &resume, None,
+            );
+        }
         let mut region = RegionResume::new(resume);
         let mut stop = RegionStop::new(frame, |first| {
             if let Some(records) = records {
@@ -849,13 +872,6 @@ fn execute_tree<'a>(
             return Ok(());
         }
 
-        // Python's own `tree_ctx = dict(ctx)`: one shallow snapshot taken
-        // right here, shared by every branch -- the one place a `ctx`
-        // *is* allowed to freeze, since nothing else can mutate any of
-        // *ctx_chain*'s own ancestors while this tree's branches run (an
-        // isolated branch store is the only thing any of them can write
-        // into until the merge below).
-        let tree_chain: CtxChain = vec![CtxSource::Frozen(super::live_ctx(ctx_chain, store))];
         let meta = store
             .ensure_dict(dyn_node, key("meta"))
             .map_err(store_err)?;
@@ -893,9 +909,12 @@ fn execute_tree<'a>(
                     has_ended_well(store, dyn_node, &branch_ops[idx], &place)
                 });
             if !are_kept {
-                forget_branches(store, dyn_node, branch_ops, &sharing);
+                forget_branches(store, frame, dyn_node, branch_ops, &sharing);
             }
             for (idx, branch_op) in branch_ops.iter().enumerate() {
+                if !are_kept && sharing.contains(&idx) {
+                    continue;
+                }
                 let Some(branch_name) = &branch_op.name else {
                     let saved = super::unnamed::saved_record(store, &records.place(idx), branch_op);
                     let is_completed = saved
@@ -918,13 +937,28 @@ fn execute_tree<'a>(
                             }
                         }
                     } else {
-                        // It starts without the nodes of its steps, so what
-                        // it recorded goes, too.
-                        super::unnamed::forget_record(store, dyn_node, &idx.to_string());
+                        // It begins again, without the nodes of its steps.
+                        let place = idx.to_string();
+                        let ops = std::slice::from_ref(branch_op);
+                        Nodes::of_group(store, frame, dyn_node).forget_names(&names, &place, ops);
+                        super::unnamed::forget_record(store, dyn_node, &place);
+                    }
+                    if goes_on && !is_completed {
+                        // The other branches don't see what runs again in it.
+                        let place = records.place(idx);
+                        super::begin_again::forget_what_runs_again_in(
+                            store,
+                            frame,
+                            &branches[idx],
+                            branch_op,
+                            &place,
+                            &resume,
+                        );
                     }
                     continue;
                 };
-                if let Some(existing) = dyn_node.borrow().get(&key(branch_name)).cloned() {
+                let existing = dyn_node.borrow().get(&key(branch_name)).cloned();
+                if let Some(existing) = existing {
                     let is_completed = match &existing {
                         crate::Slot::Node(n) => matches!(
                             store.child(n, &key("meta")),
@@ -946,6 +980,14 @@ fn execute_tree<'a>(
                     };
                     if let Some(node) = of_this_branch {
                         branches[idx].borrow_mut().insert(key(branch_name), node);
+                    } else if !resume.is_after_restart() {
+                        // It begins again. (After a restart, its node says that it had begun.)
+                        let ops = std::slice::from_ref(branch_op);
+                        Nodes::of_group(store, frame, dyn_node).forget_names(
+                            [branch_name],
+                            &idx.to_string(),
+                            ops,
+                        );
                     }
                 }
             }
@@ -967,6 +1009,14 @@ fn execute_tree<'a>(
                 })
                 .collect();
         }
+        // Python's own `tree_ctx = dict(ctx)`: one shallow snapshot taken
+        // right here, shared by every branch -- the one place a `ctx`
+        // *is* allowed to freeze, since nothing else can mutate any of
+        // *ctx_chain*'s own ancestors while this tree's branches run (an
+        // isolated branch store is the only thing any of them can write
+        // into until the merge below). What an earlier run left of a branch that
+        // begins again isn't in it.
+        let tree_chain: CtxChain = vec![CtxSource::Frozen(super::live_ctx(ctx_chain, store))];
         let stop = frame.stop_after();
         observer.register_tree_branches(&container_path, &branches);
 
@@ -1279,12 +1329,27 @@ fn branches_that_had_failed(
     found.map(|(_, index, failure)| (index, failure)).collect()
 }
 
-/// `core/dynamic.py::DynamicRuntime._forget_cleanup`: none of *ops*, steps of a `finally:`,
-/// has ended yet. A name in *unsure* can be that of another step.
-fn forget_cleanup(store: &Store, dyn_node: &NodeRef, ops: &[Op], unsure: &BTreeSet<String>) {
-    for name in names_of_ops(ops).difference(unsure) {
-        super::unnamed::forget_end(store, dyn_node, name);
+/// `core/dynamic.py::DynamicRuntime._forget_cleanup`: none of *ops*, the steps of a `finally:`,
+/// has begun yet from the one at *first* on. *body* is that of the group. Gives their names.
+fn forget_cleanup(
+    store: &Store,
+    frame: &Frame,
+    dyn_node: &NodeRef,
+    body: &Region,
+    ops: &[Op],
+    first: usize,
+) -> BTreeSet<String> {
+    let kept = names_of_ops(&ops[..first]);
+    let mut names = names_of_ops(&ops[first..]);
+    names.retain(|name| !kept.contains(name));
+    let mut again = names.clone();
+    if !super::noted::has_writes(store, dyn_node) {
+        // Nothing says which step a node is from that the body writes, too.
+        let unsure = crate::writes::written_again(region_ops(body), ops);
+        again.retain(|name| !unsure.contains(name));
     }
+    Nodes::of_group(store, frame, dyn_node).forget_names(&again, "finally", ops);
+    names
 }
 
 /// `core/resume.py::is_from_before`, of the step *name* of a `finally:`.
@@ -1302,20 +1367,15 @@ fn is_from_before(store: &Store, dyn_node: &NodeRef, name: &str, since: &str) ->
 }
 
 /// A run goes on in a `finally:` with these *ops*. How many of them can be kept, or gone
-/// on in: those up to the first one with a name in *unsure*. The ones after the first that
-/// hadn't ended still have to be done, and so does what an earlier try had done.
-fn forget_cleanup_after_the_first(
+/// on in: those up to the first one with a name in *unsure*. And from which one on they still
+/// have to be done: the ones after the first that hadn't ended.
+fn cleanup_to_go_on_with(
     store: &Store,
     dyn_node: &NodeRef,
     ops: &[Op],
     unsure: &BTreeSet<String>,
     since: &str,
-) -> usize {
-    for name in names_of_ops(ops).difference(unsure) {
-        if is_from_before(store, dyn_node, name, since) {
-            super::unnamed::forget_end(store, dyn_node, name);
-        }
-    }
+) -> (usize, usize) {
     let is_unsure = |op: &Op| !op_effect_names(op).is_disjoint(unsure);
     let sure = ops.iter().position(is_unsure).unwrap_or(ops.len());
     let begins = |op: &Op| {
@@ -1328,10 +1388,8 @@ fn forget_cleanup_after_the_first(
             && !is_report
             && !meta.is_some_and(|meta| super::ended::has_ended(store, &meta, since))
     };
-    if let Some(first) = ops[..sure].iter().position(begins) {
-        forget_cleanup(store, dyn_node, &ops[first + 1..], unsure);
-    }
-    sure
+    let first = ops[..sure].iter().position(begins);
+    (sure, first.map_or(sure, |first| first + 1))
 }
 
 /// `core/dynamic.py::DynamicRuntime._branches_that_share_a_name`: the tree's node has only
@@ -1366,18 +1424,17 @@ fn has_ended_well(
 /// *begin_again*, some of *branches*.
 fn forget_branches(
     store: &Store,
+    frame: &Frame,
     dyn_node: &NodeRef,
     branches: &[Op],
     begin_again: &BTreeSet<usize>,
 ) {
+    let mut names = BTreeSet::new();
     for &idx in begin_again {
-        let place = idx.to_string();
-        super::unnamed::forget_record(store, dyn_node, &place);
-        for name in op_effect_names(&branches[idx]) {
-            super::pop_leaf(dyn_node, &name);
-            super::noted::forget_writer(store, dyn_node, &place, &name);
-        }
+        super::unnamed::forget_record(store, dyn_node, &idx.to_string());
+        names.extend(op_effect_names(&branches[idx]));
     }
+    Nodes::of_group(store, frame, dyn_node).forget_shared(&names);
 }
 
 /// `core/dynamic.py::TreeExecutionError._format` -- a single branch

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -162,6 +163,28 @@ def with_own_writes(
         return ctx
     around = node if isinstance(node, dict) else {}
     return place_node(ctx, names, {**around, **local})
+
+
+def with_other_nodes(
+    ctx: dict[str, Any], names: Collection[str], others: Mapping[str, tuple[Collection[Any], Any]]
+) -> dict[str, Any]:
+    """*ctx* with other nodes: *others* has, by name, the ones that can stand there and what takes
+    their place, or None for nothing. Nodes that are equal count as the same, because a branch of
+    a tree goes on with copies of those that *ctx* has. A step finds a node at several paths, so
+    this looks in all containers called one of *names*. Copies only what changes."""
+    changed: dict[str, Any] = {}
+    for name in names:
+        inner = ctx.get(name)
+        if isinstance(inner, dict) and name not in others:
+            new = with_other_nodes(inner, names, others)
+            if new is not inner:
+                changed[name] = new
+    for name, (there, new) in others.items():
+        if name in ctx and ctx[name] in there:
+            changed[name] = new
+    if not changed:
+        return ctx
+    return {k: v for k, v in {**ctx, **changed}.items() if k not in changed or v is not None}
 
 
 def _node_at(ctx: dict[str, Any], names: tuple[str, ...]) -> Any:

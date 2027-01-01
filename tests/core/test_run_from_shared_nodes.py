@@ -418,8 +418,8 @@ effects:
     healed = {**saved(broken), "input": {"b": "good", "z": "good"}}
     again, now = start(tmp_path, text, healed, resume=True)
     assert again.ok, again.error
-    # The group that failed runs again, and so does everything after it.
-    assert now.asked == ["first a", "good b", "second a", "second b", "good z <second a>"]
+    # The group that failed goes on in its own steps, and everything after it runs again.
+    assert now.asked == ["good b", "second a", "second b", "good z <second a>"]
 
 
 def test_what_a_step_found_may_be_gone_after_a_second_start(tmp_path: Path) -> None:

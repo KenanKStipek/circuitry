@@ -2102,6 +2102,13 @@ pub async fn run_orchestration_with_config(
     let document_hash = loaded.content_digest();
 
     let earlier_run = peeked_value(&store, &runtime_node, &Value::from("last_run"));
+    // `created_at` says of a node if the run has written it, or had begun with it.
+    let first_started_at = ["first_started_at", "started_at"]
+        .into_iter()
+        .filter_map(|field| earlier_run.as_dict()?.get(&Value::from(field)))
+        .find(|at| matches!(at, Value::Str(at) if !at.is_empty()))
+        .filter(|_| is_resumed)
+        .cloned();
     // `state["runtime"]["last_run"] = {...}` (`cli/runtime_shim.py::run`,
     // ~:754) replaces the whole dict, rather than updating into whatever
     // `--state` resumed -- a stale `label`/`totals` from the saved run
@@ -2161,6 +2168,13 @@ pub async fn run_orchestration_with_config(
         Value::Str("completed_at".to_string()),
         Value::None,
     );
+    if let Some(first_started_at) = first_started_at {
+        store.set_leaf(
+            &last_run_node,
+            Value::from("first_started_at"),
+            first_started_at,
+        );
+    }
     if let Some(label_text) = &run_label {
         // Absent entirely with no label, so an existing --out/state file
         // with no `name:`/`--label` is byte-for-byte unchanged (#752).

@@ -893,6 +893,21 @@ fn can_go_on(record: &Value, generated: Option<&Dict>) -> Option<u32> {
     (has_plan && !super::is_truthy(meta.get(&key("completed_at")))).then_some(i)
 }
 
+/// `core/reflector.py::goes_on_in_a_plan`: whether a resumed run goes on in the last plan of the
+/// *reflector* with this *node*. Otherwise it begins again with its first planning.
+pub(crate) fn goes_on_in_a_plan(store: &Store, reflector: &ReflectorOp, node: &NodeRef) -> bool {
+    let child = |name: &str| store.child(node, &key(name)).ok().flatten();
+    let (Some(meta), Some(generated)) = (child("meta"), child(&reflector.generated_key)) else {
+        return false;
+    };
+    let generated = store.snapshot(&generated);
+    let generated = generated.as_dict();
+    let plans = recorded_iterations(store, &meta);
+    let last = plans.last().filter(|last| !plan_ended(last, generated));
+    last.and_then(|last| can_go_on(last, generated))
+        .is_some_and(|i| i < std::cmp::max(1, reflector.max_iterations))
+}
+
 /// Puts *rec* at its place in the reflector's `meta.iterations`.
 fn put_iteration_record(store: &Store, meta_node: &NodeRef, at: usize, rec: &IterationRecord) {
     let mut iterations = recorded_iterations(store, meta_node);

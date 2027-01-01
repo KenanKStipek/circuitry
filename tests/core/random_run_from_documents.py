@@ -28,10 +28,11 @@ _NAMES = "abcde"
 _TREE = {"flow": "tree", "max_concurrency": 1}
 
 
-def document(rng: random.Random, folder: Path | None = None) -> str:
+def document(rng: random.Random, folder: Path | None = None, *, asks_state: bool = False) -> str:
     """A document, as text. The ones that it calls are written to *folder*; without one, it
-    calls none."""
-    effects = _Writer(rng, folder).effects(_Place(), 3, rng.randint(2, 5))
+    calls none. *asks_state*: its conditions depend on what the steps before have left, and on
+    the inputs."""
+    effects = _Writer(rng, folder, asks_state).effects(_Place(), 3, rng.randint(2, 5))
     runtime = {"state": {"record_children": True}}
     return yaml.safe_dump({"runtime": runtime, "effects": effects}, sort_keys=False)
 
@@ -54,9 +55,10 @@ class _Place:
 
 
 class _Writer:
-    def __init__(self, rng: random.Random, folder: Path | None) -> None:
+    def __init__(self, rng: random.Random, folder: Path | None, asks_state: bool) -> None:
         self._rng = rng
         self._folder = folder
+        self._asks_state = asks_state
         self._count = 0
 
     def _number(self) -> int:
@@ -85,9 +87,20 @@ class _Writer:
         free = sorted({"g", "h"} - at.groups)
         return self._rng.choice(free) if free and self._often(0.3) else f"{letter}{self._number()}"
 
+    def _condition(self, at: _Place, expr: str) -> dict[str, Any]:
+        """*expr*, or whether there is a step of some name, or what it has said."""
+        names = [name for name in _NAMES if name not in at.beside]
+        if self._asks_state and names:
+            step = f"state.prime.{self._rng.choice(names)}"
+            says = f"has({step}) && string({step}.value) < '8'"
+            expr = self._rng.choice(
+                [f"!has({step})", f"has({step})", says, f"!({says})", "size(state.input.two) > 1", expr]
+            )
+        return {"mode": "cel", "expr": expr}
+
     def _if(self, at: _Place, depth: int) -> dict[str, Any]:
         expr = self._rng.choice(["true", "true", "false"])
-        effect: dict[str, Any] = {"type": "if", "if": {"mode": "cel", "expr": expr}}
+        effect: dict[str, Any] = {"type": "if", "if": self._condition(at, expr)}
         if self._often(0.3):
             effect["name"] = self._name("f", at)
             at = replace(at, names=_NAMES, groups=at.groups | {effect["name"]})
@@ -105,7 +118,7 @@ class _Writer:
             effect["name"] = self._name("l", at)
             at = replace(at, names=_NAMES, groups=at.groups | {effect["name"]})
         if self._often(0.3):
-            effect["while"] = {"mode": "cel", "expr": "true"}
+            effect["while"] = self._condition(at, "true")
             at = replace(at, passes=at.passes + " w={{iter.index}}", loops=False)
         else:
             item = f"v{self._number()}"

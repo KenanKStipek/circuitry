@@ -1170,8 +1170,10 @@ auto-load, a bare run-id's input re-pass rule) electricity doesn't reach yet:
   what its own node might (misleadingly) show from a stale prior run;
 - a named loop resumes at the first gap in its own `meta.completed_passes` contiguous-from-0
   prefix — chain flow only; a named tree-flow `each` keeps `meta.finished_passes` and goes on in
-  each pass that has begun, if its item is the same (`exec/tree_passes.rs`, #1221); an unnamed
-  loop always reruns whole; that pass
+  each pass that has begun, if its item is the same (`exec/tree_passes.rs`, #1221); in a chain-flow
+  `each`, a pass with another item reruns with all after it (#1274); an unnamed
+  loop always reruns whole, and begins with what was there before it, as everything that begins
+  again does (`exec/begin_again.rs`, #1273); that pass
   continues inside its saved `iter_<N>` node, and an unfinished named `if` inside the branch its
   saved `meta.branch` names when its condition selects it again (runtime-semantics §8.5, #573);
   `finally:` is **never** skipped by resume;

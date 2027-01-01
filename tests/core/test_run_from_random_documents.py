@@ -1,6 +1,9 @@
 """A run from any step of a random document asks to the word what the whole run asked, and
 ends with the same state: after the whole run, after one that a failure ended, and after one
 that ended at a step (#1106). What it says that it reuses is what it doesn't touch (#1162).
+
+A run that failed and goes on with ``--resume`` asks nothing else than the whole run, and ends
+with its state (#1273): its steps read what others have left under the few names there are.
 """
 
 from __future__ import annotations
@@ -96,11 +99,14 @@ def _miscounted(rewound: Any, result: Any) -> str | None:
 
 
 class _Document:
-    def __init__(self, folder: Path, seed: int) -> None:
+    def __init__(
+        self, folder: Path, seed: int, *, asks_state: bool = False, before: str = ""
+    ) -> None:
         self._folder = folder / str(seed)
         self._folder.mkdir()
         self.rng = random.Random(seed)
-        self.text = document(self.rng, self._folder)
+        self.text = document(self.rng, self._folder, asks_state=asks_state)
+        self.text = self.text.replace("\neffects:\n", f"\neffects:\n{before}", 1)
         everything = self.text + "".join(p.read_text("utf-8") for p in self._folder.glob("u*.yml"))
         self.has_trees = "flow: tree" in everything or "resume: restart" in everything
         self._passes_fail = "on_error: continue" in everything or "on_error: break" in everything
@@ -211,4 +217,63 @@ def test_a_run_from_any_step_asks_what_the_whole_run_asked(
                 if problem:
                     how = "--set" if after else "--from"
                     problems.append(f"seed {seed}, after {before}, {how} {step}: {problem}")
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.parametrize("asks_state", [False, True])
+@pytest.mark.parametrize("seeds", [range(n, n + 25) for n in range(0, 100, 25)], ids=str)
+def test_a_run_that_failed_and_goes_on_ends_like_the_whole_run(
+    tmp_path: Path, seeds: range, asks_state: bool
+) -> None:
+    problems = []
+    for seed in seeds:
+        random_document = _Document(tmp_path, seed, asks_state=asks_state)
+        rng, asked = random_document.rng, random_document.asked
+        for question in rng.sample(asked, min(3, len(asked))):
+            broken, _ = random_document.run(unanswered=(question,))
+            if broken.ok:
+                continue
+            state = saved(broken)
+            if rng.random() < 0.5:  # A second try fails, too, there or later.
+                later = rng.choice(asked[asked.index(question) :])
+                broken, _ = random_document.run(state, unanswered=(later,), resume=True)
+                state = state if broken.ok else saved(broken)
+            result, now = random_document.run(state, resume=True)
+            if not result.ok:
+                problems.append(f"seed {seed}, {question}: {result.error}")
+            elif others := [each for each in now if each not in asked]:
+                problems.append(f"seed {seed}, {question}: asked {others}")
+            elif random_document.end_of(result) != random_document.end:
+                problems.append(f"seed {seed}, {question}: ended with another state")
+    assert not problems, "\n".join(problems)
+
+
+#: A step that fails the first time. After it, nothing is kept.
+_FIRST = "- {type: prompt, name: first, template: P0, on_error: skip}\n"
+_OTHER_INPUTS = (
+    {"one": [], "two": ["y"]},
+    {"one": ["y", "x"], "two": ["z", "x"]},
+    {"one": ["x"], "two": []},
+    {"one": ["z"], "two": ["x"]},
+)
+
+
+@pytest.mark.parametrize("seeds", [range(n, n + 25) for n in range(0, 100, 25)], ids=str)
+def test_what_a_run_with_other_inputs_has_left_is_not_there_any_more(
+    tmp_path: Path, seeds: range
+) -> None:
+    """The lists were longer or shorter, and the conditions took other branches (#1276)."""
+    problems = []
+    for seed in seeds:
+        random_document = _Document(tmp_path, seed, asks_state=True, before=_FIRST)
+        rng = random_document.rng
+        state: Any = {"input": rng.choice(_OTHER_INPUTS)}
+        unanswered = ["P0"] if rng.random() < 0.5 else ["P0", rng.choice(random_document.asked)]
+        earlier, _ = random_document.run(state, unanswered=unanswered)
+        state = {**saved(earlier), "input": INPUT}
+        result, now = random_document.run(state, resume=True)
+        if not result.ok or now != random_document.asked:
+            problems.append(f"seed {seed}: {result.error}, asked {now}")
+        elif random_document.end_of(result) != random_document.end:
+            problems.append(f"seed {seed}: ended with another state")
     assert not problems, "\n".join(problems)

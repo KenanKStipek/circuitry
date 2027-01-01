@@ -180,7 +180,7 @@ class ReflectorRuntime:
         generated = node.setdefault(self.defn.generated_key, {})
         if not self._cursor and plans and not plan_ended(plans[-1], generated):
             # The run ended in this plan.
-            if self._resumes and self._can_go_on(plans[-1], generated):
+            if self._resumes and _can_go_on(self.defn, plans[-1], generated):
                 self._goes_on = plans[-1]["i"], True
             else:
                 del plans[-1]  # Another one is made.
@@ -384,20 +384,6 @@ class ReflectorRuntime:
             # The next repair begins with the first question, not with this one.
             questions[question_at] = question
 
-    def _can_go_on(self, record: dict[str, Any], generated: dict[str, Any]) -> bool:
-        """Whether the state has the plan of *record*, and that it hadn't ended. Its node may
-        have no ``inputs`` yet: the state can be from the moment in which the plan began."""
-        i = record.get("i")
-        node = generated.get(f"iter_{i}")
-        meta = node.get("meta") if isinstance(node, dict) else None
-        return (
-            type(i) is int
-            and 0 <= i < max(1, int(self.defn.max_iterations or 1))
-            and isinstance(record.get("parsed"), dict)
-            and isinstance(meta, dict)
-            and not meta.get("completed_at")
-        )
-
     def _say_refused(self, repair: int, reasons: list[str]) -> None:
         if self.verbose:
             _console.print(
@@ -538,6 +524,34 @@ def plan_ended(record: dict[str, Any], generated: dict[str, Any]) -> bool:
         record.get("error")
         or record.get("stop")
         or effect_completed_ok(generated.get(f"iter_{record.get('i')}"))
+    )
+
+
+def goes_on_in_a_plan(defn: ReflectorDefinition, node: dict[str, Any]) -> bool:
+    """Whether a resumed run goes on in the last plan of the reflector whose *node* this is.
+    Otherwise the reflector begins again with its first planning."""
+    meta = node.get("meta")
+    plans = meta.get("iterations") if isinstance(meta, dict) else None
+    generated = node.get(defn.generated_key)
+    if not isinstance(plans, list) or not plans or not isinstance(generated, dict):
+        return False
+    return not plan_ended(plans[-1], generated) and _can_go_on(defn, plans[-1], generated)
+
+
+def _can_go_on(
+    defn: ReflectorDefinition, record: dict[str, Any], generated: dict[str, Any]
+) -> bool:
+    """Whether the state has the plan of *record*, and that it hadn't ended. Its node may
+    have no ``inputs`` yet: the state can be from the moment in which the plan began."""
+    i = record.get("i")
+    node = generated.get(f"iter_{i}")
+    meta = node.get("meta") if isinstance(node, dict) else None
+    return (
+        type(i) is int
+        and 0 <= i < max(1, int(defn.max_iterations or 1))
+        and isinstance(record.get("parsed"), dict)
+        and isinstance(meta, dict)
+        and not meta.get("completed_at")
     )
 
 

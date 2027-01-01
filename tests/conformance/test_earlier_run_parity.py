@@ -272,7 +272,7 @@ STAYS: dict[tuple[str, str], dict[str, str]] = {
         "unnamed": "",
         # The next `--resume` still keeps those passes, if the loop runs then.
         "finished_passes": "with too long a list, tree",
-        "item_digests": "with too long a list, tree",
+        "item_digests": "with too long a list",
         "pass_labels": "with too long a list, tree",
     },
 }
