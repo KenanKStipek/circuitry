@@ -1572,6 +1572,7 @@ class DynamicRuntime:
         from .loop import LoopDefinition, LoopRuntime
         from .reflector import ReflectorDefinition, ReflectorRuntime
         from .report import ReportDefinition, ReportRuntime
+        from .stand_in import StandInDefinition, run_stand_in
         from .tool import ToolDefinition, ToolRuntime
         from .use import UseDefinition, UseRuntime
         from .yield_effect import YieldDefinition, YieldRuntime
@@ -1807,6 +1808,9 @@ class DynamicRuntime:
                     display_name=_child_display_name(name, label_prefix=self._label_prefix),
                     ancestors=self._child_ancestors if tracker is None else None,
                 ).execute(store=store, ctx=ctx)
+
+            elif isinstance(effect, StandInDefinition):
+                run_stand_in(effect, store=store)
 
             elif isinstance(effect, ReportDefinition):
                 ReportRuntime(

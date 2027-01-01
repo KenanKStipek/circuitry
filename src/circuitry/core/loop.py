@@ -2129,6 +2129,7 @@ Answer (yes/no):"""
         from .prompt import PromptDefinition, PromptRuntime
         from .reflector import ReflectorDefinition, ReflectorRuntime
         from .report import ReportDefinition, ReportRuntime
+        from .stand_in import StandInDefinition, run_stand_in
         from .tool import ToolDefinition, ToolRuntime
         from .use import UseDefinition, UseRuntime
         from .yield_effect import YieldDefinition, YieldRuntime
@@ -2527,6 +2528,9 @@ Answer (yes/no):"""
                         ),
                         ancestors=self._child_ancestors if tracker is None else None,
                     ).execute(store=iter_store, ctx=ctx)
+
+                elif isinstance(effect, StandInDefinition):
+                    run_stand_in(effect, store=iter_store)
 
                 elif isinstance(effect, ReportDefinition):
                     ReportRuntime(

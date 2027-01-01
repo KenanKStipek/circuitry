@@ -79,6 +79,7 @@ from .resume import (
     try_since,
 )
 from .saved_state import canonical_key_order
+from .stand_in import STAND_INS_KEY, StandIns, with_stand_ins
 from .stop_after import RunStopped, stop_after
 from .store import Store
 from .store.store import replace_node
@@ -2248,6 +2249,12 @@ class UseRuntime:
                     )
                     from .prompt_compose import RUNTIME_CONFIG_KEY as _PROMPTS_KEY
 
+                    stand_ins = child_runtime_config.get(STAND_INS_KEY)
+                    if isinstance(stand_ins, StandIns):
+                        child_runtime_config[STAND_INS_KEY] = stand_ins.inside(
+                            call_path(store, self.defn.name)
+                        )
+                        child_root = with_stand_ins(child_root, child_runtime_config)
                     child_runtime_config[_PROMPTS_KEY] = child_root.prompts
                     child_runtime_config[_EFFECT_NAMES_KEY] = child_root.effect_names
 

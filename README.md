@@ -42,6 +42,7 @@ curl -fsSL https://circuitry.studio/install.sh | sh
 cof setup                           # find a local model (Ollama by default) and write config
 cof run learn/hello -e name=World   # run a bundled example
 cof list                            # the bundled library: learn, utilities, patterns, recipes, agents
+cof eval refund.evals.yml           # count how often an orchestration is right, with each model
 cof tui                             # or do all of it in the terminal UI
 ```
 

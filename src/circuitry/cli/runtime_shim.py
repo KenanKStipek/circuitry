@@ -115,6 +115,7 @@ from ..core.runtime_plugins import (
 )
 from ..core.saved_state import compact_last_aliases, link_last_refs
 from ..core.scope import SeenFromBranches
+from ..core.stand_in import STAND_INS_KEY, StandIns, with_stand_ins
 from ..core.state_ns import migrate_legacy_state
 from ..core.stop_after import RUNTIME_CONFIG_KEY as STOP_AFTER_KEY
 from ..core.stop_after import RunStopped, StopAfter
@@ -132,6 +133,7 @@ from ..default_models import (
     UNCHOSEN_MODEL_KEY,
     unchosen_model,
 )
+from ..evals.file import is_evals, with_lines
 from ..plugins.factory import build_plugin
 from ..plugins.sql import SqlPlugin
 from ..plugins.web_search import WebSearchPlugin
@@ -139,6 +141,7 @@ from ..preflight import CheckResult, call_check
 from ..recorders.kinds import is_enabled
 from ..recorders.old_form import each_once
 from ..recorders.record_to import (
+    NO_RECORDERS,
     Entry,
     check_recorder,
     load_recorders,
@@ -423,6 +426,11 @@ class RunRequest:
     # Gets what is to be said before the first step (#1267), in that moment.
     # `RunResult.warnings` has it as well.
     on_warning: Callable[[str], None] | None = None
+    # `cof eval`: the steps that don't begin, and the value that each has instead.
+    stand_ins: StandIns | None = None
+    # `cof eval`: nothing outside hears of the run or keeps it, whatever the settings say:
+    # no recorder and no `runtime.persistence`.
+    leaves_no_trace: bool = False
 
 
 @dataclass(frozen=True)
@@ -740,7 +748,7 @@ def run(req: RunRequest) -> RunResult:
     plugins: list[RuntimePlugin] = []
     # Loaded, and told that the run started: a failure before either still
     # reaches them (see the except branch below).
-    plugins_loaded = plugins_started = False
+    plugins_loaded = plugins_started = req.leaves_no_trace
     run_label = _clean_label(req.label_override) or None if req.label_override else None
     run_id: str | None = None
     runtime_config: dict[str, Any] = {}
@@ -800,6 +808,9 @@ def run(req: RunRequest) -> RunResult:
         # gets this; its name, its folder and its records are the path's.
         document: Document = req.text or req.orchestration_path
         orch = load_orchestration_file(document, file_cache=file_cache)
+        if is_evals(orch):
+            name = place_of(req.orchestration_path).name
+            raise ValueError(f"{name} has the cases of an eval. To run them: cof eval {name}")
 
         # Capability consent (#275): gated on the whole document for a
         # `cof fetch`/`cof run-library` asset (`shared_library_metadata` is
@@ -1080,7 +1091,10 @@ def run(req: RunRequest) -> RunResult:
             runtime_config["_decomposition_planner_path"] = str(
                 req.decomposition_planner_path
             )
-        persistence = build_persistence_backend(effective.runtime)
+        if req.leaves_no_trace:
+            effective = replace(effective, plugins=[], record_to=NO_RECORDERS)
+        else:
+            persistence = build_persistence_backend(effective.runtime)
         plugins, plugin_events = _initialize_plugins(
             effective.plugins,
             effective.record_to.entries,
@@ -1483,6 +1497,10 @@ def run(req: RunRequest) -> RunResult:
             )
         )
 
+        if req.stand_ins is not None:
+            runtime_config[STAND_INS_KEY] = req.stand_ins
+            root_def = with_stand_ins(root_def, runtime_config)
+
         adapter: Adapter
         timeout_seconds: int | None = None
         # Resolve the adapter/model *names* first; the actual adapter object
@@ -1726,8 +1744,12 @@ def run(req: RunRequest) -> RunResult:
                     path for path, own in overrides.items() if own.get("enabled") is False
                 }
                 rest = orch if rewound is None else still_runs(orch, rewound.cursor)
+                left = questions_in(without_disabled(rest, switched_off))
+                if req.stand_ins is not None:
+                    # The others don't begin.
+                    left.asked = [each for each in left.asked if req.stand_ins.lets_run(each.shown)]
                 problem, warning = without_answer(
-                    questions_in(without_disabled(rest, switched_off)),
+                    left,
                     answers,
                     finished=state if req.resume else {},
                     since=try_since,
@@ -2615,6 +2637,15 @@ def _validate(
 
     try:
         orch = load_orchestration_file(document, file_cache=file_cache)
+        if is_evals(orch):
+            from ..evals.check import check_evals
+
+            _checked, wrong, said = check_evals(document, orch, config=config)
+            return {
+                "ok": not wrong,
+                "errors": with_lines(wrong, document),
+                "warnings": [*config_warnings, *said],
+            }
 
         from ..core.lint import lint_orchestration, prompt_file_warnings
         lint_warnings = [

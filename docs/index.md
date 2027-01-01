@@ -29,6 +29,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [CyberDiner Demo Runbook](./cyberdiner-demo-runbook.md) — a job-queue broker adapter, end to end.
 - [The Agent Loop](./agent-loop.md) — `agents/agent_loop`: a tool-using agent made of a loop, a JSON prompt and read-only tool effects; its limits, and how to add write tools.
 - [Circuitry Studio](./studio.md) — the desktop app, a preview: installing it on macOS, Windows and Linux, the first start, where things are, and removing it.
+- [`cof eval`](./evals.md) — how often an orchestration is right, with each model: cases, stand-ins for the steps that must not run, the table, and what was better or worse before.
 - [Recorders](./recorders.md) — what writes your runs down: files, databases, buckets, messages, logs and traces, each with its settings, in `runtime.record_to`.
 
 ## Extending
