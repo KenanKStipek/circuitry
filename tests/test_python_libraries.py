@@ -130,6 +130,32 @@ def test_a_tool_of_uv_is_installed_again_from_where_it_came_with_all_that_it_had
     assert command_to_add("duck") == command
 
 
+@pytest.mark.parametrize(
+    "requirements",
+    [
+        '{ name = "circuitry-cof", git = "https://ada:open-sesame@a.org/b.git" }',
+        '{ name = "circuitry-cof", git = "https://open-sesame@a.org/b.git?rev=main" }',
+        '{ name = "circuitry-cof", git = "https://a.org/b.git?key=open-sesame" }',
+        '{ name = "circuitry-cof", url = "https://ada:open-sesame@a.org/main.zip" }',
+        '{ name = "circuitry-cof", url = "https://a.org/main.zip?key=open-sesame" }',
+        '{ name = "circuitry-cof" }, { name = "other", url = "https://ada:open-sesame@a.org/other.zip" }',
+    ],
+)
+def test_a_login_in_the_receipt_of_uv_is_never_shown(prefix: Path, requirements: str) -> None:
+    """uv keeps it there as it was typed. The command goes to logs, and into saved states."""
+    uv_tool(prefix, requirements)
+    command = command_to_add("duck")
+    assert command is not None
+    assert "open-sesame" not in command
+    assert command.startswith("uv pip install --python ")
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Python 3.10 has no reader for TOML")
+def test_the_name_of_a_user_for_ssh_is_no_secret(prefix: Path) -> None:
+    uv_tool(prefix, '{ name = "circuitry-cof", git = "ssh://git@a.org/b.git" }')
+    assert command_to_add("duck") == 'uv tool install "circuitry-cof @ git+ssh://git@a.org/b.git" --with duck'
+
+
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="Python 3.10 has no reader for TOML")
 def test_a_tool_of_uv_can_come_from_a_file(prefix: Path, tmp_path: Path) -> None:
     wheel = tmp_path / "a b" / "cof.whl"
@@ -262,11 +288,13 @@ def test_cof_info_has_the_command_for_the_libraries_of_a_tool(tool: str, prefix:
     assert lines[2:] == (["", "Or only what one of them needs:", "", *beside] if beside else [])
 
 
-def test_a_command_is_printed_in_one_line(prefix: Path) -> None:
-    long = f"Nothing is ready here. {how_to_add('psycopg', 'slack-sdk', 'feedparser')}"
+@pytest.mark.parametrize("what", ["libraries", "browser"])
+def test_a_command_is_printed_in_one_line(prefix: Path, what: str) -> None:
+    command = how_to_add("psycopg", "slack-sdk", "feedparser") if what == "libraries" else command_to_get_browser()
+    long = f"Nothing is ready here. Somebody has to do this: {command}"
     console = ResilientConsole(width=40, file=io.StringIO())
     console.print(f"[red]Error:[/red] {escape(long)}")
-    console.print(long.replace("pip install", "pip"))
+    console.print(long.replace(" install ", " "))
     first, *others = console.file.getvalue().splitlines()
     assert first == f"Error: {long}"
     assert len(others) > 2

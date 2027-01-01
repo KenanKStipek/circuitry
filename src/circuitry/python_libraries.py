@@ -21,7 +21,7 @@ import sysconfig
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 PACKAGE = "circuitry-cof"
 
@@ -86,8 +86,8 @@ def command_to_get_browser(browser: str = "chromium") -> str:
 
 
 def has_command(text: str) -> bool:
-    """Whether *text* has a command that adds a library."""
-    return re.search(r"\bpip'? install |\bpipx inject |\buv tool install ", text) is not None
+    """Whether *text* has a command that adds a library, or its browser."""
+    return re.search(r"\b(?:pip|playwright)'? install |\bpipx inject |\buv tool install ", text) is not None
 
 
 def libraries_of(extra: str) -> tuple[str, ...]:
@@ -174,7 +174,7 @@ def _uv_tool_install(receipt: Path, wanted: list[str]) -> list[str] | None:
     added to it before and with *wanted*. uv has no other way to add a library that
     an upgrade keeps: it takes out what ``uv pip`` has put in, and with the name of the
     tool alone it would look for the next version on PyPI. ``None`` if *receipt* can't
-    be read."""
+    be read, or has something in it that nobody else should see."""
     if sys.version_info < (3, 11):
         return None  # (It has no reader for TOML.)
     import tomllib
@@ -197,8 +197,20 @@ def _uv_tool_install(receipt: Path, wanted: list[str]) -> list[str] | None:
     return command
 
 
+def _shown(address: str) -> str:
+    """*address*, if it can stand in a message: that goes to the terminal, into the state
+    of a run and into the logs of others. uv keeps a login in its receipt as it was typed,
+    and a query can have the key for a download in it. Raises ``ValueError`` for those."""
+    parts = urlsplit(address)
+    is_login = parts.password is not None or (parts.username is not None and parts.scheme != "ssh")
+    if is_login or parts.query:
+        raise ValueError("the address isn't for everybody")
+    return address
+
+
 def _as_it_was_asked(entry: Mapping[str, Any], editable: str, *option: str) -> list[str]:
-    """One entry of a receipt, as ``uv tool install`` takes it."""
+    """One entry of a receipt, as ``uv tool install`` takes it. Raises ``ValueError``
+    for an address that can't be shown."""
     if "editable" in entry:
         return [editable, entry["editable"]]
     text = entry["name"]
@@ -208,11 +220,13 @@ def _as_it_was_asked(entry: Mapping[str, Any], editable: str, *option: str) -> l
     if "git" in entry:
         address, _, query = entry["git"].partition("?")
         found = parse_qs(query)
+        if not found.keys() <= {"rev", "tag", "branch", "subdirectory"}:
+            raise ValueError("the command would leave something out")
         at = next((found[key][0] for key in ("rev", "tag", "branch") if key in found), "")
         folder = folder or found.get("subdirectory", [None])[0]
-        text += f" @ git+{address}" + (f"@{at}" if at else "")
+        text += f" @ git+{_shown(address)}" + (f"@{at}" if at else "")
     elif "url" in entry:
-        text += f" @ {entry['url']}"
+        text += f" @ {_shown(entry['url'])}"
     elif "path" in entry or "directory" in entry:
         text += f" @ {Path(entry.get('path') or entry['directory']).as_uri()}"
     else:

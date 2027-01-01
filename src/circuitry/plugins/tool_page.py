@@ -94,6 +94,8 @@ def tool_json(table: ToolParams) -> dict[str, Any]:
         shown["old_name_of"] = table.old_name_of
     if table.extra:
         shown["extra"] = table.extra
+    if libraries := _libraries(table):
+        shown["libraries"] = [without_version(library) for library in libraries]
     if table.programs:
         shown["programs"] = list(table.programs)
     if table.keys:

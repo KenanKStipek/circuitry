@@ -57,6 +57,10 @@
           "type": "string",
           "description": "The extra of circuitry-cof that has the libraries it needs."
         },
+        "libraries": {
+          "$ref": "#/$defs/Names",
+          "description": "The Python libraries that it needs, by their names on PyPI. Each kind of database of sql needs only its own."
+        },
         "programs": {
           "$ref": "#/$defs/Names",
           "description": "The programs that it runs: the first one that is on the computer."

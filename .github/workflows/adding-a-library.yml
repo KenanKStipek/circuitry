@@ -58,6 +58,17 @@ jobs:
           uv tool install pipx
           uv tool dir --bin >> "$GITHUB_PATH"
 
+      # The Python of setup-python lies in folders where everybody may write, as on no
+      # computer of anybody, and pipx adds nothing to an environment that uses such a one.
+      - name: Let only root change the Python
+        if: runner.os == 'Linux'
+        run: |
+          at=$(readlink -f "$(command -v python)")
+          while [ "$at" != / ]; do
+            sudo chown root "$at" && sudo chmod go-w "$at"
+            at=$(dirname "$at")
+          done
+
       # Without them the tests would be skipped.
       - name: See that pipx and uv are there
         run: pipx --version && uv --version

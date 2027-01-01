@@ -128,7 +128,9 @@ def with_pip(computer: Computer, wheel: Path) -> tuple[Path, list[str]]:
 def with_uv_and_without_pip(computer: Computer, wheel: Path) -> tuple[Path, list[str]]:
     computer.run("uv", "venv", "--python", sys.executable, "own")
     bin_dir = computer.home / "own" / ("Scripts" if ON_WINDOWS else "bin")
-    computer.run("uv", "pip", "install", "--python", bin_dir / "python", wheel)
+    # (uv looks for a file of just that name, and doesn't add the ending.)
+    python = bin_dir / ("python.exe" if ON_WINDOWS else "python")
+    computer.run("uv", "pip", "install", "--python", python, wheel)
     return bin_dir, []
 
 
