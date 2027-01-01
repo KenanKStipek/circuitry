@@ -65,6 +65,7 @@ _FIELD_RULES: dict[str, str] = {
     "run_id": "uuid",
     "_run_id": "uuid",
     "started_at": "timestamp_iso",
+    "first_started_at": "timestamp_iso",
     "completed_at": "timestamp_iso",
     "created_at": "timestamp_iso",
     "resolved_at": "timestamp_iso",
