@@ -69,10 +69,10 @@ PARAMS = ToolParams(
     default_mode="query",
     old_name_of="sql",
     takes=(
-        Param("sql", "text", "The statement. A value stands in it as `%(name)s`, and comes from `params`.", modes=("query", "execute"), needed=True),
+        Param("sql", "text", "One statement. A value stands in it as `%(name)s`, and comes from `params`.", modes=("query", "execute"), needed=True),
         Param("params", "mapping", "The values for the statement, by name. The database never takes them for SQL.", modes=("query", "execute"), default_about="none"),
         Param("statements", "list[mapping]", "The statements, each with its `sql` and its `params`.", modes=("transaction",), needed=True),
-        Param("read_only", "bool", "The database then refuses to change anything.", default=False),
+        Param("read_only", "bool", "The step can then change nothing: the database refuses it, and a statement has to begin with a word that asks, such as SELECT.", default=False),
     ),
     keys=("DATABASE_URL",),
     setup="Install the driver with `pip install \"psycopg[binary]\"`. In place of `DATABASE_URL` you can set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`.",

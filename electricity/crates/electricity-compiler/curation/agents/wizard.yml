@@ -2036,7 +2036,7 @@ prompts:
     sql: Runs SQL on a database.
       mode: query | execute | transaction; without it query
       kind: postgres | sqlite | duckdb | mysql | mssql | clickhouse; NEEDED. Which database it is.
-      sql: text; NEEDED; only in query, execute. The statement. A value stands in it as %(name)s, without quotes, and comes from params.
+      sql: text; NEEDED; only in query, execute. One statement. A value stands in it as %(name)s, without quotes, and comes from params.
       params: mapping; only in query, execute; without it none. The values for the statement, by name. The database never takes them for SQL.
       statements: list of mappings; NEEDED; only in transaction. The statements, each with its sql and its params.
       path: text; NEEDED with kind: sqlite; only when kind is sqlite or duckdb. The file of the database. execute and transaction make one that isn't there.

@@ -930,7 +930,10 @@ beyond it is refused, not silently ignored. A provider that isn't a real
 plugin at all is not refused here — it still fails the ordinary way (an
 "Unknown plugin" error) once the generated document actually tries to
 dispatch it, since adding an unknown name to `allow_tools` would itself be
-a `cof check` error.
+a `cof check` error. The rule goes by the tool, not by what the tool is pointed
+at: where the document uses `sql` with a SQLite file, a plan in it can also use
+`sql` with the server whose address is in the environment. It can't name another
+variable for that address (`url`).
 
 **Decomposition plans.** A decomposition plan (`runtime.complexity.decomposition`)
 is generated too and runs with limits of its own: when the context it runs

@@ -70,7 +70,7 @@ PARAMS = ToolParams(
     default_mode="query",
     takes=(
         Param("kind", "text", "Which database it is.", needed=True, values=tuple(KINDS), any_case=True),
-        Param("sql", "text", "The statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`.", modes=("query", "execute"), needed=True),
+        Param("sql", "text", "One statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`.", modes=("query", "execute"), needed=True),
         Param("params", "mapping", "The values for the statement, by name. The database never takes them for SQL.", modes=("query", "execute"), default_about="none"),
         Param("statements", "list[mapping]", "The statements, each with its `sql` and its `params`.", modes=("transaction",), needed=True),
         Param("path", "text", "The file of the database. `execute` and `transaction` make one that isn't there.", only_with=When("kind", _FILES, refused=True), needed_with=When("kind", tuple(name for name in _FILES if KINDS[name].needs_path)), strict=True),

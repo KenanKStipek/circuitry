@@ -37,7 +37,7 @@ Only `cof` runs this tool: electricity doesn't have it yet.
 | --- | --- | --- | --- | --- |
 | `mode` | text | all | `query` | What to do. One of `query`, `execute` or `transaction`. |
 | `kind` | text | all | **an error** | Which database it is. One of `postgres`, `sqlite`, `duckdb`, `mysql`, `mssql` or `clickhouse`. |
-| `sql` | text | `query`, `execute` | **an error** | The statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`. |
+| `sql` | text | `query`, `execute` | **an error** | One statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`. |
 | `params` | mapping | `query`, `execute` | none | The values for the statement, by name. The database never takes them for SQL. |
 | `statements` | list of mappings | `transaction` | **an error** | The statements, each with its `sql` and its `params`. |
 | `path` | text | all | **an error** with `kind: sqlite` | The file of the database. `execute` and `transaction` make one that isn't there. Only when `kind` is `sqlite` or `duckdb`. |

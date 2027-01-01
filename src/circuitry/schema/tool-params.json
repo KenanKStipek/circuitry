@@ -4832,7 +4832,7 @@
           "kinds": [
             "text"
           ],
-          "about": "The statement. A value stands in it as `%(name)s`, and comes from `params`.",
+          "about": "One statement. A value stands in it as `%(name)s`, and comes from `params`.",
           "needed": true,
           "modes": [
             "query",
@@ -4868,7 +4868,7 @@
           "kinds": [
             "bool"
           ],
-          "about": "The database then refuses to change anything.",
+          "about": "The step can then change nothing: the database refuses it, and a statement has to begin with a word that asks, such as SELECT.",
           "needed": false,
           "default": false,
           "takes_too": [
@@ -6004,7 +6004,7 @@
           "kinds": [
             "text"
           ],
-          "about": "The statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`.",
+          "about": "One statement. A value stands in it as `%(name)s`, without quotes, and comes from `params`.",
           "needed": true,
           "modes": [
             "query",
