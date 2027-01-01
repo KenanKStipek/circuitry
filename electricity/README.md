@@ -175,6 +175,9 @@ subset of the language:
 - **Library sources.** Fetching a repository (`cof library refresh`), listing
   what the sources have (`cof list`) and giving consent (`cof trust`) stay
   with `cof`.
+- **Proving rules.** `rules:` is read, and what isn't a rule or names no step is
+  refused, as in `cof`. Whether the rules hold is proven by `cof check` alone; a
+  run says so once.
 - **Known gaps, tracked:** schema error wording and order (#528); rare
   JSON Schema shapes (#507); a reflector plan containing a date (#512).
 

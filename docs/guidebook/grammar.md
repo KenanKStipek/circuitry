@@ -54,6 +54,8 @@ Orchestration ::= { effects: Effect+,     — required, executed in order
                     adapter?: STRING, model?: STRING,
                                           — legal, discouraged: capability
                                             belongs to config/router
+                    rules?: Rule*,        — what must always or never happen
+                                            in a run; cof check proves it
                     runtime?: MAP,        — run settings, see rule 6 below
                     plugins?: STRING* }   — runtime plugins to load
 
@@ -76,6 +78,14 @@ InputDecl     ::= { type?: 'string'|'number'|'integer'|'boolean'
                     description?: STRING }
 OutputDecl    ::= { path: STATE_PATH, type?: STRING, description?: STRING }
                 | STATE_PATH              — shorthand for {path: …}
+
+Rule          ::= { step: NAME | STEP_PATH,
+                    ( only_after: NAME | STEP_PATH, when?: CEL
+                    ⊕ at_most: INT
+                    ⊕ always: true
+                    ⊕ always_after: NAME | STEP_PATH ) }
+STEP_PATH     ::= dot-delimited path of a step, without 'prime.' and without
+                  the passes of a loop
 ```
 
 `runtime` and `plugins` are not in the schema, which allows other keys at the top level: the run reads them itself. A `within` is an absolute path or `{from: input.<name>}`.
@@ -276,6 +286,7 @@ Report ::= { type: 'report', message: TEMPLATE,
 6. A key of a document's `runtime` replaces config's key of the same name whole, `complexity` included, so a document that sets one restates all it still wants. Four merge instead: `plugins` and `adapters` key by key, `secrets` by name, and of each of the `limits` the smallest counts. A `shell` or `service` `allowed_commands` that config pins can only be narrowed. A document that is not run by path may set only `complexity`, `limits` and `state`; its other keys, and `plugins` that config doesn't list, are ignored with a warning. A `use` child's own `runtime` and `plugins` are never read.
 7. `finally` is legal only on the document root and on a Dynamic effect — anywhere else is a compile error. It shares its Dynamic's own name scope with `effects` (no separate `finally` namespace), so a `finally` effect's name must not repeat one already used in `effects`. A failure inside `finally` stops the `finally` effects listed after it, the same way a failing body effect stops the rest of `effects`, and never hides the main `effects`' own failure (reported as-is, with the `finally` failure added as a second note); on an otherwise-successful run, a `finally` failure fails it too, unless that `finally` effect's own `on_error` is `skip`/`continue`.
 8. A false or unreadable `expect` fails the attempt (`retries`/`on_error` apply) with `expect failed: <expr or template summary>`.
+9. In a Rule, a NAME stands for every step of that name, also in `finally` and in the orchestrations that this one uses; a STEP_PATH for one. One that no step has is an error. `when` binds `value`, the last result of the `only_after` step. A rule that a run can break is an error of `cof check`, and the run doesn't start. See [Rules](../rules.md).
 
 ## Cybernetic overlay (config grammar, `runtime.complexity`)
 
