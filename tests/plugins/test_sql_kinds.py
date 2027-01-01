@@ -500,13 +500,14 @@ def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database)
     """The token of the run says so, as after a signal."""
     if database.here.kind in ("postgres", "clickhouse"):
         pytest.skip("its driver looks for a signal itself, and waits in Python")
+    mark = uuid.uuid4().hex
     get_token().reset()
     stop = threading.Timer(1, get_token().request)
     stop.start()
     before = time.monotonic()
     try:
         with pytest.raises(RunCancelledBySignal):
-            database.run(database.here.slow, timeout=40)
+            database.run(f"{database.here.slow} /* {mark} */", timeout=40)
         assert time.monotonic() - before < 10
     finally:
         stop.join()
@@ -514,9 +515,9 @@ def test_a_run_that_is_stopped_doesnt_wait_for_its_statement(database: Database)
     if database.here.kind == "mysql":
         left = "SELECT COUNT(*) AS n FROM information_schema.processlist WHERE info LIKE %(q)s AND id <> CONNECTION_ID()"
         deadline = time.monotonic() + 10
-        while database.ask(left, q="%information_schema.columns c%") and time.monotonic() < deadline:
+        while database.ask(left, q=f"%{mark}%") and time.monotonic() < deadline:
             time.sleep(0.2)
-        assert database.ask(left, q="%information_schema.columns c%") == 0, "it runs on there"
+        assert database.ask(left, q=f"%{mark}%") == 0, "it runs on there"
 
 
 def test_a_write_of_mysql_has_the_limit_of_the_step_too(database: Database, table: str) -> None:
