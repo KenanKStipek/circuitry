@@ -36,8 +36,8 @@ import json
 import os
 import shlex
 import tempfile
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from itertools import chain
 from pathlib import Path
@@ -482,47 +482,85 @@ def ref_child_requirements(
     (``core.use`` around its own capability-gate call) rather than trusting
     this pre-scan's verdict unconditionally.
     """
+    children = iter_use_children(
+        orch, root_path=root_path, runtime=runtime, into_entries=False, file_cache=file_cache
+    )
+    found = (
+        requirement_of(child.named, runtime=runtime, file_cache=file_cache)
+        for child in children
+        if child.is_entry and child.named is not None
+    )
+    return [child for child in found if child is not None]
+
+
+def requirement_of(
+    path: Path, *, runtime: dict[str, Any] | None, file_cache: dict[Path, bytes] | None = None
+) -> RefChildRequirement | None:
+    """What the library entry at *path* needs."""
     from .orchestration_loader import load_orchestration_file
 
-    out: list[RefChildRequirement] = []
-    for child in iter_use_children(
-        orch, root_path=root_path, runtime=runtime, into_entries=False, file_cache=file_cache
-    ):
-        if not child.is_entry or child.named is None:
-            continue
-        path = child.named
-        try:
-            entry = load_orchestration_file(path, file_cache=file_cache)
-        except Exception:
-            # Unreadable or malformed -- the run's own load of this same
-            # child (`UseRuntime._load_child_orch`) reports it properly,
-            # respecting that child's own `on_error`/`validate:`; this
-            # static pre-scan just has nothing to add from it.
-            continue
-        approval = _approval_now(path, entry, runtime=runtime, file_cache=file_cache)
-        out.append(
-            RefChildRequirement(
-                label=str(path),
-                path=path,
-                digest=approval.digest if approval is not None else None,
-                required=required_capabilities(
-                    entry,
-                    root_path=path,
-                    runtime=runtime,
-                    of_library=True,
-                    file_cache=file_cache,
-                ),
-            )
-        )
-    return out
+    try:
+        entry = load_orchestration_file(path, file_cache=file_cache)
+    except Exception:
+        # Unreadable or malformed -- the run's own load of this same
+        # child (`UseRuntime._load_child_orch`) reports it properly,
+        # respecting that child's own `on_error`/`validate:`; this
+        # static pre-scan just has nothing to add from it.
+        return None
+    approval = _approval_now(path, entry, runtime=runtime, file_cache=file_cache)
+    return RefChildRequirement(
+        label=str(path),
+        path=path,
+        digest=approval.digest if approval is not None else None,
+        required=required_capabilities(
+            entry, root_path=path, runtime=runtime, of_library=True, file_cache=file_cache
+        ),
+    )
 
 
-def refusal_message(label: str, missing: frozenset[str]) -> str:
+@dataclass(frozen=True)
+class EarlierRun:
+    """A run that was put aside, as far as the one that goes on with it has to know what
+    its ``--allow-capabilities`` gave."""
+
+    capabilities: frozenset[str]
+    #: The documents that were asked about then (:func:`_noted`), as they were.
+    documents: Mapping[str, str]
+    #: Library entries that it had begun, and that have changed since. Only a template can
+    #: name one, and nothing else finds it before the run gets there.
+    changed: Collection[Path]
+    #: What goes on with it.
+    command: str
+
+    def gave(self, noted: tuple[str, str] | None) -> frozenset[str]:
+        """What it gave to the document that is *noted* so now."""
+        is_the_same = noted is not None and self.documents.get(noted[0]) == noted[1]
+        return self.capabilities if is_the_same else frozenset()
+
+
+def _noted(path: Path, digest: str | None) -> tuple[str, str] | None:
+    """How a run that is put aside says which document was asked about. One of Circuitry's
+    own library is called the same by both engines, and is a part of the program."""
+    if is_bundled(path):
+        return _bundled(document_path(path)), ""
+    return None if digest is None else (str(path), digest)
+
+
+def refusal_message(
+    label: str,
+    missing: frozenset[str],
+    *,
+    given: frozenset[str] = frozenset(),
+    goes_on: str | None = None,
+) -> str:
+    """*goes_on* is what goes on with a run that was put aside, which was *given* something
+    just now that it still needs."""
     names = ", ".join(sorted(missing))
+    option = f"--allow-capabilities {','.join(sorted(missing | given))}"
     return (
         f"'{label}' needs capabilities nobody has consented to: {names}. "
         f"Run `cof trust {shlex.quote(label)}` to review and approve it, or "
-        f"pass `--allow-capabilities {','.join(sorted(missing))}` for a scripted/CI run."
+        + (f"pass `{option}` for a scripted/CI run." if goes_on is None else f"go on with `{goes_on} {option}`.")
     )
 
 
@@ -535,11 +573,13 @@ def resolve_consent(
     allow_capabilities: frozenset[str] | None,
     prompt: ConsentPrompt | None,
     also_for: Iterable[str] = (),
+    earlier: EarlierRun | None = None,
 ) -> frozenset[str]:
     """Ensure *required* is consented for *digest*, prompting or raising as
     needed, and return the capability set now on record for it (at least
     *required*). A yes is recorded for *also_for* too. Without a *digest* there
-    is nothing to record one under, and nobody is asked.
+    is nothing to record one under, and nobody is asked. What an *earlier* run was given
+    counts as long as the document is the same.
 
     Raises :class:`DocumentConsentError` when *required* is not already
     consented, not covered by *allow_capabilities*, and either no *prompt*
@@ -549,12 +589,15 @@ def resolve_consent(
     if digest is not None:
         consented = consented_capabilities(digest, store_path=store_path)
     consented = consented or frozenset()
-    allowed_override = allow_capabilities or frozenset()
+    given_now = allowed_override = allow_capabilities or frozenset()
+    if earlier is not None:
+        allowed_override |= earlier.gave(_noted(Path(label), digest))
     missing = required - consented - allowed_override
     if not missing:
         return consented | allowed_override
     if prompt is None or digest is None:
-        raise DocumentConsentError(refusal_message(label, missing))
+        goes_on = earlier.command if earlier is not None else None
+        raise DocumentConsentError(refusal_message(label, missing, given=given_now, goes_on=goes_on))
     if not prompt(label, required):
         raise DocumentConsentError(
             f"Not consented: '{label}' was not approved to use "
@@ -584,6 +627,10 @@ class Granted:
     ceiling: frozenset[str] | None
     #: The files it uses, as approved (:attr:`Approval.files`).
     files: dict[str, str]
+    #: What ``--allow-capabilities`` gives to any other document, now or to the earlier run.
+    allowed: frozenset[str] = frozenset()
+    #: The documents that were asked about, for a run that goes on with this one.
+    documents: dict[str, str] = field(default_factory=dict)
 
 
 def enforce_consent(
@@ -596,6 +643,7 @@ def enforce_consent(
     allow_capabilities: frozenset[str] | None,
     prompt: ConsentPrompt | None,
     file_cache: dict[Path, bytes] | None = None,
+    earlier: EarlierRun | None = None,
 ) -> Granted:
     """The capability consent gate for one run, called once before it starts.
 
@@ -619,12 +667,16 @@ def enforce_consent(
     that dispatch rather than reusing this one, re-checking consent there
     too.
 
+    *earlier* is the run that this one goes on with after a restart.
+
     Returns what to install for this run (:func:`circuitry.capability_gate.
     install_capability_ceiling`): the whole-document consent when
     *gate_whole_document*, else no ceiling (unrestricted at top level — a
     path-run document's own effects are never gated, per #284).
     """
+    allowed = allow_capabilities or frozenset()
     if gate_whole_document and not isinstance(orchestration_path, DocumentText):
+        approval = None
         required = required_capabilities(
             orch,
             root_path=orchestration_path,
@@ -632,10 +684,15 @@ def enforce_consent(
             of_library=True,
             file_cache=file_cache,
         )
-        if required:
+        if required or allowed or earlier is not None:
             approval = _approval_now(
                 orchestration_path, orch, runtime=runtime, file_cache=file_cache
             )
+        noted = _noted(orchestration_path, approval.as_root if approval is not None else None)
+        documents = dict([noted]) if noted is not None else {}
+        if earlier is not None:
+            allowed |= earlier.gave(noted)
+        if required:
             ceiling = resolve_consent(
                 str(orchestration_path),
                 approval.as_root if approval is not None else None,
@@ -644,16 +701,26 @@ def enforce_consent(
                 allow_capabilities=allow_capabilities,
                 prompt=prompt,
                 also_for=[approval.digest] if approval is not None else [],
+                earlier=earlier,
             )
             files = approval.files if approval is not None else {}
-            return Granted(ceiling=ceiling, files=files)
-        return Granted(ceiling=allow_capabilities or frozenset(), files={})
+            return Granted(ceiling=ceiling, files=files, allowed=allowed, documents=documents)
+        return Granted(ceiling=allowed, files={}, allowed=allowed, documents=documents)
 
-    for child in ref_child_requirements(
+    children = ref_child_requirements(
         orch, root_path=orchestration_path, runtime=runtime, file_cache=file_cache
-    ):
+    )
+    documents = {}
+    if earlier is not None:
+        known = {document_path(child.path) for child in children}
+        begun = [path for path in earlier.changed if document_path(path) not in known]
+        found = (requirement_of(path, runtime=runtime, file_cache=file_cache) for path in begun)
+        children += [child for child in found if child is not None]
+        allowed |= earlier.capabilities
+    for child in children:
         if not child.required:
             continue
+        documents.update([noted] if (noted := _noted(child.path, child.digest)) else [])
         resolve_consent(
             child.label,
             child.digest,
@@ -661,6 +728,7 @@ def enforce_consent(
             store_path=store_path,
             allow_capabilities=allow_capabilities,
             prompt=prompt,
+            earlier=earlier,
         )
 
-    return Granted(ceiling=None, files={})
+    return Granted(ceiling=None, files={}, allowed=allowed, documents=documents)

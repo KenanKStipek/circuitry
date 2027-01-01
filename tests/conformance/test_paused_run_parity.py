@@ -1075,6 +1075,99 @@ effects:
     runs.dies(run)
 
 
+def _uses_a_library(runs: _Runs, *, is_named_by_a_template: bool = False) -> Path:
+    """`doc.yml` uses an entry that asks and writes. The file of that entry."""
+    library = runs.work / "library"
+    library.mkdir()
+    entry = library / "helper.yml"
+    entry.write_text(f"effects:\n  - {_ASKS}\n  - {_writes('sent', 'sent')}\n")
+    sources = [{"type": "folder", "name": "own", "path": str(library)}]
+    (runs.work / "config.json").write_text(json.dumps({"runtime": {"library": {"sources": sources}}}))
+    plan = "effects: [{type: use, name: helper, ref: helper}]"
+    (runs.work / "doc.yml").write_text(
+        f"effects:\n  - {{type: yield, name: plan, template: '{plan}'}}\n"
+        "  - {type: use, name: part, inline: '{{{prime.plan.value}}}'}\n"
+        if is_named_by_a_template
+        else "effects:\n  - {type: use, name: part, ref: helper}\n"
+    )
+    return entry
+
+
+_GIVES = ("doc.yml", "--config", "config.json", "--allow-capabilities", "ask,shell")
+
+
+@pytest.mark.parametrize("is_named_by_a_template", [False, True])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_what_a_run_was_allowed_counts_when_it_goes_on(
+    runs: _Runs, first: str, second: str, is_named_by_a_template: bool
+) -> None:
+    _uses_a_library(runs, is_named_by_a_template=is_named_by_a_template)
+    run = runs.start(first, *_GIVES)
+    # It can die more than once.
+    for engine in (second, first):
+        runs.asked()
+        runs.dies(run)
+        run = runs.start(engine, "--resume", runs.folder().name)
+    runs.asked()
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == ["sent"]
+
+
+@pytest.mark.parametrize("is_named_by_a_template", [False, True])
+@pytest.mark.parametrize(("first", "second"), _PAIRS)
+def test_a_library_document_that_has_changed_needs_consent_again(
+    runs: _Runs, first: str, second: str, is_named_by_a_template: bool
+) -> None:
+    entry = _uses_a_library(runs, is_named_by_a_template=is_named_by_a_template)
+    run = runs.start(first, *_GIVES)
+    runs.asked()
+    runs.dies(run)
+    entry.write_text(entry.read_text() + "# Another one.\n")
+    run_id = runs.folder().name
+    code, said = runs.end(runs.start(second, "--resume", run_id))
+    assert code == 1
+    allow = f"--resume {run_id[:8]} --allow-capabilities ask,shell"
+    assert f"helper.yml' needs capabilities nobody has consented to: ask, shell. Run `cof trust {entry}`" in said
+    assert f"or go on with `{second} run {allow}`." in said
+    assert runs.folder().name == run_id
+    run = runs.start(second, *allow.split())
+    runs.asked()
+    runs.answer()
+    code, said = runs.end(run)
+    assert code == 0, said
+    assert runs.log() == ["sent"]
+
+
+@pytest.mark.parametrize("engine", ["cof", "electricity"])
+def test_the_list_says_which_document_begins_again(runs: _Runs, engine: str) -> None:
+    (runs.work / "doc.yml").write_text(
+        "effects:\n"
+        "  - {type: use, name: done, path: done.yml}\n"
+        "  - {type: use, name: part, path: part.yml}\n"
+        "  - {type: use, name: later, path: later.yml}\n"
+    )
+    for name in ("done", "later"):
+        (runs.work / f"{name}.yml").write_text(f"effects:\n  - {_writes(name, name)}\n")
+    (runs.work / "part.yml").write_text("effects:\n  - {type: use, name: in, path: asks.yml}\n")
+    (runs.work / "asks.yml").write_text(f"effects:\n  - {_ASKS}\n")
+    run = runs.start(engine, "doc.yml")
+    runs.asked()
+    runs.dies(run)
+    _code, said = runs.answering("--json", cwd=runs.work)
+    assert "begins_again" not in said
+    for name in ("done", "later", "asks"):
+        file = runs.work / f"{name}.yml"
+        file.write_text(file.read_text() + "# Another one.\n")
+    [asked] = json.loads(runs.answering("--json", cwd=runs.work)[1])
+    [again] = asked["begins_again"]
+    assert again.endswith("asks.yml has changed since. It begins again, and asks its questions again.")
+    assert "cannot_go_on" not in asked
+    assert again in runs.answering(cwd=runs.work)[1]
+    assert again in runs.answering(runs.folder().name, "go", "--no-start", cwd=runs.work)[1]
+
+
 @pytest.mark.parametrize("engine", ["cof", "electricity"])
 def test_what_fails_before_the_first_step_leaves_the_run_as_it_was(runs: _Runs, engine: str) -> None:
     (runs.work / "doc.yml").write_text(_PASSES)

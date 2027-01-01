@@ -180,7 +180,12 @@ from .kept_steps import changed_documents, nothing_to_do
 from .library_sources import LibraryRegistry, LibrarySourceError, library_root
 from .live_state import LiveStateMirror
 from .orchestration_loader import ORCHESTRATION_SUFFIXES, load_orchestration_file
-from .paused_run import as_finished, variables_in_run_json
+from .paused_run import (
+    allowed_in_run_json,
+    as_finished,
+    consent_of,
+    variables_in_run_json,
+)
 from .profiles import (
     HOST_KEYS,
     ProfileSettings,
@@ -849,6 +854,7 @@ def run(req: RunRequest) -> RunResult:
             allow_capabilities=req.allow_capabilities,
             prompt=req.capability_prompt,
             file_cache=file_cache,
+            earlier=consent_of(req.goes_on_with, consent_runtime) if req.goes_on_with is not None else None,
         )
 
         if req.profile_name and req.profile_record is not None:
@@ -1038,15 +1044,14 @@ def run(req: RunRequest) -> RunResult:
         install_capability_ceiling(runtime_config, granted.ceiling, granted.files)
         # So a `use: ref:` child only known once a Mustache tag renders
         # (unreachable to the static walk above) still honors this run's
-        # own `--allow-capabilities` when `UseRuntime` re-checks it. Always
+        # own `--allow-capabilities` (and that of the run that it goes on with)
+        # when `UseRuntime` re-checks it. Always
         # overwritten, never left alone, for the same reason as the ceiling
         # above: a stray `_capability_allow` a trusted document's own
         # `runtime:` block happened to carry must never survive into the
         # shared runtime_config and widen what a `use: ref:` child is
         # allowed without the user's own `--allow-capabilities` (#275).
-        runtime_config[CAPABILITY_ALLOW_KEY] = (
-            sorted(req.allow_capabilities) if req.allow_capabilities else []
-        )
+        runtime_config[CAPABILITY_ALLOW_KEY] = sorted(granted.allowed)
         # A run always starts at the top of its own call stack and at
         # decomposition depth 0: the blanket strip above already dropped
         # any user-supplied `_use_call_stack`/`_decomposition_depth`, so
@@ -1653,6 +1658,7 @@ def run(req: RunRequest) -> RunResult:
                     "try_since": started_at if try_since is None else try_since,
                     **({"within": within} if within else {}),
                     **variables_in_run_json(needed_variables),
+                    **allowed_in_run_json(granted.allowed, granted.documents),
                     "arguments": dict(req.arguments or {}),
                 },
                 kept=kept_state,

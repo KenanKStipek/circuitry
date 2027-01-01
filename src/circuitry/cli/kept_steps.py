@@ -1,6 +1,7 @@
 """What a run that goes on with a saved state (``--resume``, ``--from``) says about the
 steps that it keeps: that there was nothing left to do, and that the document of a
-finished ``use`` has changed since. electricity has a port in ``electricity/src/kept_steps.rs``.
+finished ``use`` has changed since; and, before a run goes on after a restart, which
+documents that it had begun have changed. electricity has a port in ``electricity/src/kept_steps.rs``.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from ..core.prompt_files import document_folder
 from .library_sources import cached_library_root, child_confinement_root, library_root
 from .orchestration_loader import load_orchestration_file
 
-__all__ = ["changed_documents", "nothing_to_do"]
+__all__ = ["begun_and_changed", "changed_documents", "nothing_to_do"]
 
 
 def nothing_to_do(root: Any, *, began: str, runs_always: Collection[str]) -> list[str]:
@@ -81,6 +82,35 @@ def changed_documents(
         "so its result is kept. To run it again, start there with --from."
         for document, path in changed.items()
     ]
+
+
+def begun_and_changed(
+    node: Any, runtime: dict[str, Any] | None = None, came_in: Path | None = None, entry: Path | None = None
+) -> Iterator[tuple[Path, Path | None]]:
+    """The document of each ``use`` in *node* that had begun, hasn't ended, and would run
+    another text now, and the library entry that it is or belongs to. What is inside of one
+    begins again with it."""
+    if not isinstance(node, Mapping):
+        return
+    meta = node.get("meta")
+    meta = meta if isinstance(meta, Mapping) else {}
+    if isinstance(document := meta.get("resolved_path"), str) and isinstance(
+        meta.get("orchestration_sha256"), str
+    ):
+        if meta.get("completed_at"):
+            return
+        own = Path(document)
+        cached = cached_library_root(own, runtime=runtime)
+        if entry is None and (meta.get("library_ref") or cached is not None):
+            entry = own
+        if _is_another(meta, runtime, came_in):
+            yield own, entry
+            return
+        came_in = library_root(own, runtime=runtime) if meta.get("library_ref") else came_in or cached
+    others = {"value", "meta", *(("last",) if "completed_passes" in meta else ())}
+    for name, below in node.items():
+        if name not in others:
+            yield from begun_and_changed(below, runtime, came_in, entry)
 
 
 def _kept_uses(
