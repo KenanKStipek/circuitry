@@ -36,8 +36,9 @@ class PostgresPlugin(WithDriverOfTheTool):
         # Without an address, libpq looks at PGHOST, PGUSER and so on by itself.
         address = for_libpq(self.kind, settings["url"] or "")
         if is_old:
+            connection = library.connect(address)
             self.notice = self._of_old_driver()
-            return library.connect(address)
+            return connection
         # psycopg 3 prepares a statement that comes often, for the whole connection, which
         # a pooler such as PgBouncer can give to another client in between. psycopg2 never did.
         return library.connect(address, prepare_threshold=None)

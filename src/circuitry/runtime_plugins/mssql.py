@@ -75,32 +75,35 @@ class MssqlPlugin(WithDriverOfTheTool):
         read = address_in(self.kind, "url", url)
         library, is_old = self._driver()
         if is_old:
-            self.notice = self._of_old_driver()
             driver = _newest(library.drivers()) if read is not None else ""
             if read is not None and not driver:
                 raise RuntimeError("mssql: Microsoft's ODBC driver for SQL Server isn't on this computer.")
-            return library.connect(url if read is None else _for_odbc(read, driver))
+            connection = library.connect(url if read is None else _for_odbc(read, driver))
+            self.notice = self._of_old_driver()
+            return connection
 
         pairs = pairs_of(url if read is None else _for_odbc(read))
         pyodbc, for_pyodbc = self._for_pyodbc(url, read)
         if for_pyodbc and "encrypt" not in pairs and _is_of_old_driver(for_pyodbc):
+            connection = pyodbc.connect(for_pyodbc)
             self.notice = self._of_address(
                 "has no `Encrypt` in it, and the ODBC driver on this computer doesn't encrypt without it, "
                 f"but {self.of_tool.package} does",
                 "Put `Encrypt` into the address, as `yes` or `no`.",
             )
-            return pyodbc.connect(for_pyodbc)
+            return connection
         try:
             return library.connect(connection_text(pairs))
         except library.ConnectionStringParseError:
             # (It is raised before anything is sent.)
+            unknown = f"has a setting in it that {self.of_tool.package} doesn't know"
+            instead = f"Write it like {self.of_tool.schemes[0]}://user:password@host:1433/database."
             if not for_pyodbc:
-                raise
-            self.notice = self._of_address(
-                f"has a setting in it that {self.of_tool.package} doesn't know",
-                f"Write it like {self.of_tool.schemes[0]}://user:password@host:1433/database.",
-            )
-            return pyodbc.connect(for_pyodbc)
+                # Its own words have that setting, which can be a piece of a password with a `;`.
+                raise RuntimeError(f"mssql: the address {unknown}. {instead}") from None
+            connection = pyodbc.connect(for_pyodbc)
+            self.notice = self._of_address(unknown, instead)
+            return connection
 
     def _for_pyodbc(self, url: str, read: Address | None) -> tuple[Any, str]:
         """``pyodbc``, where it is there beside the new driver, and the address for it. The

@@ -212,7 +212,6 @@ def test_the_drivers_from_before_show_no_login_either(
         result = _run(tmp_path, {"record_to": [{"kind": name, "url": address}]})
 
     assert len(failing_drivers) == 1
-    assert len([it for it in result.warnings if "a later version" in it]) == 1
     _is_not_shown(secret, result, caplog, capfd)
 
 

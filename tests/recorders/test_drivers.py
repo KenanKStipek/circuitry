@@ -243,16 +243,35 @@ def test_an_address_that_only_the_old_library_can_read_stays_with_it(libraries: 
     )
 
 
-@pytest.mark.parametrize("url", ["DSN=runs", "mssql://db/runs?a=b"])
-def test_an_address_that_no_library_can_use_has_the_words_of_the_new_one(
+@pytest.mark.parametrize("url", ["DSN=runs", "Server=db;PWD=piece;rest=1", "mssql://db/runs?a=b"])
+def test_an_address_that_no_library_can_use_says_how_to_write_it(
     url: str, libraries: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    libraries["mssql_python"].connect.side_effect = NotReadable("Unknown keyword")
+    """Without the words of the library: they name what it doesn't know, and after a `;` in a
+    password that is the rest of it."""
+    libraries["mssql_python"].connect.side_effect = NotReadable("Unknown keyword 'rest' is not recognized")
     libraries["pyodbc"].drivers.return_value = []
-    if url.startswith("DSN"):
+    if "Server=" in url or "DSN" in url:
         monkeypatch.setitem(sys.modules, "pyodbc", None)
-    with pytest.raises(NotReadable):
+    with pytest.raises(RuntimeError) as failed:
         _mssql(url)
+    assert str(failed.value) == (
+        "mssql: the address has a setting in it that mssql-python doesn't know. "
+        "Write it like mssql://user:password@host:1433/database."
+    )
+    assert failed.value.__suppress_context__
+
+
+@EVERY_KIND
+def test_nothing_is_said_of_a_library_that_has_written_nothing(
+    kind: str, libraries: dict[str, MagicMock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new, old, _ = LIBRARIES[kind]
+    monkeypatch.setitem(sys.modules, new, None)
+    libraries[old].connect.side_effect = OSError("nobody answers")
+    result = _run(tmp_path, [{"kind": kind, "url": URLS[kind]}])
+    assert not all(event["ok"] for event in _events(result))
+    assert "later version" not in "".join(result.warnings)
 
 
 @pytest.mark.parametrize(
