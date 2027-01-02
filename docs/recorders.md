@@ -189,7 +189,7 @@ It needs the library `mysql-connector-python`. It has to have `url`, or `databas
 
 Writes each run, and each of its steps, into the tables of a SQL Server database.
 
-It needs the library `mssql-python`. Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run.
+It needs the library `mssql-python`. Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run. On a small Linux, such as a container, `mssql-python` needs three packages of the system: `libltdl7`, `libkrb5-3` and `libgssapi-krb5-2`, as Debian and Ubuntu call them.
 
 ```json
 {"runtime": {"record_to": [{"kind": "mssql", "url": {"secret": "mssql_url"}}]}}

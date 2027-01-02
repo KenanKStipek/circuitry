@@ -360,7 +360,7 @@
       "libraries": [
         "mssql-python"
       ],
-      "setup": "Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run.",
+      "setup": "Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run. On a small Linux, such as a container, `mssql-python` needs three packages of the system: `libltdl7`, `libkrb5-3` and `libgssapi-krb5-2`, as Debian and Ubuntu call them.",
       "settings": [
         {
           "name": "url",
