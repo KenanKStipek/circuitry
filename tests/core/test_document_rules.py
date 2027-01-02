@@ -128,3 +128,20 @@ def test_check_has_the_place_and_the_fix(tmp_path: Path) -> None:
     assert problem["code"] == "unknown-step"
     assert problem["span"]["start"]["line"] == 3
     assert problem["fix"]["text"] == "pay"
+
+
+def test_a_mistake_in_the_proof_stops_no_document(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(*_: Any, **__: Any) -> Any:
+        raise TypeError("no such thing")
+
+    path = tmp_path / "doc.yml"
+    path.write_text("effects:\n  - {name: pay, type: yield, template: paid}\nrules:\n  - {step: pay, at_most: 1}\n")
+    assert validate(path)["rules"][0]["result"] == "holds"
+    monkeypatch.setattr("circuitry.rules.proof.prove", fails)
+    found = validate(path)
+    assert found["ok"] and [rule["result"] for rule in found["rules"]] == ["undecided"]
+    (warning,) = [each for each in found["warnings"] if "proven" in each]
+    assert warning.endswith(
+        "this rule can't be proven: pay runs at most once (the check itself has failed, "
+        "which is no mistake of yours: TypeError: no such thing)"
+    )

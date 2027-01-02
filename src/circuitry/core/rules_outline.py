@@ -60,7 +60,7 @@ from .yield_effect import YieldDefinition
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
 
-__all__ = ["document_outline"]
+__all__ = ["document_outline", "rule_of"]
 
 #: A pass of a named loop, the document that a ``use`` runs, its inputs, what a loop goes
 #: through, and the ``meta`` of a step, in the path of a cell.
@@ -1767,8 +1767,9 @@ def _filled(value: Any, schema: Any) -> Any:
     return made
 
 
-def _plain(schema: Mapping[str, Any]) -> Any:
+def _plain(schema: Any) -> Any:
     """Something that *schema* allows, most likely."""
+    schema = _as_keys(schema) or {}
     enum = schema.get("enum")
     return enum[0] if enum else _PLAIN.get(str(schema.get("type")), "a text")
 
@@ -2013,9 +2014,7 @@ def _outline(
 
         return says
 
-    for rule in rules:
-        keys = ("only_after", "when", "at_most", "always_after")
-        made.append(Rule(rule["step"], **{key: rule[key] for key in keys if key in rule}))
+    made += map(rule_of, rules)
     names = region_effect_names(root.effects) | region_effect_names(root.finally_effects)
     place = _Place(
         frames=((names, ()),), folder=folder, came_in=came_in,
@@ -2050,6 +2049,12 @@ def _outline(
         else r
         for r in made
     ], builder
+
+
+def rule_of(written: Mapping[str, Any]) -> Rule:
+    """An entry of ``rules:``."""
+    keys = ("only_after", "when", "at_most", "always_after")
+    return Rule(written["step"], **{key: written[key] for key in keys if key in written})
 
 
 def document_outline(

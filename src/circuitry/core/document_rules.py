@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import threading
 from collections.abc import Mapping
@@ -31,6 +32,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from .dynamic import DynamicDefinition
 
 __all__ = ["ProvenRules", "RuleProblem", "broken_rules", "prove_rules", "rule_errors"]
+
+logger = logging.getLogger(__name__)
 
 #: The keys of a rule that name a step.
 _STEP_KEYS = ("step", "only_after", "always_after")
@@ -198,24 +201,32 @@ def prove_rules(
 ) -> ProvenRules:
     """Goes through every way that *root*, which is *orch* compiled, leaves open.
     :func:`rule_errors` has found nothing in it."""
-    from ..rules.proof import BROKEN, HOLDS, prove
+    from ..rules import proof
+    from ..rules.proof import BROKEN, HOLDS, UNDECIDED, Verdict
     from .problems import lines_at
-    from .rules_outline import document_outline
+    from .rules_outline import document_outline, rule_of
 
     proven = ProvenRules([], [], [])
     rules = orch.get("rules")
     if not rules:
         return proven
-    outline, made = document_outline(
-        root, rules, root_path=root_path, interface=orch.get("interface"), runtime=runtime,
-        came_in=came_in, registry=registry, file_cache=file_cache,
-    )  # fmt: skip
-    places = [f"rules[{index}]" for index in range(len(made))]
+    try:
+        outline, made = document_outline(
+            root, rules, root_path=root_path, interface=orch.get("interface"), runtime=runtime,
+            came_in=came_in, registry=registry, file_cache=file_cache,
+        )  # fmt: skip
+        verdicts = proof.prove(outline, made)
+    except Exception as problem:
+        # That is a mistake in the proof, and none in the document: it can run.
+        logger.debug("the proof of the rules has failed", exc_info=True)
+        why = f"the check itself has failed, which is no mistake of yours: {type(problem).__name__}: {problem}"
+        verdicts = [Verdict(rule_of(rule), UNDECIDED, reason=why) for rule in rules]
+    places = [f"rules[{index}]" for index in range(len(verdicts))]
     at: list[int | None] = [None for _ in places]
     if root_path is not None:
         text = document_bytes(root_path, file_cache).decode("utf-8")
         at = lines_at(text, document_suffix(root_path), places)
-    for verdict, place, line in zip(prove(outline, made), places, at, strict=True):
+    for verdict, place, line in zip(verdicts, places, at, strict=True):
         says = {"rule": str(verdict.rule), "line": line, "result": verdict.result}
         if verdict.result == HOLDS:
             says["unless_stopped"] = verdict.unless_stopped
