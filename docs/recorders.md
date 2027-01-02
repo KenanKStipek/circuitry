@@ -49,7 +49,7 @@ To have that for all your runs, put `record_to` into your own config, `~/.config
 }
 ```
 
-- **Where a value comes from.** What stands in the entry counts first. If it isn't there, the environment variable counts, and then the default.
+- **Where a value comes from.** What stands in the entry counts first. If it isn't there, the environment variable counts, and then the default. Where an address in the entry has a login, such as `https://user:password@host:9200`, the variables with a user, a password or a key don't count: they are for another server.
 - **Passwords and keys.** Any setting can be `{"secret": "<name>"}`, with the secret defined under [`runtime.secrets`](orchestration-reference.md#secrets-in-http-headers-and-a-subprocess-tools-env). An address with a password in plain text works, with a warning. No message, no log and no state of a run has the password in it. In an address, `@` in a password is written as `%40`, and `/` as `%2F`.
 - **Who may set it.** Your config, and a document that you run by its path. Its list is in place of the one in the config, and `cof` says so: `Applied host settings from my.yml: runtime.record_to`. An empty list, `record_to: []`, records nothing. In any other document, such as one from a library, it is ignored with a warning.
 - **A config that came with a project** counts only after `cof trust`, which shows each recorder and where it writes.

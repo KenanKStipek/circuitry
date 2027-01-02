@@ -26,6 +26,7 @@ use crate::profile::ProfileSettings;
 use crate::prompt_sent::prompt_sent_errors;
 use crate::run_limits::{RunLimits, resolve_run_limits};
 use crate::util::get;
+use electricity_bytecode::recorder_name;
 use electricity_value::{Dict, Value};
 use indexmap::IndexMap;
 use std::collections::HashSet;
@@ -368,8 +369,9 @@ fn split_orchestration_plugins(
         .filter(|plugin| match plugin.as_str() {
             Some(id) if !host_listed.contains(id) => {
                 warnings.push(format!(
-                    "Skipped plugin '{id}' from the orchestration: it is not listed in \
-                     config.json 'plugins' or 'enabled_plugins'."
+                    "Skipped plugin '{}' from the orchestration: it is not listed in \
+                     config.json 'plugins' or 'enabled_plugins'.",
+                    recorder_name(id)
                 ));
                 false
             }
@@ -404,8 +406,14 @@ fn applied_host_settings_notice(
         let path = setting.path_to(depth);
         parts.push(match &setting.value {
             Value::List(plugins) if path == "plugins" => {
-                let plugins = plugins.iter().filter_map(Value::as_str);
+                let plugins = plugins.iter().filter_map(Value::as_str).map(recorder_name);
                 format!("plugins: {}", plugins.collect::<Vec<_>>().join(", "))
+            }
+            // An address in place of a name can have a password in it.
+            _ if matches!(setting.keys.get(1), Some(Value::Str(key)) if key == "record_to" || key == "runtime_plugins")
+                && recorder_name(&path) != path =>
+            {
+                setting.path_to(2)
             }
             _ if ceiling_paths.contains(&path) => format!("{path} (intersected with host pin)"),
             _ => path,
@@ -995,6 +1003,29 @@ mod tests {
              runtime.adapters.mine.adapter, runtime.plugins.mcp.servers, runtime.plugins.git, \
              runtime.secrets.token, plugins: mine"
         );
+        // No password of an address that stands where a recorder's name belongs.
+        let wrong = r#"{"effects": [], "plugins": ["postgresql://u:hunter3@db/a", "mine"],
+            "runtime": {"record_to": {"u:hunter3@db": null}, "runtime_plugins": {"u:hunter3@db": {"a": 1}}}}"#;
+        let wrong = electricity_json::loads(wrong).unwrap();
+        for (is_trusted, said) in [
+            (
+                true,
+                "Applied host settings from doc.yml: runtime.record_to, runtime.runtime_plugins, \
+                 plugins: ?, mine",
+            ),
+            (false, "Skipped plugin '?' from the orchestration"),
+        ] {
+            let options = RunOptions::default();
+            let name = Some("doc.yml");
+            let found =
+                effective_settings_with_profile(&config, &wrong, name, None, options, is_trusted);
+            let warnings = found.unwrap().warnings;
+            assert!(
+                warnings.iter().any(|it| it.starts_with(said)),
+                "{warnings:?}"
+            );
+            assert!(!warnings.concat().contains("hunter3"), "{warnings:?}");
+        }
         // With a list of adapters only the config names another one's target.
         config.enabled_adapters = Some(vec!["openai".to_string()]);
         assert!(!paths(&config).iter().any(|path| path.contains("mine.")));

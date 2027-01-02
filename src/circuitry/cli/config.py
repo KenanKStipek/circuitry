@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from ..recorders.address import as_name
 from .config_trust import (
     TRUST_STATE_LABELS,
     TRUST_STORE_FILENAME,
@@ -118,7 +119,7 @@ def where_a_plugin_is_configured(
     plugin_id: str, cfg: CircuitryConfig, document: Path | None = None
 ) -> str:
     """The files whose ``plugins`` can have named *plugin_id*, for a message."""
-    if plugin_id not in cfg.plugins and document is not None:
+    if plugin_id not in map(as_name, cfg.plugins) and document is not None:
         return str(document)
     return config_files(cfg)
 

@@ -71,6 +71,9 @@ class Setting:
     #: Settings that say the same in another way: where an entry has one of them, the
     #: environment variables of this one don't count.
     or_else: tuple[str, ...] = ()
+    #: The address that can have the same in its login. Where an entry has one with a login,
+    #: the environment variables of this setting don't count: they are for another server.
+    or_login_in: str = ""
 
     @property
     def is_address(self) -> bool:
@@ -138,10 +141,23 @@ _POSTGRES_ADDRESS = "postgresql://user:password@host:5432/database"
 _A_BUCKET_FILE = "Writes the state of each run into a file of its own"
 
 
-def _login(prefix: str, *old_names_of_user: str) -> tuple[Setting, ...]:
+def _login(prefix: str, *old_names_of_user: str, or_in: str = "") -> tuple[Setting, ...]:
+    """*or_in* is the address that can have the login, too."""
     return (
-        Setting("user", "Who logs in.", variables=(f"{prefix}_USER",), old_names=old_names_of_user),
-        Setting("password", "The password.", variables=(f"{prefix}_PASSWORD",), is_secret=True),
+        Setting(
+            "user",
+            "Who logs in.",
+            variables=(f"{prefix}_USER",),
+            old_names=old_names_of_user,
+            or_login_in=or_in,
+        ),
+        Setting(
+            "password",
+            "The password.",
+            variables=(f"{prefix}_PASSWORD",),
+            is_secret=True,
+            or_login_in=or_in,
+        ),
     )
 
 
@@ -387,7 +403,7 @@ _ALL: tuple[RecorderKind, ...] = (
                 example="https://host:6984",
             ),
             Setting("database", "The database.", variables=("COUCHDB_DATABASE",)),
-            *_login("COUCHDB"),
+            *_login("COUCHDB", or_in="host"),
             _EACH_STEP,
         ),
         one_of=(("url",), ("host", "database")),
@@ -425,7 +441,13 @@ _ALL: tuple[RecorderKind, ...] = (
                 schemes=("http", "https"),
                 example="https://user:password@host:9200",
             ),
-            Setting("api_key", "The key.", variables=("ELASTICSEARCH_API_KEY",), is_secret=True),
+            Setting(
+                "api_key",
+                "The key.",
+                variables=("ELASTICSEARCH_API_KEY",),
+                is_secret=True,
+                or_login_in="url",
+            ),
             Setting("index", "The index.", default="circuitry-runs"),
             _EACH_STEP,
         ),
@@ -445,7 +467,7 @@ _ALL: tuple[RecorderKind, ...] = (
                 schemes=("http", "https"),
                 example="https://user:password@host:9200",
             ),
-            *_login("OPENSEARCH"),
+            *_login("OPENSEARCH", or_in="url"),
             Setting("index", "The index.", default="circuitry-runs"),
             _EACH_STEP,
         ),
@@ -803,7 +825,7 @@ _ALL: tuple[RecorderKind, ...] = (
                 schemes=("http", "https"),
                 example="http://host:3100",
             ),
-            *_login("LOKI"),
+            *_login("LOKI", or_in="url"),
             Setting("labels", "More labels for each line.", "mapping"),
         ),
         extra="loki",

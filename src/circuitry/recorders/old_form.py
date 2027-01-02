@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.finding import Finding, RecordersOfToday
+from . import address
 from .kinds import KINDS, RecorderKind, Setting, kind_of_module
-from .record_to import RECORD_TO, RecordTo, is_plain_secret
+from .record_to import RECORD_TO, RecordTo, names_of_plain_secrets, secret_for
 from .settings import as_bool, of_old_form, variable_with
 
 #: What is in every sentence about the old form.
@@ -33,7 +34,7 @@ class _InNewForm:
 def _in_new_form(plugins: Iterable[Any], runtime: Mapping[str, Any]) -> _InNewForm:
     old = runtime.get("runtime_plugins")
     old = old if isinstance(old, Mapping) else {}
-    left = {str(name) for name in old} - {kind.name_in_old_form for kind in KINDS.values()}
+    left = {address.as_name(str(name)) for name in old} - {kind.name_in_old_form for kind in KINDS.values()}
     entries: list[Any] = []
     secrets: dict[str, Any] = {}
     overruled = []
@@ -47,14 +48,20 @@ def _in_new_form(plugins: Iterable[Any], runtime: Mapping[str, Any]) -> _InNewFo
         for name, value in of_old_form(kind, runtime).items():
             setting = kind.setting(name)
             assert setting is not None
-            if is_plain_secret(setting, value):
-                secret = f"{kind.name}_{name}"
-                secrets[secret] = {"env": (setting.variables or (secret.upper(),))[0]}
+            settings[name] = _typed(setting, value)
+            is_login = setting.is_address and isinstance(value, str) and address.may_have_secret(value)
+            inside = names_of_plain_secrets(setting, value)
+            if is_login or inside == [""]:
+                secret, variable = secret_for(kind, setting)
+                secrets[secret] = {"env": variable}
                 settings[name] = {"secret": secret}
             else:
-                settings[name] = _typed(setting, value)
-            if (variable := variable_with(setting)) is not None:
-                overruled.append((variable, name))
+                for one in inside:
+                    secret, variable = secret_for(kind, setting, one)
+                    secrets[secret] = {"env": variable}
+                    settings[name][one] = {"secret": secret}
+            if (overrules := variable_with(setting)) is not None:
+                overruled.append((overrules, name))
         has_settings = has_settings or bool(settings)
         entries.append({"kind": kind.name, **settings} if settings else kind.name)
     return _InNewForm(tuple(entries), secrets, tuple(overruled), tuple(sorted(left)), has_settings)
@@ -87,7 +94,8 @@ def old_form_warning(
     own, and then there is a fix where it changes nothing else."""
     there = record_to or RecordTo()
     named = {entry.module for entry in there.entries}
-    new = [it for it in plugins if isinstance(it, str) and _module(it) not in named]
+    # (That there is no recorder with an address for a name is said where it is loaded.)
+    new = [it for it in plugins if isinstance(it, str) and _module(it) not in named and not address.is_no_name(it)]
     if not new:
         return None
     form = _in_new_form(new, runtime or {})

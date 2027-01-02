@@ -166,6 +166,7 @@ def test_the_list_enabled_plugins_counts(tmp_path: Path) -> None:
         ("sqlitee", "there is no recorder 'sqlitee'. Did you mean 'sqlite'?", None, Replace("sqlite")),
         ("jsonl-file", "there is no recorder 'jsonl-file'. Did you mean 'jsonl'?", None, Replace("jsonl")),
         ({"kind": "my.module"}, "there is no recorder 'my.module'. For one of your own, write {module: my.module}.", None, None),
+        ("sqlight", "there is no recorder 'sqlight'. Did you mean 'sqlite'?", None, None),
         ("zzz", f"there is no recorder 'zzz'. There are: {', '.join(KINDS)}.", None, None),
         ({"path": "a.db"}, "it has no `kind`, such as sqlite.", None, None),
         (5, "it has to be a kind, such as jsonl, or a mapping with `kind` and its settings.", None, None),
@@ -199,7 +200,7 @@ def test_what_is_only_once() -> None:
         "runtime.record_to[1]: sentry can be there only once: Sentry's library has one address for the whole program."
     )
     assert read_record_to({"record_to": "jsonl"}).errors == (
-        "runtime.record_to: it has to be a list, such as [jsonl].",
+        "runtime.record_to: it has to be a list, such as [\"jsonl\"].",
     )
     assert read_record_to({"record_to": None}).errors == ()
 

@@ -15,7 +15,7 @@ import pytest
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.config_trust import flatten_settings, host_sensitive_reason
 from circuitry.cli.redaction import redact
-from circuitry.cli.runtime_shim import RunRequest, RunResult, run
+from circuitry.cli.runtime_shim import RunRequest, RunResult, run, validate
 from circuitry.recorders.address import (
     Address,
     has_password,
@@ -246,6 +246,134 @@ def test_what_others_see_of_the_settings() -> None:
         assert reason.startswith("recorder: where each run is written down or sent")
 
 
+@pytest.mark.parametrize("at", ["old form", "module"])
+def test_a_recorder_of_your_own_has_its_secrets_hidden_by_their_names(at: str) -> None:
+    own = {
+        "passphrase": "hunter3",
+        "credentials": ["hunter3"],
+        "password": 73313,
+        "headers": {"Authorization": "Basic hunter3", "Cookie": "a=hunter3", "Accept": "text/plain"},
+        "login": {"secret": "hunter3", "user": "me"},
+        "proxy": "hunter3@proxy:3128",
+        "to": "nats://hunter3@host",
+        "ssl.key.pem": "hunter3",
+        "level": 3,
+    }
+    settings: dict[str, Any] = (
+        {"runtime_plugins": {"mine": {**own, "key": {"secret": "hunter3"}}}}
+        if at == "old form"
+        else {"record_to": [{"module": "my.recorder", **own, "key": {"secret": "its_name"}}]}
+    )
+    shown = redact(settings)
+    for text in [json.dumps(shown), json.dumps(flatten_settings({"runtime": settings})) if at == "module" else ""]:
+        assert "hunter3" not in text
+        assert "73313" not in text
+    mine = shown["runtime_plugins"]["mine"] if at == "old form" else shown["record_to"][0]
+    assert mine["headers"]["Accept"] == "text/plain"
+    assert mine["login"]["user"] == "me"
+    assert mine["level"] == 3
+    assert redact({"runtime_plugins": {"monkey": {"a": 1}}}) == {"runtime_plugins": {"monkey": {"a": 1}}}
+    # Only `record_to` fills in a secret for a recorder of somebody's own.
+    assert mine["key"] == ("***REDACTED***" if at == "old form" else {"secret": "its_name"})
+
+
+@pytest.mark.parametrize("given", [73313, {"secret": "its_name", "value": "hunter3"}, ["hunter3"]])
+def test_a_secret_of_the_wrong_sort_is_hidden_too(given: Any) -> None:
+    for settings in (
+        {"record_to": [{"kind": "mysql", "password": given}]},
+        {"runtime_plugins": {"mysql": {"password": given}}},
+    ):
+        assert "***REDACTED***" in json.dumps(redact(settings))
+        assert "hunter3" not in json.dumps(redact(settings))
+        assert "73313" not in json.dumps(redact(settings))
+
+
+@pytest.mark.parametrize("key", ["", "kind", "module"])
+@pytest.mark.parametrize(
+    ("address", "meant"),
+    [
+        ("postgresql://u:hunter3@db/runs", "postgres"),
+        ("redis://:hunter3@host:6379", "redis"),
+        ("nats://hunt/hunter3@host", "nats"),
+        ("https://u:hunter3@host", "postgres"),
+        ("u:hunter3@db/runs", "postgres"),
+        ("Server=db;PWD=hunter3", "postgres"),
+        ("hunter3a1b2c3d4e5f60718", "postgres"),
+    ],
+)
+def test_an_address_in_place_of_the_kind_is_not_repeated(
+    address: str, meant: str, key: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    if key == "module" and "@" not in address and "=" not in address:
+        pytest.skip("a module can have a long name")
+    runtime = {"record_to": [{key: address} if key else address]}
+    (error,) = read_record_to(runtime).errors
+    assert error.endswith(
+        "this is an address, a key or a setting, where the name of a recorder has to be. Write the kind, and "
+        f"its settings beside it, such as {{kind: {meant}, url: ...}}."
+    )
+    result = _run(tmp_path, runtime)
+    assert not result.ok
+    seen = [error, result.error, *result.warnings, caplog.text, result.state, redact(runtime)]
+    assert "hunter3" not in json.dumps([*seen, flatten_settings({"runtime": runtime})], default=str)
+
+
+PLACES: dict[str, dict[str, Any]] = {
+    "a setting": {"runtime": {"record_to": [{"kind": "postgres", "{0}": None}]}},
+    "a setting of a module": {"runtime": {"record_to": [{"module": "json:loads", "{0}": None}]}},
+    "a setting in a setting": {
+        "runtime": {"record_to": [{"kind": "loki", "url": "http://h", "labels": {"{0}": None}}]}
+    },
+    "no list": {"runtime": {"record_to": "{0}"}},
+    "a mapping": {"runtime": {"record_to": {"{0}": None}}},
+    "the address of a mapping": {"runtime": {"record_to": {"kind": "postgres", "url": "{0}"}}},
+    "plugins": {"plugins": ["{0}"]},
+    "plugins that may not": {"plugins": ["{0}", KINDS["sqlite"].module], "enabled_plugins": ["jsonl", "{0}x"]},
+    "runtime_plugins": {"plugins": ["json"], "runtime": {"runtime_plugins": {"{0}": {"a": 1}}}},
+    "the settings of one": {
+        "plugins": [KINDS["postgres"].module], "runtime": {"runtime_plugins": {"postgres": "{0}"}}
+    },
+    "a setting of the old form": {
+        "plugins": [KINDS["postgres"].module], "runtime": {"runtime_plugins": {"postgres": {"{0}": "a"}}}
+    },
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("where", ["config", "document", "document that may not"])
+@pytest.mark.parametrize("address", ["postgresql://u:hunter3@db/runs", "nats://hunter3@host", "Server=db;PWD=hunter3"])
+@pytest.mark.parametrize("place", PLACES)
+def test_an_address_in_any_other_place_is_not_repeated(
+    place: str,
+    address: str,
+    where: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    for variable in ("DATABASE_URL", "CIRCUITRY_POSTGRES_DSN"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("PGHOST", str(tmp_path))
+    monkeypatch.chdir(tmp_path)  # Where `sqlite` writes without a `path`.
+    settings = json.loads(json.dumps(PLACES[place]).replace("{0}", address))
+    document = tmp_path / "doc.yml"
+    own = where != "config"
+    document.write_text((json.dumps(settings)[:-1] + ', "effects": []}') if own else DOCUMENT, encoding="utf-8")
+    config = CircuitryConfig.from_dict({} if own else settings)
+    request = RunRequest(
+        orchestration_path=document, state_path=None, out_path=None, dry_run=False, validate_only=False,
+        verbose=False, config=config, skip_preflight=True, trust_document=where == "document",
+    )  # fmt: skip
+    with caplog.at_level(logging.DEBUG):
+        result = run(request)
+        checked = validate(document, config=config, trust_document=where == "document")
+    out = capfd.readouterr()
+    runtime = {"runtime": settings.get("runtime", {})}
+    seen = [result.error, result.warnings, result.state, checked, caplog.text, out.out, out.err, flatten_settings(runtime)]
+    for at, text in enumerate(seen):
+        assert "hunter3" not in json.dumps(text, default=str), at
+
+
 @pytest.mark.parametrize(
     ("address", "shown"),
     [
@@ -253,6 +381,7 @@ def test_what_others_see_of_the_settings() -> None:
         ("http://h:8123/db", "http://h:8123/db"),
         ("host=db user=u password='a b'", "***"),
         ("localhost:11211", "localhost:11211"),
+        ("https://h/?a=b&sig=hunter3", "***"),
     ],
 )
 def test_an_address_without_its_login(address: str, shown: str) -> None:

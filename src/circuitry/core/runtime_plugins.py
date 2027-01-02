@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..preflight import CheckResult
+from ..recorders.address import as_name, is_no_name
 from ..recorders.kinds import is_enabled
 
 logger = logging.getLogger(__name__)
@@ -122,7 +123,7 @@ def load_plugins(
     ``None`` is default-open.
     """
     results: list[PluginLoadResult] = []
-    for plugin_id in plugin_ids:
+    for plugin_id in map(as_name, plugin_ids):
         if not is_enabled(plugin_id, allowed):
             results.append(
                 PluginLoadResult(
@@ -130,7 +131,7 @@ def load_plugins(
                     plugin=None,
                     error=(
                         f"plugin '{plugin_id}' not in enabled_plugins "
-                        f"allowlist (enabled: {allowed})"
+                        f"allowlist (enabled: {[as_name(str(it)) for it in allowed or []]})"
                     ),
                     is_enabled=False,
                 )
@@ -246,6 +247,8 @@ def load_one_plugin(plugin_id: str) -> RuntimePlugin:
     plugin_id = plugin_id.strip()
     if not plugin_id:
         raise PluginNameError("Plugin identifier cannot be empty")
+    if is_no_name(plugin_id) or plugin_id == "?":
+        raise PluginNameError("An address or a setting stands where the name of a recorder has to be.")
 
     module_name, _, attr_name = plugin_id.partition(":")
     try:

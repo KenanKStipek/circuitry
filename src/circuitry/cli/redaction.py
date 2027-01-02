@@ -12,12 +12,15 @@ credentials via environment variables, never `-e`.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from .. import http_conventions
-from ..recorders import shown as recorders
+from ..recorders import address
+from ..recorders.kinds import KINDS, RecorderKind, kind_called, kind_of_module
+from ..recorders.settings import is_given
+from ..secrets import is_secret_ref
 
 REDACTED = "***REDACTED***"
 
@@ -139,14 +142,90 @@ def _redact_adapter_env(adapters: Any) -> Any:
     return out
 
 
-def _redact_strings(value: Any) -> Any:
-    """The settings of recorders, whose own table has already said what is secret: only
-    what looks like a key or a login wherever it stands."""
-    if isinstance(value, dict):
-        return {key: _redact_strings(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_redact_strings(item) for item in value]
-    return _redact_string(value) if isinstance(value, str) else value
+def redact_record_to(wanted: Any) -> Any:
+    """``runtime.record_to`` as anybody may see it, also where it is no list yet."""
+    return [redact_recorder(entry) for entry in wanted] if isinstance(wanted, list) else redact_recorder(wanted)
+
+
+def redact_recorder(entry: Any) -> Any:
+    """One entry of ``runtime.record_to`` as anybody may see it: in the state of a run, in a
+    question, on a screen. A ``{secret: <name>}`` only names one, and stays."""
+    if isinstance(entry, str):
+        return _redact_recorder_name(entry, is_kind=True)
+    if not isinstance(entry, Mapping):
+        return redact(entry)
+    kind, module = entry.get("kind"), entry.get("module")
+    known = kind_called(kind) if isinstance(kind, str) else None
+    if known is None and isinstance(module, str):
+        known = kind_of_module(module)
+    return {
+        _redact_recorder_name(name): _redact_recorder_name(value, is_kind=name == "kind")
+        if name in ("kind", "module")
+        else _redact_recorder_setting(known, str(name), value)
+        for name, value in entry.items()
+    }
+
+
+def _redact_recorder_name(name: Any, *, is_kind: bool = False) -> Any:
+    """An address that somebody wrote where a name belongs can have a password in it. No kind
+    is as long as a key, but a module can be."""
+    if not isinstance(name, str):
+        return redact(name)
+    if is_kind and address.looks_like_a_key(name):
+        return REDACTED
+    return address.without_login(name, REDACTED) if address.is_no_name(name) else name
+
+
+def redact_old_recorders(plugins: dict[Any, Any]) -> dict[Any, Any]:
+    """``runtime.runtime_plugins``, whose keys are the names of recorders."""
+    by_name = {kind.name_in_old_form: kind for kind in KINDS.values()}
+    out: dict[Any, Any] = {}
+    for plugin, settings in plugins.items():
+        known = by_name.get(plugin)
+        if known is not None and isinstance(settings, dict):
+            out[plugin] = {
+                _redact_recorder_name(name): _redact_recorder_setting(known, str(name), value)
+                for name, value in settings.items()
+            }
+        else:
+            # One of somebody's own gets a `{secret: ...}` as it is, so that names nothing.
+            is_name = isinstance(settings, Mapping) and not _is_sensitive_key(str(plugin))
+            out[_redact_recorder_name(plugin)] = _redact_own_setting(
+                "" if is_name else str(plugin), settings, has_refs=False
+            )
+    return out
+
+
+def _redact_recorder_setting(kind: RecorderKind | None, name: str, value: Any) -> Any:
+    """By the table of the recorders, and a setting that it doesn't have by its name."""
+    setting = kind.setting(name) if kind is not None else None
+    if setting is None or setting.value == "mapping":
+        return _redact_own_setting(name, value, has_refs=True)
+    if is_secret_ref(value) or not is_given(value):
+        return value
+    if not setting.is_secret:
+        return redact(value)
+    if setting.is_address and isinstance(value, str) and not _is_token_shaped(value):
+        return address.without_login(value, REDACTED)
+    return REDACTED
+
+
+def _redact_own_setting(name: str, value: Any, *, has_refs: bool) -> Any:
+    if (has_refs and is_secret_ref(value)) or not is_given(value):
+        return value
+    if _is_sensitive_key(name) or address.is_secret_name(name):
+        return REDACTED
+    if isinstance(value, Mapping):
+        return {
+            _redact_recorder_name(key): _redact_own_setting(str(key), item, has_refs=has_refs)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_own_setting(name, item, has_refs=has_refs) for item in value]
+    shown = redact({name: value})[name]
+    if shown == value and isinstance(value, str) and address.has_password(value):
+        return address.without_login(value, REDACTED)
+    return shown
 
 
 def redact(value: Any) -> Any:
@@ -161,7 +240,8 @@ def redact(value: Any) -> Any:
       ``_proxy``, at any depth) gets the URL rule
       (:func:`http_conventions.redact_url`), regardless of its shape.
     - What ``record_to`` and ``runtime_plugins`` say of recorders goes by the
-      recorders' own table (``recorders.shown``).
+      recorders' own table (``recorders.kinds``), and a setting that it doesn't have
+      by its name, as everywhere else.
     - Any other string value is redacted when it looks like a JWT, an API
       key, or a URL carrying both ``://`` and ``@`` -- the
       redaction of an ordinary string.
@@ -177,10 +257,10 @@ def redact(value: Any) -> Any:
                 out[k] = REDACTED
             elif k == "adapters":
                 out[k] = _redact_adapter_env(v)
-            elif k == "record_to" and isinstance(v, list):
-                out[k] = [_redact_strings(recorders.without_secrets(entry)) for entry in v]
+            elif k == "record_to":
+                out[k] = redact_record_to(v)
             elif k == "runtime_plugins" and isinstance(v, dict):
-                out[k] = _redact_strings(recorders.old_form_without_secrets(v))
+                out[k] = redact_old_recorders(v)
             elif isinstance(k, str) and _is_url_key(k) and isinstance(v, str):
                 out[k] = REDACTED if _is_token_shaped(v) else http_conventions.redact_url(v, REDACTED)
             else:

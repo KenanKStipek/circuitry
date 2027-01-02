@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from ..recorders.shown import without_secrets
+from .redaction import redact_old_recorders, redact_recorder
 
 TRUST_STORE_FILENAME = "trusted.json"
 TRUST_STORE_VERSION = 1
@@ -247,7 +247,11 @@ def flatten_settings(config: dict[str, Any], prefix: str = "") -> list[tuple[str
         dotted = f"{prefix}.{key}" if prefix else str(key)
         if dotted == "runtime.record_to" and isinstance(value, list):
             # One line for each recorder, without the login of an address.
-            pairs.extend((f"{dotted}[{at}]", without_secrets(entry)) for at, entry in enumerate(value))
+            pairs.extend((f"{dotted}[{at}]", redact_recorder(entry)) for at, entry in enumerate(value))
+        elif dotted == "runtime.record_to":
+            pairs.append((dotted, redact_recorder(value)))
+        elif dotted == "runtime.runtime_plugins" and isinstance(value, dict) and value:
+            pairs.extend(flatten_settings(redact_old_recorders(value), dotted))
         elif isinstance(value, dict) and value:
             pairs.extend(flatten_settings(value, dotted))
         else:

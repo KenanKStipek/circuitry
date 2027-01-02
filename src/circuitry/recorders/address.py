@@ -16,7 +16,12 @@ from .kinds import Setting
 
 _SCHEME = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*)://")
 #: The names of a text in pairs, and of a query, whose values are secret.
-_SECRET_NAME = re.compile(r".*pass(word|wd)?|pwd|.*key|.*secret|.*signature|.*token|sig", re.IGNORECASE)
+_SECRET_NAME = re.compile(
+    r".*pass(word|wd|phrase)?|pwd|.*key|.*secret|.*signature|.*token|sig|.*authorization|.*cookie|.*credentials?",
+    re.IGNORECASE,
+)
+#: Names of more than one part, as Kafka has them: ``ssl.key.pem``, ``sasl.jaas.config``.
+_SECRET_NAME_IN_PARTS = re.compile(r".*key[. _]pem|.*(jaas|oauthbearer)[. _]config", re.IGNORECASE)
 #: ``host=db password='a b'``, as Postgres has it.
 _PAIR_WITH_SPACES = re.compile(r"""\s*(\w+)\s*=\s*('(?:[^'\\]|\\.)*'|(?:[^\s\\]|\\.)*)(?:\s+|$)""")
 #: ``Server=db;PWD={a;b}``, as ODBC and Azure have it.
@@ -136,12 +141,44 @@ def pairs_in(text: str) -> list[tuple[str, str]]:
 
 def is_secret_name(name: str) -> bool:
     """Whether the value with this *name* is a password or a key."""
-    return _SECRET_NAME.fullmatch(re.split(r"[. _]", name)[-1]) is not None
+    last = re.split(r"[. _]", name)[-1]
+    return bool(_SECRET_NAME.fullmatch(last) or _SECRET_NAME_IN_PARTS.fullmatch(name))
 
 
 def has_password(text: str) -> bool:
     """Whether the address *text* has a password in it, or a key."""
     return any(True for _ in _passwords(text))
+
+
+def has_login(text: str) -> bool:
+    """Whether the address *text* says who logs in: a user, a password or a token."""
+    begins = _SCHEME.match(text)
+    return "@" in _server_and_rest(text[begins.end() :] if begins else text)[0]
+
+
+def may_have_secret(text: str) -> bool:
+    """Whether *text* is an address that has, or could have, something in it that nobody may
+    see. A token can stand there without a ``:`` (``nats://token@host``), as a user does."""
+    return "@" in text or has_password(text) or without_login(text) != text
+
+
+def is_no_name(text: str) -> bool:
+    """Whether *text*, which should be the name of a recorder, is an address or a setting."""
+    return any(sign in text for sign in ("://", "@", "="))
+
+
+def as_name(text: str) -> str:
+    """*text*, which should be the name of a recorder, for a message and the state of a run."""
+    return "?" if is_no_name(text) else text
+
+
+def looks_like_a_key(text: str) -> bool:
+    """Whether a part of *text* is long, with letters and digits, as no kind and no setting of
+    a recorder is called."""
+    return any(
+        len(part) >= 16 and re.search("[0-9]", part) and re.search("[A-Za-z]", part)
+        for part in re.split(r"[^A-Za-z0-9]+", text)
+    )
 
 
 def _passwords(text: str) -> Iterator[str]:
@@ -163,7 +200,10 @@ def without_login(text: str, marker: str = "***") -> str:
     """The address *text* as anybody may see it, with *marker* where something was."""
     if _SCHEME.match(text) is None and "=" in text:
         return marker
-    return http_conventions.redact_url(text, marker)
+    shown = http_conventions.redact_url(text, marker)
+    # A key under a name that only recorders know (`sig`), or an `@` that ends no login.
+    is_left = has_password(shown.replace(marker, "")) or ("@" in text and shown == text and marker not in text)
+    return marker if is_left else shown
 
 
 def secrets_in(text: str) -> Iterator[tuple[str, str]]:

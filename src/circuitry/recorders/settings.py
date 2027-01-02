@@ -66,9 +66,13 @@ def settings_of(
     What must not be seen goes into *secrets*. A message never has a value in it."""
     secrets = secrets if secrets is not None else SecretValues()
     given = of_old_form(kind, runtime_config) if entry is None else entry
-    found = {}
+    found: dict[str, Any] = {}
     for setting in kind.settings:
         variable = variable_with(setting, entry)
+        # (The table has the address before its login.)
+        place = setting.or_login_in
+        if entry is not None and is_given(entry.get(place)) and address.has_login(found[place]):
+            variable = None
         value = given.get(setting.name)
         if variable is not None and (entry is None or not is_given(value)):
             value = os.environ[variable]

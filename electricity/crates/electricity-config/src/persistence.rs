@@ -10,6 +10,7 @@
 //! run must still fail on before reaching the refusal.
 
 use crate::util::{get, is_truthy};
+use electricity_bytecode::{looks_like_a_key, recorder_name};
 use electricity_value::{Dict, Value};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -204,11 +205,11 @@ pub fn recorder_kinds(runtime: Option<&Value>) -> Option<Vec<String>> {
         return Some(Vec::new());
     };
     let name = |entry: &Value| {
-        let named = entry
-            .as_dict()
-            .and_then(|entry| get(entry, "kind").or_else(|| get(entry, "module")));
-        match named.unwrap_or(entry) {
-            Value::Str(name) => name.clone(),
+        let of = |key| entry.as_dict().and_then(|entry| get(entry, key));
+        let module = of("module").filter(|_| of("kind").is_none());
+        match of("kind").or(module).unwrap_or(entry) {
+            // A module can have a long name, and no kind has.
+            Value::Str(name) if module.is_some() || !looks_like_a_key(name) => recorder_name(name),
             _ => "?".to_string(),
         }
     };

@@ -11,8 +11,10 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any
 
 from ..core.document_check import close_names, near_miss
@@ -20,7 +22,15 @@ from ..core.finding import Finding, Rename, Replace
 from ..preflight import CheckResult, call_check
 from ..secrets import SecretValues, has_secret_key, secret_ref, secret_ref_error
 from . import address
-from .kinds import KINDS, RecorderKind, Setting, is_enabled, kind_called, kind_of_module
+from .kinds import (
+    KINDS,
+    RecorderKind,
+    Setting,
+    is_enabled,
+    kind_called,
+    kind_of_module,
+    same_name,
+)
 from .settings import Recorder, is_given, problem_with, variable_with, with_secrets
 
 if TYPE_CHECKING:
@@ -67,7 +77,7 @@ def read_record_to(runtime: Mapping[str, Any] | None) -> RecordTo:
     if wanted is None:
         return NO_RECORDERS
     if not isinstance(wanted, list):
-        said = f"{RECORD_TO}: it has to be a list, such as [jsonl]."
+        said = f"{RECORD_TO}: it has to be a list, such as [\"jsonl\"]."
         return RecordTo(errors=(Finding(said, "invalid-config", "runtime", key="record_to"),))
     entries: list[Entry] = []
     errors: list[Finding] = []
@@ -91,7 +101,7 @@ def read_record_to(runtime: Mapping[str, Any] | None) -> RecordTo:
 
 def _read_entry(written: Any, place: str) -> tuple[Entry | None, list[Finding]]:
     def wrong(said: str, key: str | None = None, fix: Rename | None = None) -> Finding:
-        return Finding(f"{place}: {said}", "invalid-config", place, key=key, fix=fix)
+        return Finding(f"{place}: {said}", "invalid-config", place, key=key or None, fix=fix)
 
     place_of_kind = place if isinstance(written, str) else f"{place}.kind"
     if isinstance(written, str):
@@ -105,6 +115,8 @@ def _read_entry(written: Any, place: str) -> tuple[Entry | None, list[Finding]]:
             return None, [wrong("it has a `kind` and a `module`. Only one of them can be there.", "module")]
         if not isinstance(module, str) or not module.strip():
             return None, [wrong("`module` has to be a text, such as my_package.recorder:Recorder.", "module")]
+        if address.is_no_name(module):
+            return None, [wrong(_an_address(module), "module")]
         kind = kind_of_module(module)
         if kind is None:
             # What its settings are is between it and whoever wrote it.
@@ -126,7 +138,25 @@ def _read_entry(written: Any, place: str) -> tuple[Entry | None, list[Finding]]:
     ]
 
 
+def _is_secret(name: str) -> bool:
+    """Whether *name*, which is none that the table has, can't be repeated."""
+    return address.is_no_name(name) or address.looks_like_a_key(name)
+
+
+def _an_address(text: str) -> str:
+    """What to say of an address in place of a name, without it: a password can be in it."""
+    scheme = text.strip().partition("://")[0].lower()
+    with_url = [it for it in KINDS.values() if it.setting("url") is not None]
+    meant = next((it for it in with_url if scheme.startswith(it.name)), KINDS["postgres"])
+    return (
+        "this is an address, a key or a setting, where the name of a recorder has to be. Write the "
+        f"kind, and its settings beside it, such as {{kind: {meant.name}, url: ...}}."
+    )
+
+
 def _no_such_kind(name: str) -> tuple[str, str | None]:
+    if _is_secret(name):
+        return _an_address(name), None
     said = f"there is no recorder {name.strip()!r}."
     by_module = next(
         (it.name for it in KINDS.values() if it.old_name == name.strip() or name.strip() == it.file), None
@@ -135,6 +165,9 @@ def _no_such_kind(name: str) -> tuple[str, str | None]:
     if close:
         meant = close[0] if len(close) == 1 else None
         return f"{said} Did you mean {' or '.join(repr(it) for it in close)}?", meant
+    # Not close enough to change a document by itself.
+    if nearest := get_close_matches(same_name(name), KINDS, n=1, cutoff=0.7):
+        return f"{said} Did you mean {nearest[0]!r}?", None
     if "." in name or ":" in name:
         return f"{said} For one of your own, write {{module: {name.strip()}}}.", None
     return f"{said} There are: {', '.join(KINDS)}.", None
@@ -166,6 +199,9 @@ def _read_settings(
 
 
 def _no_such_setting(kind: RecorderKind, name: str) -> tuple[str, str, Rename | None]:
+    if _is_secret(name):
+        said = f"{kind.name} has no such setting: an address, a key or a value stands where a name has to be."
+        return "", f"{said} It has: {', '.join(setting.name for setting in kind.settings)}.", None
     names = frozenset(it for setting in kind.settings for it in (setting.name, *setting.old_names))
     close = near_miss(name, names)
     said = f"{kind.name} has no setting `{name}`."
@@ -193,28 +229,46 @@ def _in_plain_text(entry: Entry) -> Iterable[Finding]:
     ]
     if not plain:
         return
-    secret = f"{entry.kind.name}_{plain[0].name}"
-    variable = (plain[0].variables or (secret.upper(),))[0]
+    inside = names_of_plain_secrets(plain[0], entry.settings[plain[0].name])[0]
+    secret, variable = secret_for(entry.kind, plain[0], inside)
     names = " and ".join(f"`{setting.name}`" for setting in plain)
     said = (
         f"{entry.place}: {names} {'has' if len(plain) == 1 else 'have'} a password or a key in plain text. "
         f"Better: put it into the environment variable {variable}, write "
         f"{secret}: {{env: {variable}}} under runtime.secrets, and here "
-        f"{plain[0].name}: {{secret: {secret}}}."
+        f"{inside or plain[0].name}: {{secret: {secret}}}."
     )
     yield Finding(said, "invalid-config", entry.place)
 
 
 def is_plain_secret(setting: Setting, value: Any) -> bool:
     """Whether *value* shows somebody who reads it a password or a key."""
-    if not setting.is_secret or not is_given(value):
-        return False
+    return bool(names_of_plain_secrets(setting, value))
+
+
+def names_of_plain_secrets(setting: Setting, value: Any) -> list[str]:
+    """What of *value* is a password or a key in plain text: the names in a mapping, and ``""``
+    for all of it."""
+    if not setting.is_secret or not is_given(value) or has_secret_key(value):
+        return []
     if isinstance(value, Mapping):
-        return not has_secret_key(value) and any(
-            address.is_secret_name(str(name)) and is_given(item) and not has_secret_key(item)
+        return [
+            str(name)
             for name, item in value.items()
-        )
-    return address.has_password(value) if setting.is_address and isinstance(value, str) else True
+            if is_given(item)
+            and not has_secret_key(item)
+            and (address.is_secret_name(str(name)) or (isinstance(item, str) and address.has_password(item)))
+        ]
+    if setting.is_address and isinstance(value, str) and not address.has_password(value):
+        return []
+    return [""]
+
+
+def secret_for(kind: RecorderKind, setting: Setting, inside: str = "") -> tuple[str, str]:
+    """What to call the secret in place of *setting*, or of what is called *inside* in it, and
+    the environment variable that it can come from."""
+    name = re.sub(r"\W+", "_", f"{kind.name}_{inside or setting.name}").lower()
+    return name, name.upper() if inside or not setting.variables else setting.variables[0]
 
 
 def check_recorder(entry: Entry, runtime: Mapping[str, Any] | None) -> CheckResult:

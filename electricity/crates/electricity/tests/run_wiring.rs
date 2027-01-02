@@ -561,6 +561,11 @@ async fn what_writes_a_run_down_is_refused_by_its_kinds() {
             own,
             "runtime.record_to (sqlite, postgres, my.recorder:R) is not supported",
         ),
+        (
+            "['postgresql://u:hunter3@db/a', {kind: 'u:hunter3@db'}, 'Server=db;PWD=hunter3', jsonl, \
+             {module: 'nats://hunter3@h'}, hunter3a1b2c3d4e5f6, {module: my.RecorderForPostgres16}]",
+            "runtime.record_to (?, ?, ?, jsonl, ?, ?, my.RecorderForPostgres16) is not supported",
+        ),
         ("jsonl", "runtime.record_to is not supported"),
     ] {
         let runtime = if settings.is_empty() {
@@ -576,6 +581,7 @@ async fn what_writes_a_run_down_is_refused_by_its_kinds() {
         assert!(error.contains(electricity_bytecode::PREVIEW_MARKER));
         assert!(error.contains(kinds), "{error}");
         assert!(error.contains("use `cof run` instead"));
+        assert!(!error.contains("hunter3"), "{error}");
         assert!(!error.contains("hunter2"));
     }
     let doc = write(&dir, "doc.yml", "runtime: {record_to: []}\neffects: []\n");

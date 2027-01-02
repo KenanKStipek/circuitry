@@ -14,6 +14,7 @@ from circuitry.core.yaml_load import read_yaml
 from circuitry.recorders.kinds import KINDS
 from circuitry.recorders.old_form import old_form_warning
 from circuitry.recorders.record_to import read_record_to
+from circuitry.recorders.settings import settings_of
 
 SQLITE, JSONL = KINDS["sqlite"].module, KINDS["jsonl"].module
 STEPS = "effects:\n  - {name: say, type: yield, template: hi}\n"
@@ -102,6 +103,58 @@ def test_a_password_is_not_in_what_to_write(monkeypatch: pytest.MonkeyPatch) -> 
     assert said is not None
     assert said.fix is None, "the run would write somewhere else than today"
     assert "The variable CRDB_URL counts before `url` today; in the new form, what stands there does." in said
+
+
+@pytest.mark.parametrize(
+    ("name", "setting", "value"),
+    [
+        *(
+            (kind.name, setting.name, f"{scheme}://hunter3@host/a")
+            for kind in KINDS.values()
+            for setting in kind.settings
+            for scheme in setting.schemes[:1]
+        ),
+        ("nats", "url", "nats://hunt/hunter3@host:4222"),
+        ("postgres", "url", "postgresql://u:hunt/hunter3@db/runs"),
+        ("azure_blob", "account_url", "https://name.blob.core.windows.net/?sig=hunter3"),
+        ("memcached", "url", "u:hunter3@host:11211"),
+        ("surrealdb", "token", "hunter3"),
+    ],
+)
+def test_no_login_in_an_address_is_in_what_to_write(name: str, setting: str, value: str) -> None:
+    """NATS and Sentry write a token without a `:` after it, as others write a user."""
+    kind = KINDS[name]
+    runtime = {"runtime_plugins": {kind.name_in_old_form: {setting: value}}}
+    said = old_form_warning("c.json", [kind.module], runtime, own_runtime=runtime)
+    assert said is not None
+    assert "hunter3" not in said
+    assert said.fix is None
+    new = json.loads(said[said.index("{") : said.rindex("}") + 1])["runtime"]
+    (secret,) = new["secrets"]
+    assert new["record_to"] == [{"kind": name, setting: {"secret": secret}}]
+    assert not read_record_to(new).errors
+
+
+def test_a_key_among_the_settings_of_a_library_is_not_in_what_to_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = {
+        "ssl.key.pem": "hunter3",
+        "ssl.key.password": "hunter3",
+        "sasl.jaas.config": "a hunter3;",
+        "http.proxy": "http://u:hunter3@proxy",
+        "acks": 1,
+    }
+    runtime = {"runtime_plugins": {"kafka": {"brokers": "b:1", "producer_config": config}}}
+    said = old_form_warning("c.json", [KINDS["kafka"].module], runtime, own_runtime=runtime)
+    assert said is not None
+    assert "hunter3" not in said
+    new = json.loads(said[said.index("{") : said.rindex("}") + 1])["runtime"]
+    found = read_record_to(new)
+    assert (found.errors, found.warnings) == ((), ())
+    # What it says to write gives the library the same.
+    for name in config.keys() - {"acks"}:
+        monkeypatch.setenv(new["secrets"][f"kafka_{name.replace('.', '_')}"]["env"], str(config[name]))
+    (entry,) = found.entries
+    assert settings_of(KINDS["kafka"], new, entry=entry.settings)["producer_config"] == config
 
 
 def test_one_of_your_own_is_named_by_its_module() -> None:

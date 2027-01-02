@@ -259,6 +259,57 @@ def test_an_entry_counts_before_a_variable_and_the_old_form_after_it(
         assert found[setting.name] == setting.default, "the variable would count before the entry"
 
 
+WITH_A_LOGIN_IN = [(kind, it) for kind in ALL for it in kind.settings if it.or_login_in]
+
+
+def test_these_can_have_their_login_in_an_address() -> None:
+    names = {(kind.name, it.or_login_in, it.name) for kind, it in WITH_A_LOGIN_IN}
+    assert names == {
+        *((kind, "url", name) for kind in ("opensearch", "loki") for name in ("user", "password")),
+        *(("couchdb", "host", name) for name in ("user", "password")),
+        ("elasticsearch", "url", "api_key"),
+    }
+
+
+@pytest.mark.parametrize("is_secret", [False, True])
+@pytest.mark.parametrize(("kind", "setting"), WITH_A_LOGIN_IN, ids=lambda it: it.name)
+def test_a_login_in_the_address_of_an_entry_counts_before_a_variable(
+    kind: RecorderKind, setting: Setting, is_secret: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(setting.variables[0], "of another server")
+    monkeypatch.setenv("WHERE", "https://me:mine@host:9200")
+    runtime = {"secrets": {"where": {"env": "WHERE"}}}
+    place = {"secret": "where"} if is_secret else "https://me:mine@host:9200"
+    settings = _in_record_to(kind, {setting.or_login_in: place}).settings(runtime)
+    assert settings[setting.name] is None
+    # It counts where the address has no login, and what stands in the entry always does.
+    without = {setting.or_login_in: "https://host:9200"}
+    assert _in_record_to(kind, without).settings({})[setting.name] == "of another server"
+    both = {setting.or_login_in: place, setting.name: "here"}
+    assert _in_record_to(kind, both).settings(runtime)[setting.name] == "here"
+    # In the old form, the variable counts before everything.
+    (loaded,) = load_plugins([kind.module])
+    old = {"runtime_plugins": {kind.name_in_old_form: {setting.or_login_in: "https://me:mine@host:9200"}}}
+    assert loaded.plugin.settings(old)[setting.name] == "of another server"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("name", ["opensearch", "elasticsearch", "loki", "couchdb"])
+def test_a_server_never_gets_the_login_of_another_one(
+    name: str, drivers: dict[str, MagicMock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for setting in KINDS[name].settings:
+        for variable in setting.variables:
+            value = "https://theirs:theirs@other" if setting.is_address else "theirs"
+            monkeypatch.setenv(variable, value)
+    place = {"host": "https://me:mine@host", "database": "d"} if name == "couchdb" else {"url": "https://me:mine@host"}
+    recorder = _in_record_to(KINDS[name], place)
+    recorder.on_run_start(state={"input": {}}, context=_context(tmp_path))
+    recorder.on_run_success(state={"input": {}}, context=_context(tmp_path))
+    told = _opened(drivers)
+    assert "mine" in told
+    assert "theirs" not in told
+
+
 @pytest.mark.parametrize("name", ["azure_blob", "azure-blob", "Azure-Blob", " AZURE_BLOB "])
 def test_upper_and_lower_case_and_both_lines_are_the_same(name: str) -> None:
     assert kind_called(name) is KINDS["azure_blob"]

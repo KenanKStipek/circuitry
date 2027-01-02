@@ -19,6 +19,7 @@ from ..core.parsed_stdout import parsed_stdout_errors
 from ..core.prompt_record import prompt_sent_errors
 from ..core.run_limits import NO_LIMITS, RunLimits, resolve_run_limits
 from ..default_models import unchosen_model
+from ..recorders.address import as_name, is_no_name
 from ..recorders.kinds import is_enabled
 from ..recorders.old_form import each_once, old_form_warning
 from ..recorders.record_to import (
@@ -306,7 +307,7 @@ def _split_orchestration_plugins(
             accepted.append(plugin_id)
             continue
         warnings.append(
-            f"Skipped plugin '{plugin_id}' from the orchestration: it is not "
+            f"Skipped plugin '{as_name(plugin_id)}' from the orchestration: it is not "
             f"listed in config.json 'plugins' or 'enabled_plugins'."
         )
     return accepted, warnings
@@ -361,7 +362,12 @@ def _applied_host_settings_notice(
     """
     ceiling_paths = _ceiling_intersected_paths(cfg)
     runtime_paths = [
-        f"{path} (intersected with host pin)" if path in ceiling_paths else path
+        f"{path} (intersected with host pin)"
+        if path in ceiling_paths
+        # An address in place of a name can have a password in it.
+        else f"runtime.{key}"
+        if key in ("record_to", "runtime_plugins") and is_no_name(path)
+        else path
         for key, value in orch_runtime.items()
         if key not in ORCHESTRATION_RUNTIME_KEYS
         for path in _key_paths(
@@ -370,7 +376,7 @@ def _applied_host_settings_notice(
     ]
     host_listed = {*cfg.plugins, *(cfg.enabled_plugins or [])}
     plugin_ids = [
-        _key_label(p) for p in orch_plugins if isinstance(p, str) and p not in host_listed
+        _key_label(as_name(p)) for p in orch_plugins if isinstance(p, str) and p not in host_listed
     ]
     if not runtime_paths and not plugin_ids:
         return []
@@ -758,9 +764,10 @@ def resolve_effective_settings(
         for p in combined:
             if not isinstance(p, str):
                 raise ValueError("Plugins must be strings.")
-            if p not in seen:
-                seen.add(p)
-                plugins.append(p)
+            name = as_name(p)
+            if name not in seen:
+                seen.add(name)
+                plugins.append(name)
         sources["plugins"] = (
             "orchestration"
             if orch_plugins
