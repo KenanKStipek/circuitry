@@ -33,6 +33,7 @@
 
 use crate::subprocess_tool::GenericSubprocessTool;
 use crate::{ToolError, ToolPlugin};
+use electricity_bytecode::OwnNames;
 use electricity_bytecode::command_tools::{COMMAND_TOOLS, command_tool_candidates};
 use electricity_value::Value;
 use std::collections::HashMap;
@@ -215,6 +216,16 @@ pub fn build_plugin(
     plugin_name: &str,
     runtime_config: &Value,
 ) -> Result<Box<dyn ToolPlugin>, ToolError> {
+    build_plugin_beside(plugin_name, runtime_config, &OwnNames::default())
+}
+
+/// [`build_plugin`] in a run of an app that has *own* tools and adapters. They
+/// aren't built here, but what names them is no mistake.
+pub fn build_plugin_beside(
+    plugin_name: &str,
+    runtime_config: &Value,
+    own: &OwnNames,
+) -> Result<Box<dyn ToolPlugin>, ToolError> {
     let normalized = electricity_value::pycompat::py_strip(plugin_name).to_lowercase();
     let cfg = plugin_config_slice(runtime_config, &normalized);
     if let Some(candidates) = command_tool_candidates(&normalized) {
@@ -226,12 +237,13 @@ pub fn build_plugin(
         let runtime = runtime_config.clone();
         return Ok(Box::new(crate::validate_yaml::ValidateYamlPlugin {
             runtime,
+            own_names: own.clone(),
         }));
     }
     let table = builders();
     let builder = table.get(normalized.as_str()).ok_or_else(|| ToolError {
         py_class: crate::PyExc::ValueError,
-        message: electricity_compiler::provider_names::unknown_plugin_message(&normalized),
+        message: electricity_compiler::provider_names::unknown_plugin_message(&normalized, own),
         cause: crate::ErrorCause::None,
     })?;
     builder(&cfg)

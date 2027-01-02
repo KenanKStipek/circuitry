@@ -195,6 +195,7 @@ async fn golden_corpus_validate_yaml() {
 
     let tool = ValidateYamlPlugin {
         runtime: Value::None,
+        own_names: Default::default(),
     };
     let token = CancellationToken::new();
     let none_config = Value::None;

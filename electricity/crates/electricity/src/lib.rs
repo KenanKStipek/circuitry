@@ -138,6 +138,7 @@ pub fn check_options(
         config_runtime: config_runtime_block(config_path),
         inputs: inputs.clone(),
         profile_inputs: indexmap::IndexMap::new(),
+        own_names: Default::default(),
     }
 }
 
@@ -1463,6 +1464,7 @@ pub async fn run_orchestration_with_config(
         config_runtime: cfg.runtime.clone(),
         inputs: req.inputs.clone(),
         profile_inputs: indexmap::IndexMap::new(),
+        own_names: Default::default(),
     };
     let loaded = match &req.text {
         None => electricity_compiler::prepare_document(&req.orchestration_path, &check_options),
@@ -2319,8 +2321,10 @@ pub async fn run_orchestration_with_config(
     // crate cannot depend on `electricity-tools`, a circular
     // dependency), so it runs once here, on the already-compiled
     // program, in the one crate that depends on both.
-    let unknown_allow_tools =
-        electricity_vm::generated_doc::unknown_allow_tools_errors(&program.root);
+    let unknown_allow_tools = electricity_vm::generated_doc::unknown_allow_tools_errors(
+        &program.root,
+        &Default::default(),
+    );
     if !unknown_allow_tools.is_empty() {
         fail!(unknown_allow_tools.join("; "));
     }

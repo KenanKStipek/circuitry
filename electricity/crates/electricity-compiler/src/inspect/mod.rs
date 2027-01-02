@@ -22,9 +22,9 @@ use crate::finding::Finding;
 use crate::pipeline::{self, Checked};
 use crate::{CheckOptions, DocumentOrigin, compile, load};
 use electricity_bytecode::{
-    EffectPath, PERMANENTLY_REFUSED_ADAPTERS, PathSegment, Refusal, RefusalReason, Supported,
-    all_unsupported, format_config_refusal, format_permanent_adapter_refusal, format_refusal,
-    recorders_reason, runtime_plugins_reason,
+    EffectPath, OwnNames, PERMANENTLY_REFUSED_ADAPTERS, PathSegment, Refusal, RefusalReason,
+    Supported, all_unsupported, format_config_refusal, format_permanent_adapter_refusal,
+    format_refusal, recorders_reason, runtime_plugins_reason,
 };
 use electricity_platform::run_place::{self, RunPlace};
 use electricity_value::{Value, pycompat::py_strip};
@@ -70,6 +70,8 @@ pub struct InspectOptions {
     /// up from the document's own folder first, then from there. This
     /// process's own working directory without it.
     pub working_dir: Option<PathBuf>,
+    /// As in [`CheckOptions::own_names`].
+    pub own_names: OwnNames,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -192,6 +194,7 @@ pub fn inspect(text: &str, options: &InspectOptions) -> Inspection {
     };
     let check_options = CheckOptions {
         config_runtime: options.config_runtime.clone(),
+        own_names: options.own_names.clone(),
         ..CheckOptions::default()
     };
     let mut program = None;

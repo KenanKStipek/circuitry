@@ -85,6 +85,7 @@ pub mod decision;
 pub mod defaults;
 pub mod effects;
 pub mod op;
+pub mod own_names;
 pub mod param;
 pub mod path;
 pub mod plugin_names;
@@ -102,6 +103,7 @@ pub use effects::{
     UseOp, UseSource, YieldOp,
 };
 pub use op::{LeafKind, NodeKind, OnError, Op, python_type_name};
+pub use own_names::OwnNames;
 pub use param::ParamNode;
 pub use path::{EffectPath, LoopId, PathSegment};
 pub use program::{DocumentInfo, Program};

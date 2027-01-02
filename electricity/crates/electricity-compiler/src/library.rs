@@ -16,9 +16,11 @@ use crate::library_sources::{Registry, wrong_source};
 use crate::project_root::project_root_by_any_link;
 use crate::prompt_files::{document_path, path_is_inside, resolve_prompt_file_path};
 use crate::use_children::{iter_use_children, load_child, names_the_users_file, uses};
+use electricity_bytecode::OwnNames;
+use electricity_config::preflight::preflight_refs;
 use electricity_config::required_capabilities;
 use electricity_platform::run_place;
-use electricity_value::{Dict, Value};
+use electricity_value::{Dict, Value, pycompat::py_strip};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -636,4 +638,49 @@ pub fn enforce_consent(
         gate(&file, &used, runtime, given, earlier, false, &mut granted)?;
     }
     Ok(granted)
+}
+
+/// Why a library's document can't have the tool *provider*, if that is one of
+/// the app that runs it: no capability says what it can do, so nobody can
+/// consent to it.
+pub fn refused_own_tool(provider: &str, own: &OwnNames) -> Option<String> {
+    let name = py_strip(provider).to_lowercase();
+    own.tools.contains(&name).then(|| {
+        format!(
+            "tool '{name}' belongs to the app that runs this, and a document from a library \
+             can't use it."
+        )
+    })
+}
+
+/// [`refused_own_tool`], as far as it can be known before a run of the document
+/// at *entry*: for its own steps if it is a library's, or else for those of each
+/// library entry that it uses. Arguments as in [`enforce_consent`].
+pub fn refused_own_tools(
+    entry: Entry<'_>,
+    document: &Value,
+    runtime: Option<&Value>,
+    own: &OwnNames,
+) -> Vec<String> {
+    if own.tools.is_empty() {
+        return Vec::new();
+    }
+    let limited = match entry.file().filter(|path| is_cached(path, runtime)) {
+        Some(path) => vec![(path.to_path_buf(), document.clone())],
+        None => entries_used(entry, document, runtime),
+    };
+    let mut refused = Vec::new();
+    for (path, document) in limited {
+        let came_in = library_root(&path, runtime);
+        let entry = Some(Entry::File(&path));
+        let used = iter_use_children(&document, entry, Some(&came_in), runtime, true);
+        let used = used.into_iter().map(|child| child.document);
+        for document in std::iter::once(document).chain(used) {
+            let (_, tools) = preflight_refs(&document, false);
+            let why = tools.iter().filter_map(|it| refused_own_tool(it, own));
+            refused.extend(why.map(|why| format!("{}: {why}", path.display())));
+        }
+    }
+    refused.dedup();
+    refused
 }

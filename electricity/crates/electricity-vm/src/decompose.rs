@@ -24,7 +24,7 @@ use electricity_bytecode::effects::{
     AssetRef, DispatchFile, PromptContent, PromptOp, PromptType, TimeoutMs,
 };
 use electricity_bytecode::param::ParamNode;
-use electricity_bytecode::{EffectPath, Op, first_unsupported};
+use electricity_bytecode::{EffectPath, Op, OwnNames, first_unsupported};
 use electricity_compiler::DocumentOrigin;
 use electricity_config::{ComplexitySettings, DecompositionSettings, SplittingSettings};
 use electricity_template::ScopeRoot;
@@ -383,6 +383,7 @@ fn validate_generated_yaml(
     runtime_config: &Value,
     frame: &Frame,
     generating_effect_path: &str,
+    own: &OwnNames,
 ) -> Vec<String> {
     let throwaway = Plan {
         say: Value::None,
@@ -406,6 +407,7 @@ fn validate_generated_yaml(
         yaml,
         frame,
         generating_effect_path,
+        own,
     ));
     problems
 }
@@ -433,6 +435,7 @@ fn check_generated_tool_ceiling(
     yaml: &str,
     frame: &Frame,
     generating_effect_path: &str,
+    own: &OwnNames,
 ) -> Vec<String> {
     let Ok(parsed) = electricity_yaml::load_yaml(yaml) else {
         return Vec::new(); // already reported by the schema check
@@ -446,6 +449,7 @@ fn check_generated_tool_ceiling(
         generating_effect_path,
         Some(frame.document_shell_commands()),
         false,
+        own,
     )
 }
 
@@ -474,12 +478,15 @@ fn decomposition_allowed_providers(frame: &Frame) -> std::collections::BTreeSet<
 /// -- never folded into the ordinary `Ok` problems list, which is
 /// `dset.on_failure`'s own (invalid-plan) gate, a different, later
 /// decision this exception bypasses entirely in Python too.
+///
+/// *own*: what the app that runs this has besides.
 pub fn validate_plan(
     plan: &Plan,
     max_chunks: i64,
     runtime_config: &Value,
     frame: &Frame,
     generating_effect_path: &str,
+    own: &OwnNames,
 ) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
 
@@ -557,6 +564,7 @@ pub fn validate_plan(
         &yaml,
         frame,
         generating_effect_path,
+        own,
     ));
     Ok(add(problems, found))
 }
@@ -1191,6 +1199,7 @@ pub(crate) async fn maybe_decompose(
         run_ctx.runtime_config,
         frame,
         &generating_effect_path,
+        run_ctx.registry.own_names(),
     ) {
         Ok(problems) => problems,
         Err(message) => {
@@ -2592,6 +2601,7 @@ async fn maybe_split(
         run_ctx.runtime_config,
         frame,
         &generating_effect_path,
+        run_ctx.registry.own_names(),
     );
     if !problems.is_empty() {
         log::warn!(
@@ -2762,6 +2772,18 @@ mod tests {
     use electricity_bytecode::{Supported, first_unsupported};
     use electricity_compiler::DocumentOrigin;
     use electricity_config::{ComplexityBand, RoutingSettings};
+
+    /// Of an app that has nothing of its own.
+    fn validate_plan(
+        plan: &Plan,
+        max_chunks: i64,
+        runtime_config: &Value,
+        frame: &Frame,
+        generating_effect_path: &str,
+    ) -> Result<Vec<String>, String> {
+        let (path, own) = (generating_effect_path, OwnNames::default());
+        super::validate_plan(plan, max_chunks, runtime_config, frame, path, &own)
+    }
 
     fn dict(pairs: Vec<(&str, Value)>) -> Value {
         let mut d = Dict::new();
@@ -3243,8 +3265,14 @@ mod tests {
             let config = config(ceiling);
             let plan = ok_plan(yaml, "prime.merge.value");
             let planned = validate_plan(&plan, 5, &config, &Frame::root(), "").unwrap();
-            let split =
-                validate_generated_yaml(yaml, "prime.merge.value", &config, &Frame::root(), "");
+            let split = validate_generated_yaml(
+                yaml,
+                "prime.merge.value",
+                &config,
+                &Frame::root(),
+                "",
+                &OwnNames::default(),
+            );
             for problems in [planned, split] {
                 assert_eq!(
                     problems.contains(&beyond.to_string()),
@@ -3803,11 +3831,25 @@ mod tests {
             String::new(),
             true,
         );
-        let yaml = "effects:\n  - {type: tool, name: merge, provider: awk, params: {}}\n";
-        let errors = check_generated_tool_ceiling(yaml, &frame, "decomposition of 'prime.plan_it'");
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].contains("awk"));
-        assert!(errors[0].contains("json"));
+        // The second is a tool of the app that runs it.
+        let own = OwnNames {
+            tools: std::collections::BTreeSet::from(["game".to_string()]),
+            ..OwnNames::default()
+        };
+        for tool in ["awk", "game"] {
+            let yaml = format!(
+                "effects:\n  - {{type: tool, name: merge, provider: {tool}, params: {{}}}}\n"
+            );
+            let errors = check_generated_tool_ceiling(
+                &yaml,
+                &frame,
+                "decomposition of 'prime.plan_it'",
+                &own,
+            );
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].contains(tool));
+            assert!(errors[0].contains("json"));
+        }
     }
 
     // -- size trigger (issue #682) --------------------------------------

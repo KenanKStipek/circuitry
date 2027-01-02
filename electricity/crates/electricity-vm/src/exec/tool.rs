@@ -61,6 +61,7 @@ use crate::params::{
 use crate::store::Slot;
 use crate::{CancellationToken, Frame, RunContext, RunObserver, VmError};
 use electricity_bytecode::{ExpectCondition, OnError, Op, ParamNode, ToolOp};
+use electricity_compiler::library;
 use electricity_compiler::tool_param_check::{Given, ParamProblem, param_problems};
 use electricity_tools::{ToolCall, ToolRegistry, ToolResult};
 use electricity_value::{Dict, Value};
@@ -82,7 +83,7 @@ pub enum ResolvedPlugin<'a> {
 }
 
 impl ResolvedPlugin<'_> {
-    fn as_dyn(&self) -> &dyn electricity_tools::ToolPlugin {
+    pub fn as_dyn(&self) -> &dyn electricity_tools::ToolPlugin {
         match self {
             ResolvedPlugin::Registered(plugin) => *plugin,
             ResolvedPlugin::Built(plugin) => plugin.as_ref(),
@@ -132,7 +133,8 @@ pub fn resolve_plugin<'a>(
     if let Some(plugin) = registry.get(&normalized) {
         return Ok(ResolvedPlugin::Registered(plugin));
     }
-    let plugin = electricity_tools::build_plugin(&normalized, runtime_config)?;
+    let own = registry.own_names();
+    let plugin = electricity_tools::build_plugin_beside(&normalized, runtime_config, own)?;
     Ok(ResolvedPlugin::Built(plugin))
 }
 
@@ -1200,6 +1202,13 @@ pub async fn execute_tool<R: ParamsCtx>(
         run_ctx.runtime_config,
     )
     .map_err(|err| VmError::tool(err.message))?;
+    // An app's own tool has no capability that somebody could consent to.
+    if electricity_config::capability_ceiling(run_ctx.runtime_config).is_some() {
+        let own = run_ctx.registry.own_names();
+        if let Some(refused) = library::refused_own_tool(&tool.provider, own) {
+            return Err(VmError::tool(refused));
+        }
+    }
 
     // The secrets this pass resolved (issue #725): resolved once, at
     // dispatch, and scrubbed out of everything the plugin returns or
@@ -1423,6 +1432,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                         rendered_value.as_dict(),
                         frame,
                         name,
+                        run_ctx.registry.own_names(),
                     );
                     if !dispatch_violations.is_empty() {
                         dispatch_refused = true;

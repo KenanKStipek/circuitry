@@ -87,6 +87,7 @@ fn problems(path: &Path, root: &Path) -> Vec<Value> {
         read_files: true,
         config_runtime: None,
         working_dir: Some(root.to_path_buf()),
+        own_names: Default::default(),
     };
     let found = inspect(&text, &options).problems.into_iter();
     found

@@ -13,9 +13,11 @@
 //! `Protocol` gets for free from Python's duck typing.
 
 use async_trait::async_trait;
+use electricity_bytecode::OwnNames;
 use electricity_value::{CancellationToken, Value};
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 pub mod agent;
 pub mod agent_cli;
@@ -65,7 +67,7 @@ pub mod validate_yaml;
 /// `electricity-vm::adapter` each used to keep their own copy.
 pub use electricity_value::pycompat::PyExc;
 pub use output_limit::OutputLimit;
-pub use registry::{build_plugin, supported_names};
+pub use registry::{build_plugin, build_plugin_beside, supported_names};
 
 /// `plugins/base.py::ToolResult`, field for field. `PartialEq` only, not
 /// `Eq`: `cost_usd` is an `Option<f64>`, which has no total order.
@@ -403,10 +405,12 @@ pub trait ToolPlugin {
 /// instance is harmless for them; a provider whose builder actually
 /// reads `runtime.plugins.<name>` (`shell`, for one) is built
 /// fresh per attempt through [`registry::build_plugin`] instead,
-/// **not** registered here.
+/// **not** registered here. An app's own tools (`electricity::Host`) are, for
+/// as long as its run takes.
 #[derive(Default)]
 pub struct ToolRegistry {
-    plugins: HashMap<String, Box<dyn ToolPlugin>>,
+    plugins: HashMap<String, Rc<dyn ToolPlugin>>,
+    own_names: OwnNames,
 }
 
 impl ToolRegistry {
@@ -414,14 +418,29 @@ impl ToolRegistry {
         ToolRegistry::default()
     }
 
+    /// One with the *tools* of an app. *own_names* has their names, and those of
+    /// its adapters, for what judges a document in the middle of the run.
+    pub fn of_an_app(tools: impl Iterator<Item = Rc<dyn ToolPlugin>>, own_names: OwnNames) -> Self {
+        let named = |tool: Rc<dyn ToolPlugin>| (tool.name().to_string(), tool);
+        ToolRegistry {
+            plugins: tools.map(named).collect(),
+            own_names,
+        }
+    }
+
+    pub fn own_names(&self) -> &OwnNames {
+        &self.own_names
+    }
+
     /// Registers *plugin* under its own [`ToolPlugin::name`], replacing
     /// any plugin already registered under that name.
     pub fn register(&mut self, plugin: Box<dyn ToolPlugin>) {
-        self.plugins.insert(plugin.name().to_string(), plugin);
+        self.plugins
+            .insert(plugin.name().to_string(), plugin.into());
     }
 
     pub fn get(&self, provider: &str) -> Option<&dyn ToolPlugin> {
-        self.plugins.get(provider).map(|boxed| boxed.as_ref())
+        self.plugins.get(provider).map(|plugin| plugin.as_ref())
     }
 }
 

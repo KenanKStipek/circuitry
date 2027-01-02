@@ -12,7 +12,9 @@
 //! `electricity_tools::registry::build_plugin` normalizes a provider
 //! name before dispatch.
 
-use electricity_bytecode::{ConditionMode, DECISION_PROVIDER, condition_mode, condition_tool};
+use electricity_bytecode::{
+    ConditionMode, DECISION_PROVIDER, OwnNames, condition_mode, condition_tool,
+};
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
 use std::collections::BTreeSet;
@@ -265,14 +267,20 @@ fn walk_op_tool_providers(op: &electricity_bytecode::Op, providers: &mut BTreeSe
 /// `electricity` crate) that depends on both. Named with each effect's own
 /// local path (`EffectPath`'s own `Display`, not a [`crate::frame::Frame`]-
 /// prefixed one -- there is no [`crate::frame::Frame`] yet at this point,
-/// before the run has even started).
-pub fn unknown_allow_tools_errors(op: &electricity_bytecode::Op) -> Vec<String> {
-    let known: BTreeSet<String> = electricity_tools::registry::supported_names()
-        .into_iter()
-        .collect();
+/// before the run has even started). *own*: what the app that runs it has
+/// besides.
+pub fn unknown_allow_tools_errors(op: &electricity_bytecode::Op, own: &OwnNames) -> Vec<String> {
+    let known = known_providers(own);
     let mut errors = Vec::new();
     walk_op_unknown_allow_tools(op, &known, &mut errors);
     errors
+}
+
+/// The tools that can run here, those of the app among them: a document that is
+/// generated may use one of these only as far as its ceiling goes.
+fn known_providers(own: &OwnNames) -> BTreeSet<String> {
+    let supported = electricity_tools::registry::supported_names().into_iter();
+    supported.chain(own.tools.iter().cloned()).collect()
 }
 
 fn walk_op_unknown_allow_tools(
@@ -1073,6 +1081,7 @@ pub fn generated_document_errors(
         generating_effect_path,
         None,
         true,
+        &OwnNames::default(),
     )
 }
 
@@ -1082,20 +1091,17 @@ pub fn generated_document_errors(
 /// enclosing document ([`crate::exec::use_`], [`crate::decompose`]);
 /// [`generated_document_errors`] itself falls back to the bare host
 /// default (no document-literal commands, no pin) when a caller has
-/// none to give.
+/// none to give. *own* as in [`unknown_allow_tools_errors`].
 pub fn generated_document_errors_with_shell(
     orch: &Value,
     allowed_providers: Option<&BTreeSet<String>>,
     generating_effect_path: &str,
     allowed_shell_commands: Option<&BTreeSet<String>>,
     allow_tools_available: bool,
+    own: &OwnNames,
 ) -> Vec<String> {
     let mut errors = Vec::new();
-    let known_providers: Option<BTreeSet<String>> = allowed_providers.map(|_| {
-        electricity_tools::registry::supported_names()
-            .into_iter()
-            .collect()
-    });
+    let known_providers = allowed_providers.map(|_| known_providers(own));
     let fallback = resolved_shell_allowlist(&BTreeSet::new(), None);
     let shell_commands = allowed_shell_commands.unwrap_or(&fallback);
     if let Some(dict) = orch.as_dict() {
@@ -1143,6 +1149,7 @@ pub fn dispatch_errors(
     params: Option<&Dict>,
     frame: &crate::frame::Frame,
     effect_label: &str,
+    own: &OwnNames,
 ) -> Vec<String> {
     if !frame.document_is_generated() {
         return Vec::new();
@@ -1156,9 +1163,7 @@ pub fn dispatch_errors(
         }
     };
     let allowed_providers = frame.document_tool_providers().clone();
-    let known_providers: BTreeSet<String> = electricity_tools::registry::supported_names()
-        .into_iter()
-        .collect();
+    let known_providers = known_providers(own);
     let empty = Dict::new();
     let mut errors = Vec::new();
     tool_effect_errors(
@@ -1467,7 +1472,14 @@ mod tests {
     fn provider_outside_the_allowed_set_is_refused_when_allow_tools_is_unavailable() {
         let orch = parse("effects:\n  - type: tool\n    name: t\n    provider: awk\n");
         let allowed = decomposition_safe_providers();
-        let errors = generated_document_errors_with_shell(&orch, Some(&allowed), "", None, false);
+        let errors = generated_document_errors_with_shell(
+            &orch,
+            Some(&allowed),
+            "",
+            None,
+            false,
+            &OwnNames::default(),
+        );
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("awk"));
         assert!(!errors[0].contains("allow_tools"));
@@ -1539,6 +1551,7 @@ mod tests {
             "prime.plan_it",
             Some(&shell_commands),
             true,
+            &OwnNames::default(),
         );
         assert!(errors.is_empty());
     }
@@ -1557,6 +1570,7 @@ mod tests {
             "prime.plan_it",
             Some(&shell_commands),
             true,
+            &OwnNames::default(),
         );
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("'rm'"));
@@ -1589,7 +1603,7 @@ mod tests {
             &electricity_compiler::DocumentOrigin::Generated,
         )
         .expect("compiles");
-        let errors = unknown_allow_tools_errors(&program.root);
+        let errors = unknown_allow_tools_errors(&program.root, &OwnNames::default());
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("bogus_tool"));
         assert!(errors[0].contains("allow_tools"));
@@ -1605,7 +1619,7 @@ mod tests {
             &electricity_compiler::DocumentOrigin::Generated,
         )
         .expect("compiles");
-        assert!(unknown_allow_tools_errors(&program.root).is_empty());
+        assert!(unknown_allow_tools_errors(&program.root, &OwnNames::default()).is_empty());
     }
 
     #[test]

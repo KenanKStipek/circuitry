@@ -3,8 +3,7 @@
 
 use crate::finding::{Code, Correction, Finding};
 use crate::use_children::absorbs;
-use electricity_bytecode::adapter_names::ADAPTER_NAMES;
-use electricity_bytecode::plugin_names::PLUGIN_NAMES;
+use electricity_bytecode::OwnNames;
 use electricity_value::difflib::only_close_name;
 use electricity_value::pycompat::py_strip;
 use electricity_value::{Dict, Value};
@@ -141,45 +140,55 @@ fn each_unknown_tool(
     });
 }
 
-/// `plugins/factory.py::unknown_plugin_message`.
-pub fn unknown_plugin_message(name: &str) -> String {
-    let hint = match only_close_name(name, &names(PLUGIN_NAMES)) {
+/// `plugins/factory.py::unknown_plugin_message`. *own*: what the app that runs
+/// the document has besides.
+pub fn unknown_plugin_message(name: &str, own: &OwnNames) -> String {
+    let known = own.all_tools();
+    let hint = match only_close_name(name, &known) {
         Some(meant) => format!(" Did you mean '{meant}'?"),
         None => String::new(),
     };
     format!(
         "Unknown plugin: {}.{hint} Supported plugins: {}. Check the 'provider' field on your tool effect.",
         Value::Str(name.to_string()).py_repr(),
-        PLUGIN_NAMES.join(", ")
+        Vec::from_iter(known).join(", ")
     )
 }
 
 /// `core/provider_names.py::unknown_tool_errors`: one sentence for each step
 /// that names a tool which doesn't exist (#1096), what the step would fail
-/// with. *is_known* besides Circuitry's own: what only the tests build.
-pub fn unknown_tool_errors(document: &Value, is_known: &dyn Fn(&str) -> bool) -> Vec<String> {
+/// with. *is_known* besides Circuitry's and the app's *own*: what only the
+/// tests build.
+pub fn unknown_tool_errors(
+    document: &Value,
+    own: &OwnNames,
+    is_known: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
     let mut errors = Vec::new();
-    let is_known = |name: &str| PLUGIN_NAMES.contains(&name) || is_known(name);
+    let known = own.all_tools();
+    let is_known = |name: &str| known.contains(name) || is_known(name);
     each_unknown_tool(document, &is_known, &mut |placed, provider| {
-        let reason = unknown_plugin_message(provider);
+        let reason = unknown_plugin_message(provider, own);
         errors.push(format!("{}: {reason}", placed.named_path));
     });
     errors
 }
 
 /// The same with the step's place, for a check (#1110).
-pub(crate) fn unknown_tool_findings(document: &Value) -> Vec<Finding> {
+pub(crate) fn unknown_tool_findings(document: &Value, own: &OwnNames) -> Vec<Finding> {
     let mut found = Vec::new();
-    let is_known = |name: &str| PLUGIN_NAMES.contains(&name);
+    let known = own.all_tools();
+    let is_known = |name: &str| known.contains(name);
     each_unknown_tool(document, &is_known, &mut |placed, provider| {
-        let sentence = format!("{}: {}", placed.place, unknown_plugin_message(provider));
+        let reason = unknown_plugin_message(provider, own);
+        let sentence = format!("{}: {reason}", placed.place);
         found.push(match placed.inline_in {
             Some(place) => {
                 let sentence = format!("{place}.inline: {sentence}");
                 Finding::at(place, Code::UnknownTool, sentence).with_key("inline")
             }
             None => Finding {
-                fix: only_close_name(provider, &names(PLUGIN_NAMES)).map(Correction::Replace),
+                fix: only_close_name(provider, &known).map(Correction::Replace),
                 ..Finding::at(
                     format!("{}.provider", placed.place),
                     Code::UnknownTool,
@@ -224,11 +233,15 @@ pub(crate) fn old_tool_names(document: &Value) -> Vec<String> {
 /// names an adapter that doesn't exist and is a slip away from one that does,
 /// or from an alias of *runtime*. A name that is close to none may be an alias
 /// of another configuration (#1086).
-pub(crate) fn misspelled_adapters(document: &Value, runtime: Option<&Value>) -> Vec<Finding> {
+pub(crate) fn misspelled_adapters(
+    document: &Value,
+    runtime: Option<&Value>,
+    own: &OwnNames,
+) -> Vec<Finding> {
     let Some(document) = document.as_dict() else {
         return Vec::new();
     };
-    let mut known = names(ADAPTER_NAMES);
+    let mut known = own.all_adapters();
     let adapters = runtime
         .and_then(Value::as_dict)
         .and_then(|runtime| get(runtime, "adapters"))
@@ -287,8 +300,4 @@ fn misspelled_adapter(
     let sentence = format!("{place}: there is no adapter {shown} — did you mean '{meant}'?");
     let fix = Correction::Rewrite(start..start + name.len(), meant);
     Some(Finding::at(place, Code::InvalidValue, sentence).with_fix(fix))
-}
-
-fn names(names: &[&str]) -> BTreeSet<String> {
-    names.iter().map(|name| name.to_string()).collect()
 }

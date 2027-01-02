@@ -16,6 +16,7 @@
 use crate::fs::{as_bool, get, value_error};
 use crate::{CheckResult, PyExc, ToolCall, ToolError, ToolPlugin, ToolResult};
 use async_trait::async_trait;
+use electricity_bytecode::OwnNames;
 use electricity_compiler::draft_check::{DraftCheck, check_draft};
 use electricity_compiler::structural::py_class_name;
 use electricity_value::pycompat::py_int;
@@ -76,9 +77,10 @@ fn list_of(sentences: Vec<String>) -> Value {
 }
 
 /// *runtime* is the run's own configuration, for the libraries and the names of
-/// adapters that it has.
+/// adapters that it has, *own_names* what the app that runs it has besides.
 pub struct ValidateYamlPlugin {
     pub runtime: Value,
+    pub own_names: OwnNames,
 }
 
 #[async_trait(?Send)]
@@ -144,7 +146,7 @@ impl ToolPlugin for ValidateYamlPlugin {
 
         // 5. Validate.
         let checked = match parse(&document)? {
-            Ok(parsed) => check_draft(&parsed, run_compile, &self.runtime),
+            Ok(parsed) => check_draft(&parsed, run_compile, &self.runtime, &self.own_names),
             Err(problem) => DraftCheck {
                 errors: vec![problem],
                 warnings: Vec::new(),
@@ -230,9 +232,12 @@ mod tests {
         let token = CancellationToken::new();
         let config = Value::None;
         let runtime = Value::None;
-        ValidateYamlPlugin { runtime }
-            .execute(params, &call(&token, &config))
-            .await
+        ValidateYamlPlugin {
+            runtime,
+            own_names: OwnNames::default(),
+        }
+        .execute(params, &call(&token, &config))
+        .await
     }
 
     fn errors_of(result: &ToolResult) -> Vec<String> {
@@ -494,7 +499,11 @@ mod tests {
     #[test]
     fn check_reports_ok_with_no_missing_dependencies() {
         let runtime = Value::None;
-        let result = ValidateYamlPlugin { runtime }.check();
+        let result = ValidateYamlPlugin {
+            runtime,
+            own_names: OwnNames::default(),
+        }
+        .check();
         assert!(result.ok);
         assert_eq!(result.missing, Vec::<String>::new());
         assert_eq!(result.message, None);
