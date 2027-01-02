@@ -4,7 +4,7 @@
   Backend, config, and connectivity diagnostics                                                     
                                                                                                     
   Environment checks                                                                                
-  1 ok · 1 deferred · 2 missing deps  —  3 adapters, 1 tool plugin                                  
+  1 ok · 1 deferred · 2 missing deps  —  3 adapters, 1 tool                                         
   ollama                ok                                                                          
       reachable at http://localhost:11434                                                           
   openai                missing deps                                                                
