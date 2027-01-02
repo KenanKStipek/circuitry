@@ -268,6 +268,7 @@ def test_these_can_have_their_login_in_an_address() -> None:
         *((kind, "url", name) for kind in ("opensearch", "loki") for name in ("user", "password")),
         *(("couchdb", "host", name) for name in ("user", "password")),
         ("elasticsearch", "url", "api_key"),
+        *(("surrealdb", "url", name) for name in ("user", "password", "token")),
     }
 
 
@@ -293,7 +294,7 @@ def test_a_login_in_the_address_of_an_entry_counts_before_a_variable(
     assert loaded.plugin.settings(old)[setting.name] == "of another server"  # type: ignore[union-attr]
 
 
-@pytest.mark.parametrize("name", ["opensearch", "elasticsearch", "loki", "couchdb"])
+@pytest.mark.parametrize("name", ["opensearch", "elasticsearch", "loki", "couchdb", "surrealdb"])
 def test_a_server_never_gets_the_login_of_another_one(
     name: str, drivers: dict[str, MagicMock], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -302,6 +303,8 @@ def test_a_server_never_gets_the_login_of_another_one(
             value = "https://theirs:theirs@other" if setting.is_address else "theirs"
             monkeypatch.setenv(variable, value)
     place = {"host": "https://me:mine@host", "database": "d"} if name == "couchdb" else {"url": "https://me:mine@host"}
+    if name == "surrealdb":
+        place |= {"namespace": "n", "database": "d"}
     recorder = _in_record_to(KINDS[name], place)
     recorder.on_run_start(state={"input": {}}, context=_context(tmp_path))
     recorder.on_run_success(state={"input": {}}, context=_context(tmp_path))

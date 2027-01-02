@@ -2965,6 +2965,7 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
     from ..plugins.factory import PLUGIN_REGISTRY
     from ..plugins.tool_page import tool_json
     from ..plugins.tool_params import params_of
+    from ..recorders.address import as_name
     from ..recorders.kinds import KINDS, is_enabled, kind_of_module
     from ..recorders.page import recorder_json
 
@@ -2998,7 +2999,7 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
                 for n, kind in KINDS.items()
             ],
             "runtime_plugins": [
-                {"name": n, "status": status_of_recorder(n)}
+                {"name": as_name(n), "status": status_of_recorder(n)}
                 for n in runtime_compiled
             ],
             "environment": cfg.environment,
@@ -3028,7 +3029,7 @@ def _list_extensions(*, json_out: bool, config_path: Path | None) -> None:
     render_section("Tools", {n: status(n, cfg.enabled_tools) for n in tools_compiled})
     # Also those of one's own that the config names.
     own = [n for n in runtime_compiled if kind_of_module(n) is None]
-    render_section("Recorders", {n: status_of_recorder(n) for n in (*KINDS, *own)})
+    render_section("Recorders", {as_name(n): status_of_recorder(n) for n in (*KINDS, *own)})
     console.print(f"[dim]Environment: {escape(str(cfg.environment))}[/dim]")
 
 

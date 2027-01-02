@@ -20,7 +20,7 @@ from .. import http_conventions
 from ..recorders import address
 from ..recorders.kinds import KINDS, RecorderKind, kind_called, kind_of_module
 from ..recorders.settings import is_given
-from ..secrets import is_secret_ref
+from ..secrets import secret_ref
 
 REDACTED = "***REDACTED***"
 
@@ -147,9 +147,17 @@ def redact_record_to(wanted: Any) -> Any:
     return [redact_recorder(entry) for entry in wanted] if isinstance(wanted, list) else redact_recorder(wanted)
 
 
+def redact_plugins(listed: Any) -> Any:
+    """``plugins`` or ``enabled_plugins`` as anybody may see it, also where it is no list yet."""
+    if isinstance(listed, list):
+        return [_redact_recorder_name(name) for name in listed]
+    return _redact_recorder_name(listed)
+
+
 def redact_recorder(entry: Any) -> Any:
     """One entry of ``runtime.record_to`` as anybody may see it: in the state of a run, in a
-    question, on a screen. A ``{secret: <name>}`` only names one, and stays."""
+    question, on a screen. A ``{secret: <name>}`` only names one, and stays; with anything but
+    a name in it, it can be the password itself."""
     if isinstance(entry, str):
         return _redact_recorder_name(entry, is_kind=True)
     if not isinstance(entry, Mapping):
@@ -201,7 +209,7 @@ def _redact_recorder_setting(kind: RecorderKind | None, name: str, value: Any) -
     setting = kind.setting(name) if kind is not None else None
     if setting is None or setting.value == "mapping":
         return _redact_own_setting(name, value, has_refs=True)
-    if is_secret_ref(value) or not is_given(value):
+    if secret_ref(value) is not None or not is_given(value):
         return value
     if not setting.is_secret:
         return redact(value)
@@ -211,7 +219,7 @@ def _redact_recorder_setting(kind: RecorderKind | None, name: str, value: Any) -
 
 
 def _redact_own_setting(name: str, value: Any, *, has_refs: bool) -> Any:
-    if (has_refs and is_secret_ref(value)) or not is_given(value):
+    if (has_refs and secret_ref(value) is not None) or not is_given(value):
         return value
     if _is_sensitive_key(name) or address.is_secret_name(name):
         return REDACTED

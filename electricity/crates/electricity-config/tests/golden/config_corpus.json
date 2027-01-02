@@ -6861,6 +6861,338 @@
     }
   },
   {
+    "name": "a_config_lists_every_recorder_by_its_kind",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "enabled_plugins": [
+          "jsonl",
+          "sqlite",
+          "duckdb",
+          "postgres",
+          "cockroachdb",
+          "mysql",
+          "mssql",
+          "clickhouse",
+          "surrealdb",
+          "mongodb",
+          "couchdb",
+          "firestore",
+          "elasticsearch",
+          "opensearch",
+          "redis",
+          "memcached",
+          "dynamodb",
+          "s3",
+          "gcs",
+          "azure_blob",
+          "r2",
+          "kafka",
+          "rabbitmq",
+          "nats",
+          "opentelemetry",
+          "honeycomb",
+          "sentry",
+          "datadog",
+          "prometheus",
+          "cloudwatch",
+          "loki"
+        ]
+      },
+      "orch": {
+        "plugins": [
+          "circuitry.runtime_plugins.jsonl_file",
+          "circuitry.runtime_plugins.sqlite",
+          "circuitry.runtime_plugins.duckdb",
+          "circuitry.runtime_plugins.postgres",
+          "circuitry.runtime_plugins.cockroachdb",
+          "circuitry.runtime_plugins.mysql",
+          "circuitry.runtime_plugins.mssql",
+          "circuitry.runtime_plugins.clickhouse",
+          "circuitry.runtime_plugins.surrealdb",
+          "circuitry.runtime_plugins.mongodb",
+          "circuitry.runtime_plugins.couchdb",
+          "circuitry.runtime_plugins.firestore",
+          "circuitry.runtime_plugins.elasticsearch",
+          "circuitry.runtime_plugins.opensearch",
+          "circuitry.runtime_plugins.redis",
+          "circuitry.runtime_plugins.memcached",
+          "circuitry.runtime_plugins.dynamodb",
+          "circuitry.runtime_plugins.s3",
+          "circuitry.runtime_plugins.gcs",
+          "circuitry.runtime_plugins.azure_blob",
+          "circuitry.runtime_plugins.r2",
+          "circuitry.runtime_plugins.kafka",
+          "circuitry.runtime_plugins.rabbitmq",
+          "circuitry.runtime_plugins.nats",
+          "circuitry.runtime_plugins.opentelemetry",
+          "circuitry.runtime_plugins.honeycomb",
+          "circuitry.runtime_plugins.sentry",
+          "circuitry.runtime_plugins.datadog",
+          "circuitry.runtime_plugins.prometheus",
+          "circuitry.runtime_plugins.cloudwatch",
+          "circuitry.runtime_plugins.loki",
+          "circuitry.runtime_plugins.nothing"
+        ]
+      },
+      "document_name": "doc.yml",
+      "trust_document": false
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [
+        "circuitry.runtime_plugins.jsonl_file",
+        "circuitry.runtime_plugins.sqlite",
+        "circuitry.runtime_plugins.duckdb",
+        "circuitry.runtime_plugins.postgres",
+        "circuitry.runtime_plugins.cockroachdb",
+        "circuitry.runtime_plugins.mysql",
+        "circuitry.runtime_plugins.mssql",
+        "circuitry.runtime_plugins.clickhouse",
+        "circuitry.runtime_plugins.surrealdb",
+        "circuitry.runtime_plugins.mongodb",
+        "circuitry.runtime_plugins.couchdb",
+        "circuitry.runtime_plugins.firestore",
+        "circuitry.runtime_plugins.elasticsearch",
+        "circuitry.runtime_plugins.opensearch",
+        "circuitry.runtime_plugins.redis",
+        "circuitry.runtime_plugins.memcached",
+        "circuitry.runtime_plugins.dynamodb",
+        "circuitry.runtime_plugins.s3",
+        "circuitry.runtime_plugins.gcs",
+        "circuitry.runtime_plugins.azure_blob",
+        "circuitry.runtime_plugins.r2",
+        "circuitry.runtime_plugins.kafka",
+        "circuitry.runtime_plugins.rabbitmq",
+        "circuitry.runtime_plugins.nats",
+        "circuitry.runtime_plugins.opentelemetry",
+        "circuitry.runtime_plugins.honeycomb",
+        "circuitry.runtime_plugins.sentry",
+        "circuitry.runtime_plugins.datadog",
+        "circuitry.runtime_plugins.prometheus",
+        "circuitry.runtime_plugins.cloudwatch",
+        "circuitry.runtime_plugins.loki"
+      ],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "orchestration"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": [
+        "Skipped plugin 'circuitry.runtime_plugins.nothing' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'."
+      ]
+    }
+  },
+  {
+    "name": "a_recorder_is_the_same_by_its_kind_and_by_its_module",
+    "kind": "effective_settings",
+    "input": {
+      "config": {
+        "plugins": [
+          "circuitry.runtime_plugins.jsonl_file:plugin",
+          "nothing"
+        ],
+        "enabled_plugins": [
+          " Azure-Blob "
+        ]
+      },
+      "orch": {
+        "plugins": [
+          "JSONL",
+          "circuitry.runtime_plugins.azure_blob:plugin",
+          "circuitry.runtime_plugins.jsonl",
+          "circuitry.runtime_plugins.nothing",
+          "circuitry.runtime_plugins.sqlite",
+          "jsonl_file"
+        ]
+      },
+      "document_name": "doc.yml",
+      "trust_document": false
+    },
+    "expect": {
+      "ok": true,
+      "model": null,
+      "unchosen_model": null,
+      "adapter": null,
+      "plugins": [
+        "circuitry.runtime_plugins.jsonl_file:plugin",
+        "nothing",
+        "JSONL",
+        "circuitry.runtime_plugins.azure_blob:plugin"
+      ],
+      "runtime": {},
+      "sources": [
+        [
+          "model",
+          "default"
+        ],
+        [
+          "adapter",
+          "default"
+        ],
+        [
+          "out",
+          "default"
+        ],
+        [
+          "plugins",
+          "orchestration"
+        ],
+        [
+          "runtime",
+          "default"
+        ],
+        [
+          "complexity",
+          "default"
+        ],
+        [
+          "complexity.scoring",
+          "default"
+        ],
+        [
+          "complexity.routing",
+          "default"
+        ],
+        [
+          "complexity.decomposition",
+          "default"
+        ],
+        [
+          "complexity.splitting",
+          "default"
+        ],
+        [
+          "complexity.routing.bands",
+          "default"
+        ],
+        [
+          "complexity.decomposition.threshold",
+          "default"
+        ],
+        [
+          "complexity.decomposition.max_depth",
+          "default"
+        ],
+        [
+          "complexity.decomposition.on_failure",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_input_tokens",
+          "default"
+        ],
+        [
+          "complexity.splitting.models",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_parts",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_depth",
+          "default"
+        ],
+        [
+          "complexity.splitting.max_concurrency",
+          "default"
+        ],
+        [
+          "complexity.splitting.on_failure",
+          "default"
+        ]
+      ],
+      "warnings": [
+        "Skipped plugin 'circuitry.runtime_plugins.jsonl' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'.",
+        "Skipped plugin 'circuitry.runtime_plugins.nothing' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'.",
+        "Skipped plugin 'circuitry.runtime_plugins.sqlite' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'.",
+        "Skipped plugin 'jsonl_file' from the orchestration: it is not listed in config.json 'plugins' or 'enabled_plugins'."
+      ]
+    }
+  },
+  {
     "name": "a_host_that_trusts_every_document_applies_a_limited_ones_settings",
     "kind": "effective_settings",
     "input": {

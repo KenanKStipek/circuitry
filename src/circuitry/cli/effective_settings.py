@@ -298,7 +298,7 @@ def _split_orchestration_plugins(
     """
     if trusted:
         return list(orch_plugins), []
-    host_listed = [*cfg.plugins, *(cfg.enabled_plugins or [])]
+    host_listed = [it for it in (*cfg.plugins, *(cfg.enabled_plugins or [])) if isinstance(it, str)]
     accepted: list[Any] = []
     warnings: list[str] = []
     for plugin_id in orch_plugins:

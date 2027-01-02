@@ -96,6 +96,8 @@ def _converted(kind: RecorderKind, setting: Setting, value: Any) -> Any:
             raise ValueError(f"{kind.name}: `{setting.name}` has to be a whole number") from None
     if setting.value == "mapping":
         return dict(value) if isinstance(value, Mapping) else None
+    if isinstance(value, Mapping):
+        raise ValueError(f"{kind.name}: `{setting.name}` has to be a text, or {{secret: <name>}}")
     return str(value)
 
 

@@ -51,6 +51,7 @@ mod persistence;
 pub mod preflight;
 mod profile;
 mod prompt_sent;
+mod recorder_kinds;
 pub mod run_limits;
 mod runtime_env_secrets;
 mod timeout;

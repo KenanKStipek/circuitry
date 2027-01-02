@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from circuitry.cli.app import app
 from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.effective_settings import resolve_effective_settings
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run, validate
 from circuitry.core.finding import Rename, Replace
 from circuitry.recorders.kinds import KINDS
@@ -181,7 +182,9 @@ def test_the_list_enabled_plugins_counts(tmp_path: Path) -> None:
         ({"kind": "sqlite", "store_raw": "yes"}, "`store_raw` has to be true or false, not a text.", "store_raw", None),
         ({"kind": "mysql", "port": True}, "`port` has to be a whole number, not true or false.", "port", None),
         ({"kind": "loki", "labels": "a"}, "`labels` has to be a mapping, not a text.", "labels", None),
-        ({"kind": "mysql", "password": {"secret": "a b"}}, "`password` 'secret' must name a runtime.secrets entry (letters, digits, '_' and '-', not starting with a digit or '-'), got 'a b'", "password", None),
+        ({"kind": "mysql", "password": {"secret": "a b"}}, "`password` needs the name of a secret after `secret`, not the value itself. It is a name under runtime.secrets: letters, digits, `_` and `-`, and no digit or `-` at its beginning.", "password", None),
+        ({"kind": "mysql", "password": {"secret": "a", "b": 1}}, "`password` can have only `secret` and `prefix` in its mapping, as `secret` is there.", "password", None),
+        ({"kind": "mysql", "password": {"secret": "a", "prefix": 1}}, "`password` needs a text without a line break after `prefix`.", "password", None),
     ],
 )  # fmt: skip
 def test_a_mistake_is_one_sentence_with_its_place(entry: Any, said: str, key: str | None, fix: Any) -> None:
@@ -420,3 +423,9 @@ def test_the_doctor_checks_each_entry(tmp_path: Path, monkeypatch: pytest.Monkey
     said = result.output[result.output.index("Recorders (configured)") :]
     assert "needs `url`, or the variable LOKI_URL" in " ".join(said.split())
     assert "not enabled" in said
+
+
+def test_what_is_no_text_in_plugins_of_the_config_is_an_error_and_no_crash() -> None:
+    config = CircuitryConfig.from_dict({"plugins": [1]})
+    with pytest.raises(ValueError, match="Plugins must be strings"):
+        resolve_effective_settings(cfg=config, orch={"plugins": [KINDS["sqlite"].module]})

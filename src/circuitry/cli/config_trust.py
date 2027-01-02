@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from .redaction import redact_old_recorders, redact_recorder
+from .redaction import redact_old_recorders, redact_plugins, redact_recorder
 
 TRUST_STORE_FILENAME = "trusted.json"
 TRUST_STORE_VERSION = 1
@@ -252,6 +252,8 @@ def flatten_settings(config: dict[str, Any], prefix: str = "") -> list[tuple[str
             pairs.append((dotted, redact_recorder(value)))
         elif dotted == "runtime.runtime_plugins" and isinstance(value, dict) and value:
             pairs.extend(flatten_settings(redact_old_recorders(value), dotted))
+        elif dotted in ("plugins", "enabled_plugins") and not isinstance(value, dict):
+            pairs.append((dotted, redact_plugins(value)))
         elif isinstance(value, dict) and value:
             pairs.extend(flatten_settings(value, dotted))
         else:

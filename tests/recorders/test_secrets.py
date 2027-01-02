@@ -11,7 +11,9 @@ from unittest.mock import MagicMock
 from urllib.parse import quote
 
 import pytest
+from typer.testing import CliRunner
 
+from circuitry.cli.app import app
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.config_trust import flatten_settings, host_sensitive_reason
 from circuitry.cli.redaction import redact
@@ -336,6 +338,30 @@ PLACES: dict[str, dict[str, Any]] = {
     "a setting of the old form": {
         "plugins": [KINDS["postgres"].module], "runtime": {"runtime_plugins": {"postgres": {"{0}": "a"}}}
     },
+    "the name of a secret": {"runtime": {"record_to": [{"kind": "postgres", "url": {"secret": "{0}"}}]}},
+    "the name of a secret of a path": {"runtime": {"record_to": [{"kind": "sqlite", "path": {"secret": "{0}"}}]}},
+    "the name of a secret in a setting": {
+        "runtime": {"record_to": [{"kind": "loki", "url": "http://h", "labels": {"a": {"secret": "{0}"}}}]}
+    },
+    "the name of a secret of a module": {
+        "runtime": {"record_to": [{"module": "json:loads", "where": {"secret": "{0}"}}]}
+    },
+    "the name of a secret deep in a module": {
+        "runtime": {"record_to": [{"module": "json:loads", "a": {"b": [{"secret": "{0}"}]}}]}
+    },
+    "beside the name of a secret": {
+        "runtime": {"record_to": [{"kind": "postgres", "url": {"secret": "db", "{0}": None}}]}
+    },
+    "the name of a secret in the old form": {
+        "plugins": [KINDS["postgres"].module], "runtime": {"runtime_plugins": {"postgres": {"dsn": {"secret": "{0}"}}}}
+    },
+    "the name of a secret of a path in the old form": {
+        "plugins": [KINDS["sqlite"].module], "runtime": {"runtime_plugins": {"sqlite": {"db_path": {"secret": "{0}"}}}}
+    },
+    "the name of a secret in a setting of the old form": {
+        "plugins": [KINDS["loki"].module],
+        "runtime": {"runtime_plugins": {"loki": {"url": "http://127.0.0.1:1", "labels": {"a": {"secret": "{0}"}}}}},
+    },
 }  # fmt: skip
 
 
@@ -368,8 +394,7 @@ def test_an_address_in_any_other_place_is_not_repeated(
         result = run(request)
         checked = validate(document, config=config, trust_document=where == "document")
     out = capfd.readouterr()
-    runtime = {"runtime": settings.get("runtime", {})}
-    seen = [result.error, result.warnings, result.state, checked, caplog.text, out.out, out.err, flatten_settings(runtime)]
+    seen = [result.error, result.warnings, result.state, checked, caplog.text, out.out, out.err, flatten_settings(settings)]
     for at, text in enumerate(seen):
         assert "hunter3" not in json.dumps(text, default=str), at
 
@@ -398,3 +423,33 @@ def test_the_library_of_postgres_gets_a_login_that_it_cannot_misread(
     """It ends a login at the first `@`, and would then say `y@db` as if that were the host."""
     _run(tmp_path, {"record_to": [{"kind": name, "url": "postgres://u:x@y@db:1,db2:2/runs?sslmode=require"}]})
     assert failing_drivers == ["cannot connect: ('postgres://u:x%40y@db:1,db2:2/runs?sslmode=require',) {}"]
+
+
+def test_a_password_in_place_of_the_name_of_a_secret_is_in_no_sentence_and_on_no_screen() -> None:
+    wrong = {"secret": "pa$$word"}
+    entries = [
+        {"kind": "mysql", "host": "h", "password": wrong},
+        {"kind": "sqlite", "path": wrong},
+        {"module": "my.recorder", "where": wrong},
+    ]
+    found = read_record_to({"record_to": entries})
+    assert len(found.errors) == 3
+    assert all("needs the name of a secret after `secret`, not the value itself" in it for it in found.errors)
+    settings = {"runtime": {"record_to": entries}}
+    assert "pa$$word" not in json.dumps([*found.errors, *found.warnings, redact(settings), flatten_settings(settings)])
+    # A name stays.
+    right = {"runtime": {"record_to": [{"kind": "mysql", "host": "h", "password": {"secret": "runs_db"}}]}}
+    assert redact(right) == right
+
+
+@pytest.mark.parametrize("name", ["postgresql://u:hunter2@db/runs", "nats://hunter2@host", "Server=db;PWD=hunter2"])
+def test_an_address_in_plugins_is_in_no_list(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"plugins": [name, "my.recorder"], "enabled_plugins": [name]}), encoding="utf-8")
+    monkeypatch.setenv("CIRCUITRY_CONFIG", str(config))
+    runner = CliRunner(env={"COLUMNS": "300"})
+    for command in (["list", "--extensions"], ["list", "--extensions", "--json"], ["trust", str(config), "--yes"]):
+        shown = runner.invoke(app, command)
+        assert shown.exit_code == 0, shown.output
+        assert "my.recorder" in shown.output, command
+        assert "hunter2" not in shown.output, command

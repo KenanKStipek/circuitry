@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.finding import Finding, RecordersOfToday
+from ..secrets import has_secret_key, secret_ref
 from . import address
 from .kinds import KINDS, RecorderKind, Setting, kind_of_module
 from .record_to import RECORD_TO, RecordTo, names_of_plain_secrets, secret_for
@@ -51,11 +52,13 @@ def _in_new_form(plugins: Iterable[Any], runtime: Mapping[str, Any]) -> _InNewFo
             settings[name] = _typed(setting, value)
             is_login = setting.is_address and isinstance(value, str) and address.may_have_secret(value)
             inside = names_of_plain_secrets(setting, value)
-            if is_login or inside == [""]:
+            if is_login or inside == [""] or _is_wrong_secret(value):
                 secret, variable = secret_for(kind, setting)
                 secrets[secret] = {"env": variable}
                 settings[name] = {"secret": secret}
             else:
+                if isinstance(value, Mapping):
+                    inside += [str(one) for one, item in value.items() if _is_wrong_secret(item)]
                 for one in inside:
                     secret, variable = secret_for(kind, setting, one)
                     secrets[secret] = {"env": variable}
@@ -65,6 +68,11 @@ def _in_new_form(plugins: Iterable[Any], runtime: Mapping[str, Any]) -> _InNewFo
         has_settings = has_settings or bool(settings)
         entries.append({"kind": kind.name, **settings} if settings else kind.name)
     return _InNewForm(tuple(entries), secrets, tuple(overruled), tuple(sorted(left)), has_settings)
+
+
+def _is_wrong_secret(value: Any) -> bool:
+    """A ``{secret: ...}`` with anything but a name in it, which can be the password itself."""
+    return has_secret_key(value) and secret_ref(value) is None
 
 
 def _typed(setting: Setting, value: Any) -> Any:

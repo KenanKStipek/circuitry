@@ -48,6 +48,7 @@ from circuitry.cli.effective_settings import resolve_effective_settings
 from circuitry.core.store.persistence import build_persistence_backend
 from circuitry.core.yaml_load import load_yaml
 from circuitry.plugins.factory import PLUGIN_REGISTRY
+from circuitry.recorders.kinds import KINDS
 from circuitry.recorders.old_form import OLD_WAY
 
 OUTPUT = (
@@ -852,6 +853,28 @@ def build_cases(root: Path) -> list[dict[str, Any]]:
         ("a_limited_document_sets_no_host_setting", host_config, host_settings),
         ("a_limited_document_without_host_settings_warns_of_nothing", {}, {"runtime": {"state": {}}}),
         ("a_limited_documents_plugin_must_still_be_a_string", {}, {"plugins": ["acme.telemetry", 1]}),
+        (
+            "a_config_lists_every_recorder_by_its_kind",
+            {"enabled_plugins": list(KINDS)},
+            {"plugins": [*(kind.module for kind in KINDS.values()), "circuitry.runtime_plugins.nothing"]},
+        ),
+        (
+            "a_recorder_is_the_same_by_its_kind_and_by_its_module",
+            {
+                "plugins": ["circuitry.runtime_plugins.jsonl_file:plugin", "nothing"],
+                "enabled_plugins": [" Azure-Blob "],
+            },
+            {
+                "plugins": [
+                    "JSONL",
+                    "circuitry.runtime_plugins.azure_blob:plugin",
+                    "circuitry.runtime_plugins.jsonl",
+                    "circuitry.runtime_plugins.nothing",
+                    "circuitry.runtime_plugins.sqlite",
+                    "jsonl_file",
+                ]
+            },
+        ),
         (
             "a_host_that_trusts_every_document_applies_a_limited_ones_settings",
             {**host_config, "trust_orchestration_runtime": True},

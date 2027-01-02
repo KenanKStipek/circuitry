@@ -24,6 +24,7 @@ use crate::merge::{CEILING_LIST_KEYS, merge_runtime};
 use crate::parsed_stdout::parsed_stdout_errors;
 use crate::profile::ProfileSettings;
 use crate::prompt_sent::prompt_sent_errors;
+use crate::recorder_kinds::is_enabled;
 use crate::run_limits::{RunLimits, resolve_run_limits};
 use crate::util::get;
 use electricity_bytecode::recorder_name;
@@ -172,7 +173,7 @@ fn host_settings(
         }
     }
     let host_listed = host_listed_plugins(cfg);
-    let is_unlisted = |plugin: &&Value| plugin.as_str().is_some_and(|p| !host_listed.contains(p));
+    let is_unlisted = |plugin: &&Value| plugin.as_str().is_some_and(|p| !host_listed.contains(&p));
     let plugins: Vec<Value> = orch_plugins.iter().filter(is_unlisted).cloned().collect();
     if !plugins.is_empty() {
         found.push(HostSetting {
@@ -343,7 +344,7 @@ fn split_orchestration_runtime(
 }
 
 /// The `plugins:` entries the host config lists.
-fn host_listed_plugins(cfg: &CircuitryConfig) -> HashSet<&str> {
+fn host_listed_plugins(cfg: &CircuitryConfig) -> Vec<&str> {
     cfg.plugins
         .iter()
         .filter_map(Value::as_str)
@@ -367,7 +368,7 @@ fn split_orchestration_plugins(
         .into_iter()
         // What isn't text is left for the "Plugins must be strings." error.
         .filter(|plugin| match plugin.as_str() {
-            Some(id) if !host_listed.contains(id) => {
+            Some(id) if !is_enabled(id, &host_listed) => {
                 warnings.push(format!(
                     "Skipped plugin '{}' from the orchestration: it is not listed in \
                      config.json 'plugins' or 'enabled_plugins'.",

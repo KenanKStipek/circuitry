@@ -20,7 +20,14 @@ from typing import TYPE_CHECKING, Any
 from ..core.document_check import close_names, near_miss
 from ..core.finding import Finding, Rename, Replace
 from ..preflight import CheckResult, call_check
-from ..secrets import SecretValues, has_secret_key, secret_ref, secret_ref_error
+from ..secrets import (
+    PREFIX_KEY,
+    SECRET_KEY,
+    SecretValues,
+    has_secret_key,
+    secret_ref,
+    secret_ref_error,
+)
 from . import address
 from .kinds import (
     KINDS,
@@ -214,9 +221,22 @@ def _wrong_secrets(settings: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
     for name, value in settings.items():
         inside = value.values() if isinstance(value, Mapping) and not has_secret_key(value) else [value]
         for item in inside:
-            if has_secret_key(item) and (said := secret_ref_error(item)) is not None:
-                yield name, said
+            if has_secret_key(item) and secret_ref_error(item) is not None:
+                yield name, _wrong_secret(item)
                 break
+
+
+def _wrong_secret(ref: Mapping[str, Any]) -> str:
+    """What is wrong with this ``{secret: ...}``, without what it has in it: the password itself
+    can stand where the name of the secret belongs."""
+    if set(ref) - {SECRET_KEY, PREFIX_KEY}:
+        return "can have only `secret` and `prefix` in its mapping, as `secret` is there."
+    if secret_ref_error({SECRET_KEY: ref[SECRET_KEY]}) is not None:
+        return (
+            "needs the name of a secret after `secret`, not the value itself. It is a name under "
+            "runtime.secrets: letters, digits, `_` and `-`, and no digit or `-` at its beginning."
+        )
+    return "needs a text without a line break after `prefix`."
 
 
 def _in_plain_text(entry: Entry) -> Iterable[Finding]:
