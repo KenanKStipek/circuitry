@@ -182,6 +182,97 @@ subset of the language:
 terminal, or prints its roff when piped or given `--roff` -- it works even where
 `MANPATH` doesn't reach the release archive's own `man/man1/`.
 
+## In a program of your own
+
+The library crate runs a document inside another program: an iPhone app, say,
+whose prompts go to the phone's own model. A `Host` has what the program brings
+along, and a document names it like anything of Circuitry's, `provider: phone`
+here and `provider: score`:
+
+```rust,no_run
+use async_trait::async_trait;
+use electricity::{CancellationToken, Host, RunRequest, RunResult};
+use electricity_tools::{ToolCall, ToolError, ToolPlugin, ToolResult};
+use electricity_value::Value;
+use electricity_vm::adapter::{
+    Adapter, AdapterError, CallContext, CheckResult, GenerateOptions, GenerateResult,
+};
+
+struct Phone;
+
+#[async_trait(?Send)]
+impl Adapter for Phone {
+    fn name(&self) -> &str {
+        "phone"
+    }
+    async fn generate(
+        &self,
+        _model: &str,
+        prompt: &str,
+        _options: &GenerateOptions,
+        _call: &CallContext<'_>,
+    ) -> Result<GenerateResult, AdapterError> {
+        // Here the program asks its model.
+        Ok(GenerateResult::new(format!("You said: {prompt}")))
+    }
+    async fn check(&self) -> CheckResult {
+        CheckResult { ok: true, ..Default::default() }
+    }
+}
+
+struct Score;
+
+#[async_trait(?Send)]
+impl ToolPlugin for Score {
+    fn name(&self) -> &str {
+        "score"
+    }
+    async fn execute(&self, _params: Value, _call: &ToolCall<'_>) -> Result<ToolResult, ToolError> {
+        Ok(ToolResult::new(Value::from(42), Value::Dict(Default::default())))
+    }
+    fn check(&self) -> electricity_tools::CheckResult {
+        electricity_tools::CheckResult { ok: true, ..Default::default() }
+    }
+}
+
+fn run() -> Result<RunResult, Box<dyn std::error::Error>> {
+    let host = Host::new()
+        .adapter("phone", |_name, _settings| Ok(Box::new(Phone)))?
+        .tool(Score)?;
+    let request = RunRequest {
+        config_path: Some("config.json".into()),
+        orchestration_path: "greeting.yml".into(),
+        no_ask: true,
+        ..RunRequest::default()
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let token = CancellationToken::new();
+    Ok(runtime.block_on(electricity::run_orchestration_with(&request, &host, &token)))
+}
+```
+
+- **A name** is in lower case, and none that Circuitry has. `Host` refuses any
+  other, and the same one twice.
+- **It counts for this run only.** A run stays on one thread; runs beside each
+  other have a thread and a `Host` each.
+- **The config** has its say as for any other: `enabled_adapters` and
+  `enabled_tools` have to name them where they are set, `runtime.adapters.phone`
+  is what the adapter is built with, and an alias can have `adapter: phone`.
+  Before the first step, the `check` of each one that the document names is asked.
+- **A document from a library** can use the program's models, but never its
+  tools: no capability says what such a tool can do, so there is nothing to
+  consent to, and `allow_capabilities` doesn't help. The run is refused before it
+  begins, or at the step where only the run finds out.
+- **A document that is generated in a run** can use a tool of the program where
+  the document around it has a step with that tool, or names it in a literal
+  `allow_tools`, as with Circuitry's own. The plan of a split prompt has no
+  `allow_tools`.
+- **A check without a run** knows the names from `CheckOptions::own_names`
+  (`InspectOptions` has it too): `host.names().clone()`.
+
+The crates aren't on crates.io: depend on `electricity`, `electricity-tools`,
+`electricity-value` and `electricity-vm` by the git tag of a release.
+
 ## On Windows
 
 electricity runs on Windows 10 and later. Releases after 0.3.0 have an archive

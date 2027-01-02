@@ -24,6 +24,7 @@ let json = serde_json::to_string(&found)?;
 | `read_files` | whether prompt files and the documents that a `use` names may be read. Without it, a file that isn't there, a cycle of documents and a mistake in a used document are not reported |
 | `config_runtime` | the `runtime:` of the config file the document would run with |
 | `working_dir` | the folder that a run would start in, a whole path. A `use: {path: ...}` is looked up from the document's own folder first, then from there. Without it, that is the working directory of your program |
+| `own_names` | the models and tools of your own program, `host.names().clone()`: a document may name them ([the README](../README.md#in-a-program-of-your-own)). None without it |
 
 A text of 1,000 lines takes less than 10 ms in an optimized build, after the
 first call in a process, which prepares the schema and takes about 15 ms
