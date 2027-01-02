@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..allowlist_gate import ALLOWLISTS_KEY
+from ..capability_gate import CAPABILITY_CEILING_KEY
 from .document_check import only_close_name
 from .document_text import Document, DocumentText, document_bytes, document_suffix
 from .finding import Finding, Replace, in_step
@@ -246,7 +248,9 @@ def _as_lines(way: tuple[tuple[str, str], ...]) -> list[str]:
 
 
 #: The settings of a run that the proof goes by.
-_SETTINGS = ("complexity", "default_prompt_retries", "library")
+_SETTINGS = (
+    "complexity", "default_prompt_retries", "library", ALLOWLISTS_KEY, CAPABILITY_CEILING_KEY,
+)  # fmt: skip
 #: What :func:`broken_rules` has found, by document, with the files that it has read. Steps
 #: that run at the same time share it.
 _FOUND: dict[tuple[str, ...], tuple[dict[Path, bytes], list[str]]] = {}

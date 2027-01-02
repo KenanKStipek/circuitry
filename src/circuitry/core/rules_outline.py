@@ -573,8 +573,6 @@ class _Place:
     folder: Path | None = None
     came_in: Path | None = None
     around: tuple[Path, ...] = ()
-    #: The lists that are written out.
-    lists: Mapping[str, list[Any]] = field(default_factory=dict)
     #: The names that loops give to what they go through, innermost first, with its cell
     #: and the list that it is from, also as it is written out.
     items: tuple[tuple[str, tuple[str, ...], Source, list[Any] | None], ...] = ()
@@ -667,11 +665,14 @@ class _Builder:
         return found if found is not None and found[0].is_followed else None
 
     def _source(self, path: tuple[str, ...], place: _Place) -> Source:
-        """What *path* reads, for two conditions that read the same."""
+        """What *path* reads, for two conditions that read the same. None for what the run
+        itself decides, and nobody follows: how a loop went, what an `if` has chosen."""
         found = self._locate(path, place)
         if found is None and "meta" in path[3:]:
             found = self._locate((*path[: path.index("meta", 3)], "value"), place)
-        return ".".join(path) if found is None else found[0].number
+        if found is not None:
+            return found[0].number
+        return ".".join(path) if path[1:2] in (("input",), ("runtime",)) else None
 
     def _sources(self, value: Any, place: _Place) -> tuple[Source, ...]:
         """Of what a template, or an input of a ``use``, is made. None stands for what
@@ -707,7 +708,7 @@ class _Builder:
         values = cell.candidates()
         if path[-1] == _ITEM:
             shown, _, source, values_of = next(each for each in place.items if each[1] == path)
-            guess = (("item", source),)
+            guess = (None if source is None else ("item", source),)
             if any(one.number == source and one.is_looked_into for one in self.cells.values()):
                 guess = (*guess, source)  # What is known of the list can say what is in it.
             if values_of is not None:
@@ -941,7 +942,9 @@ class _Builder:
                 return StepOutline(path, shown, (), number)
             if self.prompts_can_plan:
                 why = "a model can take it apart into steps of its own during the run"
-                return Open(path, shown, why, number, absorbs)
+                if retries is None:
+                    attempts = max(1, self.prompt_attempts or 1)
+                return Open(path, shown, why, number, absorbs, attempts)
             is_bool = effect.prompt_type == "boolean"
             can_be = _OF_PROMPT.get(effect.prompt_type, _anything)
             cell.limits[id(effect)] = can_be, effect.prompt_type in ("boolean", "text")
@@ -1016,7 +1019,8 @@ class _Builder:
         item = (*place.cells, shown, str(len(place.items)), _ITEM)
         if each is not None:
             source = self._source(("state", *each.in_path.split(".")), place)
-            items_of = ((each.as_name, item, source, place.lists.get(each.in_path)), *items_of)
+            written = self._written(each.in_path, place)
+            items_of = ((each.as_name, item, source, written), *items_of)
         inner = place.but(
             cells=cells,
             frames=((region_effect_names(effect.body), cells), *place.frames),
@@ -1031,7 +1035,6 @@ class _Builder:
             by = effect.while_def
             condition = self._decides(by.mode, by.expr, by.strict, inner)
         elif each is not None:
-            written = place.lists.get(each.in_path)
             items = None if written is None else len(written)
             if most is not None and not each.truncate:
                 too_long = items is None or items > most
@@ -1039,7 +1042,9 @@ class _Builder:
                 items = min(items, most)
             if written is None:
                 length = self._length(effect, place)
-        at_once = max(1, effect.max_concurrency or _MANY) if effect.flow == "tree" else 0
+        # The passes of a `while` run one after the other, whatever its `flow` says.
+        is_tree = effect.flow == "tree" and each is not None
+        at_once = max(1, effect.max_concurrency or _MANY) if is_tree else 0
         direct = {(*cells, name) for name in region_effect_names(effect.body)}
         own = {
             path: cell.number for path, cell in self.cells.items()
@@ -1055,6 +1060,15 @@ class _Builder:
             place.in_unnamed, source, self.cells[item].number if item in self.cells else None,
             length,
         )  # fmt: skip
+
+    @staticmethod
+    def _written(in_path: str, place: _Place) -> list[Any] | None:
+        """The list at *in_path*, if it is in an input whose value is known before the run."""
+        root, _, path = in_path.partition(".")
+        name, _, fields = path.partition(".")
+        if root != "input" or place.fixed is None or name not in place.fixed:
+            return None
+        return collection_at(fields, place.fixed[name])[0]
 
     def _length(self, loop: LoopDefinition, place: _Place) -> Length | None:
         """How long the list of *loop* is, as far as its value says it. None if nothing else
@@ -1113,7 +1127,7 @@ class _Builder:
     ) -> Effect:  # fmt: skip
         found = self._child(effect, place)
         if isinstance(found, str):
-            return Open(path, shown, found, cell.number, absorbs)
+            return Open(path, shown, found, cell.number, absorbs, attempts)
         (child, declared, child_outputs), folder, came_in, around = found
         if effect.expect is not None and effect.expect.mode == "cel":
             self._ask_of(effect.expect.expr or "", "value", cell)
@@ -1121,11 +1135,6 @@ class _Builder:
         names = region_effect_names(child.effects) | region_effect_names(child.finally_effects)
         inner = _Place(
             place.names, cells, ((names, cells),), (), False, folder, came_in, around,
-            {
-                f"input.{name}": value
-                for name, value in (effect.inputs or {}).items()
-                if isinstance(value, list)
-            },
             (), declared, _fixed_inputs(declared, effect.inputs or {}),
             {name: self._sources(value, place) for name, value in (effect.inputs or {}).items()},
             cells,

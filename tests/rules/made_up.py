@@ -310,6 +310,8 @@ class Case:
             node["while"] = self._condition(seen, [*own, *own, *own])
             node["max_iterations"] = pick.randint(1, 3)
             if self._one(0.3):
+                node["flow"] = "tree"  # Its passes run one after the other all the same.
+            if self._one(0.3):
                 node["min_iterations"] = 1
         else:
             there = [*(f"input.{name}" for name in self._lists()), *given]

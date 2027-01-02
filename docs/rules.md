@@ -96,9 +96,11 @@ What nobody can know before the run could be anything:
 
 - A model says yes or no. A person picks any of the `options`. A program or a question
   can fail, and so can a template or a condition.
-- A loop makes any number of passes, up to `max_iterations`. `retries` makes any number
-  of attempts, up to `max_attempts`. A prompt without `retries` is tried as often as
-  `runtime.default_prompt_retries` in your settings says, once if it isn't there.
+- A loop makes any number of passes, up to `max_iterations`. In the document of a `use`, one over
+  a list that is written in its `inputs`, or is a default, makes as many as that has.
+- `retries` makes any number of attempts, up to `max_attempts`. A prompt without `retries` is
+  tried as often as `runtime.default_prompt_retries` in your settings says, once if it isn't
+  there.
 - The branches of a `flow: tree`, and the passes of a loop that run at the same time, run
   in any order, as far as `max_concurrency` allows it.
 - A step that `enabled: false` switches off in the profile of a run doesn't run.
@@ -135,9 +137,18 @@ With any other question, such as `value.startsWith('ok')` or `value.matches('^[0
 check knows that the same one has the same answer. It doesn't know which answers go together:
 that nothing begins with `ok` and with `no`, for example.
 
-Three kinds can go either way each time: one that compares two values with each other, one
-about `meta`, and one about `state.iter`. A rule that could only be broken by two such
-answers that may not go together isn't called broken. It can't be proven:
+Some questions can go either way each time:
+
+- One that compares two values with each other, or asks about the `meta` of a step. If a rule
+  could only be broken by two such answers that may not go together, it isn't called broken.
+- One about what the run itself decides: which pass it is (`state.iter`), which branch an `if` has
+  chosen (`value.branch`), how a loop has ended or what it has collected
+  (`value.termination`, `value.collected`), the pass before (`prev`), and a step in a document that a
+  `use` runs (give it `outputs`, and let the question and the rule be about the `use`). The passes of a loop
+  over such a list count as one, too. A rule that could only be broken behind one of them isn't
+  called broken.
+
+It can't be proven then, and the warning has the way:
 
 ```text
 Warning: deploy.yml:9: this rule can't be proven: deploy runs only after check (nobody can say before a run whether this can happen):
@@ -168,8 +179,8 @@ Warning: plan.yml:7: this rule can't be proven: pay runs at most once (plan: a m
   with a path outside of the `reflector` can still be proven.
 - **A document that is only known during the run**, such as an `inline:` text with a
   `{{tag}}` in it.
-- **A condition that nobody can answer before**, as above. The warning shows how the rule
-  could be broken. If that can't happen, the rule holds.
+- **A condition that nobody can answer before**, as above. The warning shows the shortest way on
+  which the rule could be broken. If that can't happen, there can still be another one.
 - **Too many ways.** All rules of a document together have 10 seconds. What often
   takes long is a large `flow: tree` with both steps of the rule in every branch.
 

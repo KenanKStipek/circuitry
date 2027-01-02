@@ -204,6 +204,7 @@ class Open:
     why: str
     cell: int | None = None
     absorbs: bool = False
+    attempts: int = 1
 
 
 Effect = Union[Step, Off, If, Loop, Group, Use, Open]  # noqa: UP007

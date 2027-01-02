@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from .graph import Graph
-from .moves import Move, Moves, State
+from .moves import MAY_BEGIN_AGAIN, MAY_RUN, Move, Moves, State
 from .outline import Group, Loop, Source
 from .rule import FAILED, WELL, Rule
 from .ways import Line, lines_of
@@ -114,7 +114,7 @@ class _Search:
                 self.unsure = [
                     f"{graph.nodes[move.said.node].path}: {step.why}"
                     for move in way
-                    if move.said.what == "may run"
+                    if move.said.what in (MAY_RUN, MAY_BEGIN_AGAIN)
                     and (step := graph.nodes[move.said.node].step) is not None
                     and hasattr(step, "why")
                 ]

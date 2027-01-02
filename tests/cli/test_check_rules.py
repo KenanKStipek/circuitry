@@ -14,6 +14,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from circuitry import allowlist_gate, capability_gate
 from circuitry.cli.app import app
 from circuitry.core import document_rules
 from circuitry.core.use import _validate_inline_yaml
@@ -307,6 +308,25 @@ def test_so_is_one_in_a_document_that_a_run_comes_to(tmp_path: Path) -> None:
         # Also if a model has written it, or it is in an `inline:`.
         assert _validate_inline_yaml(yaml.safe_dump(NOTIFY)) == (True, [])
         assert _validate_inline_yaml(yaml.safe_dump(NOTIFY), runtime)[0] is False
+
+
+def test_what_a_run_may_use_is_part_of_what_is_known_of_a_document(tmp_path: Path) -> None:
+    """One run may use a tool, and the next one in the same program may not."""
+    step = {"type": "tool", "name": "pay", "provider": "shell", "on_error": "skip"}
+    step["params"] = {"command": "true", "allowed_commands": ["true"]}
+    told = {"type": "yield", "name": "told", "template": "Done."}
+    document = {"effects": [step, told], "rules": [{"step": "told", "always": True}]}
+    path = write(tmp_path, "doc.yml", document)
+    tools: dict[str, Any] = {}
+    allowlist_gate.install_allowlists(tools, enabled_adapters=None, enabled_tools=["ask"])
+    ceiling: dict[str, Any] = {}
+    capability_gate.install_capability_ceiling(ceiling, frozenset(), None)
+    for _ in range(2):
+        assert document_rules.broken_rules(document, root_path=path, runtime={}) == []
+        for runtime in (tools, ceiling):
+            (found,) = document_rules.broken_rules(document, root_path=path, runtime=runtime)
+            assert "told always runs" in found
+
 
 
 def test_steps_at_the_same_time_share_what_has_been_proven(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -399,7 +399,8 @@ class Graph:
             self.nodes[node].reads = self.slots_of((step.length.cell,))
 
     def _loop(self, loop: Loop, to: _Exits) -> int:
-        if loop.condition is None and loop.items is None and loop.source in self.settled:
+        is_over_list = loop.condition is None and loop.items is None
+        if is_over_list and loop.source is not None and loop.source in self.settled:
             loop = replace(loop, is_exact=True)
         inner, roles = self._marked(loop, to)
         cells = self.slots_of(loop.cells)
@@ -569,13 +570,18 @@ class Graph:
         inside = (False, False)
         if self.with_open and self.rule is not None:
             inside = self.rule.roles_inside(effect.path)
+        # Whether it is tried again, nobody knows either.
+        is_tried_again = effect.attempts > 1 and bool(roles) and self.with_open
+        tries = ((self._new_slot(), effect.attempts),) if is_tried_again else ()
         run = self._add(
             Node(
                 "open", effect.path, effect, ok=to.ok, stop=to.stop, roles=roles, slot=slot,
+                writes=tries,
                 failed=to.ok if effect.absorbs else to.failed,
                 branches=tuple(role for role, is_in in enumerate(inside) if is_in),
             )
         )  # fmt: skip
+        run = self._set(tuple((slot, 1) for slot, _ in tries), run)
         return self._begun(effect, run, roles, to.stop)
 
     # -- what is still read ---------------------------------------------------------

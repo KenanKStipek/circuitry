@@ -263,6 +263,23 @@ def test_a_loop_without_a_limit_ends_for_the_proof() -> None:
     assert way(steps, {"step": "pay", "at_most": 1})[-1] == "pay runs for the second time"
 
 
+def test_the_passes_of_a_while_never_run_at_the_same_time() -> None:
+    """`flow: tree` is for the passes of an `each`. The question comes before each pass."""
+    asks = {"mode": "model", "template": "More?"}
+    takes = loop(step("lock", on_error="skip"), name="takes", flow="tree", **{"while": asks})
+    rule = {"step": "unlock", "always_after": "lock"}
+    assert way([takes, step("unlock")], rule) == [
+        "takes a pass begins", "takes.lock runs", "takes the question fails",
+        "the end unlock never ran after lock",
+    ]  # fmt: skip
+    # Each one sees what the one before it has written.
+    ends = {"mode": "cel", "expr": "state.iter.index < 0 || state.prime.takes.last.lock.value == 'more'"}
+    once = {"step": "other", "only_after": "lock", "when": "value != 'more'"}
+    takes = loop(step("lock"), name="takes", flow="tree", **{"while": ends})
+    assert holds([takes, step("other")], {"step": "other", "only_after": "takes"}) == "always"
+    assert say([takes, step("other")], once).result == UNDECIDED
+
+
 def test_a_list_that_is_written_out_is_counted(tmp_path: Path) -> None:
     child = {
         "interface": {"inputs": {"who": {"type": "array"}}},
@@ -387,6 +404,33 @@ def test_a_prompt_that_a_model_may_take_apart() -> None:
     runtime = {"complexity": {"decomposition": {"enabled": True}}}
     assert holds(steps, rule) == "always"
     assert say(steps, rule, runtime=runtime).result == UNDECIDED
+
+
+def test_what_is_only_known_during_the_run_can_be_tried_again() -> None:
+    """Also if the rule names it by its path, so that no step in it can be meant."""
+    why = "a model can take it apart into steps of its own during the run"
+    plans = {"complexity": {"decomposition": {"enabled": True}}}
+    rule = {"step": "g.notify", "at_most": 1}
+    for own, settings in (({"retries": {"max_attempts": 3}}, {}), ({}, {"default_prompt_retries": 3})):
+        steps = [group("g", {**PROMPT, **own})]
+        found = say(steps, rule, runtime={**plans, **settings})
+        assert (found.result, found.reason) == (UNDECIDED, f"g.notify: {why}")
+        assert say(steps, {**rule, "at_most": 2}, runtime={**plans, **settings}).result == UNDECIDED
+        assert holds(steps, {**rule, "at_most": 3}, runtime={**plans, **settings}) == "always"
+    assert holds([group("g", PROMPT)], rule, runtime=plans) == "always"
+
+    uses = {"type": "use", "name": "more", "inline": "{{{input.text}}}"}
+    rule = {"step": "g.more", "at_most": 1}
+    assert holds([group("g", uses)], rule) == "always"
+    uses["retries"] = {"max_attempts": 2}
+    found = say([group("g", uses)], rule)
+    assert found.result == UNDECIDED
+    assert found.reason == "g.more: what it runs is only known during the run"
+    assert holds([group("g", uses)], {**rule, "at_most": 2}) == "always"
+    # In a loop, each pass has as many attempts.
+    twice = loop(group("g", uses), name="l", max_iterations=2, **{"while": {"mode": "model", "template": "?"}})
+    assert say([twice], {"step": "l.g.more", "at_most": 3}).result == UNDECIDED
+    assert holds([twice], {"step": "l.g.more", "at_most": 4}) == "always"
 
 
 def test_a_condition_that_can_t_be_followed_goes_both_ways() -> None:
@@ -615,6 +659,125 @@ def test_a_used_document_gets_the_list_of_the_one_around_it(tmp_path: Path) -> N
     # That they are the same isn't followed, and so nothing is called broken.
     assert say([approve, uses], AFTER, folder=tmp_path).result == UNDECIDED
     assert say([uses], {"step": "pay", "at_most": 1}, folder=tmp_path).result == BROKEN
+
+
+def test_a_used_document_has_the_lists_of_its_defaults(tmp_path: Path) -> None:
+    rule = {"step": "pay", "at_most": 2}
+
+    def child(inputs: dict[str, Any], path: str = "input.who", **keys: Any) -> None:
+        pays = loop(step("pay"), name="all", each={"in": path, "as": "one"}, **keys)
+        made = {"interface": {"inputs": inputs}, "effects": [pays]}
+        (tmp_path / "child.yml").write_text(yaml.safe_dump(made))
+
+    uses: dict[str, Any] = {"type": "use", "name": "u", "path": "child.yml"}
+    lists = {"who": {"type": "array", "default": ["a", "b"]}}
+    for keys in ({}, {"flow": "tree"}, {"max_iterations": 2}):
+        child(lists, **keys)
+        assert holds([uses], rule, folder=tmp_path) == "always"
+        assert way([uses], {**rule, "at_most": 1}, folder=tmp_path)[-1].endswith("for the second time")
+    # What the step gives goes before, also as the text of a list.
+    child(lists)
+    for who in (["a", "b", "c"], '["a", "b", "c"]'):
+        steps = [{**uses, "inputs": {"who": who}}]
+        assert holds(steps, {**rule, "at_most": 3}, folder=tmp_path) == "always"
+        assert say(steps, rule, folder=tmp_path).result == BROKEN
+    assert say([{**uses, "inputs": {"who": {"from": "input.who"}}}], rule, folder=tmp_path).result == BROKEN
+    # A list in one of them, and what is none: that has no pass.
+    child({"order": {"type": "object", "default": {"lines": [1, 2]}}}, "input.order.lines")
+    assert holds([uses], rule, folder=tmp_path) == "always"
+    child({"order": {"type": "object", "default": {"lines": "none"}}}, "input.order.lines")
+    assert holds([uses], {**rule, "at_most": 0}, folder=tmp_path) == "always"
+
+
+COLLECTS = {"name": "a", "collect": "approve", "each": {"in": "input.files", "as": "file"}}
+REVIEW = {"effects": [ask("approve", "yes", "no")]}
+
+
+@pytest.mark.parametrize(
+    ("steps", "rule"),
+    [
+        pytest.param(
+            [
+                {"type": "use", "name": "review", "inline": yaml.safe_dump(REVIEW)},
+                when("state.prime.review.approve.value == 'yes'", step("pay")),
+            ],
+            AFTER_YES, id="what is in a used document",
+        ),
+        pytest.param(
+            [
+                when(None, step("approve"), name="route"),
+                when("state.prime.route.value.branch == 'then'", step("pay")),
+            ],
+            AFTER, id="what an if has chosen",
+        ),
+        *(
+            pytest.param(
+                [
+                    loop(step("approve"), **COLLECTS),
+                    loop(step("pay"), name="b", flow=flow, each={"in": "prime.a.collected.value", "as": "it"}),
+                ],
+                AFTER, id=f"what a loop has collected, {flow}",
+            )
+            for flow in ("chain", "tree")
+        ),
+        pytest.param(
+            [
+                loop(
+                    when("state.iter.index > 0", step("repair")), step("test"),
+                    name="fix", max_iterations=3, **{"while": {"mode": "model", "template": "More?"}},
+                ),
+            ],
+            {"step": "repair", "only_after": "test"}, id="which pass it is",
+        ),
+        pytest.param(
+            [
+                loop(
+                    when("state.prime.fix.prev.test.value == 'bad'", step("repair")), step("test"),
+                    name="fix", max_iterations=3, **{"while": {"mode": "model", "template": "More?"}},
+                ),
+            ],
+            {"step": "repair", "only_after": "test"}, id="the pass before",
+        ),
+        pytest.param(
+            [
+                loop(step("approve"), **COLLECTS),
+                when("state.prime.a.value.termination.reason == 'max_iterations'", step("pay")),
+            ],
+            AFTER, id="how a loop has ended",
+        ),
+        pytest.param(
+            [
+                loop(step("approve"), **COLLECTS),
+                loop(
+                    when("state.it == 'ok'", step("pay")), name="b",
+                    each={"in": "prime.a.collected.value", "as": "it"},
+                ),
+            ],
+            AFTER, id="what is in what a loop has collected",
+        ),
+    ],
+)  # fmt: skip
+def test_what_the_run_decides_itself_and_nobody_follows_breaks_nothing(
+    steps: list[Any], rule: dict[str, Any]
+) -> None:
+    """No run breaks these rules. So they aren't called broken, and the document runs."""
+    found = say(steps, rule)
+    assert (found.result, found.reason) == (
+        UNDECIDED, "nobody can say before a run whether this can happen",
+    )  # fmt: skip
+    assert found.way[-1].step.endswith(("pay", "repair"))
+    # One that a run can break before it comes to such a question is broken.
+    assert say([step(rule["step"]), *steps], rule).result == BROKEN
+
+
+def test_what_a_used_document_gives_back_is_followed() -> None:
+    gives = {"interface": {"outputs": {"answer": {"path": "prime.approve.value"}}}, **REVIEW}
+    steps = [
+        {"type": "use", "name": "review", "inline": yaml.safe_dump(gives)},
+        when("state.prime.review.value.answer == 'yes'", step("pay")),
+    ]
+    rule = {"step": "pay", "only_after": "review", "when": "value.answer == 'yes'"}
+    assert holds(steps, rule) == "always"
 
 
 def test_an_option_that_no_condition_names_is_possible_too() -> None:

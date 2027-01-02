@@ -14,8 +14,10 @@ from .graph import ENDED_FAILED, ENDED_STOPPED, ENDED_WELL, LEFT_OUT, Graph, Nod
 from .outline import STALE, UNKNOWN, UNSET, Answer, Loop, Open, Source, Step, Use
 from .rule import BEGINS, FAILED, WELL
 
-__all__ = ["Event", "Move", "Moves", "Said", "State"]
+__all__ = ["MAY_BEGIN_AGAIN", "MAY_RUN", "Event", "Move", "Moves", "Said", "State"]
 
+#: What a step can do whose content is only known during the run.
+MAY_RUN, MAY_BEGIN_AGAIN = "may run", "may begin again"
 #: The run knows one value for each slot of the graph, or None if nobody reads it any more.
 Known = tuple[Any, ...]
 #: A node, or (the node of a tree, the states of its branches, which haven't begun).
@@ -213,6 +215,8 @@ class Moves:
     def _at_loop(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         loop = node.step
         assert isinstance(loop, Loop)
+        if self._is_of_no_known_list(loop):
+            return
         limit = loop.items if loop.items is not None else loop.most
         counted = limit if limit is not None else loop.least
         begun = known[node.slot] if node.slot is not None else 0
@@ -251,6 +255,11 @@ class Moves:
         if "fails" in outcomes:
             yield Said(at, "fails", None, is_rough, uses), (), node.failed, known
 
+    def _is_of_no_known_list(self, loop: Loop) -> bool:
+        """Whether nobody can say how many passes *loop* has, and no guess may be made."""
+        is_unknown = loop.condition is None and loop.items is None and loop.source is None
+        return is_unknown and not self.graph.with_open and None in self.graph.settled
+
     def _things(self, loop: Loop, node: Node, known: Known) -> tuple[int, int | None]:
         """How many things are in the list of *loop*, at least and at most."""
         if loop.items is not None:
@@ -264,6 +273,8 @@ class Moves:
     def _at_passes(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         loop = node.step
         assert isinstance(loop, Loop)
+        if self._is_of_no_known_list(loop):
+            return
         low, high = self._things(loop, node, known)
         if loop.too_long:
             if loop.items is not None or high is None or high > (loop.most or 0):
@@ -277,16 +288,24 @@ class Moves:
             yield Said(at, "passes", passes), (), to, known
 
     def _at_open(self, at: int, node: Node, known: Known) -> Iterator[Any]:
-        """Any of the rule's steps can run in it, as often as it likes."""
+        """Any of the rule's steps can run in it, as often as it likes. And if it fails, it
+        may be tried again."""
         step = node.step
         assert isinstance(step, Open)
         for role in node.branches:
             for what in (BEGINS, WELL, FAILED):
-                yield Said(at, "may run", role), (Event(None, what, (role,), UNKNOWN),), at, known
+                yield Said(at, MAY_RUN, role), (Event(None, what, (role,), UNKNOWN),), at, known
         then = _put(known, node.slot, UNKNOWN)
         yield Said(at, WELL), (Event(step, WELL, node.roles, UNKNOWN),), node.ok, then
         then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
         yield Said(at, FAILED), (Event(step, FAILED, node.roles),), node.failed, then
+        attempt = self._attempt(node, known)
+        if node.writes and attempt < step.attempts:
+            events = (
+                Event(step, FAILED, node.roles, 0, attempt, again=True),
+                Event(step, BEGINS, node.roles, 0, attempt + 1),
+            )
+            yield Said(at, MAY_BEGIN_AGAIN), events, at, _put(known, node.writes[0][0], attempt + 1)
 
     # -- at the same time ------------------------------------------------------------
 
