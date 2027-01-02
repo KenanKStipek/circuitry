@@ -25,8 +25,8 @@
 use crate::finding::{Code, Finding, messages};
 use crate::{
     CheckOptions, CheckReport, CompileError, DocumentOrigin, DocumentText, Entry, RunCheckError,
-    child_check, compile_document, compose, cycles, digest, groups, library, lint, load,
-    load_document, provider_names, structural, structural_errors, tool_param_check,
+    child_check, compile_document, compose, cycles, digest, document_rules, groups, library, lint,
+    load, load_document, provider_names, structural, structural_errors, tool_param_check,
 };
 use electricity_bytecode::{DocumentInfo, Program};
 use electricity_value::number_text::{py_float_of_text, py_int_of_text};
@@ -894,6 +894,9 @@ pub(crate) fn check_document(
         checked
             .errors
             .extend(cycle.err().map(CompileError::into_finding));
+        if checked.errors.is_empty() {
+            checked.errors = document_rules::rule_findings(document, entry, None, runtime);
+        }
         if let (true, Some(path)) = (checked.errors.is_empty(), path) {
             let known = concurrency_group_names(runtime);
             let trusted = origin.trusted();
@@ -1212,6 +1215,16 @@ pub fn post_state_checks(
     let structural = structural_errors(&loaded.document);
     if !structural.is_empty() {
         return Err(RunCheckError::Structural(structural));
+    }
+    let entry = Some(loaded.entry());
+    let of_rules = document_rules::rule_errors(
+        &loaded.document,
+        entry,
+        loaded.came_in.as_deref(),
+        effective_runtime,
+    );
+    if !of_rules.is_empty() {
+        return Err(RunCheckError::Structural(of_rules));
     }
 
     let mut program = compile_document(&loaded.document, &loaded.origin)

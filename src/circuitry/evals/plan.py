@@ -153,7 +153,7 @@ def make_plan(
         columns = [_known(each, settings.config, checked.orch, prompts.values()) for each in columns]
     else:
         columns = [replace(each, name="no model") for each in columns]
-    warnings: list[str] = []
+    warnings = list(checked.not_proven)
     if not settings.skip_preflight:
         for column in columns:
             warnings += _preflight(checked, column, settings.config, asks)
@@ -429,5 +429,6 @@ def request_of(
         "until_path": checked.until,
         "stand_ins": stand_ins_of(evals, evals.cases[case]),
         "leaves_no_trace": True,
+        "rules_are_proven": True,
     }
     return RunRequest(**{**request, **more})

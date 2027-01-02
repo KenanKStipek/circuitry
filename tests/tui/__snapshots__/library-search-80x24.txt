@@ -5,8 +5,8 @@
   ▊  hello                                                                   ▎  
   ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  
   ╭──────────────╮╭─────────────────────╮╭───────────────────────────────────╮  
-  │▼ All (28)    ││learn/hello          ││ learn/hello                       │  
-  │├── learn (11)││learn/cyberdiner_hel…││                                   │  
+  │▼ All (29)    ││learn/hello          ││ learn/hello                       │  
+  │├── learn (12)││learn/cyberdiner_hel…││                                   │  
   │├── utilities ││agents/wizard        ││ Say hello in a creative way —     │  
   │├── patterns (││learn/conditional    ││ the simplest orchestration.       │  
   │├── recipes (4││learn/dynamic        ││                                   │  
@@ -19,6 +19,6 @@
   │              ││                     ││                                   │  
   │           ▋  ││                     ││ When to use                       │  
   ╰──────────────╯╰─────────────────────╯╰───────────────────────────────────╯  
-  10/28 in all · "hello"                                                        
+  10/29 in all · "hello"                                                        
                                                                                 
  ⏎ Run  / Search  ^n Next field                                                 

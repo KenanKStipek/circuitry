@@ -717,3 +717,51 @@ def test_what_only_the_run_knows_doesnt_begin_either(here: Here) -> None:
     here.evals({**evals, "runs": ["child.pay"]})
     assert here.eval("--yes").row("a") == ["✓ 1/1"]
     assert (here.folder / "paid").exists()
+
+
+#: Notes each time that the rules of a document are proven.
+COUNTS = """
+import sys
+from circuitry.core import document_rules
+
+prove = document_rules.prove_rules
+
+def prove_rules(orch, *args, **kwargs):
+    if orch.get("rules"):
+        with open("proven", "a") as file:
+            file.write("once\\n")
+    return prove(orch, *args, **kwargs)
+
+document_rules.prove_rules = prove_rules
+from circuitry.cli.app import app
+app(sys.argv[1:])
+"""
+
+
+@pytest.mark.parametrize("rule", ["holds", "can't be proven", "can be broken"])
+def test_the_rules_of_the_document_are_proven_once(here: Here, rule: str) -> None:
+    well = {"mode": "cel", "expr": "state.prime.look.meta.attempts == 1"}
+    later = {"type": "if", "if": well, "then": [{"type": "yield", "name": "last", "template": "x"}]}
+    rules = {
+        "holds": {"step": "look", "at_most": 1},
+        "can't be proven": {"step": "last", "always": True},
+        "can be broken": {"step": "look", "at_most": 0},
+    }
+    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], later], "rules": [rules[rule]]})
+    server = here.server()
+    here.cases("a", "b", "c", repeat=4)
+    write(here.folder, "counts.py", COUNTS)
+    process = subprocess.Popen(
+        [sys.executable, "counts.py", *here.command()[len(COF) :]], cwd=here.folder, env=here.env,
+        text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )  # fmt: skip
+    ended = Ended(process)
+    assert (here.folder / "proven").read_text() == "once\n"
+    assert ended.err.count("this rule") == (0 if rule == "holds" else 1), ended.err
+    if rule == "can be broken":
+        assert ended.code == 2
+        assert "this rule can be broken: look never runs" in ended.err
+        assert server.asked == []
+    else:
+        assert ended.code == 0, ended.err
+        assert len(server.asked) == 12

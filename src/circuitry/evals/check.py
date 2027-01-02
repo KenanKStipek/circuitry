@@ -36,6 +36,8 @@ class Checked:
     until: str | None
     #: For each case, what its runs can get to.
     reaches: tuple[Reach, ...]
+    #: The rules of the document that can't be proven. The runs don't try it again.
+    not_proven: tuple[str, ...] = ()
 
 
 def stand_ins_of(evals: Evals, case: Case) -> StandIns:
@@ -95,7 +97,10 @@ def check_evals(
         return None, wrong, []
     ends_after = until.state_path if until is not None else until_path and f"prime.{until_path}"
     said = [Finding(f"{label}: {each}", "child-document") for each in report["warnings"]]
-    return Checked(evals, orch, root, ends_after, reaches), [], said
+    not_proven = tuple(
+        each["message"] for each in report["problems"] if each["code"] == "undecided-rule"
+    )
+    return Checked(evals, orch, root, ends_after, reaches, not_proven), [], said
 
 
 def _until(evals: Evals, root: Step) -> tuple[Step | None, list[Finding]]:

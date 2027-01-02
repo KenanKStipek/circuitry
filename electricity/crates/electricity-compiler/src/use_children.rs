@@ -505,11 +505,11 @@ pub(crate) fn absorbs(effect_type: &str, on_error: &str) -> bool {
     }
 }
 
-/// One `use` that names another document, not in an `inline:`.
+/// One `use` that names another document, or has one in an `inline:`.
 pub(crate) struct NamedChild {
     /// What its messages call it.
     pub(crate) name: String,
-    /// `ref`, `path` or `orchestration`.
+    /// `ref`, `path`, `orchestration` or `inline`.
     pub(crate) field: &'static str,
     pub(crate) value: String,
     /// Whether an `on_error` on the way to it, its own included, lets the run
@@ -529,6 +529,13 @@ impl NamedChild {
 /// `core/cycle_check.py::_use_effects_by_tolerance`, of those that name a
 /// document. *tolerant*: whether the way to *document* is.
 pub(crate) fn named_children(document: &Value, tolerant: bool) -> Vec<NamedChild> {
+    let mut children = all_children(document, tolerant);
+    children.retain(|child| child.field != "inline");
+    children
+}
+
+/// The same with those that have the text of their document in an `inline:`.
+pub(crate) fn all_children(document: &Value, tolerant: bool) -> Vec<NamedChild> {
     let mut out = Vec::new();
     let effects = dict_get(document, "effects").filter(|effects| is_truthy(effects));
     let effects = effects.or_else(|| dict_get(document, "steps"));
@@ -569,12 +576,10 @@ fn walk_named_children(
             }
             continue;
         }
-        let named = ["ref", "path", "orchestration"]
+        let named = ["ref", "inline", "path", "orchestration"]
             .into_iter()
             .find_map(|field| Some((field, text(field)?)));
-        if let Some((field, value)) =
-            named.filter(|(field, _)| *field == "ref" || text("inline").is_none())
-        {
+        if let Some((field, value)) = named {
             out.push(NamedChild {
                 name: text("name").unwrap_or("use").to_string(),
                 field,

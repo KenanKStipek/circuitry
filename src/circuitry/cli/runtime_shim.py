@@ -431,6 +431,8 @@ class RunRequest:
     # `cof eval`: nothing outside hears of the run or keeps it, whatever the settings say:
     # no recorder and no `runtime.persistence`.
     leaves_no_trace: bool = False
+    # `cof eval`: `validate` has proven the `rules:` of the document, once for all runs.
+    rules_are_proven: bool = False
 
 
 @dataclass(frozen=True)
@@ -1339,11 +1341,20 @@ def run(req: RunRequest) -> RunResult:
             )
             state["runtime"]["plugins"]["events"].extend(start_events)
 
+        from ..core.document_rules import prove_rules, rule_errors
+
         # The structural gate `cof check` applies, then compile YAML -> core
         # definitions, both before adapter/model initialization and before
         # any effect: a document `validate` rejects never reaches its first
         # effect, and fails here like a compile error (run-failure hooks see it).
-        document_errors = structural_errors(orch)
+        document_errors = structural_errors(orch) or rule_errors(
+            orch,
+            root_path=document,
+            runtime=runtime_config,
+            came_in=came_in,
+            registry=library_registry,
+            file_cache=file_cache,
+        )
         if document_errors:
             raise ValueError(
                 "Orchestration validation failed:\n"
@@ -1454,9 +1465,27 @@ def run(req: RunRequest) -> RunResult:
                 *old_tool_names(orch, is_left_out=is_left_out),
                 *misspelled,
             ]
-            if req.on_warning is not None:
-                for name in misspelled:
-                    req.on_warning(name)
+        # The profile may have switched steps off, so they are proven as it runs them.
+        proven = prove_rules(
+            {} if req.rules_are_proven else orch,
+            root_def,
+            root_path=document,
+            runtime=effective.runtime,
+            came_in=came_in,
+            registry=library_registry,
+            file_cache=file_cache,
+        )
+        label = place_of(req.orchestration_path).name
+        if proven.broken:
+            raise ValueError(
+                "Orchestration validation failed:\n"
+                + "\n".join(f"  - {each.finding(label)}" for each in proven.broken)
+            )
+        undecided = [each.finding(label) for each in proven.undecided]
+        misspelled = [*misspelled, *undecided]
+        if not req.validate_only and req.on_warning is not None:
+            for name in misspelled:
+                req.on_warning(name)
         warnings.extend(misspelled)
 
         # The root document is the first "enclosing document" a nested
@@ -2447,6 +2476,10 @@ def _use_path_child_check_errors(
         return [
             Finding(problem.message, "ambiguous-path", problem.place, key=problem.key)
             if problem.is_about_two_files
+            else problem.rule.finding(
+                _relative_to_root(problem.label, root_dir), "child-document", problem.place
+            )
+            if problem.rule is not None
             else Finding(
                 f"{_relative_to_root(problem.label, root_dir)}: {problem.message}",
                 "child-document",
@@ -2900,6 +2933,14 @@ def _validate(
                 "warnings": lint_warnings,
             }
 
+        from ..core.document_rules import prove_rules, rule_errors
+
+        found_in_rules = rule_errors(
+            orch, root_path=document, runtime=merged_runtime, file_cache=file_cache
+        )
+        if found_in_rules:
+            return {"ok": False, "errors": found_in_rules, "warnings": lint_warnings}
+
         # A `use: path:`/legacy `orchestration:` child that fails to
         # resolve, parse, validate or compile fails the root's own check
         # (#832) -- the real run would fail reaching it too. Checked after
@@ -2928,6 +2969,19 @@ def _validate(
                 "ok": False,
                 "errors": child_check_errors,
                 "warnings": lint_warnings,
+            }
+
+        proven = prove_rules(
+            orch, root_def, root_path=document, runtime=merged_runtime, file_cache=file_cache
+        )
+        lint_warnings += [each.finding(place_of(document).name) for each in proven.undecided]
+        its_rules = {"rules": proven.rules} if proven.rules else {}
+        if proven.broken:
+            return {
+                "ok": False,
+                "errors": [each.finding(place_of(document).name) for each in proven.broken],
+                "warnings": lint_warnings,
+                **its_rules,
             }
 
         # Preflight gate (Story 1). Same gating policy as allowlist — only
@@ -2980,6 +3034,7 @@ def _validate(
             "secrets": named_secrets,
             "secret_sources": secret_sources,
             "secret_children": secret_children,
+            **its_rules,
             **({"web_search": web_search_engines} if web_search_engines else {}),
         }
     except Exception as e:

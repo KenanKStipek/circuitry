@@ -15,6 +15,7 @@ Start with the [README](../README.md) for install, first run, and the mental mod
 - [Grammar](./guidebook/grammar.md) — the formal grammar, derived from `orchestration.schema.json`.
 - [Troubleshooting State Paths](./troubleshooting-state-paths.md) — the workflow for a run that diverged, and the symptom table for loop paths.
 - [Tools and their parameters](./tools.md) — every tool that a `tool` step can name: what it needs, which engine runs it, its parameters, and a short example.
+- [Rules](./rules.md) — what must always or never happen in a run, whatever the models say: `cof check` proves it, or shows by which way it can go wrong.
 
 ## Running orchestrations
 

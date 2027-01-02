@@ -9,6 +9,7 @@
 //! agrees with the `jsonschema`-crate fallback on accept/reject -- see
 //! that function's own doc comment.
 
+use crate::document_rules::rule_sentence;
 use crate::finding::{Code, Correction, Finding, messages};
 use crate::schema_instance::to_schema_instance;
 use electricity_schema::{SchemaError, SchemaRule};
@@ -339,7 +340,10 @@ fn schema_findings(document: &Value, misspelled: &[Finding]) -> Vec<Finding> {
             }
         }
         if slips.is_empty() {
-            let finding = schema_finding(&err);
+            let mut finding = schema_finding(&err);
+            if let Some(sentence) = rule_sentence(document, &finding.path, finding.code) {
+                finding.message = sentence;
+            }
             slips.push((err.rule, finding));
         }
         found.append(&mut slips);

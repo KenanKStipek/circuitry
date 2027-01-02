@@ -553,6 +553,7 @@ independently and groups everything it finds by class:
 | Allowlist | `enabled_adapters` / `enabled_tools` / `enabled_plugins` |
 | Compile | `compile_orchestration` |
 | Cycle | `detect_cycles` over the static `use:` graph |
+| Rules | what `rules:` says must hold, and a way that breaks it — see [Rules](./rules.md) |
 | Preflight | `check()` on every extension the file references, with next steps |
 
 Gates that could not run (no config resolved, `jsonschema` absent) are named

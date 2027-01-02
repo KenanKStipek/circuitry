@@ -6,7 +6,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -615,6 +615,29 @@ _EFFECT_TIMEOUT_SETTING = "the tool's `timeout_ms`"
 _CONFIG_TIMEOUT_SETTING = "`runtime.tools.timeout_seconds`"
 
 
+def require_allowed(defn: ToolDefinition, runtime_config: Mapping[str, Any]) -> None:
+    """Raise if the run may not use the tool of *defn* at all. That ends the run,
+    whatever the step's ``on_error`` says."""
+    from ..allowlist_gate import allowed_tools, require_tool
+    from ..capability_gate import require_within_ceiling
+    from ..plugins.capabilities import capabilities_of, tool_capabilities
+
+    require_tool(defn.provider, allowed_tools(runtime_config))
+    # Backstop for #275: the static consent walk can miss a tool effect
+    # reached through a form it doesn't parse (e.g. a legacy 'steps:'
+    # branch type it doesn't recognize, or a provider: only knowable
+    # after templating) — this check sees the provider actually about
+    # to run, so no such gap can skip the capability ceiling.
+    require_within_ceiling(
+        f"tool '{defn.provider}'",
+        # What `sql` is depends on its `kind`.
+        tool_capabilities("sql", defn.params, overlaid=defn.params_json is not None)
+        if defn.provider.strip().lower() == "sql"
+        else capabilities_of(defn.provider),
+        runtime_config,
+    )
+
+
 class ToolRuntime:
     """
     Executes a ToolDefinition against a plugin + store.
@@ -858,9 +881,8 @@ class ToolRuntime:
         return True
 
     def execute(self, *, store: Store, ctx: dict[str, Any]) -> None:
-        from ..allowlist_gate import allowed_tools, require_tool
         from ..capability_gate import require_within_ceiling
-        from ..plugins.capabilities import capabilities_of, tool_capabilities
+        from ..plugins.capabilities import tool_capabilities
         from ..plugins.factory import build_plugin
 
         node = store.ensure_dict(self.defn.name)
@@ -931,25 +953,10 @@ class ToolRuntime:
             max_attempts = 1
             backoff_ms = 1000
 
-        # Checked once before the first attempt, not per-attempt: neither
-        # depends on anything a retry could change, and a tool blocked by
-        # either should never even start its backoff schedule.
-        require_tool(self.defn.provider, allowed_tools(self.runtime_config))
-        # Backstop for #275: the static consent walk can miss a tool effect
-        # reached through a form it doesn't parse (e.g. a legacy 'steps:'
-        # branch type it doesn't recognize, or a provider: only knowable
-        # after templating) — this check sees the provider actually about
-        # to run, so no such gap can skip the capability ceiling.
-        require_within_ceiling(
-            f"tool '{self.defn.provider}'",
-            # What `sql` is depends on its `kind`.
-            tool_capabilities(
-                "sql", self.defn.params, overlaid=self.defn.params_json is not None
-            )
-            if self.defn.provider.strip().lower() == "sql"
-            else capabilities_of(self.defn.provider),
-            self.runtime_config,
-        )
+        # Checked once before the first attempt, not per-attempt: it doesn't
+        # depend on anything a retry could change, and a blocked tool should
+        # never even start its backoff schedule.
+        require_allowed(self.defn, self.runtime_config)
 
         is_cel = self.defn.provider.strip().lower() == "cel"
         # The secrets this pass resolved (#598): resolved once, at dispatch,

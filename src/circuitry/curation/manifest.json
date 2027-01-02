@@ -206,6 +206,26 @@
       "example": "cof run learn/service -e port=8800"
     },
     {
+      "name": "learn/rules",
+      "file": "learn/rules.yml",
+      "category": "learn",
+      "intent": "rules — what must always or never happen in a run, proven by cof check before the first one.",
+      "description": "Template: a refund that only goes out after somebody has approved it, at most once, and always with a reply. Its three rules are proven by cof check, whatever anybody answers. No model call.",
+      "when_to_use": "Reach for it when something in an orchestration must hold however a model or a person decides: money only after an approval, a message at most once, a lock that is always released.",
+      "primitives": ["tool", "if", "yield"],
+      "difficulty": "intermediate",
+      "backends": ["tool"],
+      "inputs": {
+        "order": {"type": "string", "required": false, "default": "A-1042", "description": "The order that somebody wants a refund for."}
+      },
+      "outputs": {
+        "reply": {"type": "string", "path": "prime.reply.value", "description": "The answer to the customer."}
+      },
+      "state_paths": ["prime.approve.value", "prime.decision.pay.value", "prime.reply.value"],
+      "tags": ["rules", "ask", "if", "finally", "check"],
+      "example": "cof run learn/rules -e order=A-1042"
+    },
+    {
       "name": "utilities/summarize",
       "file": "utilities/summarize.yml",
       "category": "utilities",

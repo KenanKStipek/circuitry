@@ -169,12 +169,15 @@ subset of the language:
   and the four complexity switches `--scoring`/`--routing`/`--decompose`/
   `--split` (each with its own `--no-...` form). `.toon` documents are
   refused.
-- **The bundled orchestrations.** 26 of the 28 that come with Circuitry use
+- **The bundled orchestrations.** 27 of the 29 that come with Circuitry use
   only what electricity has. `recipes/comic_strip` needs `comfyui`, and
   `learn/surrealdb_roundtrip` needs `surrealdb`.
 - **Library sources.** Fetching a repository (`cof library refresh`), listing
   what the sources have (`cof list`) and giving consent (`cof trust`) stay
   with `cof`.
+- **Proving rules.** `rules:` is read, and what isn't a rule or names no step is
+  refused, as in `cof`. Whether the rules hold is proven by `cof check` alone; a
+  run says so once.
 - **Known gaps, tracked:** schema error wording and order (#528); rare
   JSON Schema shapes (#507); a reflector plan containing a date (#512).
 

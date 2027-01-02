@@ -39,6 +39,11 @@
       "description": "Declared prompts, named text any template in the document can splice in with {{> name}} (#396). Each value is a Mustache template string, or {file: <path>} to load it from a file next to the document instead. A declared prompt's own tags never HTML-escape, wherever it is included.",
       "additionalProperties": { "$ref": "#/$defs/TemplateOrFile" }
     },
+    "rules": {
+      "type": "array",
+      "description": "What must always or never happen in a run, whatever the models, people and programs answer. cof check goes through every way that the document leaves open, and says of a rule that can be broken by which way.",
+      "items": { "$ref": "#/$defs/Rule" }
+    },
     "finally": {
       "type": "array",
       "description": "Cleanup effects run after 'effects' completes, whether it succeeded or failed, and best-effort on a Ctrl-C/cancellation. Always sequential. The original failure (if any) still propagates after 'finally' runs; a 'finally' failure on a successful run fails it too, unless that finally effect has its own on_error: continue/skip.",
@@ -82,6 +87,51 @@
         "default": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false
+    },
+    "Rule": {
+      "type": "object",
+      "description": "One rule about a run: a step, and one of only_after, at_most, always and always_after.",
+      "required": ["step"],
+      "oneOf": [
+        { "required": ["only_after"] },
+        { "required": ["at_most"] },
+        { "required": ["always"] },
+        { "required": ["always_after"] }
+      ],
+      "additionalProperties": false,
+      "dependencies": { "when": ["only_after"] },
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/RuleStep",
+          "description": "The step that the rule is about: a name stands for every step of that name, also in the documents that this one uses; a path (leaving.pay) for one."
+        },
+        "only_after": {
+          "$ref": "#/$defs/RuleStep",
+          "description": "It runs only after this step has ended without an error."
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "description": "With only_after: a CEL condition on value, the last result of that step (value == 'refund')."
+        },
+        "at_most": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "It runs at most so often in a run. Each attempt of retries counts."
+        },
+        "always": {
+          "const": true,
+          "description": "It has run whenever the run ends, also after a failure."
+        },
+        "always_after": {
+          "$ref": "#/$defs/RuleStep",
+          "description": "Whenever this step has run, or has failed, the other one runs after it."
+        }
+      }
+    },
+    "RuleStep": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
     },
     "NamePattern": {
       "type": "string",

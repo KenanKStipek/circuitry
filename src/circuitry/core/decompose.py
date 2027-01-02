@@ -739,7 +739,7 @@ def _validate_generated_yaml(
     trigger's own, never-planned plan runs through exactly the same gate as
     the score trigger's planner output.
     """
-    ok, errors = _validate_inline_yaml(yaml_text)
+    ok, errors = _validate_inline_yaml(yaml_text, runtime_config)
     if not ok:
         return errors
     return [

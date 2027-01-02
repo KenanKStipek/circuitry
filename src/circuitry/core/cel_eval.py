@@ -1169,6 +1169,48 @@ def evaluate_cel(
     return False if isinstance(result, _UnsetRead) else bool(result)
 
 
+def outcome_before_a_run(
+    expr: str,
+    ctx: dict[str, Any] | None,
+    names: Mapping[str, Any] | None = None,
+    is_side: bool = False,
+) -> bool | str:
+    """What *expr* gives, without a word in the log, for the proof of a document's
+    rules, which asks for what could come up in a run. True or false, or a word:
+
+    - "unset": a path that isn't there decides it. Only with *ctx*, which is bound as
+      ``state``, as :func:`evaluate_cel` does it.
+    - "fails": it can't be evaluated.
+    - "raises": a value that it reads can't be one in CEL, such as a number that is too
+      large, so the whole expression fails, whatever its other parts are.
+    - "other": neither true nor false, such as a text. Only with *is_side*, for a part
+      beside a ``&&``, ``||`` or ``!``. By itself such a value counts as one of the two.
+
+    With *names* instead of *ctx*, each of them is bound by itself, as
+    :func:`evaluate_cel_expect` and :func:`evaluate_cel_names` do it: null is a value
+    there, and what isn't there is an error.
+    """
+    compiled = _compile(expr)
+    try:
+        if ctx is not None:
+            bindings = {"state": compiled.context(ctx)}
+            marks = {
+                **_mark_unset(compiled.occurrences, ctx),
+                **_marks_of_null_questions(compiled.null_questions, {"state": ctx}),
+            }
+        else:
+            bindings = {name: _to_cel(value) for name, value in (names or {}).items()}
+            marks = _marks_of_null_questions(compiled.null_questions, names or {})
+    except Exception:
+        return "raises"
+    outcome = _outcome(compiled, bindings, marks, _OldWays())
+    if isinstance(outcome, _UnsetRead):
+        return "unset"
+    if isinstance(outcome, Exception):
+        return "fails"
+    return "other" if is_side and not isinstance(outcome, _BOOL) else bool(outcome)
+
+
 def unset_path(expr: str, ctx: dict[str, Any], *, strict: bool = False) -> str | None:
     """Which path, if any, the unset-path rule named for *expr* against *ctx*.
 

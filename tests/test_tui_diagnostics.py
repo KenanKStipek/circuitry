@@ -369,3 +369,25 @@ def test_soft_adapter_dependency_lands_in_warnings_not_issues(tmp_path: Path) ->
     assert report.ok
     assert "preflight" not in report.kinds()
     assert any("cyberdiner" in w and "annotate" in w for w in report.warnings)
+
+
+def test_rules_are_a_gate_of_their_own(tmp_path: Path) -> None:
+    path = tmp_path / "rules.yml"
+    step = "  - {type: tool, name: %s, provider: shell, params: {command: x, allowed_commands: [x]}}\n"
+    plan = "  - {type: reflector, name: plan, effects: [{type: prompt, name: ask, template: Plan.}]}\n"
+    rule = "rules:\n  - {step: pay, only_after: %s}\n"
+
+    path.write_text("effects:\n" + step % "pay" + step % "approve" + rule % "approve")
+    (issue,) = validate_report(path).issues
+    assert issue.kind == "rules"
+    assert "this rule can be broken: pay runs only after approve" in issue.message
+
+    path.write_text("effects:\n" + step % "approve" + step % "pay" + rule % "aprove")
+    (issue,) = validate_report(path).issues
+    assert issue.kind == "rules"
+    assert "approve" in issue.message
+
+    path.write_text("effects:\n" + plan + step % "approve" + step % "pay" + rule % "approve")
+    report = validate_report(path)
+    assert report.ok
+    assert any("plan: a model writes its steps" in warning for warning in report.warnings)

@@ -1,0 +1,3 @@
+{
+  "error": "Orchestration validation failed:\n  - rules[0].only_after: there is no step 'aprove' \u2014 did you mean 'approve'?\n  - rules[1].step: there is no step 'nobody'"
+}

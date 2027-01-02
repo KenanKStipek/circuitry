@@ -28,7 +28,7 @@ macro_rules! texts {
     };
 }
 
-const TEXTS: [(&str, &str); 28] = texts![
+const TEXTS: [(&str, &str); 29] = texts![
     "learn/hello"
     "learn/prompt"
     "learn/dynamic"
@@ -39,6 +39,7 @@ const TEXTS: [(&str, &str); 28] = texts![
     "learn/surrealdb_roundtrip"
     "learn/http"
     "learn/service"
+    "learn/rules"
     "utilities/summarize"
     "utilities/critique"
     "utilities/refine"

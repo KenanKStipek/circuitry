@@ -47,8 +47,8 @@ function asText({ boxes, wires, labels, size }: Layout): string {
 }
 
 describe("the drawing of every recorded document", () => {
-  it("is of the 28 bundled ones, and of those made for its rules", () => {
-    expect(documents.filter(({ name }) => name.includes("/"))).toHaveLength(28);
+  it("is of the 29 bundled ones, and of those made for its rules", () => {
+    expect(documents.filter(({ name }) => name.includes("/"))).toHaveLength(29);
     expect(documents.length).toBeGreaterThan(40);
   });
 

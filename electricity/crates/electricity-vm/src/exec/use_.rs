@@ -97,7 +97,7 @@ use electricity_compiler::use_children::{
     NamedUse, find_file, find_orchestration_file, is_surely_a_path, not_found_message,
     ref_not_found_message, two_files_warning,
 };
-use electricity_compiler::{bundled, library};
+use electricity_compiler::{bundled, document_rules, library};
 use electricity_config::default_models;
 use electricity_value::pycompat::{PyExc, py_strip};
 use electricity_value::{Dict, Value};
@@ -508,8 +508,13 @@ pub use electricity_yaml::clean_yaml_fences;
 
 /// `core/use.py::_validate_inline_yaml` -- `Ok(())` once *cleaned* (as
 /// a parsed [`Value`]) is confirmed a mapping with an `effects` key and
-/// passes `structural_errors`; `Err` the first violation's own text(s).
-pub fn validate_inline_yaml(parsed: &Value) -> Result<(), Vec<String>> {
+/// passes `structural_errors`; `Err` the first violation's own text(s). Its
+/// own paths lead from *folder*.
+pub fn validate_inline_yaml(
+    parsed: &Value,
+    folder: Option<&Path>,
+    runtime_config: &Value,
+) -> Result<(), Vec<String>> {
     let Some(dict) = parsed.as_dict() else {
         return Err(vec![
             "Inline orchestration must be a YAML mapping with an 'effects' key.".to_string(),
@@ -520,7 +525,11 @@ pub fn validate_inline_yaml(parsed: &Value) -> Result<(), Vec<String>> {
             "Inline orchestration is missing required 'effects' key.".to_string(),
         ]);
     }
-    let errors = electricity_compiler::structural_errors(parsed);
+    let mut errors = electricity_compiler::structural_errors(parsed);
+    if errors.is_empty() {
+        let came_in = library::came_in(runtime_config);
+        errors = document_rules::inline_rule_errors(parsed, folder, came_in, Some(runtime_config));
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -1090,6 +1099,7 @@ fn load_child<R: ParamsCtx>(
     let compile = |document: &Value, origin: &electricity_compiler::DocumentOrigin| {
         electricity_compiler::compile_document(document, origin).map_err(|err| err.0)
     };
+    let (folder, config) = (Some(around.orchestration_dir), around.runtime_config);
     match source {
         UseSource::Inline(text) => {
             let here = Around {
@@ -1124,7 +1134,7 @@ fn load_child<R: ParamsCtx>(
                         .into());
                     }
                     Ok(parsed) => {
-                        if let Err(errors) = validate_inline_yaml(&parsed) {
+                        if let Err(errors) = validate_inline_yaml(&parsed, folder, config) {
                             return Err(format!(
                                 "Inline orchestration validation failed:\n{}",
                                 errors
@@ -1189,7 +1199,7 @@ fn load_child<R: ParamsCtx>(
             let mut clashes = Vec::new();
             let rendered = render_child_document(doc, &here, &mut clashes)?;
             let document = if validate {
-                if let Err(errors) = validate_inline_yaml(&rendered) {
+                if let Err(errors) = validate_inline_yaml(&rendered, folder, config) {
                     let list: Vec<String> = errors.iter().map(|e| format!("  - {e}")).collect();
                     return Err(LoadError {
                         message: format!(
@@ -1292,7 +1302,12 @@ fn load_child<R: ParamsCtx>(
             let _use_child_file_cache = electricity_compiler::file_cache::enter();
             let document = electricity_compiler::load_document(&resolved).map_err(|e| e.0)?;
             if validate {
-                let errors = electricity_compiler::structural_errors(&document);
+                let mut errors = electricity_compiler::structural_errors(&document);
+                if errors.is_empty() {
+                    let file = Some(electricity_compiler::Entry::File(&resolved));
+                    errors =
+                        document_rules::rule_errors(&document, file, came_in, Some(runtime_config));
+                }
                 if !errors.is_empty() {
                     return Err(
                         validation_failed_text(&resolved.display().to_string(), &errors).into(),

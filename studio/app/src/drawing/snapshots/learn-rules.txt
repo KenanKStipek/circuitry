@@ -1,0 +1,11 @@
+930x349
+step effects[0] at 10,16 194x62 "approve" "tool · ask"
+question effects[1] at 256,14 323x66 "approve.value == 'refund'" "decision · if"
+step effects[1].then[0] at 342.5,136 150x62 "pay" "yield"
+line .finally at 10,228 569x1 "" ""
+step finally[0] at 10,277 194x62 "reply" "yield"
+wire effects[1] yes effects[1].then[0]: 417.5,80 417.5,133
+wire effects[0] next effects[1]: 204,47 253,47
+wire .finally next finally[0]: 107,229 107,274
+label yes of effects[1] at 440,103
+label always, at the end of .finally at 183,252

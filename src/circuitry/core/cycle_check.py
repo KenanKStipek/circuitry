@@ -35,6 +35,7 @@ from .yaml_load import read_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cli.library_sources import LibraryRegistry
+    from .document_rules import RuleProblem
 
 
 class CycleDetected(ValueError):
@@ -593,6 +594,8 @@ class ChildProblem(NamedTuple):
     is_about_two_files: bool = False
     #: The key of that step with the path, if it is in the root itself.
     key: str | None = None
+    #: If one of the rules of that document is broken, or can't be decided.
+    rule: RuleProblem | None = None
 
 
 def check_use_path_children(
@@ -680,6 +683,7 @@ def check_use_path_children(
     from ..cli.orchestration_loader import load_orchestration_file
     from .compiler import compile_orchestration, unknown_concurrency_group_errors
     from .document_check import structural_errors
+    from .document_rules import inline_in, prove_rules, rule_errors
     from .library_ref import LibraryRefError, build_registry, resolve_ref
     from .provider_names import unknown_tool_findings
     from .tool_param_check import tool_param_findings
@@ -692,7 +696,7 @@ def check_use_path_children(
 
     root_identity = _root_identity(root_path)
     seen: set[tuple[str, bool, bool]] = set()
-    seen_entries: set[tuple[str, bool]] = set()
+    seen_entries: set[tuple[str, bool, bool]] = set()
     failures: list[ChildProblem] = []
     warnings: list[ChildProblem] = []
     two_files_warnings: list[ChildProblem] = []
@@ -717,7 +721,10 @@ def check_use_path_children(
         except LibrarySourceError:
             return False
 
-    def report(tolerant: bool, label: str, message: str) -> None:
+    def report(
+        tolerant: bool, label: str, message: str, rule: RuleProblem | None = None
+    ) -> None:
+        problem = ChildProblem(label, message, root_step[0], rule=rule)
         rkey = (label, message)
         already_error = reported.get(rkey)
         if already_error:
@@ -725,14 +732,14 @@ def check_use_path_children(
         if already_error is False:
             if not tolerant:
                 warnings[:] = [known for known in warnings if known[:2] != rkey]
-                failures.append(ChildProblem(label, message, root_step[0]))
+                failures.append(problem)
                 reported[rkey] = True
             return
         if tolerant:
-            warnings.append(ChildProblem(label, message, root_step[0]))
+            warnings.append(problem)
             reported[rkey] = False
         else:
-            failures.append(ChildProblem(label, message, root_step[0]))
+            failures.append(problem)
             reported[rkey] = True
 
     def visit(
@@ -885,6 +892,8 @@ def check_use_path_children(
                     continue
 
             report_tools(child_orch, resolved, effect_tolerant)
+            if check_validate:
+                report_rules(child_orch, resolved, effect_tolerant, child_came_in)
             visit(
                 child_orch,
                 child_document_dir,
@@ -898,7 +907,24 @@ def check_use_path_children(
             if orch is root_orch:
                 root_step[0] = places.get(id(effect), "")
             if ref := _text_in(effect, "ref"):
-                visit_entry("ref", ref, document_dir, effect_tolerant, came_in)
+                validated = bool(effect.get("validate", True))
+                visit_entry("ref", ref, document_dir, effect_tolerant, validated, came_in)
+            else:
+                visit_inline(effect, document_dir, effect_tolerant, came_in)
+
+    def visit_inline(
+        effect: dict[str, Any], folder: Path | None, tolerant: bool, came_in: Path | None
+    ) -> None:
+        """Of a document that is written in its step, without a tag in it, the
+        ``rules:`` are looked at, and those of the ones in it."""
+        text = _text_in(effect, "inline")
+        child = _parse_inline(text) if text and "{{" not in text else None
+        if child is None:
+            return
+        if effect.get("validate", True):
+            report_rules(child, None, tolerant, came_in, name=effect.get("name"), folder=folder)
+        for inner, inner_tolerant in _use_effects_by_tolerance(child, tolerant=tolerant):
+            visit_inline(inner, folder, inner_tolerant, came_in)
 
     def report_tools(orch: dict[str, Any], path: Path, tolerant: bool) -> None:
         if errors := unknown_tool_findings(orch) or tool_param_findings(orch).errors:
@@ -909,12 +935,57 @@ def check_use_path_children(
                 + "\n".join(f"  - {error}" for error in errors),
             )
 
+    def report_rules(
+        orch: dict[str, Any],
+        path: Path | None,
+        tolerant: bool,
+        came_in: Path | None,
+        *,
+        name: str | None = None,
+        folder: Path | None = None,
+    ) -> None:
+        """What a run that comes to this document would say of its ``rules:``. One
+        without a *path* is in the step *name*, and its paths lead from *folder*.
+        What else is wrong with it is not said here."""
+        if not orch.get("rules") or structural_errors(orch):
+            return
+        where: dict[str, Any] = {
+            "root_path": path or inline_in(folder),
+            "runtime": runtime, "came_in": came_in, "file_cache": file_cache,
+        }  # fmt: skip
+        label = str(path) if path is not None else f"inline '{name or 'use'}'"
+        if errors := rule_errors(orch, **where):
+            which = "Inline orchestration" if path is None else f"Orchestration {path}"
+            listed = "\n".join(f"  - {error}" for error in errors)
+            report(tolerant, label, f"{which} validation failed:\n{listed}")
+            return
+        own = path.parent if path is not None else None
+        try:
+            root = compile_orchestration(
+                orch=orch, document_dir=own, trusted=True, file_cache=file_cache,
+                confinement_root=own
+                and child_confinement_root(own, runtime=runtime, came_in=came_in),
+            )  # fmt: skip
+        except Exception:
+            return
+        proven = prove_rules(orch, root, **where)
+        for broken in proven.broken:
+            report(tolerant, label, broken.sentence, broken)
+        for doubt in proven.undecided:
+            report(True, label, doubt.sentence, doubt)
+
     def visit_entry(
-        kind: str, value: str, folder: Path | None, tolerant: bool, came_in: Path | None
+        kind: str,
+        value: str,
+        folder: Path | None,
+        tolerant: bool,
+        validated: bool,
+        came_in: Path | None,
     ) -> None:
         """A library's document, and what it uses in turn, belongs to somebody
         else: only a tool that no computer has is looked for in it (#1110), and
-        ``params`` that its tool refuses (#1179).
+        ``params`` that its tool refuses (#1179), and its ``rules:``, if the run does
+        (*validated*).
         One that isn't there is preflight's to report."""
         try:
             registry = get_registry()
@@ -924,16 +995,23 @@ def check_use_path_children(
             kind, value, parent_dir=folder, came_in=came_in, registry=registry,
             runtime=runtime,
         )  # fmt: skip
-        if found is None or (str(found.path), tolerant) in seen_entries:
+        if found is None or (str(found.path), tolerant, validated) in seen_entries:
             return
-        seen_entries.add((str(found.path), tolerant))
+        seen_entries.add((str(found.path), tolerant, validated))
         entry = load_orch(found.named, file_cache=file_cache)
         report_tools(entry, found.path, tolerant)
+        if validated:
+            report_rules(entry, found.path, tolerant, found.came_in)
         for effect, effect_tolerant in _use_effects_by_tolerance(entry, tolerant=tolerant):
             named = ((kind, _text_in(effect, kind)) for kind in ("ref", "path", "orchestration"))
             kind, value = next((each for each in named if each[1]), ("", ""))
             if value:
-                visit_entry(kind, value, found.path.parent, effect_tolerant, found.came_in)
+                own = bool(effect.get("validate", True))
+                visit_entry(
+                    kind, value, found.path.parent, effect_tolerant, own, found.came_in
+                )
+            else:
+                visit_inline(effect, found.path.parent, effect_tolerant, found.came_in)
 
     root_came_in = None
     if isinstance(root_path, Path) and is_cached(root_path):

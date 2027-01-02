@@ -30,6 +30,7 @@ Top-level fields of an orchestration YAML file:
 | `version` | string | no | — | Free-form version string for **this document**, e.g. `"1.2.0"` |
 | `interface` | object | no | — | Declared `inputs` / `outputs` — see [Interface](#interface) |
 | `finally` | array | no | — | Cleanup effects, run after `effects` completes — success, failure or cancellation alike. The first signal that arrives while one of these is itself running does not cut it short — see [Resuming a Run](#resuming-a-run-cof-run---resume) below. Also legal on a `dynamic` effect, nowhere else — see [`dynamic`](#dynamic) and [Errors](./guidebook/06-errors.md) |
+| `rules` | array | no | — | What must always or never happen in a run, whatever the models say. `cof check` proves it — see [Rules](#rules) |
 | `prompts` | object | no | — | Declared prompts — named text any template in the document can splice in with `{{> name}}`. See [Prompt composition](#prompt-composition) |
 | `name` | string | no | — | What this orchestration is called: a Mustache template rendered once when the run starts, against `{{input.*}}` only, into the run's label — see [Labelling a Run](#labelling-a-run) |
 | `description` | string | no | — | Plain text saying what this orchestration does. It changes nothing about a run |
@@ -110,6 +111,8 @@ effects:
 
 `fix` is the one edit that puts the problem right: `text` in place of what its own `span` covers. It is there only if there is a single clear one, such as the known key or value for a misspelled one, the new name for an old one, or a missing `state.` or `input.`, and `null` for everything else.
 
+A problem with the code `broken-rule` also has `way`: how a run comes to break the rule, as a list of `{"step": ..., "what": ...}`. And if the document has [`rules:`](#rules), the output has a key `rules` with the result of each.
+
 A program should treat a code it doesn't know like `other`: later versions may have more.
 
 | Code | |
@@ -140,6 +143,9 @@ A program should treat a code it doesn't know like `other`: later versions may h
 | `prompt-file` | the file of a prompt can't be used |
 | `secret-reference` | a `{secret: ...}` is wrong, or in the wrong place |
 | `secret-not-allowed` | this document may not name a secret |
+| `unknown-step` | a rule names a step that isn't there |
+| `broken-rule` | a run can break a rule of the document |
+| `undecided-rule` | nobody can say before a run whether a rule of the document holds |
 | `unknown-group` | a concurrency group that isn't configured |
 | `invalid-config` | a setting is wrong, or the file it is in isn't used |
 | `use-cycle` | documents use each other in a circle |
@@ -3107,6 +3113,45 @@ On a terminal, `cof run` and `cof run-library` show the declared outputs when a 
 The line `Totals:` below it has the time, the number of effects that ran, the tokens, and the cost if an adapter reports one. An effect in a loop counts once for each pass, one that failed counts, and so does everything that the document of a `use` ran. The effects around others count as well: a `dynamic`, a `use`, a `reflector`, and an `if` or a `loop` that has a name. An effect that is disabled, or that `--resume` kept, didn't run. `runtime.last_run.totals.effects_run` in the state is a higher number: it also counts the documents (the run's own, and the planning and each plan of a `reflector`) and the disabled effects. `osi` and Circuitry Studio show that one.
 
 For a program that reads the output, `--json` (which is on when the output isn't a terminal) prints one JSON object: the state when a run without `--out` ends well, and otherwise `ok`, `error`, `warnings` and `state_out`, the file that has the state, or `null` if none has it. With `--quiet` and without `--json`, a run that has an `--out` and ends well prints nothing. `--tail` into a pipe prints the last value and nothing else; only a run that failed has more to say. What `--verbose` prints goes to stderr whenever stdout is for the JSON or for `--tail`'s value, so `cof run doc.yml --verbose > out.json` shows the steps and keeps the file readable. A `Warning:` always goes to stderr. `--explain-routing` prints to stderr with `--tail`, and nothing with `--json`.
+
+---
+
+## Rules
+
+`rules:` at the top level says what must always or never happen in a run, whatever a model, a person or a program answers:
+
+```yaml
+rules:
+  - {step: pay, only_after: approve, when: "value == 'refund'"}
+  - {step: pay, at_most: 1}
+  - {step: reply, always: true}
+  - {step: unlock, always_after: lock}
+```
+
+| Key | Value | Meaning |
+|-----|-------|---------|
+| `step` | name or path | **Required.** The step that the rule is about. A name stands for every step of that name, also under `finally:` and in the documents that this one uses; a path (`leaving.pay`, without `prime.` and without the passes of a loop) for one |
+| `only_after` | name or path | It runs only after that step has ended without an error |
+| `when` | CEL | With `only_after` only: a condition on `value`, which the last result of that step has to meet |
+| `at_most` | whole number | It runs at most so often in a run. Each attempt of `retries` counts, or of `runtime.default_prompt_retries` in the config for a prompt without its own. What one attempt sends more than once by itself, such as to the next of the `provider_fallbacks`, doesn't. `0`: never |
+| `always` | `true` | It has run whenever the run ends, also after a failure |
+| `always_after` | name or path | Whenever that step has run, or has failed, this one runs after it |
+
+Each rule has a `step` and exactly one of `only_after`, `at_most`, `always` and `always_after`.
+
+`cof check` goes through every way that the document leaves open, and runs nothing. A rule that a run can break is an **error** with the way that leads there, and `cof run` doesn't start the document:
+
+```
+refund.yml:15: this rule can be broken: pay runs only after approve (value == 'refund')
+    leaving      the model says yes
+    leaving.pay  runs, and approve hasn't ended before
+```
+
+One that can't be decided before a run (a plan that a model writes, a document that is only known during the run, more than 10 seconds for all rules together) is a **warning** with the reason. A step that isn't there is an error. The rules of a document that a `use` runs are proven for that document alone. A condition about the `value` of a step, an input or what a loop goes through is followed: the same question about the same value has the same answer, and two loops over the same list have as many passes. So is what an `expect` asks about another step, and a question in a step of the tool `cel`. One that compares two of them, or asks about `meta`, can go either way; a rule that could only be broken by two such answers that may not go together is a warning, with the way, and no error. So is one that could only be broken behind a condition about what the run itself decides: `iter`, the branch of an `if`, how a loop has ended, what it has collected.
+
+A rule is about a run that comes to its end. One that is killed has no `finally:`, and a step that was cut off begins again with `--resume`. If a rule holds only as long as nobody stops the run, `cof check` says so. [Rules](./rules.md) has the details, with examples.
+
+electricity refuses what isn't a rule or names no step, in the same words. It doesn't prove the rules, and a run says so once.
 
 ---
 

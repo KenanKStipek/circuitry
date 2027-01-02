@@ -7,12 +7,12 @@ use crate::finding::{Code, Finding, messages};
 use crate::library_sources::{Entry, Registry};
 use crate::prompt_files::document_path;
 use crate::use_children::{
-    NamedChild, find_file, find_orchestration_file, follow_use, load_child, named_children,
-    not_found_message, start, two_files_warning,
+    NamedChild, all_children, find_file, find_orchestration_file, follow_use, load_child,
+    not_found_message, parse_inline, start, two_files_warning,
 };
 use crate::{
-    DocumentOrigin, compile_document, document_text, groups, library, project_root, provider_names,
-    tool_param_check,
+    DocumentOrigin, compile_document, document_rules, document_text, groups, library, project_root,
+    provider_names, tool_param_check,
 };
 use electricity_value::Value;
 use std::collections::{BTreeSet, HashSet};
@@ -91,7 +91,7 @@ struct ChildCheck<'a> {
     /// The file, whether it is tolerated and whether it is validated: a run
     /// loads it anew for each `use`.
     seen: HashSet<(PathBuf, bool, bool)>,
-    seen_entries: HashSet<(PathBuf, bool)>,
+    seen_entries: HashSet<(PathBuf, bool, bool)>,
     found: Vec<Problem>,
     /// The warnings about a path that is one file beside the document and
     /// another in the working directory.
@@ -123,29 +123,31 @@ impl ChildCheck<'_> {
             return false;
         }
         let shown = path.to_string_lossy();
-        let listed: Vec<String> = errors.iter().map(|error| format!("  - {error}")).collect();
-        let message = format!(
-            "Orchestration {shown} validation failed:\n{}",
-            listed.join("\n")
-        );
-        self.report(tolerant, &shown, message);
+        self.report_list(tolerant, &shown, &format!("Orchestration {shown}"), errors);
         true
     }
 
+    fn report_list(&mut self, tolerant: bool, label: &str, which: &str, errors: Vec<String>) {
+        let listed: Vec<String> = errors.iter().map(|error| format!("  - {error}")).collect();
+        let message = format!("{which} validation failed:\n{}", listed.join("\n"));
+        self.report(tolerant, label, message);
+    }
+
     fn visit(&mut self, document: &Value, using: &Using) {
-        let children = named_children(document, using.tolerant);
-        let (entries, files): (Vec<_>, Vec<_>) =
-            children.iter().partition(|child| child.field == "ref");
+        let children = all_children(document, using.tolerant);
+        let (files, others): (Vec<_>, Vec<_>) = children
+            .iter()
+            .partition(|child| !matches!(child.field, "ref" | "inline"));
         let is_root = self.root_step.is_none();
-        for child in files.into_iter().chain(entries) {
+        let (folder, came_in) = (using.folder.as_deref(), using.came_in.as_deref());
+        for child in files.into_iter().chain(others) {
             if is_root {
                 self.root_step = Some(child.place.clone());
             }
-            if child.field == "ref" {
-                let folder = using.folder.as_deref();
-                self.check_entry(child, folder, using.came_in.as_deref());
-            } else {
-                self.check_file(child, using, is_root);
+            match child.field {
+                "ref" => self.check_entry(child, folder, came_in),
+                "inline" => self.check_inline(child, folder, came_in),
+                _ => self.check_file(child, using, is_root),
             }
         }
     }
@@ -259,6 +261,10 @@ impl ChildCheck<'_> {
                 false => using.came_in.clone(),
             },
         };
+        if child.validate {
+            let came_in = using.came_in.as_deref();
+            self.look_at_rules(&document, &path, *tolerant, came_in);
+        }
         self.visit(&document, &using);
     }
 
@@ -270,10 +276,47 @@ impl ChildCheck<'_> {
         self.report_all(tolerant, path, messages(wrong));
     }
 
+    fn look_at_rules(
+        &mut self,
+        document: &Value,
+        path: &Path,
+        tolerant: bool,
+        came_in: Option<&Path>,
+    ) {
+        if !crate::structural_errors(document).is_empty() {
+            return; // That is said elsewhere, or not at all.
+        }
+        let entry = document_text::Entry::File(path);
+        let errors = document_rules::rule_errors(document, Some(entry), came_in, self.runtime);
+        self.report_all(tolerant, path, errors);
+    }
+
+    /// Of a document that is written in its step, without a tag in it, the `rules:` are
+    /// looked at, and those of the ones in it. Its paths lead from *folder*.
+    fn check_inline(&mut self, child: &NamedChild, folder: Option<&Path>, came_in: Option<&Path>) {
+        let text = Some(&child.value).filter(|text| !text.contains("{{"));
+        let Some(document) = text.and_then(|text| parse_inline(text)) else {
+            return;
+        };
+        if child.validate && crate::structural_errors(&document).is_empty() {
+            let errors =
+                document_rules::inline_rule_errors(&document, folder, came_in, self.runtime);
+            if !errors.is_empty() {
+                let label = format!("inline '{}'", child.name);
+                self.report_list(child.tolerant, &label, "Inline orchestration", errors);
+            }
+        }
+        for inner in all_children(&document, child.tolerant) {
+            if inner.field == "inline" {
+                self.check_inline(&inner, folder, came_in);
+            }
+        }
+    }
+
     /// A library's document, and what it uses in turn, belongs to somebody
     /// else: only a tool that no computer has is looked for in it, and `params`
-    /// that its tool refuses (#1179). One that isn't there is preflight's to
-    /// report.
+    /// that its tool refuses (#1179), and its `rules:`, if the run does. One that
+    /// isn't there is preflight's to report.
     fn check_entry(&mut self, child: &NamedChild, folder: Option<&Path>, came_in: Option<&Path>) {
         let Ok(registry) = Registry::from_runtime(self.runtime) else {
             return;
@@ -283,13 +326,21 @@ impl ChildCheck<'_> {
             return;
         };
         let path = found.file.path;
-        if !self.seen_entries.insert((path.clone(), child.tolerant)) {
+        let key = (path.clone(), child.tolerant, child.validate);
+        if !self.seen_entries.insert(key) {
             return;
         }
         let document = load_child(&found.file.named);
         self.look_for_tools(&document, &path, child.tolerant);
-        for inner in named_children(&document, child.tolerant) {
-            self.check_entry(&inner, path.parent(), found.came_in.as_deref());
+        let came_in = found.came_in.as_deref();
+        if child.validate {
+            self.look_at_rules(&document, &path, child.tolerant, came_in);
+        }
+        for inner in all_children(&document, child.tolerant) {
+            match inner.field {
+                "inline" => self.check_inline(&inner, path.parent(), came_in),
+                _ => self.check_entry(&inner, path.parent(), came_in),
+            }
         }
     }
 }

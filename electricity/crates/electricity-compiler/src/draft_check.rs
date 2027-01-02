@@ -7,8 +7,8 @@
 use crate::finding::{Code, Finding, messages};
 use crate::use_children::missing_refs;
 use crate::{
-    DocumentOrigin, compile_document, compose, library, lint, pipeline, provider_names, structural,
-    tool_param_check,
+    DocumentOrigin, compile_document, compose, document_rules, library, lint, pipeline,
+    provider_names, structural, tool_param_check,
 };
 use electricity_value::Value;
 
@@ -28,13 +28,19 @@ pub fn check_draft(document: &Value, run_compile: bool, runtime: &Value) -> Draf
     let mut warnings = lint::lint_findings(document);
     warnings.extend(unknown_warnings);
     let mut warnings = messages(warnings);
-    let errors = errors_of(
+    let mut errors = errors_of(
         document,
         unknown_errors,
         run_compile,
         runtime,
         &mut warnings,
     );
+    if errors.is_empty() && document_rules::has_rules(document) {
+        let own_runtime = get(document, "runtime").filter(|it| it.as_dict().is_some());
+        let merged = electricity_config::merge_runtime(Some(runtime), own_runtime);
+        let came_in = library::came_in(runtime);
+        errors = document_rules::rule_errors(document, None, came_in, merged.as_ref());
+    }
     DraftCheck { errors, warnings }
 }
 

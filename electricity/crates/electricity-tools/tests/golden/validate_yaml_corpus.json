@@ -1555,7 +1555,7 @@
       "tool_ok": true,
       "value_ok": true,
       "warnings": [
-        "top level: unknown key 'watchers' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version."
+        "top level: unknown key 'watchers' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, rules, runtime, steps, strategy, version."
       ],
       "yaml_echo": "effects: []\nwatchers: [x]"
     },
@@ -1700,7 +1700,7 @@
       "tool_ok": true,
       "value_ok": true,
       "warnings": [
-        "top level: unknown key 'a' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version.",
+        "top level: unknown key 'a' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, rules, runtime, steps, strategy, version.",
         "... and 2 more warning(s)."
       ],
       "yaml_echo": "a: 1\nb: 1\nc: 1\neffects: []"
@@ -1744,7 +1744,7 @@
       "tool_ok": true,
       "value_ok": false,
       "warnings": [
-        "top level: unknown key 'watchers' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, runtime, steps, strategy, version."
+        "top level: unknown key 'watchers' on the document is ignored. Known keys: adapter, description, effects, finally, flow, interface, model, name, plugins, prompts, rules, runtime, steps, strategy, version."
       ],
       "yaml_echo": "watchers: [x]\neffects:\n  - {type: tool, name: a, provider: nothing}"
     },

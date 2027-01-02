@@ -518,6 +518,10 @@ def using(path: str, more: str = "") -> str:
     return f"effects:\n  - {{type: use, name: u, path: {path}{more}}}\n"
 
 
+def inlined(document: str, more: str = "", name: str = "u") -> str:
+    return f"effects:\n  - {{type: use, name: {name}, inline: {json.dumps(document)}{more}}}\n"
+
+
 def steps(params: list[tuple[str, str]]) -> str:
     """One step for each tool with its params, and what else it has."""
     return "effects:\n" + "".join(
@@ -710,7 +714,86 @@ MISSPELLED = tool("fs", "mode: read, pth: a").replace("name: a", "name: a, on_er
 
 #: Documents that use others, in one folder: their files, and the one to check.
 #: A run starts in that folder.
+#: With an unnamed `if`, a loop, a used document, and one that is only known later.
+RULED = (
+    "effects:\n"
+    "  - {type: yield, name: approve, template: x}\n"
+    "  - {type: dynamic, name: leaving, effects: [{type: yield, name: pay, template: x}]}\n"
+    "  - type: loop\n    each: {in: input.x, as: x}\n    body:\n"
+    "      - {type: if, if: {mode: model, template: x}, then: [{type: yield, name: patch, template: x}]}\n"
+    "  - {type: use, name: inner, path: b.yml}\n"
+    "  - {type: use, name: written, inline: 'effects: [{type: yield, name: log, template: x}]'}\n"
+)
+OPEN = "  - {type: use, name: later, inline: '{{{input.text}}}'}\n"
+LOOKS = "effects:\n" + STEP + "finally:\n  - {type: yield, name: tidy, template: x}\n"
+
+
+def ruled(*rules: str, more: str = "") -> dict[str, str]:
+    listed = "".join(f"  - {{{rule}}}\n" for rule in rules)
+    return {"a.yml": RULED + more + "rules:\n" + listed, "b.yml": LOOKS}
+
+
 USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
+    "rules that name no step": (
+        ruled(
+            "step: pai, at_most: 3", "step: leaving.pax, at_most: 3", "step: inner.lok, at_most: 3",
+            "step: tidi, always_after: loook", "step: written.log, only_after: patsch",
+            "step: nobody, always: true", "step: inner.pay, at_most: 3",
+            # These are there.
+            "step: pay, at_most: 3", "step: leaving.pay, at_most: 3", "step: inner.look, at_most: 3",
+            "step: patch, at_most: 9", "step: leaving, at_most: 1", "step: written.log, at_most: 1",
+        ),
+        "a.yml",
+    ),
+    "rules about steps that nobody knows yet": (
+        ruled("step: later.pax, at_most: 3", "step: leaving.pax, at_most: 3", more=OPEN), "a.yml",
+    ),
+    "conditions of rules that can't be read": (
+        ruled(
+            "step: pay, only_after: approve, when: 'valu == 1'",
+            "step: pay, only_after: approve, when: 'value =='",
+            "step: pay, only_after: approve, when: \"state.prime.approve.value == 'x'\"",
+            "step: pay, only_after: approve, when: 'input == 1'",
+            "step: pay, only_after: approve, when: \"state.prime.leaving.approve.value.ok != state.input.x\"",
+        ),
+        "a.yml",
+    ),
+    "rules that say nothing, or too much": (
+        ruled("step: pay", "at_most: 1, always: true, step: pay", "always: false, step: pay",
+              "step: pay, at_most: 1, always_after: look, always: false", "only_aftr: look, step: pay"),
+        "a.yml",
+    ),
+    "rules whose path begins with prime": (
+        ruled("step: prime.leaving.pay, at_most: 1", "step: prime.look, at_most: 1",
+              "step: prime.lok, at_most: 1"),
+        "a.yml",
+    ),
+    "a used document with a rule that names no step": (
+        {"a.yml": using("b.yml"), "b.yml": LOOKS + "rules:\n  - {step: lok, at_most: 1}\n"}, "a.yml",
+    ),
+    "an inline document with a rule that names no step": (
+        {"a.yml": inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n")}, "a.yml",
+    ),
+    "one that isn't checked, one with a tag and one that lets go on": (
+        {"a.yml": inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n", ", validate: false")
+         + inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n# {{input.x}}\n", name="v").partition("\n")[2]
+         + inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n", ", on_error: skip", "w").partition("\n")[2]},
+        "a.yml",
+    ),
+    "an inline document in another one, with a rule about a used document": (
+        {"flows/a.yml": inlined(inlined(using("b.yml") + "rules:\n  - {step: lok, at_most: 1}\n", name="in")),
+         "flows/b.yml": LOOKS, "b.yml": "effects:\n  - {type: yield, name: lok, template: x}\n"},
+        "flows/a.yml",
+    ),
+    "documents from a library with rules": (
+        {"a.yml": "effects:\n" + "".join(
+            f"  - {{type: use, name: u{n}, ref: {ref}}}\n"
+            for n, ref in enumerate(["wrong", "wrong, validate: false", "none"])
+         ) + "runtime: {library: {sources: [{type: folder, path: lib}]}}\n",
+         "lib/wrong.yml": LOOKS + "rules:\n  - {step: lok, at_most: 1}\n",
+         "lib/none.yml": LOOKS + "rules: [{step: lok}]\n"},
+        "a.yml",
+    ),
     "a used document that isn't there": ({"a.yml": using("gone.yml")}, "a.yml"),
     "a used document that isn't there, let go on": (
         {"a.yml": using("gone.yml", ", on_error: skip")}, "a.yml",

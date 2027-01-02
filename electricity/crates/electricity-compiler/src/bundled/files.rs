@@ -15,6 +15,7 @@ pub(super) const FILES: &[(&str, &[u8])] = &[
     ("learn/loop.yml", include_bytes!("../../curation/learn/loop.yml")),
     ("learn/prompt.yml", include_bytes!("../../curation/learn/prompt.yml")),
     ("learn/reflector.yml", include_bytes!("../../curation/learn/reflector.yml")),
+    ("learn/rules.yml", include_bytes!("../../curation/learn/rules.yml")),
     ("learn/service.yml", include_bytes!("../../curation/learn/service.yml")),
     ("learn/surrealdb_roundtrip.yml", include_bytes!("../../curation/learn/surrealdb_roundtrip.yml")),
     ("manifest.json", include_bytes!("../../curation/manifest.json")),

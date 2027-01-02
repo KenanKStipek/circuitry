@@ -106,6 +106,20 @@ def test_the_document_need_not_be_there_and_is_not_made() -> None:
     assert not Path("work/new.yml").exists()
 
 
+def test_the_rules_are_those_of_the_text() -> None:
+    steps = "effects:\n  - {type: yield, name: a, template: x}\n  - {type: yield, name: b, template: x}\n"
+    write("tries/changed.yml", steps + "rules:\n  - {step: b, only_after: a}\n")
+    assert "Its rule holds" in cof("check", "tries/changed.yml", "--as", "work/new.yml")
+    assert found(run("tries/changed.yml", "--as", "work/new.yml"), "b") == "x"
+    assert not Path("work/new.yml").exists()
+    # Also where there is a file, and the line is that of the text.
+    write("tries/changed.yml", steps + "rules:\n  - {step: a, only_after: b}\n")
+    for path in ("work/new.yml", "work/issue.yml"):
+        for command in ("run", "check"):
+            said = cof(command, "tries/changed.yml", "--as", path, code=1)
+            assert f"{Path(path).name}:5: this rule can be broken: a runs only after b" in said
+
+
 def test_the_format_is_that_of_the_text() -> None:
     document = {"effects": [{"type": "yield", "name": "said", "template": "json"}]}
     # A tab between tokens is JSON, and no YAML.
