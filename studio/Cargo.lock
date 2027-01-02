@@ -1081,6 +1081,7 @@ dependencies = [
  "electricity-value",
  "indexmap 2.15.0",
  "log",
+ "num-bigint 0.5.1",
  "regex",
 ]
 

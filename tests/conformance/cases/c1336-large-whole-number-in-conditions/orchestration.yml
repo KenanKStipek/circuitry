@@ -1,0 +1,43 @@
+name: c1336-large-whole-number-in-conditions
+effects:
+  - type: tool
+    name: order
+    provider: json
+    params:
+      mode: parse
+      input: '{"wei": 12345678901234567891, "low": -9223372036854775809, "ids": [1, 18446744073709551616], "last": 9223372036854775807}'
+    expect: "value.wei > 1e18 && value.low < -9.2e18 && has(value.ids) && type(value.last) == int"
+  - type: if
+    name: rich
+    if: {mode: cel, expr: "state.prime.order.value.wei > 1e18"}
+    then:
+      - {type: yield, name: says, template: "{{prime.order.value.wei}} {{prime.order.value.ids}}"}
+  - type: loop
+    name: again
+    max_iterations: 2
+    while: {mode: cel, expr: "18446744073709551616.0 in state.prime.order.value.ids"}
+    body:
+      - {type: yield, name: says, template: "{{prime.order.value.low}}"}
+  - type: use
+    name: child
+    inputs: {wei: {from: prime.order.value.wei}}
+    outputs: {wei: {path: input.wei}}
+    expect: "value.wei == state.prime.order.value.wei"
+    inline: |
+      effects:
+        - {type: if, name: rich, if: {mode: cel, expr: "state.input.wei > 1e18"}, then: [{type: yield, name: says, template: "rich"}]}
+  - type: tool
+    name: form
+    provider: ask
+    params:
+      fields:
+        wei: {type: integer}
+        why: {question: "Why so much?", when: "wei > 1e18"}
+  - type: tool
+    name: ether
+    provider: cel
+    params: {expr: "state.prime.order.value.wei / 1e18"}
+  - type: tool
+    name: passed_on
+    provider: json
+    params: {mode: stringify, input: {from: prime.order.value}}

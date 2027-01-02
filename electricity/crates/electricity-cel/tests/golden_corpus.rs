@@ -21,7 +21,9 @@
 //! evaluator, not a guess.
 
 use chrono::{FixedOffset, NaiveDate, NaiveDateTime};
-use electricity_cel::{evaluate_condition, evaluate_expect, unset_path};
+use electricity_cel::{
+    evaluate_condition, evaluate_expect, evaluate_names, evaluate_value, unset_path,
+};
 use electricity_value::{Dict, IntValue, Value};
 use serde::Deserialize;
 
@@ -104,6 +106,10 @@ impl From<TaggedValue> for Value {
 enum Mode {
     Condition,
     Expect,
+    /// The `cel` tool, whose result is kept.
+    Value,
+    /// The `when` of a form, with the keys of `state` as names.
+    Names,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +117,10 @@ enum Mode {
 enum Outcome {
     Ok {
         result: bool,
+    },
+    /// The result of a mode that keeps it, as it is.
+    Kept {
+        result: TaggedValue,
     },
     Error {
         message: Option<String>,
@@ -155,6 +165,39 @@ fn golden_corpus_matches_circuitrys_real_cel_evaluator() {
     let mut failures = Vec::new();
     for (i, case) in cases.into_iter().enumerate() {
         let state = Value::from(case.state);
+        let kept = match case.mode {
+            Mode::Value => Some(evaluate_value(&case.expr, &state, case.strict)),
+            Mode::Names => {
+                let names = state.as_dict().expect("names are the keys of a dict");
+                let names = names
+                    .iter()
+                    .map(|(name, value)| (name.as_str().expect("a name is a text"), value));
+                Some(evaluate_names(&case.expr, names))
+            }
+            Mode::Condition | Mode::Expect => None,
+        };
+        if let Some(got) = kept {
+            let (right, expected) = match case.outcome {
+                Outcome::Kept { result } => {
+                    let expected = Value::from(result);
+                    (got.as_ref() == Ok(&expected), format!("{expected:?}"))
+                }
+                Outcome::Error {
+                    message: Some(message),
+                } => (
+                    got.as_ref().is_err_and(|err| err.to_string() == message),
+                    message,
+                ),
+                _ => panic!("case {i}: a result that is kept, or the text of an error"),
+            };
+            if !right {
+                failures.push(format!(
+                    "case {i}: for {:?}\n  expected: {expected}\n  got:      {got:?}",
+                    case.expr
+                ));
+            }
+            continue;
+        }
         let got = match case.mode {
             Mode::Condition => evaluate_condition(&case.expr, &state, case.strict),
             Mode::Expect => {
@@ -162,9 +205,11 @@ fn golden_corpus_matches_circuitrys_real_cel_evaluator() {
                 let meta = Value::from(case.meta.expect("expect case needs `meta`"));
                 evaluate_expect(&case.expr, &value, &meta, &state)
             }
+            Mode::Value | Mode::Names => unreachable!("done above"),
         };
 
         match (case.outcome, got) {
+            (Outcome::Kept { .. }, _) => panic!("case {i}: nothing keeps this result"),
             (Outcome::Ok { result: expected }, Ok(actual)) if expected == actual => {}
             (Outcome::Ok { result: expected }, Ok(actual)) => failures.push(format!(
                 "case {i}: expected Ok({expected}), got Ok({actual}) for {:?}",

@@ -299,7 +299,10 @@ fn uint_from_double(this: &CelDouble) -> Result<UInt, ExecutionError> {
     if !(value >= 0.0 && value < (u64::MAX as f64)) {
         return Err(ExecutionError::FunctionError {
             function: "uint".to_owned(),
-            message: "unsigned integer overflow".to_owned(),
+            message: format!(
+                "uint() goes from 0 to {}, and {value} is outside of that",
+                u64::MAX
+            ),
         });
     }
 

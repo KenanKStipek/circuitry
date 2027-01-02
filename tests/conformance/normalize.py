@@ -381,6 +381,9 @@ _CEL_PARSE_ERROR_RE = re.compile(
     re.DOTALL,
 )
 
+#: What `core/cel_eval.py`'s own `_too_large_number` says instead of a parser.
+_CEL_NUMBER_TOO_LARGE_RE = re.compile(r"-?\w+ is too large for CEL, where a whole number .+")
+
 #: `core/cel_eval.py`'s own `_error_text`'s own fixed templates -- every
 #: text that function constructs itself, rather than returning a wrapped
 #: library exception's message unchanged, so this is Circuitry's own
@@ -416,6 +419,7 @@ _CEL_EVAL_OWN_TEXT_RE = re.compile(
     r"|cannot compare (?:a|an) \w+ to (?:a|an) \w+"
     r"|cannot apply '[^']*' to .+"
     r"|no such overload"
+    r"|the result has .+, and CEL can only pass on whole numbers .+"
     r"|matches\(\) can't read the pattern .+"
     r"|Attempt to reduce an empty sequence or a sequence with a None value"
 )
@@ -423,10 +427,7 @@ _CEL_EVAL_OWN_TEXT_RE = re.compile(
 #: `core/cel_eval.py`'s own `f"CEL evaluation failed for {expr!r}: {exc}"` --
 #: everything after the colon is the evaluator's own exception text, third
 #: party only when it isn't one of `_CEL_EVAL_OWN_TEXT_RE`'s own fixed
-#: templates (`division by zero`, `no such key: 'zz'`, the genuinely
-#: third-party leftover, cel-python's own bare `overflow` for a relational
-#: comparison whose operand doesn't fit CEL's 64-bit `int` -- #400 -- being
-#: the one shape this module doesn't construct itself). Non-`DOTALL`, so
+#: templates (`division by zero`, `no such key: 'zz'`). Non-`DOTALL`, so
 #: `.` never crosses a newline: a combined-failure summary
 #: (`tree-failure-class-names-3`) embeds several of these, one per line,
 #: and each must stop at its own line's end rather than swallowing the
@@ -718,7 +719,7 @@ def _mask_document_validation_lines(
 #: `mask_known_third_party_text` only -- no committed `--events` field is
 #: ever profile- or document-validation text.
 _TP_GROUP_SHAPES: tuple[tuple[re.Pattern[str], re.Pattern[str] | None], ...] = (
-    (_CEL_PARSE_ERROR_RE, None),
+    (_CEL_PARSE_ERROR_RE, _CEL_NUMBER_TOO_LARGE_RE),
     (_CEL_EVAL_ERROR_RE, _CEL_EVAL_OWN_TEXT_RE),
     (_YAML_PARSE_ERROR_RE, _YAML_DUPLICATE_KEY_KNOWN_RE),
     (_CURL_DETAIL_RE, None),

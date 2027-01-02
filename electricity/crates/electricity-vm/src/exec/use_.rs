@@ -2413,12 +2413,7 @@ async fn attempt_once<R: ParamsCtx>(
             .cloned()
             .unwrap_or(Value::None);
         let meta_snapshot = store.snapshot(meta_node);
-        // Deliberately *not* narrowed through `exec::live_scope::
-        // build_cel_state` -- same call, same reasoning as `exec::
-        // tool`'s own `expect:` state (that module's own doc comment):
-        // `evaluate_expect` converts its whole `state` with no internal
-        // `project` of its own, so narrowing here would silently change
-        // behaviour issue #463 is not about.
+        // `expect:` sees the whole state, as in `cof`.
         let state = ctx.whole();
         match expect {
             ExpectCondition::Cel { expr } => {
@@ -2441,22 +2436,6 @@ async fn attempt_once<R: ParamsCtx>(
                                 by_child: false,
                             });
                         }
-                    }
-                    Err(cel_err) if cel_err.is_overflow() => {
-                        // `core/cel_eval.py::evaluate_cel_expect` converts
-                        // `value`/`meta`/`state` before its own `try`/
-                        // `except`, so the matching `ValueError("overflow")`
-                        // reaches `core/use.py` uncaught -- never a
-                        // `CelEvaluationError`, never a failed expectation.
-                        // `meta.expect` is never set (the escape happens
-                        // before `core/expect.py` would set it), and
-                        // `core/use.py`'s own `except (ValueError,
-                        // RecursionError)` re-raises immediately, with no
-                        // retry, regardless of which attempt this is.
-                        return Err(AttemptProblem::NotRetried {
-                            message: "overflow".to_string(),
-                            py_class: PyExc::ValueError,
-                        });
                     }
                     Err(cel_err) => {
                         expect_meta.insert(
@@ -3513,16 +3492,8 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
         );
     }
 
-    /// Issue #400: `value.result` is too large for CEL's 64-bit `int`
-    /// -- `evaluate_cel_expect`'s own `_to_cel` conversion raises a bare
-    /// `ValueError("overflow")` before Circuitry's own `evaluate_expect`
-    /// ever gets a `CelEvaluationError` to catch, and `core/use.py`'s
-    /// own `except (ValueError, RecursionError)` re-raises it
-    /// immediately, with no retry regardless of `retries.max_attempts` --
-    /// unlike `core/tool.py`'s attempt loop, which retries the same
-    /// exception like any other.
     #[tokio::test]
-    async fn an_overflowing_cel_expect_is_not_retried() {
+    async fn a_cel_expect_takes_a_whole_number_outside_of_64_bits() {
         let inline_yaml = "effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode: parse, input: \"1180591620717411303424\"}\n";
         let mut outputs = indexmap::IndexMap::new();
         outputs.insert("result".to_string(), "prime.inner.value".to_string());
@@ -3542,7 +3513,7 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
                 backoff_ms: 0,
             },
             expect: Some(ExpectCondition::Cel {
-                expr: "value.result == value.result".to_string(),
+                expr: "value.result > 1e18".to_string(),
             }),
             description: None,
             allow_tools: std::collections::BTreeSet::new(),
@@ -3626,19 +3597,9 @@ effects:\n  - type: tool\n    name: inner\n    provider: json\n    params: {mode
         )
         .await;
 
-        let AttemptProblem::NotRetried { message, py_class } =
-            result.expect_err("an overflowing expect must be an AttemptProblem")
-        else {
-            panic!("expected AttemptProblem::NotRetried");
-        };
-        assert_eq!(message, "overflow");
-        assert_eq!(py_class, electricity_tools::PyExc::ValueError);
-        assert!(
-            !meta_node
-                .borrow()
-                .contains_key(&Value::Str("expect".to_string())),
-            "meta.expect must never be set for an overflowing expect"
-        );
+        assert!(result.is_ok(), "the expectation holds");
+        let meta = meta_node.borrow();
+        assert!(meta.contains_key(&Value::Str("expect".to_string())));
     }
 
     /// A fixed-error adapter for the model-expect classification tests

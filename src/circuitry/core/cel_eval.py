@@ -1196,13 +1196,20 @@ def evaluate_cel_value(
     unless *strict*.
 
     Raises :class:`CelEvaluationError` for every case :func:`evaluate_cel`
-    raises on, and for a result JSON cannot carry.
+    raises on, for a result JSON cannot carry, and for one with a number of
+    *ctx* that CEL has rounded.
     """
     result = _evaluate_in_state(
         expr, ctx, strict=strict, unset_outcome="value is null", where=where
     )
     if isinstance(result, _UnsetRead):
         return None
+    try:
+        _refuse_rounded(result, _compile(expr).read_of(ctx))
+    except ValueError as exc:
+        raise CelEvaluationError(
+            f"CEL evaluation failed for {expr!r}: {exc}", expression=expr
+        ) from exc
     try:
         return cel_to_json(result)
     except ValueError as exc:
@@ -1283,7 +1290,9 @@ def evaluate_cel_names(expr: str, names: Mapping[str, Any], *, where: str | None
         compiled = _compile(expr)
         bindings = {name: _to_cel(value) for name, value in names.items()}
         marks = _marks_of_null_questions(compiled.null_questions, names)
-        return cel_to_json(_evaluate(expr, compiled, bindings, marks, where=where))
+        result = _evaluate(expr, compiled, bindings, marks, where=where)
+        _refuse_rounded(result, names)
+        return cel_to_json(result)
     except Exception as exc:
         raise CelEvaluationError(
             f"CEL evaluation failed for {expr!r}: {exc}", expression=expr
@@ -1572,9 +1581,13 @@ class _Compiled:
         not to the expression, and a condition typically reads two or three
         paths out of a store holding every effect's output.
         """
+        return _to_cel(self.read_of(ctx))
+
+    def read_of(self, ctx: Mapping[str, Any]) -> Mapping[str, Any]:
+        """What this expression reads of *ctx*."""
         if self.reads_whole_state:
-            return _to_cel(ctx)
-        return _to_cel(_project(ctx, [path for path, _ in self.paths]))
+            return ctx
+        return _project(ctx, [path for path, _ in self.paths])
 
 
 def _project(ctx: Mapping[str, Any], paths: Sequence[str]) -> dict[str, Any]:
@@ -1873,6 +1886,8 @@ def _to_number(name: str, convert: Callable[..., Any]) -> Callable[..., Any]:
     """The function *name* of CEL, which cel-python lets read more than CEL does."""
 
     def wrapped(source: Any, *args: Any) -> Any:
+        if name != "double" and isinstance(source, float) and not _fits(name, source):
+            return CELEvalError(_outside_of(name, float(source)))
         number = _whole(convert, source, *args)
         reason = None
         if isinstance(source, _BOOL):
@@ -1897,6 +1912,18 @@ def _whole(convert: Callable[..., Any], source: Any, *args: Any) -> Any:
         return convert(source, *args)
     except OverflowError as ex:
         raise ValueError("overflow") from ex
+
+
+def _fits(function: str, number: float) -> bool:
+    """Whether *function*, ``int`` or ``uint``, has a whole number for *number*.
+    CEL leaves out the lowest ``int``: what was rounded to it may have been lower."""
+    return -(2.0**63) < number < 2.0**63 if function == "int" else -1 < number < 2.0**64
+
+
+def _outside_of(function: str, number: float) -> str:
+    """Why *function*, ``int`` or ``uint``, has no whole number for *number*."""
+    limits = f"{_LOWEST} to {_HIGHEST}" if function == "int" else "0 to 18446744073709551615"
+    return f"{function}() goes from {limits}, and {_double_text(number)} is outside of that"
 
 
 def _why_no_number(function: str, text: str) -> str | None:
@@ -2334,9 +2361,9 @@ def _compile(expr: str) -> _Compiled:
 
 
 def _too_large_number(tree: lark.Tree) -> str | None:
-    """What is wrong with a whole number in *tree* that CEL has no room for."""
-    for literal in tree.find_data("literal"):
-        token = cast(lark.Token, literal.children[0])
+    """What is wrong with the first whole number in *tree* that CEL has no room for."""
+    tokens = [cast(lark.Token, literal.children[0]) for literal in tree.find_data("literal")]
+    for token in sorted(tokens, key=lambda token: token.start_pos or 0):
         try:
             if token.type == "INT_LIT":
                 celtypes.IntType(token.value)
@@ -2346,10 +2373,25 @@ def _too_large_number(tree: lark.Tree) -> str | None:
             limits = (
                 "with 'u' goes from 0 to 18446744073709551615"
                 if token.type == "UINT_LIT"
-                else "goes from -9223372036854775808 to 9223372036854775807"
+                else f"goes from {_LOWEST} to {_HIGHEST}"
             )
-            return f"{token.value} is too large for CEL, where a whole number {limits}"
+            return (
+                f"{token.value} is too large for CEL, where a whole number {limits}"
+                f"{_as_double(token.value)}"
+            )
     return None
+
+
+def _as_double(literal: str) -> str:
+    """How to write the whole number *literal* as a double, if it is one."""
+    digits = literal.rstrip("uU")
+    number = int(digits, 16 if "x" in digits.lower() else 10)
+    if math.isinf(_rounded(number)):
+        return ""
+    digits = str(abs(number))
+    sign = "-" if number < 0 else ""
+    short = f"{digits[0]}.{digits[1:]}".rstrip("0").rstrip(".")
+    return f". Write {sign}{short}e{len(digits) - 1} or {sign}{digits}.0"
 
 
 def clear_expression_cache() -> None:
@@ -2665,8 +2707,75 @@ def _iso_duration(value: datetime.timedelta) -> str:
     return f"{sign}PT{''.join(parts)}"
 
 
+#: The whole numbers that CEL has.
+_LOWEST = -(2**63)
+_HIGHEST = 2**63 - 1
+
+
+def _rounded(number: int) -> float:
+    """The double for *number*, which is endless if it is too large for one."""
+    try:
+        return float(number)
+    except OverflowError:
+        return math.inf if number > 0 else -math.inf
+
+
+def _numbers_in(value: Any) -> Iterator[int | float]:
+    """Each number in *value*, of CEL or of Python, but not the keys of a map."""
+    if isinstance(value, Mapping):
+        for item in value.values():
+            yield from _numbers_in(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from _numbers_in(item)
+    elif isinstance(value, (int, float)) and not isinstance(value, _BOOL):
+        yield _of_python(value)
+
+
+def _refuse_rounded(result: Any, given: Mapping[str, Any]) -> None:
+    """Raises ``ValueError`` if *result*, which somebody keeps, has a number of
+    *given* that :func:`_to_cel` has made a double of.
+
+    What ``uint()`` has made of that double is refused, too, unless it is the
+    number that was given.
+    """
+    numbers = list(_numbers_in(result))
+    doubles = {number for number in numbers if isinstance(number, float) and abs(number) > _HIGHEST}
+    wholes = {number for number in numbers if isinstance(number, int) and number > _HIGHEST}
+    if not doubles and not wholes:
+        return
+    lost = [
+        number
+        for number in _numbers_in(given)
+        if isinstance(number, int)
+        and not _LOWEST <= number <= _HIGHEST
+        and (
+            _rounded(number) in doubles
+            or (_rounded(number) in wholes and number not in wholes)
+        )
+    ]
+    if lost:
+        number = min(lost)
+        limit = f"up to {_HIGHEST}" if number > 0 else f"down to {_LOWEST}"
+        raise ValueError(
+            f"the result has {_digits(number)}, and CEL can only pass on whole numbers "
+            f"{limit} exactly. Take it from the step itself, with a tag or with from:"
+        )
+
+
+def _digits(number: int) -> str:
+    """*number* as a text, of which only the beginning if it is very long."""
+    # Python refuses to write an int of more than 4300 digits, but not a Decimal.
+    digits = str(Decimal(number).copy_abs())
+    sign = "-" if number < 0 else ""
+    return sign + (digits if len(digits) <= 40 else f"{digits[:20]}... ({len(digits)} digits)")
+
+
 def _to_cel(value: Any) -> Any:
     """Convert a Python value into the CEL type system.
+
+    A whole number that CEL has no room for becomes a double. As the key of a
+    map, which can't be a double, it is left out.
 
     This is also the sandbox boundary: a value with no CEL counterpart
     becomes CEL ``null`` rather than being handed to the evaluator as a
@@ -2678,7 +2787,9 @@ def _to_cel(value: Any) -> Any:
     if isinstance(value, bool):
         return celtypes.BoolType(value)
     if isinstance(value, int):
-        return celtypes.IntType(value)
+        if _LOWEST <= value <= _HIGHEST:
+            return celtypes.IntType(value)
+        return celtypes.DoubleType(_rounded(value))
     if isinstance(value, float):
         return celtypes.DoubleType(value)
     if isinstance(value, str):
@@ -2687,7 +2798,11 @@ def _to_cel(value: Any) -> Any:
         return celtypes.BytesType(value)
     if isinstance(value, Mapping):
         return celtypes.MapType(
-            {_to_cel(key): _to_cel(item) for key, item in value.items()}
+            {
+                _to_cel(key): _to_cel(item)
+                for key, item in value.items()
+                if not isinstance(key, int) or _LOWEST <= key <= _HIGHEST
+            }
         )
     if isinstance(value, (list, tuple, set, frozenset)):
         return celtypes.ListType([_to_cel(item) for item in value])

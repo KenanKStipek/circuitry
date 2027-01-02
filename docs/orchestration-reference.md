@@ -3352,7 +3352,12 @@ values `cof` and electricity give the same:
 A type isn't a text: `type(x) == 'int'` is never true. Write `type(x) == int`.
 
 A whole number goes from -9223372036854775808 to 9223372036854775807. A larger
-one in an expression is an error of `cof check`.
+one in the state, such as an amount in wei, counts as a decimal number in an
+expression, so `state.prime.order.value.wei > 1e18` works; templates and `from:`
+pass it on exactly, and a `cel` step whose result has such a number fails rather
+than round it. For its text, write a template: `string()` has only its rounded
+digits. Written in an expression, it is an error of `cof check`: write `1.2e19`
+or `12000000000000000000.0`.
 
 **A whole and a decimal number compare with each other**, in either order:
 

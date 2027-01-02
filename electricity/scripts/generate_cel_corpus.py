@@ -46,6 +46,8 @@ from circuitry.core.cel_eval import (
     CelEvaluationError,
     evaluate_cel,
     evaluate_cel_expect,
+    evaluate_cel_names,
+    evaluate_cel_value,
     unset_path,
 )
 
@@ -200,6 +202,24 @@ def divergent_condition(
             "python_result": python_result,
             "electricity_result": electricity_result,
         },
+    }
+
+
+def kept(expr: str, state: dict, *, names: bool = False) -> dict:
+    """What the ``cel`` tool gives for *expr*, or with *names* the ``when`` of a
+    form, where each key of *state* is a name."""
+
+    def call() -> dict:
+        return encode(evaluate_cel_names(expr, state) if names else evaluate_cel_value(expr, state))
+
+    outcome = _outcome_exact(call)
+    if outcome["kind"] == "ok":
+        outcome["kind"] = "kept"
+    return {
+        "mode": "names" if names else "value",
+        "expr": expr,
+        "state": encode(state),
+        "outcome": outcome,
     }
 
 
@@ -554,24 +574,118 @@ def build_corpus() -> list[dict]:
         ),
     ]
 
-    # --- big ints: too large for CEL's 64-bit int, the expression reads it
-    # (issue #379) -----------------------------------------------
-    # Not included here: `evaluate_cel_expect` with a big int in
-    # `value`/`meta`/`state` is a deliberate, documented deviation
-    # (electricity-cel's lib.rs docs) rather than something this
-    # differential corpus asserts sameness on — `evaluate_cel_expect`
-    # converts before its own `try`/`except`, so the matching
-    # `ValueError("overflow")` escapes Python *uncaught* there (neither a
-    # `CelEvaluationError` nor a failed expectation), and `core.tool`'s
-    # and `core.use`'s callers handle that raw `ValueError` differently
-    # from each other (`lib.rs`'s crate docs trace both); electricity-cel
-    # raises a `CelError` for this case instead of reproducing either.
-    huge = 10**20
+    # --- whole numbers at the ends of CEL's 64 bits and outside of them, which are
+    # doubles there (issue #1336)
+    for number in (
+        2**63 - 1,
+        2**63,
+        -(2**63),
+        -(2**63) - 1,
+        2**64,
+        12345678901234567891,
+        10**30,
+        10**400,
+        -(10**400),
+    ):
+        state = {"n": number, "l": [1, number], "m": {"a": number}, "k": {number: 1, "a": 2}}
+        in_every_place = [
+            "1 + 1 == 2",
+            "@n == @l[1]",
+            "@n < 1.5",
+            "@n in [1, 2.0]",
+            "has(@m.a)",
+            "size(@k) == 1",
+            "int(@n) == 1",
+        ]
+        in_conditions = [
+            "@n == 1",
+            "@n != @m.a",
+            "1 <= @n",
+            "@n > 9223372036854775807",
+            "@n >= 1.2e19",
+            "@n in @l",
+            "1 in @l",
+            "@l.exists(x, x > 1e18)",
+            "@l == [1, @n]",
+            "has(@m.b)",
+            "@m.a == null",
+            "double(@n) * 2.0 < 0.0",
+            "type(@n) == double",
+            "'a' in @k && @k.a == 2",
+            "@n.a == 1",
+            "@n",
+        ]
+        results = [
+            "@n",
+            "[@l[0], {'x': @m}]",
+            "@l[0]",
+            "@k",
+            "@n > 1.0",
+            "double(@n) / 1e18",
+            "-double(@n)",
+            "string(@n)",
+            "string(double(@n))",
+            "int(@n)",
+        ]
+
+        def read_by(text: str, state: dict = state) -> dict:
+            read = {key: value for key, value in state.items() if f"@{key}" in text}
+            return read or {"n": state["n"]}
+
+        cases += [
+            condition(text.replace("@", "state."), read_by(text), exact_error=True)
+            for text in in_every_place + in_conditions
+        ]
+        cases += [
+            expect(text.replace("@", "value."), value=read_by(text), state={"n": number}, exact_error=True)
+            for text in in_every_place
+        ]
+        cases += [
+            kept(text.replace("@", ""), read_by(text), names=True)
+            for text in [*in_every_place, "@n"]
+            if "has(" not in text
+        ]
+        cases += [kept(text.replace("@", "state."), read_by(text)) for text in results]
+        cases += [kept("state", state), expect("value == 2", value=2, meta=state)]
+        if number > 0:
+            cases.append(kept("uint(state.n)", {"n": number}))
     cases += [
-        condition("state.n == null", {"n": huge}),
-        # Narrowed to what the expression reads (`_project`): a big int
-        # elsewhere in `state`, unread, must not fail this condition.
-        condition("state.input.ok == true", {"n": huge, "input": {"ok": True}}),
+        condition("state.n == null", {"n": 10**20}),
+        condition("state.input.ok == true", {"n": 10**20, "input": {"ok": True}}),
+    ]
+    near = {"low": -(2**63), "lower": -(2**63) - 1, "one": 2**64, "other": 2**64 + 1, "f": 1.2e19}
+    cases += [
+        # The lowest whole number is itself, also where the one below it is read.
+        kept("[state.low, state.lower][0]", near),
+        kept("[state.one, state.lower]", near),
+        kept("[state.other, state.one][0]", near),
+        # A double that was one before, and one that is calculated.
+        kept("state.f", near),
+        kept("[state.one > state.f, 1e30]", near),
+        kept("uint(state.f)", near),
+        kept("uint(1e30)", {}),
+        kept("uint(-1.0)", {}),
+        kept("int(0.0 / 0.0)", {}),
+        kept("int(-9223372036854775808.0)", {}),
+        kept("int(9223372036854774784.0)", {}),
+        kept("state.n", {"n": 10**39}),
+        kept("state.n", {"n": -(10**40)}),
+    ]
+    # Written in the expression, they are an error.
+    cases += [
+        condition(text, {}, exact_error=True)
+        for text in (
+            "1 == 9223372036854775808",
+            "-9223372036854775809 < 0",
+            "[1, -12000000000000000000] == []",
+            "1 - 12000000000000000000 == 0",
+            "1-12345678901234567890 == 0",
+            "'é' == ''\n || 0x8000000000000000 == 1",
+            "18446744073709551616u == 1u",
+            f"1{'0' * 30} == 1",
+            f"1{'0' * 400} == 1",
+            f"2 == 1{'0' * 20} || 1{'0' * 19} == 2",
+        )
     ]
 
     # --- numbers of two kinds compare on the number line, in either order ------------------------
