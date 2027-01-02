@@ -309,7 +309,9 @@ _ALL: tuple[RecorderKind, ...] = (
             _raw("mssql"),
         ),
         extra="mssql",
-        setup=_OLD_DRIVER.format("`pyodbc`, with Microsoft's ODBC driver for SQL Server,"),
+        setup=_OLD_DRIVER.format("`pyodbc`, with Microsoft's ODBC driver for SQL Server,")
+        + " On a small Linux, such as a container, `mssql-python` needs three packages of the system: "
+        "`libltdl7`, `libkrb5-3` and `libgssapi-krb5-2`, as Debian and Ubuntu call them.",
     ),
     RecorderKind(
         "clickhouse",
