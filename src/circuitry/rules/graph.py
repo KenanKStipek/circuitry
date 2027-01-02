@@ -176,9 +176,11 @@ class Graph:
             self._asked.update(condition.sources - {None})
         if isinstance(effect, Loop) and effect.condition is None:
             self._asked.update({effect.source, *effect.made_of} - {None})
-        if isinstance(effect, (Step, Use)) and self.rule and self.rule.when and self._own_roles(effect)[1]:
+        if isinstance(effect, (Step, Use)) and self._own_roles(effect)[1]:
             made_of = {source for answer in effect.answers for source in answer.guess}
             self._asked.update({effect.cell, *made_of} - {None})
+        elif not self._asked.isdisjoint(own := _own_cells(effect)):
+            self._asked.update(own)  # How it went says something of its value, too.
         if isinstance(effect, Loop) and effect.length is not None:
             # What one loop alone asks, each list can answer as it likes.
             loops = self._loops.setdefault(effect.length.cell, set())
@@ -215,6 +217,8 @@ class Graph:
         if not isinstance(effect, (Step, Use)) or effect.absorbs:
             return False
         if any(self._matters(condition, if_it_fails=True) for condition in _asked_by(effect)):
+            return True
+        if isinstance(effect, Step) and not self._asked.isdisjoint(effect.goes_by):
             return True
         is_asked = any(answer.weight or False in answer.passes for answer in effect.answers)
         never = not any(True in answer.passes for answer in effect.answers)

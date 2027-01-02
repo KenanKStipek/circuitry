@@ -127,6 +127,8 @@ class Step:
     #: steps.
     is_gate: bool = False
     meta: Meta | None = None
+    #: What decides whether it fails, if that is the same each time for the same.
+    goes_by: tuple[Source, ...] = ()
 
 
 @dataclass(frozen=True, eq=False)

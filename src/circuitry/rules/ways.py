@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 
 from .graph import Graph, Node
 from .moves import Move
-from .outline import If, Loop, Use
+from .outline import If, Loop, Source, Use
 from .rule import BEGINS, FAILED, WELL, Rule, ordinal
 
 __all__ = ["Line", "lines_of"]
@@ -21,6 +21,7 @@ class Line(NamedTuple):
 def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Line, ...]:
     """*way* as it is shown. *known*: what the rule knew before the last step of it."""
     lines: list[Line] = []
+    asked = _asked_on(graph, way)
     #: Where the line of a step is that runs now.
     running: dict[str, int] = {}
     #: The loops that have begun a pass and aren't over.
@@ -42,7 +43,8 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
             lines.append(Line(shown, f"{what}, after a failure" if again > 1 else what))
             continue
         if said.what in (WELL, FAILED) and node.kind == "run":
-            what = str(said.detail) if said.detail else "ends"
+            is_asked = asked is None or getattr(node.step, "cell", None) in asked
+            what = str(said.detail) if said.detail and is_asked else "ends"
             if said.what == FAILED:
                 what = "fails" if not said.detail else f"{said.detail}, and that isn't expected"
             if said.note:
@@ -78,6 +80,15 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
     else:
         last = Line("the end", why)
     return (*_without_repeats(lines), last)
+
+
+def _asked_on(graph: Graph, way: list[Move]) -> set[Source] | None:
+    """Whose values something on *way* asks for. None if all may matter."""
+    if graph.with_open:
+        return None
+    loops = (graph.nodes[move.said.node].step for move in way if move.said.node >= 0)
+    lists = {loop.length.cell for loop in loops if isinstance(loop, Loop) and loop.length is not None}
+    return lists | {use.source for move in way for use in move.said.uses if use.times and not use.is_guess}
 
 
 _NUMBER = re.compile(r"for the \S+ time")

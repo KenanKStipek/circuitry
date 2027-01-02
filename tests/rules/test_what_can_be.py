@@ -222,6 +222,28 @@ def test_a_step_that_works_something_out_fails_each_time_or_never() -> None:
         is_said(HOLDS, [step("b", **ON), works | ON, PAY], always)
 
 
+def test_what_works_with_the_value_of_a_failed_step_may_fail_as_well() -> None:
+    """After a failure there is null, and that is no JSON. So nothing is paid."""
+    after_b = {"step": "pay", "only_after": "b"}
+    read = tool("n", "json", mode="parse", input="{{prime.b.value}}")
+    is_said(UNDECIDED, [step("b", **ON), read, PAY], after_b)
+    is_said(UNDECIDED, [step("b", **ON), group("g", read, PAY, **ON)], after_b)
+    # These go on all the same.
+    is_said(BROKEN, [step("b", **ON), read | ON, PAY], after_b)
+    is_said(BROKEN, [step("b", **ON), passes("n", "prime.b.value"), PAY], after_b)
+    is_said(BROKEN, [step("b", **ON), made("n", VALUE), PAY], after_b)
+    # And with another value there is nothing wrong.
+    is_said(BROKEN, [step("b", **ON), step("c"), read | {"params": {"mode": "parse", "input": "{{prime.c.value}}"}}, PAY], after_b)
+
+
+def test_a_way_only_has_the_values_that_something_asks_for() -> None:
+    asks = when(f"{VALUE} == 'x'", step("other"), **{"else": [step("more")]})
+    steps = [step("b"), when("state.input.now == 'yes'", PAY, **{"else": [asks, PAY | {"name": "late"}]})]
+    assert way(steps, NEVER) == ['input.now is "yes"', "if the condition is true", "pay runs"]
+    asks["then"] = [PAY]
+    assert way(steps, NEVER) == ["b runs", 'input.now is "yes"', "if the condition is true", "pay runs"]
+
+
 # -- what a question, a form or a schema lets through [REDACTED]
 
 

@@ -165,7 +165,7 @@ class Moves:
         #: What is said of how it fails, and what that goes by.
         fails: tuple[str | None, tuple[Uses, ...]] | None = None
         sure = not self.graph.with_open
-        by_itself = (Uses(step.cell, 1),)
+        by_itself = (Uses(step.cell, 1), *self._goes_by(step, node))
         works_out = step.works_out if isinstance(step, Step) else None
         comes: frozenset[str] = frozenset()
         asked: tuple[Uses, ...] = ()
@@ -209,11 +209,20 @@ class Moves:
         rule = self.graph.rule
         asked = rule is not None and rule.when is not None and 1 in node.roles
         uses = [Uses(step.cell, answer.weight + (rule.weight if rule and asked else 0))]
+        guessed = list(self._goes_by(step, node))
         if node.slot is not None or asked or answer.weight or len(answer.passes) > 1:
-            uses += [Uses(source, 1, True) for source in answer.guess]
+            guessed += [Uses(source, 1, True) for source in answer.guess]
             if answer.is_assumed:
-                uses.append(Uses(step.cell, 0, True))
-        return tuple(use for use in uses if use.times or use.is_guess)
+                guessed.append(Uses(step.cell, 0, True))
+        return tuple(use for use in (*uses, *dict.fromkeys(guessed)) if use.times or use.is_guess)
+
+    @staticmethod
+    def _goes_by(step: Step | Use, node: Node) -> tuple[Uses, ...]:
+        """What a way goes by where *step* goes well, or fails, and that matters."""
+        is_asked = not step.absorbs or node.slot is not None or node.meta is not None or node.roles
+        if not isinstance(step, Step) or not is_asked:
+            return ()
+        return tuple(Uses(source, 1, True) for source in step.goes_by)
 
     def _is_allowed(self, uses: tuple[Uses, ...]) -> bool:
         settled = self.graph.settled

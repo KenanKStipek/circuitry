@@ -53,7 +53,7 @@ from .outputs import normalize_outputs
 from .prompt import PromptDefinition
 from .reflector import ReflectorDefinition
 from .report import ReportDefinition
-from .tool import ToolDefinition, require_allowed
+from .tool import ToolDefinition, param_reference, require_allowed
 from .use import UseDefinition
 from .yield_effect import YieldDefinition
 
@@ -826,6 +826,28 @@ class _Builder:
                 return guess, {}
         return (None,), None
 
+    def _works_with(self, effect: ToolDefinition, place: _Place) -> tuple[Source, ...]:
+        """All that is known of what a tool gets, and of what that is made."""
+        params = effect.params or {}
+        found: list[Source] = []
+        todo: list[Any] = list(params.values())
+        expr = params.get("expr")
+        if effect.provider == "cel" and isinstance(expr, str) and "{{" not in expr:
+            paths = [read.path for part in self.expression(expr).parts for read in part.reads]
+            if expr.strip() == ".".join(paths[0] if paths else ()) and not params.get("strict"):
+                return ()  # It gives what is there, or null.
+            found += [it for path in paths for it in self._origins(path, place)]
+        while todo:
+            value = todo.pop()
+            if (reference := param_reference(value)) is not None:
+                found += self._origins(("state", *reference.path.split(".")), place)
+            elif isinstance(value, (Mapping, list, tuple)):
+                todo += value.values() if isinstance(value, Mapping) else value
+            elif isinstance(value, str) and "{{" in value:
+                tags = [tag[1].split(".") for tag in _ONE_TAG.finditer(value)]
+                found += [it for tag in tags for it in self._origins(("state", *tag), place)]
+        return tuple(dict.fromkeys(it for it in found if it is not None))
+
     def _in_range(
         self, cell: _Cell, schema: Any, guess: tuple[Source, ...], can_be: Callable[[Any], bool],
         expect: ExpectDef | None = None,
@@ -1301,8 +1323,8 @@ class _Builder:
         is_gate = is_strict or expects is not None or (has_others and by_value is not None)
         return StepOutline(
             path, shown, answers, number, attempts, True, absorbs,
-            effect.provider not in _WORK_IT_OUT, works_out, expects,
-            is_gate and not absorbs,
+            effect.provider not in _WORK_IT_OUT, works_out, expects, is_gate and not absorbs, None,
+            self._works_with(effect, inner) if works_out is None and effect.provider in _WORK_IT_OUT else (),
         )  # fmt: skip
 
     def dynamic(self, effect: DynamicDefinition, path: str, shown: str, place: _Place) -> Group:

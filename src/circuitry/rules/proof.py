@@ -197,6 +197,9 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
     lists: dict[Source, _List] = {}
     #: The lists that were gone through, each with what it is made of.
     made_of: dict[Source, tuple[Source, ...]] = {}
+    #: What a step has asked that has ended well, by its cell: what is made of its value
+    #: doesn't ask that once more.
+    has_asked: dict[Source, set[Source]] = {}
     #: The loops over a list that go on, with their passes so far.
     begun: dict[int, int] = {}
     for move in way:
@@ -241,12 +244,17 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
             uses = [use for use in uses if _item_of(use[0]) not in lists]
         if said.what in (FAILED, "fails"):
             begun.clear()  # It can be the end of any of them.
+        through = {it for source, _, is_guess in uses if is_guess for it in has_asked.get(source, ())}
+        uses = [use for use in uses if not (use[2] and use[0] in through)]
+        if said.what == WELL and node is not None and (cell := getattr(node.step, "cell", None)) is not None:
+            has_asked[cell] = {source for source, _, is_guess in uses if is_guess and source != cell}
         for source, often, is_guess in uses:
             if not often and not is_guess:
                 # Its step runs again. In branches, that can be another one.
                 if isinstance(move.to[0], int):
                     times.pop(source, None)
                     guessed.discard(source)
+                    has_asked.pop(source, None)
                     lists.pop(source, None)
                     made_of = {
                         of: behind for of, behind in made_of.items()
