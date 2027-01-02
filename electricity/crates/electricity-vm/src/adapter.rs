@@ -162,6 +162,24 @@ pub struct GenerateResult {
     pub citations: Option<Vec<Value>>,
 }
 
+impl GenerateResult {
+    /// An answer of which nothing but its *text* is known.
+    pub fn new(text: impl Into<String>) -> Self {
+        GenerateResult {
+            text: text.into(),
+            raw: Value::Dict(Default::default()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            finish_reason: None,
+            warnings: Vec::new(),
+            cost_usd: None,
+            citations: None,
+        }
+    }
+}
+
 /// What [`Adapter::generate`] needs beyond *model*/*prompt*/*options*
 /// (issue #449) -- replaces Python's `core.effect_identity.
 /// current_call_path` contextvar with an explicit argument, since this

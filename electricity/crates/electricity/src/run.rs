@@ -16,7 +16,7 @@ use std::path::PathBuf;
 /// bundles its own `RunRequest` (issue #431's CLI section) -- one value
 /// `electricity-cli`'s `main` builds once and passes through, rather
 /// than every flag becoming its own function parameter.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunRequest {
     /// `None` for `electricity run` with no `--config` (issue #728) --
     /// this is the CLI flag's own raw value, not the config file
