@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 import threading
@@ -13,8 +14,9 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from circuitry.cli import config as config_module
 from circuitry.cli.app import app
-from circuitry.cli.config import CircuitryConfig
+from circuitry.cli.config import CircuitryConfig, ConfigError, resolve_config
 from circuitry.cli.effective_settings import resolve_effective_settings
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run, validate
 from circuitry.core.finding import Rename, Replace
@@ -429,3 +431,42 @@ def test_what_is_no_text_in_plugins_of_the_config_is_an_error_and_no_crash() -> 
     config = CircuitryConfig.from_dict({"plugins": [1]})
     with pytest.raises(ValueError, match="Plugins must be strings"):
         resolve_effective_settings(cfg=config, orch={"plugins": [KINDS["sqlite"].module]})
+
+
+@pytest.mark.parametrize(
+    "wrong", [[1], [{"kind": "sqlite"}], "jsonl"], ids=["a number", "the new form in the old list", "a text"]
+)
+@pytest.mark.parametrize("command", ["check", "run", "doctor", "list"])
+def test_what_plugins_of_a_config_cant_be_is_said_by_every_command(
+    command: str, wrong: object, tmp_path: Path
+) -> None:
+    (tmp_path / "doc.yml").write_text("effects: [{name: a, type: yield, template: hi}]\n", encoding="utf-8")
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"plugins": wrong}), encoding="utf-8")
+    args = {"doctor": [], "list": ["--extensions"]}.get(command, [str(tmp_path / "doc.yml")])
+    result = CliRunner(env={"COLUMNS": "400"}).invoke(app, [command, *args, "-c", str(config)])
+    assert result.exit_code == 1
+    said = " ".join(result.output.split())
+    assert f"{config}: 'plugins' has something in it that isn't the name of a module." in said
+    assert "goes into runtime.record_to." in said
+
+
+def test_a_global_config_with_such_plugins_isnt_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Or the runs would go on without the model that is set in it."""
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"default_model": "mine", "plugins": [{"kind": "sqlite"}]}), encoding="utf-8")
+    monkeypatch.setattr(config_module, "GLOBAL_CONFIG_PATH", config)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigError, match=f"{re.escape(str(config))}: 'plugins' has something in it"):
+        resolve_config(cwd=tmp_path)
+
+
+def test_a_check_with_such_a_config_from_a_program_is_an_error_and_no_crash(tmp_path: Path) -> None:
+    (tmp_path / "doc.yml").write_text("effects: [{name: a, type: yield, template: hi}]\n", encoding="utf-8")
+    config = CircuitryConfig.from_dict({"plugins": [{"kind": "sqlite"}]})
+    report = validate(tmp_path / "doc.yml", config=config, skip_preflight=True)
+    assert report["errors"] == [
+        "Plugins must be strings. A recorder with its settings goes into runtime.record_to."
+    ]

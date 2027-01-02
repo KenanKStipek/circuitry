@@ -146,9 +146,10 @@ def _module(plugin_id: str) -> str:
 
 def each_once(plugins: list[str], record_to: RecordTo) -> tuple[list[str], list[str]]:
     """*plugins* without those that ``runtime.record_to`` has as well, and a warning for
-    those: each records once."""
+    those: each records once. What isn't text stays, for the error about it."""
     labels = {entry.module: entry.kind.name if entry.kind else entry.module for entry in record_to.entries}
-    twice = [labels[_module(it)] for it in plugins if _module(it) in labels]
+    there = [(it, labels.get(_module(it)) if isinstance(it, str) else None) for it in plugins]
+    twice = [label for _, label in there if label is not None]
     if not twice:
         return plugins, []
     names = " and ".join(dict.fromkeys(twice))
@@ -156,4 +157,4 @@ def each_once(plugins: list[str], record_to: RecordTo) -> tuple[list[str], list[
         f"'plugins' and {RECORD_TO} both name {names}. What {RECORD_TO} says counts, and it "
         f"records once. Take {names} out of 'plugins'."
     )
-    return [it for it in plugins if _module(it) not in labels], [said]
+    return [it for it, label in there if label is None], [said]

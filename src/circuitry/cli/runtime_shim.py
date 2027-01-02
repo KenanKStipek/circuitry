@@ -2816,9 +2816,16 @@ def _validate(
         orch_plugins = orch.get("plugins")
         orch_plugins = orch_plugins if isinstance(orch_plugins, list) else []
         recorders_config = config or CircuitryConfig()
+        if not all(isinstance(it, str) for it in (*recorders_config.plugins, *orch_plugins)):
+            no_names = "Plugins must be strings. A recorder with its settings goes into runtime.record_to."
+            return {
+                "ok": False,
+                "errors": _coded([no_names], "invalid-config"),
+                "warnings": lint_warnings,
+            }
         _, record_to = recorders_of_a_run(
             merged_runtime,
-            [*recorders_config.plugins, *(it for it in orch_plugins if isinstance(it, str) and trusted)],
+            [*recorders_config.plugins, *(orch_plugins if trusted else ())],
             cfg=recorders_config,
             orch_runtime=accepted_orch_runtime,
             document_name=orchestration_path.name,

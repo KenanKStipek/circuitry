@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import stat
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -398,11 +399,24 @@ def find_config_path(
     return None
 
 
+def _refuse_wrong_plugins(data: Mapping[str, Any], files: str) -> None:
+    """Here, and not where one file is read: a global config that can't be read is passed
+    over as a whole, and the runs would go on without the model that is set in it."""
+    plugins = data.get("plugins") or []
+    if not isinstance(plugins, list) or not all(isinstance(it, str) for it in plugins):
+        raise ConfigError(
+            f"{files}: 'plugins' has something in it that isn't the name of a module. A "
+            "recorder with its settings goes into runtime.record_to."
+        )
+
+
 def load_config(path: Path | None) -> CircuitryConfig:
     if not path:
         return CircuitryConfig()
 
-    return CircuitryConfig.from_dict(_load_json_file(path))
+    data = _load_json_file(path)
+    _refuse_wrong_plugins(data, str(path))
+    return CircuitryConfig.from_dict(data)
 
 
 def _apply_env_vars(d: dict[str, Any]) -> dict[str, Any]:
@@ -759,9 +773,11 @@ def resolve_config(
     if nobody_chose_a_model:
         merged["default_model"] = built_in_model
 
-    return replace(
+    found = replace(
         CircuitryConfig.from_dict(merged),
         default_model_is_built_in=nobody_chose_a_model,
         project_config=project_config,
         sources=tuple(sources),
     )
+    _refuse_wrong_plugins(merged, config_files(found))
+    return found
