@@ -112,6 +112,7 @@ class _Plan:
             elif node.kind == "begin" and self._is_program(definition):
                 lines += 1
             elif node.kind == "run":
+                self._went(what == WELL, step, definition)
                 value = self._value(move, definition) if what == WELL and not isinstance(
                     definition, YieldDefinition
                 ) else None
@@ -155,6 +156,15 @@ class _Plan:
                 is_sure = is_sure and len(condition.outcomes(values)) == 1
         if not is_sure:
             self.unsure.add("either way")
+
+    def _went(self, is_well: bool, step: Any, definition: Any) -> None:
+        """A program here fails with 1, and that is all that can be made to happen."""
+        params = getattr(definition, "params", None) or {}
+        answers = () if step.meta is None else step.meta.well if is_well else step.meta.failed
+        if len(answers) > 1 or "allow_nonzero" in params:
+            self.unsure.add("how a program ends")
+        if "{{" in getattr(definition, "template", ""):
+            self.unsure.add("what is passed on")
 
     @staticmethod
     def _is_program(definition: Any) -> bool:

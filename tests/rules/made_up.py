@@ -92,6 +92,8 @@ OUTSIDE = [
     "state.input.count == 1", "state.input.flag", "state.input.flag == true", "state.input.box.k == 'a'",
     *["state.item > 1", "state.item > 1", "state.item == 0", "state.item < 2"] * 2,
 ]  # fmt: skip
+#: Questions about how a step went.
+OF_META = ["{}.error == null", "{}.error != null", "has({}.error)", "{}.exit_code == 0", "{}.exit_code != 0"]
 
 
 class Case:
@@ -188,6 +190,8 @@ class Case:
             part = self._comparison(f"state.prime.{path}.value", path.rpartition(".")[2])
             if self._one(0.1):
                 part = f"has(state.prime.{path}.value)"
+            elif self._one(0.15):
+                part = pick.choice(OF_META).format(f"state.prime.{path}.meta")
             parts.append(f"!({part})" if self._one(0.2) else part)
         return {
             "mode": "cel", "expr": pick.choice([" && ", " || "]).join(parts),
@@ -370,8 +374,14 @@ class Case:
         pick = self.random
         self.steps += 1
         full = ".".join((*path, name))
-        if self._one(0.1):
-            return {"type": "yield", "name": name, "template": pick.choice("ab")}
+        before = [path for names in seen for path in names][-5:]
+        if self._one(0.13):
+            # It says something itself, or passes on what another step has said.
+            template = f"{{{{prime.{pick.choice(before)}.value}}}}" if before and self._one(0.5) else pick.choice("ab")
+            node = {"type": "yield", "name": name, "template": template}
+            if self._one(0.3):
+                node["on_error"] = pick.choice(["skip", "continue"])
+            return node
         if self._one(0.15):
             options = pick.choice([["a", "b"], ["a", "b", "c"], ["a"]])
             self.answers[f"prime.{full}"] = [pick.choice(options) for _ in range(60)]
@@ -413,6 +423,8 @@ class Case:
             node["params"]["parse"] = "json"
             if "expect" in node:
                 node["expect"] = self._of_value()
+        if self._one(0.1):
+            node["params"]["allow_nonzero"] = True
         if "expect" in node:
             node["expect"] = self._of_others(seen, node["expect"])
         if self._one(0.07):
