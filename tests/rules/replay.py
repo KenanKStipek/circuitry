@@ -122,12 +122,15 @@ class _Plan:
                         value = json.dumps(value, separators=(",", ":"))
                     self.programs.setdefault(step.path, []).append(f"{value} {lines}")
                     lines += 1
+                    self._ask(move, node, _known_at(state, move.said.node), search.graph)
                     event = move.events[0]
                     if what != WELL and not event.again:
                         # The model lets it fail for good at once. A program is tried again.
                         for _ in range(step.attempts - event.attempt):
                             self.programs[step.path].append(f"- {lines + 1}")
                             lines += 2
+                elif isinstance(definition, ToolDefinition) and definition.provider == "cel":
+                    self._ask(move, node, _known_at(state, move.said.node), search.graph)
                 elif isinstance(definition, ToolDefinition):
                     if value is None:
                         raise CantBeMade("a question that fails")
@@ -138,6 +141,20 @@ class _Plan:
                 else:
                     assert isinstance(definition, YieldDefinition)
             state = move.to
+
+    def _ask(self, move: Move, node: Any, known: Any, graph: Graph) -> None:
+        """Whether a step that asks the state while it runs can only go as it does here."""
+        step, event = node.step, move.events[0]
+        is_sure = step.works_out is not None or not step.answers[0].guess
+        for condition in (step.works_out, step.expects if event.what == WELL else None):
+            if condition is not None:
+                values = tuple(
+                    event.value if cell == step.cell else known[graph.slots_of((cell,))[0]]
+                    for cell in condition.reads
+                )
+                is_sure = is_sure and len(condition.outcomes(values)) == 1
+        if not is_sure:
+            self.unsure.add("either way")
 
     @staticmethod
     def _is_program(definition: Any) -> bool:

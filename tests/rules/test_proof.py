@@ -813,3 +813,166 @@ def test_what_a_step_passes_on_isn_t_something_new() -> None:
     # Alone, it says what it likes.
     steps = [ask("approve", "yes", "no"), passed_on, again]
     assert say(steps, {"step": "pay", "at_most": 0}).result == BROKEN
+
+
+def cel(expr: str, **keys: Any) -> dict[str, Any]:
+    params = {"expr": expr, **{name: keys.pop(name) for name in ("strict", "schema") if name in keys}}
+    return {"type": "tool", "name": "ok", "provider": "cel", "params": params, **keys}
+
+
+def test_what_an_expect_reads_in_the_state_is_followed() -> None:
+    asks, pay = ask("approve", "yes", "no"), step("pay")
+    gate = step("gate", expect=IS_YES)
+    assert holds([asks, gate, pay], AFTER_YES) == "always"
+    assert holds([asks, group("checks", gate), pay], AFTER_YES) == "always"
+    assert holds([asks, step("gate", expect=f"value != 'no' && {IS_YES}"), pay], AFTER_YES) == "always"
+    # Nobody can answer that.
+    never = step("gate", expect="state.prime.approve.value == 'perhaps'")
+    assert holds([asks, never, pay], {"step": "pay", "at_most": 0}) == "always"
+    assert way([asks, gate, pay], {"step": "pay", "at_most": 0}) == [
+        "approve somebody answers: yes", "gate runs", "pay runs",
+    ]  # fmt: skip
+    # Where the run goes on after a failure, it is no gate.
+    for other in (step("gate", expect=IS_YES, on_error="skip"), group("checks", gate, on_error="skip")):
+        assert way([asks, other, pay], AFTER_YES)[0] == "approve somebody answers: no"
+    # Each attempt that it fails counts all the same.
+    again = step("gate", expect=IS_YES, retries={"max_attempts": 3, "backoff_ms": 0})
+    assert say([asks, again], {"step": "gate", "at_most": 2}).result == BROKEN
+
+
+def test_an_expect_of_a_used_document_reads_what_it_was_given() -> None:
+    inner = {
+        "interface": {"inputs": {"mode": {"type": "string"}}},
+        "effects": [step("gate", expect="state.input.mode == 'live'"), step("pay")],
+    }
+    uses = {"type": "use", "name": "ship", "inline": yaml.safe_dump(inner)}
+    never = {"step": "pay", "at_most": 0}
+    assert holds([{**uses, "inputs": {"mode": "dry"}}], never) == "always"
+    assert say([{**uses, "inputs": {"mode": "live"}}], never).result == BROKEN
+    # The `use` has an `expect`, too.
+    asks = ask("approve", "yes", "no")
+    used = {**uses, "inputs": {"mode": "live"}, "expect": IS_YES}
+    assert holds([asks, used, step("send")], {**AFTER_YES, "step": "send"}) == "always"
+
+
+def test_what_cel_works_out_is_followed() -> None:
+    asks, pay = ask("approve", "yes", "no"), step("pay")
+    for expr in (IS_YES, f"!({IS_YES.replace('==', '!=')})", f"{IS_YES} && true"):
+        assert holds([asks, cel(expr), when("state.prime.ok.value", pay)], AFTER_YES) == "always"
+    assert way([asks, cel(IS_YES), when("!state.prime.ok.value", pay)], AFTER_YES)[:2] == [
+        "approve somebody answers: no", "ok gives false",
+    ]  # fmt: skip
+    # Its own `expect` can ask about that.
+    assert holds([asks, cel(IS_YES, expect="value == true"), pay], AFTER_YES) == "always"
+    # It is true or false, and null if the step isn't there.
+    never = {"step": "pay", "at_most": 0}
+    assert holds([asks, cel(IS_YES), when("state.prime.ok.value == 'yes'", pay)], never) == "always"
+    nothing = when(None, asks, name="maybe")
+    of_it = cel("state.prime.maybe.approve.value == 'yes'")
+    is_null = step("gate", expect="state.prime.ok.value == null")
+    assert holds([asks, cel(IS_YES), is_null, pay], never) == "always"
+    assert say([nothing, of_it, is_null, pay], never).result == BROKEN
+    # With `strict`, that is a failure.
+    of_it["params"]["strict"] = True
+    assert holds([nothing, of_it, pay], {"step": "pay", "only_after": "approve"}) == "always"
+
+
+REGEX = {"type": "tool", "name": "ok", "provider": "regex"}
+SAYS_YES = when("state.prime.ok.value == 'yes'", step("pay"))
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        pytest.param([cel("state.prime.approve.value"), SAYS_YES], id="cel, a value"),
+        pytest.param(
+            [
+                {"type": "tool", "name": "ok", "provider": "json",
+                 "params": {"mode": "parse", "input": "{{prime.approve.value}}"}},
+                SAYS_YES,
+            ],
+            id="json, in a template",
+        ),
+        pytest.param(
+            [
+                {**REGEX, "params": {"mode": "search", "pattern": "yes", "input": {"from": "prime.approve.value"}},
+                 "expect": "value != null"},
+                step("pay"),
+            ],
+            id="regex, with an expect",
+        ),
+        pytest.param(
+            [step("gate", expect="state.prime.approve.value == state.input.wanted"), step("pay")],
+            id="an expect that compares two values",
+        ),
+    ],
+)  # fmt: skip
+def test_what_a_step_makes_of_an_answer_isn_t_something_new(steps: list[Any]) -> None:
+    """No run has to break these rules. So they aren't called broken, and the document runs."""
+    steps = [ask("approve", "yes", "no"), *steps]
+    found = say(steps, AFTER_YES)
+    assert (found.result, found.way[-1].step) == (UNDECIDED, steps[-1].get("name", "pay"))
+
+
+def test_an_expect_and_a_condition_ask_about_the_same_meta() -> None:
+    steps = [
+        step("check", expect="meta.exit_code == 0"),
+        when("state.prime.check.meta.exit_code != 0", step("pay")),
+    ]
+    assert say(steps, {"step": "pay", "at_most": 0}).result == UNDECIDED
+
+
+def test_a_loop_whose_items_are_called_input(tmp_path: Path) -> None:
+    """Then `input.who` is in the item, also where the document has an input of that name."""
+    body = loop(step("pay"), name="each", each={"in": "input.who", "as": "it"})
+    child = {
+        "interface": {"inputs": {"all": {"type": "array"}, "who": {"type": "array"}}},
+        "effects": [loop(body, name="outer", each={"in": "input.all", "as": "input"})],
+    }
+    given = {"all": [{"who": [1, 2, 3]}], "who": [1]}
+    uses = {"type": "use", "name": "u", "inline": yaml.safe_dump(child), "inputs": given}
+    assert say([uses], {"step": "pay", "at_most": 1}).result != HOLDS
+
+
+def test_nobody_says_that_a_step_gives_what_it_may_not_be_able_to_give() -> None:
+    never = {"step": "pay", "at_most": 0}
+    asks, passed_on = ask("approve", "yes", "no"), cel("state.prime.approve.value")
+    other = when("state.prime.ok.value == 'perhaps'", step("pay"))
+    assert say([asks, passed_on, other], never).result == UNDECIDED
+    # Of a program, it could be anything.
+    assert say([step("approve"), passed_on, other], never).result == BROKEN
+
+
+def test_what_cel_can_t_work_out_fails() -> None:
+    steps = [parsed("count", on_error="skip"), cel("state.prime.count.value > 1"), step("pay")]
+    assert way(steps, {"step": "pay", "always": True}) == ["ok fails", "the end pay never ran"]
+    # Every text can be compared with one. Another tool can always fail.
+    steps = [step("count", on_error="skip"), cel("state.prime.count.value == 'a'"), step("pay")]
+    assert say(steps, {"step": "pay", "always": True}).result == UNDECIDED
+
+
+def test_what_a_used_document_works_out_comes_from_around_it() -> None:
+    inner = {
+        "interface": {"inputs": {"said": {"type": "string"}}},
+        "effects": [
+            {**REGEX, "params": {"mode": "search", "pattern": "yes", "input": "{{input.said}}"}},
+            when("state.prime.ok.value != null", step("pay")),
+        ],
+    }
+    for said in ("{{prime.approve.value}}", {"from": "prime.approve.value"}, "no"):
+        uses = {"type": "use", "name": "u", "inline": yaml.safe_dump(inner), "inputs": {"said": said}}
+        assert say([ask("approve", "yes", "no"), uses], AFTER_YES).result == UNDECIDED
+
+
+def test_a_value_with_too_many_fields_to_follow_answers_a_question_once() -> None:
+    fields = " && ".join(f"value.f{n} == {n}" for n in range(12))
+    steps = [parsed("check", expect=fields), when("state.prime.check.value.f1 != 1", step("pay"))]
+    assert say(steps, {"step": "pay", "at_most": 0}).result == UNDECIDED
+
+
+def test_an_expect_and_a_condition_ask_about_the_same_value() -> None:
+    steps = [
+        step("check", expect="value == 'ok'"), step("other"),
+        when("state.prime.check.value == state.prime.other.value && state.prime.other.value == 'no'", step("pay")),
+    ]  # fmt: skip
+    assert say(steps, {"step": "pay", "at_most": 0}).result == UNDECIDED

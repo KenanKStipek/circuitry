@@ -111,6 +111,8 @@ class Graph:
         self._inside: dict[int, tuple[bool, bool]] = {}
         self._fails: dict[int, _Failure | None] = {}
         self._needed: set[int] = set()
+        #: What the other parts of these conditions read, which nobody follows.
+        self._guessed: set[Source] = set()
         #: The loops over the list in a cell.
         self._loops: dict[int, set[int]] = {}
         self._kept: dict[int, bool] = {}
@@ -145,17 +147,18 @@ class Graph:
         """The cells that a condition reads which has to be followed, until no more
         are found."""
         while True:
-            before = len(self._needed)
+            before = len(self._needed) + len(self._guessed)
             self._kept.clear()
             self._look(self.root)
-            if len(self._needed) == before:
+            if len(self._needed) + len(self._guessed) == before:
                 return
 
     def _look(self, effect: Effect) -> None:
         if not self.keeps(effect):
             return
-        if isinstance(effect, (If, Loop)) and effect.condition is not None:
-            self._needed.update(effect.condition.reads)
+        for condition in _asked_by(effect):
+            self._needed.update(condition.reads)
+            self._guessed.update(condition.guesses)
         if isinstance(effect, Loop) and effect.length is not None:
             # What one loop alone asks, each list can answer as it likes.
             loops = self._loops.setdefault(effect.length.cell, set())
@@ -174,10 +177,16 @@ class Graph:
             kept = (
                 any(self._own_roles(effect))
                 or cell in self._needed
+                or (isinstance(effect, (Step, Use)) and self._is_gate(effect))
                 or any(self.keeps(child) for child in _children(effect))
             )
             self._kept[id(effect)] = kept
         return kept
+
+    def _is_gate(self, effect: Step | Use) -> bool:
+        """Whether the run only goes on behind it with some values that matter."""
+        is_asked = any(answer.weight or False in answer.passes for answer in effect.answers)
+        return effect.is_gate or (is_asked and effect.cell in self._guessed and not effect.absorbs)
 
     def first_failure(self, effect: Effect) -> _Failure | None:
         """The first step that can make *effect* fail, and how, if there is one."""
@@ -190,9 +199,11 @@ class Graph:
             return None
         if isinstance(effect, Step):
             can_fail = effect.can_fail and (self.with_open or effect.surely_fails)
+            if not can_fail and effect.works_out is not None:
+                can_fail = _can_fail(effect.works_out, True)
             return (effect.shown, "fails", ()) if can_fail and not effect.absorbs else None
         if isinstance(effect, Use) and not self.with_open and not effect.absorbs:
-            if any(False in answer.passes for answer in effect.answers):
+            if effect.expects or any(False in answer.passes for answer in effect.answers):
                 return effect.shown, "fails", ()
             return self.first_failure(effect.child)
         if isinstance(effect, (Use, Open)):
@@ -347,10 +358,11 @@ class Graph:
         )  # fmt: skip
         begin = self._add(Node("begin", step.path, step, ok=run, stop=to.stop, roles=roles, slot=slot))
         self.nodes[run].other = begin
+        self._read(run)
         if tries is None:
-            return begin
+            return self._give(_given(step), begin, to.stop)
         self.nodes[run].writes = self.nodes[begin].writes = ((tries, step.attempts),)
-        return self._set(((tries, 1),), begin)
+        return self._give(_given(step), self._set(((tries, 1),), begin), to.stop)
 
     def _if(self, effect: If, to: _Exits) -> int:
         inner, roles = self._marked(effect, to)
@@ -397,6 +409,9 @@ class Graph:
             self.nodes[node].reads = self.slots_of(condition.reads)
         elif isinstance(step, Loop) and step.length is not None:
             self.nodes[node].reads = self.slots_of((step.length.cell,))
+        elif isinstance(step, (Step, Use)):
+            read = [cell for condition in _asked_by(step) for cell in condition.reads]
+            self.nodes[node].reads = self.slots_of(cell for cell in read if cell != step.cell)
 
     def _loop(self, loop: Loop, to: _Exits) -> int:
         is_over_list = loop.condition is None and loop.items is None
@@ -549,6 +564,7 @@ class Graph:
         over = self._add(Node("run", use.path, use, failed=failed, stop=to.stop,
                               roles=roles, slot=slot, what="failed", other=begin))  # fmt: skip
         self.nodes[entry].other = begin
+        self._read(entry)
         stop = to.stop
         if stop is not None and roles:
             stop = self._add(
@@ -559,10 +575,10 @@ class Graph:
         self.nodes[begin].ok = self._set(empty, child)
         inputs = tuple((slot, UNSET) for slot in self.slots_of(use.inputs))
         if tries is None:
-            return self._set(inputs, begin)
+            return self._give(_given(use), self._set(inputs, begin), to.stop)
         for node in (entry, begin, over):
             self.nodes[node].writes = ((tries, use.attempts),)
-        return self._set((*inputs, (tries, 1)), begin)
+        return self._give(_given(use), self._set((*inputs, (tries, 1)), begin), to.stop)
 
     def _open(self, effect: Open, to: _Exits) -> int:
         roles = self._roles_as_numbers(effect)
@@ -663,11 +679,22 @@ def _children(effect: Effect) -> tuple[Effect, ...]:
     return ()
 
 
+def _asked_by(effect: Effect) -> tuple[Condition, ...]:
+    """What an ``if`` or a loop asks, or a step while it runs: for its value, and with
+    ``expect``."""
+    if isinstance(effect, (If, Loop)):
+        return () if effect.condition is None else (effect.condition,)
+    if not isinstance(effect, (Step, Use)):
+        return ()
+    found = (effect.works_out if isinstance(effect, Step) else None, effect.expects)
+    return tuple(condition for condition in found if condition is not None)
+
+
 def _given(effect: Effect) -> tuple[Given, ...]:
     """The values that are there before *effect* asks for them."""
-    if isinstance(effect, (If, Loop)) and effect.condition is not None:
-        return effect.condition.given
-    return effect.length.given if isinstance(effect, Loop) and effect.length is not None else ()
+    if isinstance(effect, Loop) and effect.condition is None:
+        return effect.length.given if effect.length is not None else ()
+    return tuple(given for condition in _asked_by(effect) for given in condition.given)
 
 
 def _own_values(effect: Effect) -> tuple[int, ...]:

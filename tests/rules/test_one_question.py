@@ -10,6 +10,8 @@ import jsonschema
 import pytest
 
 from circuitry.core import cel_eval
+from circuitry.core.compiler import compile_orchestration
+from circuitry.core.rules_outline import _outline
 from circuitry.rules.proof import BROKEN, HOLDS
 
 from .test_proof import say, step, when
@@ -96,3 +98,24 @@ def test_a_list_that_isn_t_empty_has_something_in_it(schema: dict[str, Any]) -> 
     asks = {"type": "prompt", "name": "b", "template": "x", "prompt_type": "json", "schema": schema}
     for expr in ("state.prime.b.value != []", "!(state.prime.b.value == [])"):
         assert say([asks, when(expr, step("pay"))], NEVER).result == BROKEN
+
+
+@pytest.mark.parametrize("value", POOL, ids=json.dumps)
+def test_an_expect_passes_by_what_it_reads_in_the_state_if_the_engine_says_so(value: Any) -> None:
+    gives = {"type": "tool", "name": "b", "provider": "shell", "params": {"command": "x", "allowed_commands": ["x"]}}
+    gives["params"]["parse"] = "json"
+    for question in QUESTIONS:
+        expr = question.format(*["state.prime.b.value"] * 4)
+        effects = [gives, step("gate", expect=expr)]
+        root = compile_orchestration(orch={"effects": effects})
+        outline, _, builder = _outline(root, [], root_path=None)
+        asks, cell = outline.steps[1].expects, builder.cells[("b",)]  # type: ignore[union-attr]
+        assert asks is not None
+        said = asks.outcomes((cell.kind_of(value),))
+        try:
+            passes = cel_eval.evaluate_cel_expect(
+                expr, value="y", meta={}, state={"prime": {"b": {"value": value}}}
+            )
+        except cel_eval.CelEvaluationError:
+            passes = False
+        assert ("yes" in said) == passes, expr

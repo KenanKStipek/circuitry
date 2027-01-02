@@ -166,9 +166,11 @@ class Case:
             return self.random.choice(free)
         return f"n{self.names}"
 
-    def _condition(self, seen: list[list[str]], own: Iterable[str] = ()) -> dict[str, Any]:
+    def _condition(
+        self, seen: list[list[str]], own: Iterable[str] = (), *, with_models: bool = True
+    ) -> dict[str, Any]:
         pick = self.random
-        if self.with_models and self._one(0.2):
+        if with_models and self.with_models and self._one(0.2):
             self.questions += 1
             return {"mode": "model", "template": f"Yes? {self.questions}"}
         paths = [*(name for names in seen for name in names), *own, "nothing"]
@@ -229,7 +231,7 @@ class Case:
         name = self._name(taken)
         self.paths.append(".".join((*path, name)))
         if kind == "step":
-            return self._step(name, path)
+            return self._step(name, path, seen)
         on_error = {"on_error": pick.choice(["skip", "continue"])} if self._one(0.4) else {}
         count = pick.randint(1, 3 if depth == 0 else 2)
         if kind == "group":
@@ -334,7 +336,37 @@ class Case:
                 node["each"]["truncate"] = True
         return node
 
-    def _step(self, name: str, path: tuple[str, ...]) -> Any:
+    def _works_out(self, name: str, seen: list[list[str]]) -> dict[str, Any]:
+        """A step that only works with what is there: the tool ``cel``."""
+        pick = self.random
+        self.any_value.add(name)
+        condition = self._condition(seen, with_models=False)
+        params = {key: condition[key] for key in ("expr", "strict") if key in condition}
+        if (before := [name for names in seen for name in names]) and self._one(0.25):
+            params["expr"] = f"state.prime.{pick.choice(before[-5:])}.value"
+        node: dict[str, Any] = {"type": "tool", "name": name, "provider": "cel", "params": params}
+        if self._one(0.3):
+            node["on_error"] = pick.choice(["skip", "continue"])
+        if self._one(0.3):
+            node["expect"] = pick.choice(["value", "value == true", "value == false", "value != null"])
+        return node
+
+    def _of_others(self, seen: list[list[str]], expect: str) -> str:
+        """*expect*, or one that reads the state, with it or without."""
+        if self._one(0.5):
+            return expect
+        pick = self.random
+        paths = [name for names in seen for name in names][-5:]
+        if not paths or self._one(0.3):
+            found = pick.choice(OUTSIDE if self.in_each else OUTSIDE[:-8])
+        else:
+            path = pick.choice(paths)
+            found = self._comparison(f"state.prime.{path}.value", path.rpartition(".")[2])
+        if self._one(0.5):
+            found = f"({found}) {pick.choice(['&&', '||'])} ({expect})"
+        return f"!({found})" if self._one(0.2) else found
+
+    def _step(self, name: str, path: tuple[str, ...], seen: list[list[str]]) -> Any:
         pick = self.random
         self.steps += 1
         full = ".".join((*path, name))
@@ -358,6 +390,8 @@ class Case:
             if self._one(0.3):
                 node["on_error"] = pick.choice(["skip", "continue"])
             return node
+        if self._one(0.12):
+            return self._works_out(name, seen)
         node: dict[str, Any] = {"type": "tool", "name": name}
         node.update(
             provider="shell",
@@ -379,6 +413,8 @@ class Case:
             node["params"]["parse"] = "json"
             if "expect" in node:
                 node["expect"] = self._of_value()
+        if "expect" in node:
+            node["expect"] = self._of_others(seen, node["expect"])
         if self._one(0.07):
             node["enabled"] = False
         return node

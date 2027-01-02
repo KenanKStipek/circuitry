@@ -249,6 +249,14 @@ class _Expression:
             return cel_eval._dotted_chain(cel_eval.inner_node(inner[0]))
         return None
 
+    @property
+    def is_question(self) -> bool:
+        """Whether it gives true or false, if it gives anything."""
+        kind, inner = str(getattr(self.ast, "data", "")), getattr(self.ast, "children", [])
+        is_sign = kind in ("relation", "conditionalor", "conditionaland") and len(inner) == 2
+        is_not = kind == "unary" and len(inner) == 2 and str(inner[0].data) == "unary_not"
+        return is_sign or is_not or (kind == "ident_arg" and str(inner[0]) == "has")
+
     def results(self, parts: Sequence[_Results]) -> _Results:
         """What the whole can give, if these are the results that its parts can have."""
         raises = any("raises" in each for each in parts)
@@ -273,9 +281,9 @@ class _Question:
     """A part of a condition that reads one value, or fields in it."""
 
     #: What the value is bound as: "state" in an ``if`` or a ``while``, where null counts
-    #: as not there, "value" in an ``expect``, where it is a value, or "when". That one is
-    #: as an ``expect``, but the engine never asks it, and a number too large for it is a
-    #: number all the same.
+    #: as not there, "value" in an ``expect``, where it is a value, "expect" for what that
+    #: reads in the state, where null is a value too, or "when". That one is as "value", but
+    #: the engine never asks it, and a number too large for it is a number all the same.
     root: str
     #: The part, with ``_HERE`` for the value.
     text: str
@@ -288,12 +296,14 @@ class _Question:
     def answer(self, value: Any) -> bool | str:
         if self.more_than is not None:
             return len(collection_at(".".join(self.reads[0]), value)[0]) > self.more_than
-        if self.root != "state":
+        if self.root in ("value", "when"):
             value = _as_decimal(value) if self.root == "when" else value
             text = self.text.replace(_HERE, "value")
             return cel_eval.outcome_before_a_run(text, None, {"value": value}, self.is_side)
         there = {} if value is _ABSENT else {"step": {"value": value}}
         text = self.text.replace(_HERE, "state.step.value")
+        if self.root == "expect":
+            return cel_eval.outcome_before_a_run(text, None, {"state": there}, self.is_side)
         return cel_eval.outcome_before_a_run(text, there, is_side=self.is_side)
 
     @property
@@ -335,6 +345,8 @@ class _Cell:
     limits: dict[int, tuple[Callable[[Any], bool], bool]] = field(default_factory=dict)
     #: The loops over it, or over a list in it.
     loops: set[int] = field(default_factory=set)
+    #: Whether a step leaves one of a few values there, which are known.
+    has_few: bool = False
     _candidates: dict[Any, list[Any]] = field(default_factory=dict)
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
@@ -430,7 +442,10 @@ class _Cell:
             # Of several that it reads, one can be null, or not there.
             in_state = (*says, "unset") if len(question.reads) > 1 else (None,)
             ways.append([
-                {(text, "state"): one or said, (text, "value"): said, (text, "when"): by_rule}
+                {
+                    (text, "state"): one or said, (text, "value"): said, (text, "expect"): said,
+                    (text, "when"): by_rule,
+                }
                 for said in says
                 for one in in_state
                 for by_rule in (_SAYS if said == "raises" else (said,)) if by_rule != "raises"
@@ -683,6 +698,49 @@ class _Builder:
             return found[0].number
         return ".".join(path) if path[1:2] in (("input",), ("runtime",)) else None
 
+    def _origins(self, path: tuple[str, ...], place: _Place) -> tuple[Source, ...]:
+        """What *path* reads, and what that is made of, for a step that works with it. None
+        also for what can't be anything: nobody has looked whether it has such a value."""
+        found = self._locate(path, place)
+        if found is None:
+            return (self._source(path, place),)
+        cell = found[0]
+        at = next(at for at, one in self.cells.items() if one is cell)
+        if at[-1] == _ITEM:
+            _, _, source, written = next(each for each in place.items if each[1] == at)
+            return (cell.number, ("item", source), *(() if written is None else (None,)))
+        if at[-2:-1] == (_INPUT,) and place.fixed is not None:
+            return cell.number, *place.made_of.get(at[-1], (None,))
+        return (None,) if cell.has_few else (cell.number,)
+
+    def _given_to(self, effect: ToolDefinition, place: _Place) -> tuple[Source, ...]:
+        """What a tool works with that gives the same each time for the same. Empty for one
+        that can give something new."""
+        from .use import reference_path
+
+        if effect.provider not in ("cel", "json", "math", "regex"):
+            return ()
+        found: list[Source] = [None] if effect.params_json else []
+        todo: list[Any] = list((effect.params or {}).values())
+        expr = (effect.params or {}).get("expr")
+        if effect.provider == "cel" and isinstance(expr, str) and "{{" not in expr:
+            reads = [read.path for part in self.expression(expr).parts for read in part.reads]
+            found += [it for path in reads for it in self._origins(path, place)]
+        while todo:
+            value = todo.pop()
+            if (path := reference_path(value)) is not None:
+                found += self._origins(("state", *path.split(".")), place)
+            elif isinstance(value, Mapping):
+                todo += value.values()
+            elif isinstance(value, (list, tuple)):
+                todo += value
+            elif isinstance(value, str) and "{{" in value:
+                tags = [tag[1] for tag in _ONE_TAG.finditer(value)]
+                found += [it for tag in tags for it in self._origins(("state", *tag.split(".")), place)]
+                if "{{" in _ONE_TAG.sub("", value):
+                    found.append(None)
+        return tuple(dict.fromkeys(found)) or (None,)
+
     def _sources(self, value: Any, place: _Place) -> tuple[Source, ...]:
         """Of what a template, or an input of a ``use``, is made. None stands for what
         nobody can say."""
@@ -746,21 +804,37 @@ class _Builder:
         return Given(cell.number, shown, tuple(found.values()))
 
     def _question_of(
-        self, part: _Part, place: _Place, is_side: bool
+        self, part: _Part, place: _Place, is_side: bool, root: str = "state", own: _Cell | None = None
     ) -> tuple[_Cell, _Question] | None:
-        """What a part of an ``if`` or a ``while`` asks, if it reads one cell."""
+        """What a part of a condition asks, if it reads one cell. *own*: of the step that
+        asks, which has only its new ``value`` there, and nobody knows what was before."""
+        if own is not None and part.reads and all(read.path[0] == "value" for read in part.reads):
+            return (own, _question_about_value(part, "value", is_side)) if own.is_followed else None
         found = [self._find(read.path, place) for read in part.reads]
         cells = {one[0].number if one else None for one in found}
-        if len(cells) != 1 or found[0] is None:
+        if len(cells) != 1 or found[0] is None or found[0][0] is own:
             return None
         text, reads = part.text, []
         for read, one in reversed(list(zip(part.reads, found, strict=True))):
             assert one is not None
             reads.append(one[1])
             text = _replaced(text, part, read, one[1])
-        return found[0][0], _Question("state", text, tuple(reads[::-1]), is_side)
+        return found[0][0], _Question(root, text, tuple(reads[::-1]), is_side)
 
-    def condition(self, expr: str, strict: bool, place: _Place) -> Condition:
+    def _unfollowed(self, path: tuple[str, ...], place: _Place, own: _Cell | None) -> tuple[Source, ...]:
+        """What a part of a condition goes by that reads *path* and isn't followed."""
+        if own is None:
+            return (self._source(path, place),)
+        if path[0] != "state":
+            return (own.number,)
+        return tuple(None if it == own.number else it for it in self._origins(path, place))
+
+    def condition(
+        self, expr: str, strict: bool, place: _Place,
+        own: _Cell | None = None, root: str = "state", unset: str = "no",
+    ) -> Condition:  # fmt: skip
+        """*own*: the cell of the step that asks it. *root*: as in a question. *unset*: what
+        comes of it if something isn't there."""
         expression = self.expression(expr)
         is_side = not isinstance(expression.tree, int)
         #: For each part what it can give, or where it reads it.
@@ -772,11 +846,13 @@ class _Builder:
             if part.always is not None:
                 read.append(frozenset({part.always}))
                 continue
-            found = self._question_of(part, place, is_side)
+            found = self._question_of(part, place, is_side, root, own)
             if found is None:
                 each = [self._not_followed(one.path, place) for one in part.reads]
                 read.append(frozenset().union(*each))
-                guesses += dict.fromkeys(self._source(one.path, place) for one in part.reads)
+                guesses += dict.fromkeys(
+                    it for one in part.reads for it in self._unfollowed(one.path, place, own)
+                )
                 continue
             cell, question = found
             cell.questions.setdefault(question, part.asks)
@@ -798,7 +874,7 @@ class _Builder:
                 else:
                     there = _ABSENT if value == UNSET else cell.values[value]
                     parts.append(frozenset({cell.answer(question, there)}))
-            as_word = {True: "yes", False: "no", "unset": "fails" if strict else "no"}
+            as_word = {True: "yes", False: "no", "unset": "fails" if strict else unset}
             return frozenset(as_word.get(each, "fails") for each in expression.results(parts))
 
         seen: dict[tuple[tuple[int, ...], bool], frozenset[str]] = {}
@@ -820,14 +896,28 @@ class _Builder:
         expression = self.expression(expr)
         is_side = not isinstance(expression.tree, int)
         for part in expression.parts:
-            question = None
-            if part.reads and all(read.path[0] == "value" for read in part.reads):
-                text = part.text
-                for read in reversed(part.reads):
-                    text = _replaced(text, part, read, read.path[1:])
-                reads = tuple(read.path[1:] for read in part.reads)
-                question = _Question(root, text, reads, is_side)
-            yield part, question
+            is_about_it = part.reads and all(read.path[0] == "value" for read in part.reads)
+            yield part, _question_about_value(part, root, is_side) if is_about_it else None
+
+    def _expects(self, expect: ExpectDef | None, cell: _Cell, place: _Place) -> Condition | None:
+        """What *expect* asks, if that isn't only about the value of its step."""
+        if expect is None or expect.mode != "cel":
+            return None
+        expr = expect.expr or ""
+        if all(read.path[0] == "value" for part in self.expression(expr).parts for read in part.reads):
+            self._ask_of(expr, "value", cell)
+            return None
+        return self.condition(expr, True, place, cell, "expect")
+
+    def _works_out(self, effect: ToolDefinition, cell: _Cell, place: _Place) -> Condition | None:
+        """What the tool ``cel`` asks, if it can only give true, false or null."""
+        params = effect.params or {}
+        expr, strict = params.get("expr"), params.get("strict", False)
+        if effect.provider != "cel" or effect.params_json or not isinstance(strict, bool):
+            return None
+        if not isinstance(expr, str) or "{{" in expr or not self.expression(expr).is_question:
+            return None
+        return self.condition(expr, strict, place, cell, unset="empty")
 
     def says(self, expr: str, root: str, cell: _Cell | None, value: int) -> frozenset[bool]:
         """What an expression about ``value`` says of one of the values of *cell*."""
@@ -849,9 +939,11 @@ class _Builder:
     def answers(
         self, cell: _Cell, values: Sequence[Any] | None, expect: ExpectDef | None, said: str,
         guess: tuple[Source, ...] = (), can_be: Callable[[Any], bool] | None = None,
+        needs: Sequence[str] = (),
     ) -> tuple[Answer, ...]:  # fmt: skip
         """The kinds of results that a step can have, whose values are *values*, or
-        any if that is None."""
+        any if that is None. *needs*: for each of them, what has to come of what the step
+        works out."""
         candidates = cell.candidates(can_be) if values is None else list(values)
         found: dict[int, Answer] = {}
         asked = expect.expr or "" if expect is not None and expect.mode == "cel" else ""
@@ -861,17 +953,22 @@ class _Builder:
             if number in found:
                 continue
             passes = frozenset({True}) if expect is None else _EITHER
-            own = guess
+            own, questions = guess, weight
             if asked:
                 passes = self.says(asked, "value", cell, number)
-                own = (*guess, f"expect {asked}") if len(passes) > 1 else guess
+                if len(passes) > 1:  # Nobody follows the value. It is one of the questions.
+                    own, questions = (*guess, cell.number), weight - 1
             words = None
             if values is not None and said:
                 words = f"{said}: {value if isinstance(value, str) else json.dumps(value, default=str)}"
             elif cell.questions:
                 words = f"gives {_in_words(value, cell)}"
             is_assumed = isinstance(value, _Assumed)
-            found[number] = Answer(number, words, passes, own, is_assumed, weight)
+            by = None
+            if needs:
+                both = zip(candidates, needs, strict=True)
+                by = frozenset(it for one, it in both if cell.kind_of(one) == number)
+            found[number] = Answer(number, words, passes, own, is_assumed, questions, by)
         return tuple(found.values())
 
     def _with_schema(self, cell: _Cell, schema: Any) -> tuple[Answer, ...]:
@@ -941,6 +1038,7 @@ class _Builder:
             return self.use(effect, path, shown, inner, cell, attempts, absorbs)
         if isinstance(effect, YieldDefinition):
             fixed = "{{" not in effect.template
+            cell.has_few = cell.has_few or fixed
             values: list[Any] | None = [effect.template] if fixed else None
             cell.limits[id(effect)] = _is_text, True
             guess = () if fixed else self._sources(effect.template, place)
@@ -955,6 +1053,7 @@ class _Builder:
                     attempts = max(1, self.prompt_attempts or 1)
                 return Open(path, shown, why, number, absorbs, attempts)
             is_bool = effect.prompt_type == "boolean"
+            cell.has_few = cell.has_few or is_bool
             can_be = _OF_PROMPT.get(effect.prompt_type, _anything)
             cell.limits[id(effect)] = can_be, effect.prompt_type in ("boolean", "text")
             if retries is None and self.prompt_attempts is not None:
@@ -977,19 +1076,30 @@ class _Builder:
                 require_allowed(effect, self.runtime or {})
             except ValueError:
                 return StepOutline(path, shown, (), number)
-        if effect.expect is not None and effect.expect.mode == "cel":
-            self._ask_of(effect.expect.expr or "", "value", cell)
-        options = _options(effect)
+        expects = self._expects(effect.expect, cell, inner)
+        works_out = self._works_out(effect, cell, inner)
+        options = [True, False, None] if works_out is not None else _options(effect)
+        cell.has_few = cell.has_few or options is not None
         can_be = _is_text if _gives_text(effect) else _anything
         cell.limits[id(effect)] = (
             (can_be, can_be is _is_text) if options is None
             else (lambda value: value is None or value in options, True)
         )  # fmt: skip
-        said = "somebody answers" if options is not None else ""
-        answers = self.answers(cell, options, effect.expect, said, can_be=can_be)
+        said = "somebody answers" if options is not None and works_out is None else ""
+        guess = self._given_to(effect, inner) if works_out is None else ()
+        needs = ("yes", "no", "empty") if works_out is not None else ()
+        by_value = None if expects is not None else effect.expect
+        answers = self.answers(cell, options, by_value, said, guess, can_be, needs)
         if effect.provider == "ask":
             attempts = 1
-        return StepOutline(path, shown, answers, number, attempts, True, absorbs)
+        is_strict = works_out is not None and bool((effect.params or {}).get("strict"))
+        has_others = bool(guess) or works_out is not None
+        is_gate = is_strict or expects is not None or (has_others and by_value is not None)
+        return StepOutline(
+            path, shown, answers, number, attempts, True, absorbs,
+            works_out is None or "schema" in (effect.params or {}), works_out, expects,
+            is_gate and not absorbs,
+        )  # fmt: skip
 
     def dynamic(self, effect: DynamicDefinition, path: str, shown: str, place: _Place) -> Group:
         steps = self.group(effect.effects, place)
@@ -1075,7 +1185,8 @@ class _Builder:
         """The list at *in_path*, if it is in an input whose value is known before the run."""
         root, _, path = in_path.partition(".")
         name, _, fields = path.partition(".")
-        if root != "input" or place.fixed is None or name not in place.fixed:
+        is_item = any(shown == root for shown, *_ in place.items)
+        if root != "input" or is_item or place.fixed is None or name not in place.fixed:
             return None
         return collection_at(fields, place.fixed[name])[0]
 
@@ -1138,8 +1249,7 @@ class _Builder:
         if isinstance(found, str):
             return Open(path, shown, found, cell.number, absorbs, attempts)
         (child, declared, child_outputs), folder, came_in, around = found
-        if effect.expect is not None and effect.expect.mode == "cel":
-            self._ask_of(effect.expect.expr or "", "value", cell)
+        expects = self._expects(effect.expect, cell, place)
         cells = (*place.cells, _CHILD)
         names = region_effect_names(child.effects) | region_effect_names(child.finally_effects)
         inner = _Place(
@@ -1155,14 +1265,17 @@ class _Builder:
         values = self._of_outputs(cell, outputs) if cell.is_followed else None
         asked = {read[0] for one in cell.questions for read in one.reads if read}
         guess = tuple(
-            self._source(("state", *path.split(".")), inner)
-            for name, path in outputs.items() if name in asked
+            it for name, path in outputs.items() if name in asked
+            for it in self._origins(("state", *path.split(".")), inner)
         )  # fmt: skip
-        answers = self.answers(cell, values, effect.expect, "", guess)
+        by_value = None if expects is not None else effect.expect
+        answers = self.answers(cell, values, by_value, "", guess)
+        is_gate = expects is not None or (bool(guess) and by_value is not None)
         return UseOutline(
             path, shown, group, answers, cell.number, attempts, absorbs,
             tuple(number for p, number in own if p[len(cells)] != _INPUT),
             tuple(number for p, number in own if p[len(cells)] == _INPUT),
+            expects, is_gate and not absorbs,
         )  # fmt: skip
 
     def _of_outputs(self, cell: _Cell, outputs: Mapping[str, str]) -> list[Any]:
@@ -1233,6 +1346,14 @@ class _Builder:
                 self._children[key] = "its document can't be read before the run"
         child = self._children[key]
         return child if isinstance(child, str) else (child, *where)
+
+
+def _question_about_value(part: _Part, root: str, is_side: bool) -> _Question:
+    """What *part* asks, which only reads ``value``."""
+    text = part.text
+    for read in reversed(part.reads):
+        text = _replaced(text, part, read, read.path[1:])
+    return _Question(root, text, tuple(read.path[1:] for read in part.reads), is_side)
 
 
 def _replaced(text: str, part: _Part, read: _Read, fields: tuple[str, ...]) -> str:

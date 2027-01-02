@@ -11,7 +11,18 @@ from collections.abc import Iterator
 from typing import Any, NamedTuple
 
 from .graph import ENDED_FAILED, ENDED_STOPPED, ENDED_WELL, LEFT_OUT, Graph, Node
-from .outline import STALE, UNKNOWN, UNSET, Answer, Loop, Open, Source, Step, Use
+from .outline import (
+    STALE,
+    UNKNOWN,
+    UNSET,
+    Answer,
+    Condition,
+    Loop,
+    Open,
+    Source,
+    Step,
+    Use,
+)
 from .rule import BEGINS, FAILED, WELL
 
 __all__ = ["MAY_BEGIN_AGAIN", "MAY_RUN", "Event", "Move", "Moves", "Said", "State"]
@@ -134,42 +145,54 @@ class Moves:
         step = node.step
         assert isinstance(step, (Step, Use))
         attempt = self._attempt(node, known)
-        fails: Answer | None = None
+        #: What is said of how it fails, and what that goes by.
+        fails: tuple[str | None, tuple[Uses, ...]] | None = None
         sure = not self.graph.with_open
+        by_itself = (Uses(step.cell, 1),)
+        works_out = step.works_out if isinstance(step, Step) else None
+        comes: frozenset[str] = frozenset()
+        asked: tuple[Uses, ...] = ()
+        if works_out is not None and node.what != "failed":
+            comes, asked = self._outcomes(works_out, self._values(works_out, known))
+            if "fails" in comes:
+                fails = None, (*by_itself, *asked)
         for answer in step.answers if node.what != "failed" else ():
-            uses = self._uses_of(answer, step, node)
-            if not self._is_allowed(uses):
+            uses = (*self._uses_of(answer, step, node), *asked)
+            if not self._is_allowed(uses) or (answer.needs is not None and not answer.needs & comes):
                 continue
-            if True in answer.passes:
+            passes = answer.passes
+            if step.expects is not None:
+                values = self._values(step.expects, known, step.cell, answer.value)
+                can_be, more = self._outcomes(step.expects, values)
+                passes, uses = frozenset(each == "yes" for each in can_be), (*uses, *more)
+            if True in passes:
                 event = Event(step, WELL, node.roles, answer.value, attempt)
                 then = _put(known, node.slot, answer.value)
                 yield Said(at, WELL, answer.said, False, uses), (event,), node.ok, then
-            if False in answer.passes:
-                fails = fails or answer
+            if False in passes and fails is None:
+                is_asked = answer.weight > 0 or step.expects is not None
+                fails = answer.said, uses if is_asked else by_itself
         if node.what == "failed" or (
             (step.surely_fails or not sure) and step.can_fail if isinstance(step, Step) else not sure
         ):
-            fails = Answer(0)
+            fails = None, by_itself
         if fails is None:
             return
-        uses = self._uses_of(fails, step, node)
-        if fails.weight == 0:
-            uses = (Uses(step.cell, 1),)
+        why, uses = fails
         event = Event(step, FAILED, node.roles, 0, attempt)
         then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
-        yield Said(at, FAILED, fails.said, False, uses), (event,), node.failed, then
+        yield Said(at, FAILED, why, False, uses), (event,), node.failed, then
         if attempt < step.attempts:
             tries = node.writes[0][0]
             event = event._replace(again=True)
-            said = Said(at, FAILED, fails.said, False, uses)
-            yield said, (event,), node.other, _put(known, tries, attempt + 1)
+            yield Said(at, FAILED, why, False, uses), (event,), node.other, _put(known, tries, attempt + 1)
 
     def _uses_of(self, answer: Answer, step: Step | Use, node: Node) -> tuple[Uses, ...]:
         """What a way goes by that has this *answer* of *step*."""
         rule = self.graph.rule
         asked = rule is not None and rule.when is not None and 1 in node.roles
         uses = [Uses(step.cell, answer.weight + (rule.weight if rule and asked else 0))]
-        if node.slot is not None or asked or answer.weight:
+        if node.slot is not None or asked or answer.weight or len(answer.passes) > 1:
             uses += [Uses(source, 1, True) for source in answer.guess]
             if answer.is_assumed:
                 uses.append(Uses(step.cell, 0, True))
@@ -189,11 +212,23 @@ class Moves:
                 then = _put(known, node.slot, answer.value)
                 yield Said(at, "given", answer.said, False, uses), (), node.ok, then
 
-    def _outcomes(self, node: Node, known: Known) -> tuple[frozenset[str], tuple[Uses, ...]]:
+    def _values(
+        self, condition: Condition, known: Known, own: int | None = None, value: int = UNKNOWN
+    ) -> tuple[int, ...]:
+        """What *condition* reads, where the cell *own* has just got *value*."""
+        return tuple(
+            value if cell == own else known[self.graph.slots_of((cell,))[0]]
+            for cell in condition.reads
+        )
+
+    def _asked_at(self, node: Node, known: Known) -> tuple[frozenset[str], tuple[Uses, ...]]:
+        assert node.condition is not None
+        return self._outcomes(node.condition, tuple(known[slot] for slot in node.reads))
+
+    def _outcomes(
+        self, condition: Condition, values: tuple[int, ...]
+    ) -> tuple[frozenset[str], tuple[Uses, ...]]:
         """What can come of a condition, and what a way goes by that has one of it."""
-        condition = node.condition
-        assert condition is not None
-        values = tuple(known[slot] for slot in node.reads)
         if self.graph.with_open or condition.by_model:
             return condition.outcomes(values), ()
         outcomes = condition.outcomes(values, True)
@@ -207,7 +242,7 @@ class Moves:
         return outcomes if self._is_allowed(uses) else frozenset(), uses
 
     def _at_if(self, at: int, node: Node, known: Known) -> Iterator[Any]:
-        outcomes, uses = self._outcomes(node, known)
+        outcomes, uses = self._asked_at(node, known)
         for what, to in (("yes", node.ok), ("no", node.other), ("fails", node.failed)):
             if what in outcomes:
                 yield Said(at, what, len(outcomes), False, uses), (), to, known
@@ -236,7 +271,7 @@ class Moves:
         if is_rough:
             another = over = True
             if loop.condition is not None:
-                outcomes, uses = self._outcomes(node, known)
+                outcomes, uses = self._asked_at(node, known)
         elif limit is not None and begun >= limit:
             over = True
         elif loop.condition is None:
@@ -244,7 +279,7 @@ class Moves:
         elif begun < loop.least:
             another = True
         else:
-            outcomes, uses = self._outcomes(node, known)
+            outcomes, uses = self._asked_at(node, known)
         then = known
         if node.slot is not None:
             then = _put(known, node.slot, min(begun + 1, node.most))

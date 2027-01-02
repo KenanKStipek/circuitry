@@ -60,6 +60,8 @@ class Answer:
     is_assumed: bool = False
     #: How many questions ``expect`` asks about it.
     weight: int = 0
+    #: What has to come of the condition that the step works out, for it to give this.
+    needs: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,8 @@ class Given:
 
 @dataclass(frozen=True, eq=False)
 class Condition:
-    """The condition of an ``if`` or a ``while``."""
+    """The condition of an ``if`` or a ``while``, an ``expect`` that reads more than the
+    ``value`` of its step, or what the tool ``cel`` works out."""
 
     #: Whether a model says it.
     by_model: bool
@@ -104,6 +107,13 @@ class Step:
     #: Whether everybody knows how: a program, a model or a question can. A template
     #: that can't be filled in is another matter.
     surely_fails: bool = True
+    #: The question whose answer it gives: "yes" is true, "no" is false, "empty" null.
+    works_out: Condition | None = None
+    #: What ``expect`` asks, if it reads more than the value.
+    expects: Condition | None = None
+    #: Whether what comes behind it is only reached with certain values, also of other
+    #: steps.
+    is_gate: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -193,6 +203,8 @@ class Use:
     absorbs: bool = False
     cells: tuple[int, ...] = ()
     inputs: tuple[int, ...] = ()
+    expects: Condition | None = None
+    is_gate: bool = False
 
 
 @dataclass(frozen=True, eq=False)
