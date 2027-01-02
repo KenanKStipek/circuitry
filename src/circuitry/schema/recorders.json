@@ -178,7 +178,7 @@
       "libraries": [
         "psycopg[binary]"
       ],
-      "setup": "Where that isn't there, `psycopg2` goes on working for now, with a warning in every run.",
+      "setup": "Where only `psycopg2` is there, it goes on working for now, with a warning in every run.",
       "settings": [
         {
           "name": "url",
@@ -222,7 +222,7 @@
       "libraries": [
         "psycopg[binary]"
       ],
-      "setup": "Where that isn't there, `psycopg2` goes on working for now, with a warning in every run.",
+      "setup": "Where only `psycopg2` is there, it goes on working for now, with a warning in every run.",
       "settings": [
         {
           "name": "url",
@@ -360,7 +360,7 @@
       "libraries": [
         "mssql-python"
       ],
-      "setup": "Where that isn't there, `pyodbc`, with Microsoft's ODBC driver on the computer, goes on working for now, with a warning in every run.",
+      "setup": "Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run.",
       "settings": [
         {
           "name": "url",

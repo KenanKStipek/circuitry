@@ -33,7 +33,7 @@ from circuitry.recorders.settings import Recorder, settings_of
 
 ALL = list(KINDS.values())
 #: The top of everything that a recorder imports and that Circuitry doesn't need itself.
-DRIVERS = ["azure", "boto3", "clickhouse_connect", "confluent_kafka", "datadog", "duckdb", "elasticsearch", "google", "mysql", "nats", "opensearchpy", "opentelemetry", "pika", "prometheus_client", "psycopg2", "pymemcache", "pymongo", "pyodbc", "redis", "requests", "sentry_sdk", "surrealdb"]
+DRIVERS = ["azure", "boto3", "clickhouse_connect", "confluent_kafka", "datadog", "duckdb", "elasticsearch", "google", "mssql_python", "mysql", "nats", "opensearchpy", "opentelemetry", "pika", "prometheus_client", "psycopg", "psycopg2", "pymemcache", "pymongo", "pyodbc", "redis", "requests", "sentry_sdk", "surrealdb"]
 
 
 def _some(setting: Setting, at: int = 0) -> Any:
@@ -61,7 +61,7 @@ def drivers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[dict[st
     monkeypatch.chdir(tmp_path)
     fakes = {name: MagicMock(name=name) for name in DRIVERS}
     fakes["nats"].connect = AsyncMock()
-    fakes["pyodbc"].drivers.return_value = ["SQL Server"]
+    fakes["pyodbc"].drivers.return_value = ["ODBC Driver 18 for SQL Server"]
     answer = fakes["requests"].Session.return_value.put.return_value
     answer.status_code, answer.json.return_value = 200, {"rev": "1-a"}
     for name in [it for it in sys.modules if it.split(".")[0] in DRIVERS]:

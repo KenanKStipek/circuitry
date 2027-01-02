@@ -241,6 +241,8 @@ def test_a_missing_library_is_said_before_the_run_with_the_command(
 
     for name in [it for it in sys.modules if it.split(".")[0] in ("requests", "duckdb", "opentelemetry", "redis")]:
         monkeypatch.delitem(sys.modules, name)
+    for name in ("psycopg", "psycopg2", "mssql_python", "pyodbc"):
+        monkeypatch.setitem(sys.modules, name, None)
     monkeypatch.setattr("importlib.util.find_spec", lambda name, package=None: None)
     (entry,) = read_record_to({"record_to": [kind.name]}).entries
     ready = check_recorder(entry, {})

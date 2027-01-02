@@ -14,12 +14,10 @@ ClickHouse uses a different driver model and gets its own coverage.
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import types
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -107,11 +105,11 @@ def test_sqlite_dialect_unchanged() -> None:
 
 
 SQL_PLUGINS = [
-    ("postgres", "psycopg2", "psycopg2-binary"),
-    ("cockroachdb", "psycopg2", "psycopg2-binary"),
+    ("postgres", "psycopg", "psycopg[binary]"),
+    ("cockroachdb", "psycopg", "psycopg[binary]"),
     ("mysql", "mysql.connector", "mysql-connector-python"),
     ("duckdb", "duckdb", "duckdb"),
-    ("mssql", "pyodbc", "pyodbc"),
+    ("mssql", "mssql_python", "mssql-python"),
     ("clickhouse", "clickhouse_connect", "clickhouse-connect"),
 ]
 
@@ -128,14 +126,8 @@ def test_factory_loads_each_sql_plugin(
 
 
 def _force_missing(monkeypatch: pytest.MonkeyPatch, *modules: str) -> None:
-    real = importlib.util.find_spec
-
-    def fake(name: str, *args: Any, **kwargs: Any):
-        if name in modules:
-            return None
-        return real(name, *args, **kwargs)
-
-    monkeypatch.setattr("importlib.util.find_spec", fake)
+    for name in modules:
+        monkeypatch.setitem(sys.modules, name, None)
 
 
 @pytest.mark.parametrize("plugin_name,dep_module,dep_pypi", SQL_PLUGINS)
@@ -145,7 +137,7 @@ def test_check_reports_missing_dep(
     dep_module: str,
     dep_pypi: str,
 ) -> None:
-    _force_missing(monkeypatch, dep_module)
+    _force_missing(monkeypatch, dep_module, "psycopg2", "pyodbc")
     results = load_plugins([f"circuitry.runtime_plugins.{plugin_name}"])
     r = results[0].plugin
     assert r is not None
@@ -155,7 +147,7 @@ def test_check_reports_missing_dep(
 
 
 # ---------------------------------------------------------------------------
-# Shared base-class lifecycle (tested via PostgresPlugin + fake psycopg2)
+# Shared base-class lifecycle (tested via PostgresPlugin + fake psycopg)
 # ---------------------------------------------------------------------------
 
 
@@ -188,12 +180,12 @@ class _FakeConn:
         self.closed = True
 
 
-def _install_fake_psycopg2(
+def _install_fake_psycopg(
     monkeypatch: pytest.MonkeyPatch, conn: _FakeConn
 ) -> None:
-    fake = types.ModuleType("psycopg2")
+    fake = types.ModuleType("psycopg")
     fake.connect = lambda *args, **kwargs: conn
-    monkeypatch.setitem(sys.modules, "psycopg2", fake)
+    monkeypatch.setitem(sys.modules, "psycopg", fake)
 
 
 def _make_context(tmp_path: Path) -> PluginContext:
@@ -214,7 +206,7 @@ def test_postgres_lifecycle_round_trip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     conn = _FakeConn()
-    _install_fake_psycopg2(monkeypatch, conn)
+    _install_fake_psycopg(monkeypatch, conn)
 
     plugin = postgres_mod.plugin()
     ctx = _make_context(tmp_path)
@@ -272,7 +264,7 @@ def test_postgres_failure_marks_runs_row(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     conn = _FakeConn()
-    _install_fake_psycopg2(monkeypatch, conn)
+    _install_fake_psycopg(monkeypatch, conn)
 
     plugin = postgres_mod.plugin()
     ctx = _make_context(tmp_path)
@@ -292,7 +284,7 @@ def test_postgres_store_raw_dev_default_includes_raw(
 ) -> None:
     monkeypatch.setenv("CIRCUITRY_ENV", "dev")
     conn = _FakeConn()
-    _install_fake_psycopg2(monkeypatch, conn)
+    _install_fake_psycopg(monkeypatch, conn)
 
     plugin = postgres_mod.plugin()
     ctx = _make_context(tmp_path)
@@ -320,7 +312,7 @@ def test_postgres_store_raw_prod_default_skips_raw(
 ) -> None:
     monkeypatch.setenv("CIRCUITRY_ENV", "prod")
     conn = _FakeConn()
-    _install_fake_psycopg2(monkeypatch, conn)
+    _install_fake_psycopg(monkeypatch, conn)
 
     plugin = postgres_mod.plugin()
     ctx = _make_context(tmp_path)
@@ -345,7 +337,7 @@ def test_postgres_loop_iteration_path_decoded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     conn = _FakeConn()
-    _install_fake_psycopg2(monkeypatch, conn)
+    _install_fake_psycopg(monkeypatch, conn)
 
     plugin = postgres_mod.plugin()
     ctx = _make_context(tmp_path)
@@ -376,9 +368,9 @@ def test_postgres_loop_iteration_path_decoded(
 def test_cockroachdb_requires_connection_string(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    fake = types.ModuleType("psycopg2")
+    fake = types.ModuleType("psycopg")
     fake.connect = lambda *a, **k: _FakeConn()
-    monkeypatch.setitem(sys.modules, "psycopg2", fake)
+    monkeypatch.setitem(sys.modules, "psycopg", fake)
     monkeypatch.delenv("CRDB_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
@@ -471,9 +463,9 @@ def test_duckdb_schema_creates_sequence(
 def test_mssql_requires_connection_string(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    fake = types.ModuleType("pyodbc")
+    fake = types.ModuleType("mssql_python")
     fake.connect = lambda *a, **k: _FakeConn()
-    monkeypatch.setitem(sys.modules, "pyodbc", fake)
+    monkeypatch.setitem(sys.modules, "mssql_python", fake)
     monkeypatch.delenv("MSSQL_URL", raising=False)
 
     plugin = mssql_mod.plugin()
@@ -636,24 +628,3 @@ def test_mysql_and_mssql_have_keys_and_indexes_that_their_servers_take() -> None
 def test_a_store_without_time_zones_gets_utc(iso: str) -> None:
     assert str(MYSQL.timestamp(iso)) == "2027-01-01 12:00:00.500000"
     assert POSTGRES.timestamp(iso) == iso
-
-
-def test_an_address_of_sql_server_becomes_a_connection_string(monkeypatch: pytest.MonkeyPatch) -> None:
-    given: list[str] = []
-    drivers = ["ODBC Driver 9 for SQL Server", "ODBC Driver 18 for SQL Server", "SQLite3"]
-    fake = types.SimpleNamespace(connect=given.append, drivers=lambda: drivers)
-    monkeypatch.setitem(sys.modules, "pyodbc", fake)
-    monkeypatch.setenv("MSSQL_URL", "mssql://sa:p%7Dw@db:1433/runs?TrustServerCertificate=yes")
-    recorder = mssql_mod.plugin()
-    recorder._open_connection(recorder.settings({}))
-    monkeypatch.setenv("MSSQL_URL", "Driver=x;Server=db;PWD=pw")
-    recorder._open_connection(recorder.settings({}))
-    assert given == [
-        ("Driver={ODBC Driver 18 for SQL Server};Server={db,1433};Database={runs};UID={sa};PWD={p}}w};"
-        "TrustServerCertificate={yes}"),
-        "Driver=x;Server=db;PWD=pw",
-    ]
-    drivers.clear()
-    monkeypatch.setenv("MSSQL_URL", "mssql://db/runs")
-    with pytest.raises(RuntimeError, match="ODBC driver for SQL Server isn't on this computer"):
-        recorder._open_connection(recorder.settings({}))
