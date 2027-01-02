@@ -10,6 +10,7 @@ import yaml
 
 from circuitry.core.compiler import apply_effect_overrides, compile_orchestration
 from circuitry.core.rules_outline import document_outline
+from circuitry.rules.outline import UNKNOWN, If
 from circuitry.rules.proof import BROKEN, HOLDS, UNDECIDED, prove
 
 MODEL = "{mode: model, template: Leave?}"
@@ -102,6 +103,45 @@ def test_an_answer_is_followed_into_the_question_about_it() -> None:
     asks = ask("approve", "yes", "no")
     asks["params"]["other"] = True
     assert way([asks, other], AFTER_YES)[0] == 'approve gives "another text"'
+
+
+PROMPT = {"type": "prompt", "name": "notify", "template": "Write."}
+
+
+def test_the_settings_say_how_often_a_prompt_is_tried() -> None:
+    once = {"step": "notify", "at_most": 1}
+    assert holds([PROMPT], once) == "always"
+    assert holds([PROMPT], once, runtime={"default_prompt_retries": 1}) == "always"
+    for tries in (2, "2", 2.9):
+        runtime = {"default_prompt_retries": tries}
+        assert way([PROMPT], once, runtime=runtime)[-1] == (
+            "notify runs for the second time"
+        )
+        assert holds([PROMPT], {**once, "at_most": 2}, runtime=runtime) == "always"
+        own = {**PROMPT, "retries": {"max_attempts": 1}}
+        assert holds([own], once, runtime=runtime) == "always"
+
+
+def test_with_no_try_at_all_a_prompt_gives_null() -> None:
+    runtime = {"default_prompt_retries": 0}
+    asks = when("state.prime.notify.value", step("pay"), **{"else": [step("other")]})
+    steps = [{**PROMPT, "prompt_type": "boolean"}, asks]
+    assert holds(steps, {"step": "pay", "at_most": 0}, runtime=runtime) == "always"
+    rule = {"step": "other", "only_after": "notify", "when": "value == false"}
+    assert holds(steps, rule) == "always"
+    assert say(steps, rule, runtime=runtime).result == BROKEN
+
+
+@pytest.mark.parametrize("tries", ["two", None, [2], float("inf")])
+def test_a_setting_that_is_no_number_ends_the_run(tries: Any) -> None:
+    """Whatever the `on_error` of the prompt says."""
+    steps = [{**PROMPT, "on_error": "skip"}, step("pay")]
+    rule = {"step": "pay", "always": True}
+    assert holds(steps, rule) == "unless stopped"
+    assert way(steps, rule, runtime={"default_prompt_retries": tries}) == [
+        "notify fails",
+        "the end pay never ran",
+    ]
 
 
 def test_a_field_of_an_answer_is_followed() -> None:
@@ -495,11 +535,96 @@ def test_an_input_is_the_same_all_the_time() -> None:
 def test_a_list_is_as_long_in_one_loop_as_in_the_next() -> None:
     each = {"each": {"in": "input.files", "as": "file"}}
     steps = [loop(step("approve"), name="a", **each), loop(step("pay"), name="b", **each)]
-    assert say(steps, AFTER).result == UNDECIDED
-    steps[0]["each"] = {"in": "input.others", "as": "file"}
-    assert way(steps, AFTER) == [
+    assert holds(steps, AFTER) == "always"
+    other = loop(step("approve"), name="a", each={"in": "input.others", "as": "file"})
+    assert way([other, steps[1]], AFTER) == [
         "a has no pass", "b a pass begins", "b.pay runs, and approve hasn't ended before",
     ]  # fmt: skip
+    # The same for a list that a step gives, or that is in what it gives.
+    for path in ("prime.fetch.value", "prime.fetch.value.files"):
+        each = {"each": {"in": path, "as": "file"}}
+        steps = [loop(step("approve"), name="a", **each), loop(step("pay"), name="b", **each)]
+        assert holds([parsed("fetch"), *steps], AFTER) == "always"
+    # A step that runs again can give another one.
+    each = {"each": {"in": "prime.fetch.value", "as": "file"}}
+    one = when("size(state.prime.fetch.value) == 1", loop(step("pay"), name="b", **each))
+    again = loop(parsed("fetch"), one, **{"while": {"mode": "model", "template": "More?"}})
+    assert holds([parsed("fetch"), one], {"step": "pay", "at_most": 1}) == "always"
+    assert way([again], {"step": "pay", "at_most": 1})[-1] == "b.pay runs for the second time"
+    # And for one in what another loop goes through.
+    each = {"each": {"in": "order.lines", "as": "line"}}
+    steps = [loop(step("approve"), name="a", **each), loop(step("pay"), name="b", **each)]
+    orders = {"each": {"in": "input.orders", "as": "order"}}
+    first = {**AFTER, "step": "all.b.pay", "only_after": "all.a.approve"}
+    assert holds([loop(*steps, name="all", **orders)], first) == "always"
+    apart = [loop(steps[0], name="x", **orders), loop(steps[1], name="y", **orders)]
+    assert say(apart, AFTER).result == UNDECIDED
+
+
+@pytest.mark.parametrize("flow", ["chain", "tree"])
+def test_a_loop_has_as_many_passes_as_a_condition_says_of_its_list(flow: str) -> None:
+    each = {"each": {"in": "input.orders", "as": "order"}, "flow": flow}
+    pays = loop(step("pay"), name="all", **each)
+    orders = "state.input.orders"
+    for some in (f"size({orders}) > 0", f"{orders} != []", f"!(size({orders}) == 0)"):
+        assert holds([when(some, step("approve")), pays], AFTER) == "always"
+        assert holds([when(some, **{"then": [], "else": [pays]})], {"step": "pay", "at_most": 0}) == "always"
+    found = way([when(f"size({orders}) > 1", step("approve")), pays], AFTER)
+    assert found[:2] == ["input.orders is a list with one thing in it", "if the condition is false"]
+    assert found[-1] == "all.pay runs, and approve hasn't ended before"
+
+    guarded = [when(f"size({orders}) <= 2", pays)]
+    assert holds(guarded, {"step": "pay", "at_most": 2}) == "always"
+    assert way(guarded, {"step": "pay", "at_most": 1})[0] == "input.orders is a list with 2 things in it"
+    # A list that is too long ends the loop before its first pass.
+    fails = loop(step("pay", on_error="skip"), name="all", max_iterations=3, **each)
+    steps = [group("box", fails, on_error="skip"), step("done")]
+    rule = {"step": "done", "only_after": "all"}
+    assert holds([when(f"size({orders}) <= 3", *steps)], rule) == "always"
+    found = way([when(f"size({orders}) <= 4", *steps)], rule)
+    assert found[0] == "input.orders is a list with 4 things in it"
+    assert found[2] == "box.all its list is longer than max_iterations"
+
+
+def test_a_list_that_is_known_says_what_is_in_it() -> None:
+    each = {"each": {"in": "input.orders", "as": "order"}}
+    pays = loop(when("state.order > 5", step("pay")), **each)
+    rule = {"step": "pay", "at_most": 0}
+    assert say([when("state.input.orders != []", pays)], rule).result == BROKEN
+    # Nobody has looked whether there is such an order in that one.
+    assert say([when("state.input.orders == [1, 2]", pays)], rule).result == UNDECIDED
+
+
+def test_what_isn_t_a_list_has_no_pass() -> None:
+    each = {"each": {"in": "prime.fetch.value", "as": "file"}}
+    steps = [parsed("fetch"), loop(step("approve"), name="a", **each)]
+    asks = when("state.prime.fetch.value == 'none'", step("pay"))
+    assert way([*steps, asks], AFTER)[-1] == "pay runs, and approve hasn't ended before"
+    not_one = when("state.prime.fetch.value == 'none'", loop(step("pay"), name="b", **each))
+    assert holds([parsed("fetch"), not_one], {"step": "pay", "at_most": 0}) == "always"
+
+
+def test_a_used_document_gets_the_list_of_the_one_around_it(tmp_path: Path) -> None:
+    child = {
+        "interface": {"inputs": {"files": {"type": "array"}}},
+        "effects": [loop(step("pay"), name="b", each={"in": "input.files", "as": "file"})],
+    }
+    (tmp_path / "child.yml").write_text(yaml.safe_dump(child))
+    approve = loop(step("approve"), name="a", each={"in": "input.files", "as": "file"})
+    uses = {"type": "use", "name": "u", "path": "child.yml", "inputs": {"files": {"from": "input.files"}}}
+    # That they are the same isn't followed, and so nothing is called broken.
+    assert say([approve, uses], AFTER, folder=tmp_path).result == UNDECIDED
+    assert say([uses], {"step": "pay", "at_most": 1}, folder=tmp_path).result == BROKEN
+
+
+def test_an_option_that_no_condition_names_is_possible_too() -> None:
+    """Also where nobody knows any more what the last answer was."""
+    steps = [ask("which", "a"), when("state.prime.which.value != 'b'", step("pay"))]
+    root = compile_orchestration(orch={"effects": steps})
+    outline, _ = document_outline(root, [], root_path=None)
+    asks = outline.steps[1]
+    assert isinstance(asks, If)
+    assert asks.condition.outcomes((UNKNOWN,)) >= {"yes", "no"}
 
 
 def test_what_a_step_passes_on_isn_t_something_new() -> None:

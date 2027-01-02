@@ -216,11 +216,15 @@ class Moves:
         limit = loop.items if loop.items is not None else loop.most
         counted = limit if limit is not None else loop.least
         begun = known[node.slot] if node.slot is not None else 0
+        if loop.length is not None and limit is None:
+            counted = loop.length.counted
         #: More than are counted may have run.
         is_rough = begun == node.most < counted
+        low, high = self._things(loop, node, known)
         if loop.too_long and not begun:
-            yield Said(at, "too long"), (), node.failed, known
-            if loop.items is not None:
+            if loop.items is not None or high is None or high > (loop.most or 0):
+                yield Said(at, "too long"), (), node.failed, known
+            if loop.items is not None or low > (loop.most or 0):
                 return
         another = over = False
         outcomes: frozenset[str] = frozenset()
@@ -231,13 +235,12 @@ class Moves:
                 outcomes, uses = self._outcomes(node, known)
         elif limit is not None and begun >= limit:
             over = True
-        elif loop.condition is not None:
-            if begun < loop.least:
-                another = True
-            else:
-                outcomes, uses = self._outcomes(node, known)
+        elif loop.condition is None:
+            another, over = high is None or begun < high, begun >= low
+        elif begun < loop.least:
+            another = True
         else:
-            another, over = True, loop.items is None
+            outcomes, uses = self._outcomes(node, known)
         then = known
         if node.slot is not None:
             then = _put(known, node.slot, min(begun + 1, node.most))
@@ -248,15 +251,28 @@ class Moves:
         if "fails" in outcomes:
             yield Said(at, "fails", None, is_rough, uses), (), node.failed, known
 
+    def _things(self, loop: Loop, node: Node, known: Known) -> tuple[int, int | None]:
+        """How many things are in the list of *loop*, at least and at most."""
+        if loop.items is not None:
+            return loop.items, loop.items
+        value = known[node.reads[0]] if node.reads else UNKNOWN
+        if loop.length is None or value == UNKNOWN:
+            # Nothing is said about a list with one thing in it.
+            return (1, 1) if loop.is_exact else (0, None)
+        return (0, 0) if value == UNSET else loop.length.of(value, loop.is_exact)
+
     def _at_passes(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         loop = node.step
         assert isinstance(loop, Loop)
+        low, high = self._things(loop, node, known)
         if loop.too_long:
-            yield Said(at, "too long"), (), node.failed, known
-            if loop.items is not None:
+            if loop.items is not None or high is None or high > (loop.most or 0):
+                yield Said(at, "too long"), (), node.failed, known
+            if loop.items is not None or low > (loop.most or 0):
                 return
         entry = self.nodes[node.ok].branches[0]
-        for passes in node.numbers:
+        most = node.most if high is None else min(high, node.most)
+        for passes in sorted({most, *(n for n in node.numbers if min(low, most) <= n <= most)}):
             to = self._enter(node.ok, (entry,) * passes, known)
             yield Said(at, "passes", passes), (), to, known
 

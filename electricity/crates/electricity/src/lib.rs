@@ -2348,6 +2348,12 @@ pub async fn run_orchestration_with_config(
         loaded.came_in.as_deref(),
         effective.runtime.as_ref(),
     );
+    let has_rules = electricity_compiler::document_rules::has_rules_to_prove(
+        &loaded.document,
+        loaded.entry(),
+        loaded.came_in.as_deref(),
+        effective.runtime.as_ref(),
+    );
     // This span's own file-read cache has done its job (#405) -- dropped
     // explicitly, here, rather than left to this `async fn`'s own eventual
     // (possibly much later, possibly cross-thread) completion.
@@ -2362,7 +2368,7 @@ pub async fn run_orchestration_with_config(
         warnings.push(warning);
     }
 
-    if electricity_compiler::document_rules::has_rules(&loaded.document) {
+    if has_rules {
         say_at_once(electricity_compiler::document_rules::NOT_PROVEN);
         warnings.push(electricity_compiler::document_rules::NOT_PROVEN.to_string());
     }

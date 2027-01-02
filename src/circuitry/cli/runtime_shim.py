@@ -1329,10 +1329,11 @@ def run(req: RunRequest) -> RunResult:
         # effect, and fails here like a compile error (run-failure hooks see it).
         document_errors = structural_errors(orch) or rule_errors(
             orch,
-            root_path=req.orchestration_path,
+            root_path=document,
             runtime=runtime_config,
             came_in=came_in,
             registry=library_registry,
+            file_cache=file_cache,
         )
         if document_errors:
             raise ValueError(
@@ -1448,10 +1449,11 @@ def run(req: RunRequest) -> RunResult:
         proven = prove_rules(
             {} if req.rules_are_proven else orch,
             root_def,
-            root_path=req.orchestration_path,
+            root_path=document,
             runtime=effective.runtime,
             came_in=came_in,
             registry=library_registry,
+            file_cache=file_cache,
         )
         label = place_of(req.orchestration_path).name
         if proven.broken:

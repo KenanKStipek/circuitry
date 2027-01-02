@@ -199,7 +199,7 @@ fn golden_corpus_validate_inline_yaml() {
         // them the same way `load_child`'s own inline branch does.
         let (ok, errors): (bool, Vec<String>) = match electricity_yaml::load_yaml(&case.input) {
             Err(_) => (false, vec!["<parse error, text not compared>".to_string()]),
-            Ok(parsed) => match validate_inline_yaml(&parsed) {
+            Ok(parsed) => match validate_inline_yaml(&parsed, None, &Value::None) {
                 Ok(()) => (true, Vec::new()),
                 Err(errors) => (false, errors),
             },

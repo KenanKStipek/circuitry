@@ -22,6 +22,7 @@ __all__ = [
     "Given",
     "Group",
     "If",
+    "Length",
     "Loop",
     "Off",
     "Open",
@@ -125,6 +126,21 @@ class If:
 
 
 @dataclass(frozen=True, eq=False)
+class Length:
+    """How many things are in the list of a loop, where something else reads it, too."""
+
+    cell: int
+    #: With this value in the cell, at least and at most (None: any number). With True, how
+    #: many are in the one that stands there for all of its kind.
+    of: Callable[[int, bool], tuple[int, int | None]]
+    #: As many passes are counted, as that is asked about the list.
+    counted: int
+    given: tuple[Given, ...] = ()
+    #: Whether it is made of a value that has a cell of its own.
+    is_made: bool = False
+
+
+@dataclass(frozen=True, eq=False)
 class Loop:
     path: str
     shown: str
@@ -149,6 +165,9 @@ class Loop:
     #: The list, and the cell of what the loop goes through.
     source: Source = None
     item: int | None = None
+    length: Length | None = None
+    #: Whether the list is the one that stands for all of its kind.
+    is_exact: bool = False
 
 
 @dataclass(frozen=True, eq=False)

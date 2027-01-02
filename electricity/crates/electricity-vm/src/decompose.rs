@@ -396,7 +396,7 @@ fn validate_generated_yaml(
         Err(err) => return vec![format!("YAML parse error: {err}")],
         Ok(value) => value,
     };
-    if let Err(errors) = validate_inline_yaml(&parsed) {
+    if let Err(errors) = validate_inline_yaml(&parsed, None, runtime_config) {
         return errors;
     }
     let mut problems = check_merge_contract(&throwaway);
@@ -546,7 +546,7 @@ pub fn validate_plan(
         }
         Ok(value) => value,
     };
-    if let Err(errors) = validate_inline_yaml(&parsed) {
+    if let Err(errors) = validate_inline_yaml(&parsed, None, runtime_config) {
         return Ok(add(problems, errors));
     }
 

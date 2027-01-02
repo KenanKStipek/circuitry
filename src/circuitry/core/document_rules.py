@@ -14,13 +14,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .document_check import only_close_name
-from .document_text import Document, document_bytes, document_suffix
+from .document_text import Document, DocumentText, document_bytes, document_suffix
 from .finding import Finding, Replace, in_step
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -162,7 +163,9 @@ class RuleProblem:
 
     def finding(self, label: str, code: str | None = None, place: str | None = None) -> Finding:
         """As a sentence about the file *label*."""
-        where = f"{label}:{self.line}" if self.line is not None and label else self.place
+        where = self.place
+        if label:
+            where = f"{label}:{self.line}" if self.line is not None else f"{label}: {where}"
         return Finding(
             f"{where}: {self.sentence}",
             code or self.code,
@@ -228,13 +231,26 @@ def prove_rules(
     return proven
 
 
+def inline_in(folder: Path | None) -> DocumentText | None:
+    """For ``root_path``: an ``inline:`` document, whose paths lead from *folder*. It has no
+    file, so its rules are named by their place, without a line."""
+    if folder is None:
+        return None
+    nowhere = folder / "inline.yml"
+    return DocumentText(b"", read_from=nowhere, stands_for=nowhere)
+
+
 def _as_lines(way: tuple[tuple[str, str], ...]) -> list[str]:
     width = max(len(step) for step, _ in way)
     return [f"    {step:{width}}  {what}" for step, what in way]
 
 
-#: What :func:`broken_rules` has found, by document, with the files that it has read.
-_FOUND: dict[tuple[str, str], tuple[dict[Path, bytes], list[str]]] = {}
+#: The settings of a run that the proof goes by.
+_SETTINGS = ("complexity", "default_prompt_retries", "library")
+#: What :func:`broken_rules` has found, by document, with the files that it has read. Steps
+#: that run at the same time share it.
+_FOUND: dict[tuple[str, ...], tuple[dict[Path, bytes], list[str]]] = {}
+_FOUND_LOCK = threading.Lock()
 
 
 def broken_rules(
@@ -243,10 +259,11 @@ def broken_rules(
     root_path: Path | None,
     runtime: dict[str, Any] | None = None,
     came_in: Path | None = None,
+    folder: Path | None = None,
 ) -> list[str]:
     """What is wrong with the rules of a document that a run comes to: one that a
     ``use`` step runs, or that a model has written. It is the same until one of the
-    files changes."""
+    files changes. *folder*: where the paths of one without a file lead from."""
     if not orch.get("rules"):
         return []
     from ..cli.library_sources import child_confinement_root
@@ -258,14 +275,17 @@ def broken_rules(
         except OSError:
             return b""
 
-    settings = [(runtime or {}).get(key) for key in ("complexity", "library")]
+    settings = {key: value for key, value in (runtime or {}).items() if key in _SETTINGS}
     whole = json.dumps([orch, settings], sort_keys=True, default=str)
-    key = (hashlib.sha256(whole.encode()).hexdigest(), str(root_path))
-    if key in _FOUND and all(digest(file) == was for file, was in _FOUND[key][0].items()):
-        return _FOUND[key][1]
+    key = (hashlib.sha256(whole.encode()).hexdigest(), *map(str, (root_path, came_in, folder)))
+    with _FOUND_LOCK:
+        known = _FOUND.get(key)
+    if known is not None and all(digest(file) == was for file, was in known[0].items()):
+        return known[1]
     read: dict[Path, bytes] = {}
     where: dict[str, Any] = {
-        "root_path": root_path, "runtime": runtime, "came_in": came_in, "file_cache": read,
+        "root_path": inline_in(folder) if root_path is None else root_path,
+        "runtime": runtime, "came_in": came_in, "file_cache": read,
     }  # fmt: skip
     found = rule_errors(orch, **where)
     if not found:
@@ -280,9 +300,11 @@ def broken_rules(
             return []  # It can't run, and the run says why.
         label = root_path.name if root_path is not None else ""
         found = [each.finding(label) for each in prove_rules(orch, root, **where).broken]
-    while len(_FOUND) >= 64:
-        _FOUND.pop(next(iter(_FOUND)))
-    _FOUND[key] = ({file: digest(file) for file in read}, found)
+    files = {file: digest(file) for file in read}
+    with _FOUND_LOCK:
+        while len(_FOUND) >= 64:
+            _FOUND.pop(next(iter(_FOUND)))
+        _FOUND[key] = (files, found)
     return found
 
 

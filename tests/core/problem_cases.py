@@ -518,6 +518,10 @@ def using(path: str, more: str = "") -> str:
     return f"effects:\n  - {{type: use, name: u, path: {path}{more}}}\n"
 
 
+def inlined(document: str, more: str = "", name: str = "u") -> str:
+    return f"effects:\n  - {{type: use, name: {name}, inline: {json.dumps(document)}{more}}}\n"
+
+
 def steps(params: list[tuple[str, str]]) -> str:
     """One step for each tool with its params, and what else it has."""
     return "effects:\n" + "".join(
@@ -766,6 +770,29 @@ USED_DOCUMENTS: dict[str, tuple[dict[str, str], str]] = {
     ),
     "a used document with a rule that names no step": (
         {"a.yml": using("b.yml"), "b.yml": LOOKS + "rules:\n  - {step: lok, at_most: 1}\n"}, "a.yml",
+    ),
+    "an inline document with a rule that names no step": (
+        {"a.yml": inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n")}, "a.yml",
+    ),
+    "one that isn't checked, one with a tag and one that lets go on": (
+        {"a.yml": inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n", ", validate: false")
+         + inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n# {{input.x}}\n", name="v").partition("\n")[2]
+         + inlined(LOOKS + "rules:\n  - {step: lok, at_most: 1}\n", ", on_error: skip", "w").partition("\n")[2]},
+        "a.yml",
+    ),
+    "an inline document in another one, with a rule about a used document": (
+        {"flows/a.yml": inlined(inlined(using("b.yml") + "rules:\n  - {step: lok, at_most: 1}\n", name="in")),
+         "flows/b.yml": LOOKS, "b.yml": "effects:\n  - {type: yield, name: lok, template: x}\n"},
+        "flows/a.yml",
+    ),
+    "documents from a library with rules": (
+        {"a.yml": "effects:\n" + "".join(
+            f"  - {{type: use, name: u{n}, ref: {ref}}}\n"
+            for n, ref in enumerate(["wrong", "wrong, validate: false", "none"])
+         ) + "runtime: {library: {sources: [{type: folder, path: lib}]}}\n",
+         "lib/wrong.yml": LOOKS + "rules:\n  - {step: lok, at_most: 1}\n",
+         "lib/none.yml": LOOKS + "rules: [{step: lok}]\n"},
+        "a.yml",
     ),
     "a used document that isn't there": ({"a.yml": using("gone.yml")}, "a.yml"),
     "a used document that isn't there, let go on": (

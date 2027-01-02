@@ -48,6 +48,18 @@ def test_a_run_is_a_way_through_the_model_and_breaks_no_rule_that_holds(
         look_at(seed, folder)
 
 
+@pytest.mark.parametrize("tries", [2, 3])
+@pytest.mark.parametrize("first", range(4000, 4060, 20))
+def test_so_is_a_run_whose_settings_say_how_often_a_prompt_is_tried(
+    first: int, tries: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("circuitry.core.prompt.next_backoff_delay_ms", lambda *_, **__: 0)
+    for seed in range(first, first + 20):
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        look_at(seed, folder, tries=tries)
+
+
 @pytest.mark.parametrize("first", range(1000, 1100, 25))
 def test_so_is_a_run_in_electricity(
     first: int,

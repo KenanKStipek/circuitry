@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,7 @@ from typer.testing import CliRunner
 
 from circuitry.cli.app import app
 from circuitry.core import document_rules
+from circuitry.core.use import _validate_inline_yaml
 from circuitry.plugins.validate_yaml import ValidateYamlPlugin
 
 PAY = "{name: pay, type: tool, provider: shell, params: {command: pay, allowed_commands: [pay]}}"
@@ -186,6 +189,24 @@ def test_a_profile_that_switches_a_step_off_counts_for_the_run(tmp_path: Path) -
     assert "pay runs only after approve" in output
 
 
+@pytest.mark.parametrize("on_error", ["fail", "skip"])
+def test_a_tool_that_a_profile_names_and_that_isn_t_allowed_ends_the_run(
+    tmp_path: Path, on_error: str
+) -> None:
+    """Whatever the step's `on_error` says."""
+    look = {"type": "tool", "name": "look", "provider": "json", "on_error": on_error}
+    look["params"] = {"mode": "parse", "input": "1"}
+    rule = {"step": "done", "always": True}
+    done = {"type": "yield", "name": "done", "template": "x"}
+    path = write(tmp_path, "doc.yml", {"effects": [look, done], "rules": [rule]})
+    config = write(tmp_path, "config.json", json.dumps({"enabled_tools": ["json", "fs"]}))
+    for provider, is_allowed in (("fs", True), ("shell", False)):
+        write(tmp_path, "other.yaml", {"effects": {"look": {"provider": provider}}})
+        code, output = cof("run", path, "--config", config, "--profile", str(tmp_path / "other"))
+        assert code == (0 if is_allowed and on_error == "skip" else 1)
+        assert ("this rule can be broken: done always runs" in output) is (code == 1)
+
+
 CHILD = {
     "effects": [sh("lock"), sh("unlock")],
     "rules": [{"step": "unlock", "always_after": "lock"}],
@@ -249,6 +270,153 @@ def test_what_a_run_comes_to_is_proven_once(
     write(tmp_path, "deep.yml", {"effects": [sh("work", retries={"max_attempts": 2})]})
     (found,) = document_rules.broken_rules(document, root_path=path)
     assert "work runs at most once" in found
+
+
+NOTIFY = {
+    "effects": [{"type": "prompt", "name": "notify", "template": "Write to them."}],
+    "rules": [{"step": "notify", "at_most": 1}],
+}
+
+
+@pytest.mark.parametrize("is_used", [False, True])
+def test_a_prompt_is_tried_as_often_as_the_settings_say(tmp_path: Path, is_used: bool) -> None:
+    config = write(tmp_path, "config.json", json.dumps({"runtime": {"default_prompt_retries": 2}}))
+    path = write(tmp_path, "notify.yml", NOTIFY)
+    if is_used:
+        uses = {"type": "use", "name": "inner", "path": "notify.yml"}
+        path = write(tmp_path, "doc.yml", {"effects": [uses]})
+    assert check(path)[0] == 0
+    for command in ("check", "run"):
+        code, output = cof(command, path, "--config", config, "--skip-preflight")
+        assert code == 1
+        assert "this rule can be broken: notify runs at most once" in output
+        assert "runs for the second time" in output
+    # What the step says itself goes before.
+    step = {**NOTIFY["effects"][0], "retries": {"max_attempts": 1}}
+    write(tmp_path, "notify.yml", {**NOTIFY, "effects": [step]})
+    assert cof("check", path, "--config", config, "--skip-preflight")[0] == 0
+
+
+def test_so_is_one_in_a_document_that_a_run_comes_to(tmp_path: Path) -> None:
+    path = write(tmp_path, "notify.yml", NOTIFY)
+    for _ in range(2):
+        assert document_rules.broken_rules(NOTIFY, root_path=path, runtime={}) == []
+        runtime = {"default_prompt_retries": 2}
+        (found,) = document_rules.broken_rules(NOTIFY, root_path=path, runtime=runtime)
+        assert "notify runs at most once" in found
+        # Also if a model has written it, or it is in an `inline:`.
+        assert _validate_inline_yaml(yaml.safe_dump(NOTIFY)) == (True, [])
+        assert _validate_inline_yaml(yaml.safe_dump(NOTIFY), runtime)[0] is False
+
+
+def test_steps_at_the_same_time_share_what_has_been_proven(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(document_rules, "_FOUND", {})
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+
+    def look(number: int) -> list[str]:
+        document = {
+            "effects": [{"type": "yield", "name": f"n{number % 90}", "template": "x"}],
+            "rules": [{"step": f"n{number % 90}", "at_most": 1}],
+        }
+        return document_rules.broken_rules(document, root_path=None)
+
+    try:
+        with ThreadPoolExecutor(8) as pool:
+            assert not any(pool.map(look, range(1500)))
+    finally:
+        sys.setswitchinterval(before)
+    assert 0 < len(document_rules._FOUND) <= 64
+
+
+@pytest.mark.parametrize("on_error", ["fail", "skip"])
+def test_the_rules_of_an_inline_document_are_looked_at_before(tmp_path: Path, on_error: str) -> None:
+    uses = {"type": "use", "name": "inner", "inline": yaml.safe_dump(CHILD), "on_error": on_error}
+    outer = {"type": "use", "name": "outer", "inline": yaml.safe_dump({"effects": [uses]})}
+    for effects in ([uses], [outer]):
+        path = write(tmp_path, "doc.yml", {"effects": effects})
+        report = check_json(path)
+        assert report["ok"] is (on_error == "skip")
+        (problem,) = report["problems"]
+        assert problem["code"] == "child-document"
+        assert problem["document_path"] == "effects[0]"
+        assert problem["message"].startswith(
+            "inline 'inner': rules[0]: this rule can be broken: unlock always runs after lock\n"
+        )
+    # What the run doesn't look at is no mistake, and what a tag puts in isn't known.
+    write(tmp_path, "doc.yml", {"effects": [{**uses, "validate": False}]})
+    assert check_json(path)["problems"] == []
+    text = f"{uses['inline']}# {{{{input.more}}}}\n"
+    write(tmp_path, "doc.yml", {"effects": [{**uses, "inline": text}]})
+    assert check_json(path)["problems"] == []
+
+
+def test_one_that_can_t_be_proven_in_an_inline_document_is_a_warning(tmp_path: Path) -> None:
+    child = {"effects": [PLAN, sh("pay")], "rules": [{"step": "pay", "at_most": 1}]}
+    uses = {"type": "use", "name": "inner", "inline": yaml.safe_dump(child)}
+    report = check_json(write(tmp_path, "doc.yml", {"effects": [uses]}))
+    assert report["ok"] is True
+    (warning,) = report["warnings"]
+    assert warning == (
+        "inline 'inner': rules[0]: this rule can't be proven: pay runs at most once "
+        "(plan: a model writes its steps during the run)"
+    )
+
+
+def test_an_inline_document_finds_what_it_uses_beside_the_one_around_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not in the folder that the run starts in, where another file has that name."""
+    there = tmp_path / "there"
+    here = tmp_path / "here"
+    there.mkdir()
+    here.mkdir()
+    monkeypatch.chdir(here)
+    write(here, "deep.yml", {"effects": [sh("work")]})
+    write(there, "deep.yml", {"effects": [sh("work", retries={"max_attempts": 2})]})
+    child = {
+        "effects": [{"type": "use", "name": "deep", "path": "deep.yml"}],
+        "rules": [{"step": "work", "at_most": 1}],
+    }
+    uses = {"type": "use", "name": "inner", "inline": yaml.safe_dump(child)}
+    path = write(there, "doc.yml", {"effects": [uses]})
+    for command in ("check", "run"):
+        code, output = cof(command, path)
+        assert code == 1
+        assert "this rule can be broken: work runs at most once" in output
+
+
+@pytest.mark.parametrize(
+    ("rule", "keys", "is_ok"),
+    [
+        ({"step": "unlock", "always_after": "lock"}, {}, False),
+        ({"step": "unlok", "always": True}, {}, False),
+        # The run doesn't look at them.
+        ({"step": "unlock", "always_after": "lock"}, {"validate": False}, True),
+        ({"step": "unlok", "always": True}, {"validate": False}, True),
+        # What is no rule isn't taken for one.
+        ("unlock", {}, True),
+        ({"step": "unlock"}, {}, True),
+    ],
+)
+def test_the_rules_of_a_document_from_a_library(
+    tmp_path: Path, rule: Any, keys: dict[str, Any], is_ok: bool
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    write(library, "child.yml", {**CHILD, "rules": [rule]})
+    sources = [{"type": "folder", "path": str(library)}]
+    config = {"runtime": {"library": {"sources": sources}}}
+    write(tmp_path, "config.json", json.dumps(config))
+    uses = {"type": "use", "name": "inner", "ref": "child", **keys}
+    path = write(tmp_path, "doc.yml", {"effects": [uses]})
+    code, output = cof(
+        "check", path, "--config", tmp_path / "config.json", "--skip-preflight", "--json"
+    )
+    report = json.loads(output)
+    assert report["ok"] is is_ok, report
+    assert code == (0 if is_ok else 1)
+    assert (report["problems"] == []) is is_ok
 
 
 def test_validate_yaml_says_it_too() -> None:

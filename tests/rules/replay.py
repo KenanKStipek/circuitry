@@ -88,6 +88,7 @@ class _Plan:
         self.passing: dict[int | None, tuple[str, int]] = {}
         self.things: dict[tuple[str, int], Any] = {}
         self.given: dict[str, Any] = {}
+        self.of_inputs: dict[str, Any] = {}
         state = search.start
         for move in search.way:
             node = search.graph.nodes[move.said.node]
@@ -166,6 +167,7 @@ class _Plan:
             if isinstance(value, _Assumed):
                 raise CantBeMade("a value that nobody knows")
             self.given[node.path.partition(".")[2]] = value
+            self.of_inputs[node.path.partition(".")[2]] = self.cells[node.given.cell]
         elif ":" in node.path:
             # It is made of something else, which would have to be looked up.
             self.unsure.add("an input of a used document")
@@ -183,6 +185,8 @@ class _Plan:
         what, loop = move.said.what, node.step
         if isinstance(loop, Loop) and loop.condition is None:
             name = definition.each_def.in_path.partition(".")[2]
+            if name not in self.case.inputs and name.endswith("value"):
+                self.unsure.add("how long the list of a step is")
             number = int(move.said.detail or 0) if what != "too long" else (loop.most or 0) + 1
             if what == "another pass":
                 if loop.items is None:
@@ -214,9 +218,17 @@ class _Plan:
                 raise CantBeMade("a list with two lengths")
             self.case.inputs[name] = [self.things.get((name, n), n) for n in range(number)]
         for name, value in self.given.items():
-            self.case.inputs.pop(name, None)
-            if value is not rules_outline._ABSENT:
-                self.case.inputs[name] = value
+            looped = self.case.inputs.pop(name, None)
+            if value is rules_outline._ABSENT:
+                continue
+            if name in self.least or name in self.exact:
+                # The loops say how long it is, and what they read in it.
+                cell = self.of_inputs[name]
+                if cell.answers(looped) != cell.answers(value):
+                    raise CantBeMade("a list with two lengths")
+            else:
+                looped = value
+            self.case.inputs[name] = looped
         self.case.plan = self.models
         for path, answers in self.answers.items():
             self.case.answers[path] = [*answers, *self.case.answers[path]]

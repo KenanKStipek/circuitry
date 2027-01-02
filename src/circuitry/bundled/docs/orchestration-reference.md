@@ -3133,7 +3133,7 @@ rules:
 | `step` | name or path | **Required.** The step that the rule is about. A name stands for every step of that name, also under `finally:` and in the documents that this one uses; a path (`leaving.pay`, without `prime.` and without the passes of a loop) for one |
 | `only_after` | name or path | It runs only after that step has ended without an error |
 | `when` | CEL | With `only_after` only: a condition on `value`, which the last result of that step has to meet |
-| `at_most` | whole number | It runs at most so often in a run. Each attempt of `retries` counts. `0`: never |
+| `at_most` | whole number | It runs at most so often in a run. Each attempt of `retries` counts, or of `runtime.default_prompt_retries` in the config for a prompt without its own. What one attempt sends more than once by itself, such as to the next of the `provider_fallbacks`, doesn't. `0`: never |
 | `always` | `true` | It has run whenever the run ends, also after a failure |
 | `always_after` | name or path | Whenever that step has run, or has failed, this one runs after it |
 
@@ -3147,7 +3147,7 @@ refund.yml:15: this rule can be broken: pay runs only after approve (value == 'r
     leaving.pay  runs, and approve hasn't ended before
 ```
 
-One that can't be decided before a run (a plan that a model writes, a document that is only known during the run, more than 10 seconds for all rules together) is a **warning** with the reason. A step that isn't there is an error. The rules of a document that a `use` runs are proven for that document alone. A condition about the `value` of a step, an input or what a loop goes through is followed: the same question about the same value has the same answer. One that compares two of them, or asks about `meta` or `iter`, can go either way; a rule that could only be broken by two such answers that may not go together is a warning, with the way, and no error.
+One that can't be decided before a run (a plan that a model writes, a document that is only known during the run, more than 10 seconds for all rules together) is a **warning** with the reason. A step that isn't there is an error. The rules of a document that a `use` runs are proven for that document alone. A condition about the `value` of a step, an input or what a loop goes through is followed: the same question about the same value has the same answer, and two loops over the same list have as many passes. One that compares two of them, or asks about `meta` or `iter`, can go either way; a rule that could only be broken by two such answers that may not go together is a warning, with the way, and no error.
 
 A rule is about a run that comes to its end. One that is killed has no `finally:`, and a step that was cut off begins again with `--resume`. If a rule holds only as long as nobody stops the run, `cof check` says so. [Rules](./rules.md) has the details, with examples.
 

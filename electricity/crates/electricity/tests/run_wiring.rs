@@ -1786,3 +1786,68 @@ async fn a_documents_own_runtime_block_cannot_inject_any_private_runtime_key() {
         None,
     );
 }
+
+/// Only `cof check` proves `rules:` (#1318). A run says so once, wherever they are: in
+/// the document, in one that it uses, or in an `inline:` of that one.
+#[tokio::test]
+async fn a_run_says_once_that_nobody_has_proven_the_rules() {
+    let dir = temp_dir("rules-not-proven");
+    let config = write(&dir, "config.json", "{}");
+    let step = "effects:\n  - {type: yield, name: look, template: x}\n";
+    let rules = "rules:\n  - {step: look, at_most: 1}\n";
+    write(&dir, "plain.yml", step);
+    write(&dir, "ruled.yml", &format!("{step}{rules}"));
+    let inline = "effects:\n  - type: use\n    name: inner\n    inline: |\n      effects: [{type: yield, name: look, template: x}]\n      rules: [{step: look, at_most: 1}]\n";
+    write(&dir, "inline.yml", inline);
+    let using = |name: &str| format!("effects:\n  - {{type: use, name: u, path: {name}}}\n");
+
+    for (document, is_said) in [
+        (step.to_string(), false),
+        (using("plain.yml"), false),
+        (format!("{step}{rules}"), true),
+        (using("ruled.yml"), true),
+        (using("inline.yml"), true),
+        (
+            format!(
+                "{}rules:\n  - {{step: look, at_most: 1}}\n",
+                using("ruled.yml")
+            ),
+            true,
+        ),
+    ] {
+        let doc = write(&dir, "doc.yml", &document);
+        let result = run(&request(config.clone(), doc)).await;
+        assert!(result.ok, "{document}: {:?}", result.error);
+        let not_proven = electricity_compiler::document_rules::NOT_PROVEN;
+        let said = result.warnings.iter().filter(|it| *it == not_proven);
+        assert_eq!(said.count(), usize::from(is_said), "{document}");
+    }
+}
+
+/// The paths of an `inline:` document lead from the folder of the one around it, also for
+/// the steps that its rules name.
+#[tokio::test]
+async fn a_rule_of_an_inline_document_finds_the_steps_beside_the_document() {
+    let dir = temp_dir("rules-inline-folder");
+    let config = write(&dir, "config.json", "{}");
+    write(
+        &dir,
+        "child.yml",
+        "effects:\n  - {type: yield, name: look, template: x}\n",
+    );
+    for (step, is_ok) in [("look", true), ("lok", false)] {
+        let text = format!(
+            "effects:\n  - type: use\n    name: inner\n    inline: |\n      effects: [{{type: use, name: c, path: child.yml}}]\n      rules: [{{step: {step}, at_most: 1}}]\n"
+        );
+        let doc = write(&dir, "doc.yml", &text);
+        let result = run(&request(config.clone(), doc)).await;
+        assert_eq!(result.ok, is_ok, "{:?}", result.error);
+        if !is_ok {
+            let error = result.error.unwrap();
+            assert!(
+                error.contains("rules[0].step: there is no step 'lok'"),
+                "{error}"
+            );
+        }
+    }
+}

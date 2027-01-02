@@ -87,7 +87,8 @@ passes of a loop aren't in it: `fix.patch`, not `fix.iter_0.patch`. A name that 
 has is an error.
 
 The rules of a document are about one run of it. A document that is used by another
-one has its own rules, and they are proven for it alone.
+one has its own rules, and they are proven for it alone. So are those of a document
+that is written in its step, with `inline:`.
 
 ## What counts as possible
 
@@ -96,7 +97,8 @@ What nobody can know before the run could be anything:
 - A model says yes or no. A person picks any of the `options`. A program or a question
   can fail, and so can a template or a condition.
 - A loop makes any number of passes, up to `max_iterations`. `retries` makes any number
-  of attempts, up to `max_attempts`.
+  of attempts, up to `max_attempts`. A prompt without `retries` is tried as often as
+  `runtime.default_prompt_retries` in your settings says, once if it isn't there.
 - The branches of a `flow: tree`, and the passes of a loop that run at the same time, run
   in any order, as far as `max_concurrency` allows it.
 - A step that `enabled: false` switches off in the profile of a run doesn't run.
@@ -121,6 +123,9 @@ These are followed to the end, also with `&&`, `||` and `!` between them:
 - `==`, `!=` and `in` with what is written there: `value in ['a', 'b']`
 - `<`, `<=`, `>` and `>=` with a number: `value >= 0.8`
 - `size()` with a number, `has()`, and a value by itself: `state.prime.review.value.passed`
+
+How many passes a loop over a list has is such a question, too. Two loops over `input.orders`
+have the same number of them, and behind `size(state.input.orders) > 0` there is at least one.
 
 So `value >= 0.8` in the `expect` of a step is enough for a rule `when: "value > 0.5"`.
 What a step can give is taken into account, too: the `options` of a question, yes or no for
@@ -179,6 +184,11 @@ Warning: plan.yml:7: this rule can't be proven: pay runs at most once (plan: a m
 - **A run that goes on** with `--resume` is another run. A step that was cut off in the
   middle begins again, so `at_most: 1` can't say that its work was done only once. And
   `--from`, `--set` and `--state` start with values that no step has given.
+- **How often something is sent.** `at_most` counts the attempts of a step, and not what one
+  attempt does by itself: a prompt with `provider_fallbacks` asks the next provider, one that
+  is [split](./complexity-config.md#splitting) asks once for each part, `webhook` sends again
+  as its own `retries` in `params` say, `s3` up to twice after an error, and an `agent` is asked
+  again if its result isn't right.
 - **Whether an answer is good.** That a step always runs says nothing about what it
   writes.
 - **What a step does.** `pay` is a name. A `shell` step of another name can run the same

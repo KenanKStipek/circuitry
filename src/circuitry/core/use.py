@@ -736,11 +736,15 @@ def _canonical_json_digest(doc: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _validate_inline_document(parsed: Any) -> tuple[bool, list[str]]:
+def _validate_inline_document(
+    parsed: Any, runtime_config: Mapping[str, Any] | None = None
+) -> tuple[bool, list[str]]:
     """Validate an already-parsed document the way :func:`_validate_inline_yaml`
     validates text — shared by an ordinary ``inline:`` child (parsed from its
     own rendered text) and a reflector's generated plan (handed over as a
-    document object, never dumped to YAML and reparsed).
+    document object, never dumped to YAML and reparsed). *runtime_config* is that
+    of the run: its ``rules:`` are proven for the settings there, and its own paths
+    lead from the folder of the document around it.
 
     Returns (ok, errors) where errors is a list of human-readable messages.
     """
@@ -750,11 +754,18 @@ def _validate_inline_document(parsed: Any) -> tuple[bool, list[str]]:
     if "effects" not in parsed:
         return False, ["Inline orchestration is missing required 'effects' key."]
 
-    errors = structural_errors(parsed) or broken_rules(parsed, root_path=None)
+    runtime = dict(runtime_config or {})
+    folder, came_in = runtime.get("_orchestration_dir"), runtime.get(LIBRARY_ROOT_KEY)
+    errors = structural_errors(parsed) or broken_rules(
+        parsed, root_path=None, runtime=runtime, came_in=Path(came_in) if came_in else None,
+        folder=Path(folder) if folder else None,
+    )  # fmt: skip
     return (len(errors) == 0), errors
 
 
-def _validate_inline_yaml(yaml_text: str) -> tuple[bool, list[str]]:
+def _validate_inline_yaml(
+    yaml_text: str, runtime_config: Mapping[str, Any] | None = None
+) -> tuple[bool, list[str]]:
     """Validate an inline YAML string the way ``cof check`` validates a file.
 
     A repeated key, a near-miss unknown key, or a schema violation fails it
@@ -769,7 +780,7 @@ def _validate_inline_yaml(yaml_text: str) -> tuple[bool, list[str]]:
     except _yaml.YAMLError as e:
         return False, [f"YAML parse error: {e}"]
 
-    return _validate_inline_document(parsed)
+    return _validate_inline_document(parsed, runtime_config)
 
 
 def _clean_yaml_fences(text: str) -> str:
@@ -1416,7 +1427,7 @@ class UseRuntime:
                 clashes=clashes if clashes is not None else [],
             )
             if self.defn.validate:
-                ok, errors = _validate_inline_document(rendered)
+                ok, errors = _validate_inline_document(rendered, self.runtime_config)
                 if not ok:
                     self.refused = errors
                     raise ValueError(
@@ -1450,9 +1461,9 @@ class UseRuntime:
                 # Validate against schema
                 if self.defn.validate:
                     _, problems = (
-                        _validate_inline_yaml(child.text)
+                        _validate_inline_yaml(child.text, self.runtime_config)
                         if child.document is None
-                        else _validate_inline_document(child.document)
+                        else _validate_inline_document(child.document, self.runtime_config)
                     )
             if problems:
                 raise ValueError(

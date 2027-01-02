@@ -188,7 +188,10 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
         node = graph.nodes[said.node] if said.node >= 0 else None
         uses = [(use.source, use.times, use.is_guess) for use in said.uses]
         loop = node.step if node is not None and node.kind in ("loop", "passes") else None
-        if isinstance(loop, Loop) and loop.condition is None and loop.items is None:
+        if (
+            isinstance(loop, Loop) and loop.condition is None
+            and loop.items is None and not loop.is_exact
+        ):  # fmt: skip
             if loop.source not in lists:
                 uses.append((loop.source, 1, True))
             there = lists.setdefault(loop.source, _List())

@@ -32,6 +32,7 @@ from ..rules.outline import (
     Given,
     Group,
     If,
+    Length,
     Loop,
     Off,
     Open,
@@ -46,12 +47,12 @@ from .document_text import Document
 from .dynamic import DynamicDefinition, region_effect_names
 from .expect import ExpectDef
 from .interface_inputs import _matches_type, check_interface_inputs
-from .loop import LoopDefinition
+from .loop import LoopDefinition, collection_at
 from .outputs import normalize_outputs
 from .prompt import PromptDefinition
 from .reflector import ReflectorDefinition
 from .report import ReportDefinition
-from .tool import ToolDefinition
+from .tool import ToolDefinition, require_allowed
 from .use import UseDefinition
 from .yield_effect import YieldDefinition
 
@@ -71,6 +72,8 @@ _EITHER = frozenset({True, False})
 _MOST_VALUES = 1000
 #: A number that no condition compares with.
 _SOME_NUMBER, _SOME_WHOLE = 0.123456789, 1_234_567
+#: What is in a list of which only the length matters: the first that no condition knows.
+_FILLED_WITH = (0.5, 7.5, _SOME_NUMBER)
 #: Lists and texts of more aren't tried.
 _LONGEST = 5000
 
@@ -279,8 +282,12 @@ class _Question:
     reads: tuple[tuple[str, ...], ...] = ((),)
     #: Whether it stands beside a sign, where only true and false count.
     is_side: bool = False
+    #: Of a loop over the list there: whether it has more things than this.
+    more_than: int | None = None
 
     def answer(self, value: Any) -> bool | str:
+        if self.more_than is not None:
+            return len(collection_at(".".join(self.reads[0]), value)[0]) > self.more_than
         if self.root != "state":
             value = _as_decimal(value) if self.root == "when" else value
             text = self.text.replace(_HERE, "value")
@@ -326,12 +333,22 @@ class _Cell:
     #: What each step that leaves a value there can give, and whether every condition can
     #: read that, whatever it is: no number is too large.
     limits: dict[int, tuple[Callable[[Any], bool], bool]] = field(default_factory=dict)
+    #: The loops over it, or over a list in it.
+    loops: set[int] = field(default_factory=set)
     _candidates: dict[Any, list[Any]] = field(default_factory=dict)
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
 
     def allows(self, value: Any) -> bool:
         return not self.limits or any(can_be(value) for can_be, _ in self.limits.values())
+
+    @property
+    def is_looked_into(self) -> bool:
+        """Whether it is asked about more than how long a list is."""
+        return any(
+            not asks.is_all or any(it for it in asks.literals if isinstance(it, (list, dict)))
+            for asks in self.questions.values()
+        )
 
     @property
     def is_readable(self) -> bool:
@@ -360,7 +377,8 @@ class _Cell:
         a step gives."""
         if not self.is_followed:
             return _EITHER if sure else _UNSURE if self.is_readable else _ANYTHING
-        values = self.values if sure else [*self.candidates(), _ABSENT]
+        # (The options of a question aren't among the candidates, which are of every kind.)
+        values = self.values if sure else [*self.candidates(), *self.values, _ABSENT]
         found = frozenset(
             self.answer(question, value)
             for value in values
@@ -460,7 +478,7 @@ class _Cell:
         text = "another text"
         while text in literals:
             text += "!"
-        number = next(it for it in (0.5, 7.5, _SOME_NUMBER) if it not in literals)
+        number = next(it for it in _FILLED_WITH if it not in literals)
         same = [one for it in literals if _is_number(it) for one in (float(it), int(it)) if one == it]
         if any(isinstance(it, bool) for it in literals):
             same += [0, 1, 0.0, 1.0]  # For `in`, they are the same as false and true.
@@ -590,6 +608,13 @@ class _Builder:
         complexity = (runtime or {}).get("complexity")
         plans = complexity.get("decomposition") if isinstance(complexity, Mapping) else None
         self.prompts_can_plan = bool(isinstance(plans, Mapping) and plans.get("enabled"))
+        #: How often a prompt without ``retries`` of its own is tried. None for a setting
+        #: that is no number: each such prompt then fails, whatever its ``on_error`` says.
+        self.prompt_attempts: int | None = None
+        try:
+            self.prompt_attempts = int((runtime or {}).get("default_prompt_retries", 1))
+        except (TypeError, ValueError, OverflowError):
+            pass
 
     # -- values
 
@@ -683,6 +708,8 @@ class _Builder:
         if path[-1] == _ITEM:
             shown, _, source, values_of = next(each for each in place.items if each[1] == path)
             guess = (("item", source),)
+            if any(one.number == source and one.is_looked_into for one in self.cells.values()):
+                guess = (*guess, source)  # What is known of the list can say what is in it.
             if values_of is not None:
                 # Which of them it is, only a list of one says.
                 values, guess = values_of, () if len(values_of) == 1 else (None,)
@@ -910,12 +937,19 @@ class _Builder:
             answers = self.answers(cell, values, None, "", guess)
             return StepOutline(path, shown, answers, number, 1, not fixed, absorbs, False)
         if isinstance(effect, PromptDefinition):
+            if retries is None and self.prompt_attempts is None:
+                return StepOutline(path, shown, (), number)
             if self.prompts_can_plan:
                 why = "a model can take it apart into steps of its own during the run"
                 return Open(path, shown, why, number, absorbs)
             is_bool = effect.prompt_type == "boolean"
             can_be = _OF_PROMPT.get(effect.prompt_type, _anything)
             cell.limits[id(effect)] = can_be, effect.prompt_type in ("boolean", "text")
+            if retries is None and self.prompt_attempts is not None:
+                attempts = max(1, self.prompt_attempts)
+                if self.prompt_attempts < 1:  # No model is asked, and the step gives null.
+                    answers = self.answers(cell, [None], None, "")
+                    return StepOutline(path, shown, answers, number, 1, True, absorbs, False)
             if effect.schema and can_be is _anything:
                 answers = self._with_schema(cell, effect.schema)
             else:
@@ -924,6 +958,13 @@ class _Builder:
                 answers = self.answers(cell, values, None, said, can_be=can_be)
             return StepOutline(path, shown, answers, number, attempts, True, absorbs)
         assert isinstance(effect, ToolDefinition)
+        if not place.document:
+            # A profile can name a tool here that the run may not use. (Of a document that
+            # this one uses, all tools are looked at when it is loaded.)
+            try:
+                require_allowed(effect, self.runtime or {})
+            except ValueError:
+                return StepOutline(path, shown, (), number)
         if effect.expect is not None and effect.expect.mode == "cel":
             self._ask_of(effect.expect.expr or "", "value", cell)
         options = _options(effect)
@@ -984,7 +1025,7 @@ class _Builder:
             items=items_of,
         )
         body = self.group(effect.body, inner)
-        condition, items, too_long = None, None, False
+        condition, items, too_long, length = None, None, False, None
         most = effect.max_iterations
         if effect.while_def is not None:
             by = effect.while_def
@@ -996,6 +1037,8 @@ class _Builder:
                 too_long = items is None or items > most
             if items is not None and most is not None:
                 items = min(items, most)
+            if written is None:
+                length = self._length(effect, place)
         at_once = max(1, effect.max_concurrency or _MANY) if effect.flow == "tree" else 0
         direct = {(*cells, name) for name in region_effect_names(effect.body)}
         own = {
@@ -1003,11 +1046,65 @@ class _Builder:
             if path[: len(cells)] == cells and path[len(cells) : len(cells) + 1]
             and path[len(cells)] in region_effect_names(effect.body)
         }  # fmt: skip
+        if length is not None and length.cell in own.values():
+            length = None  # Its passes write it anew, and the loop goes on with the old one.
         return Loop(
             path, shown, body, condition, items, too_long, effect.min_iterations, most,
             effect.on_error, at_once, tuple(own.values()), is_named,
             tuple(number for path, number in own.items() if path not in direct),
             place.in_unnamed, source, self.cells[item].number if item in self.cells else None,
+            length,
+        )  # fmt: skip
+
+    def _length(self, loop: LoopDefinition, place: _Place) -> Length | None:
+        """How long the list of *loop* is, as far as its value says it. None if nothing else
+        in the document asks about that value."""
+        assert loop.each_def is not None
+        path = tuple(part for part in loop.each_def.in_path.split(".") if part)
+        found = self._find(("state", *path), place)
+        if found is None:
+            return None
+        cell, fields = found
+        cell.loops.add(id(loop))
+        # It can be the list of another document, or be in one that several loops go through.
+        made_of = place.made_of.get(path[1], (None,)) if path[0] == "input" else (None,)
+        around = [of for _, where, of, _ in place.items if self.cells.get(where) is cell]
+        is_made = None not in made_of or any(
+            one.number in around and len(one.loops) > 1 for one in self.cells.values()
+        )
+        asked = {question: asks for question, asks in cell.questions.items() if question.more_than is None}
+        if len(cell.loops) < 2 and not asked and not is_made:
+            return None
+        # Each number that makes a difference: for a rule, for the loop, for a condition.
+        counts = [rule.at_most for rule in self.rules if rule.at_most is not None]
+        ends = {0, *counts, *(n for count in counts for n in range(min(count, 4)))}
+        if loop.max_iterations is not None:
+            ends.add(loop.max_iterations)
+        for question, asks in asked.items():
+            if question.reads == (fields,):
+                lengths = [*asks.sizes, *(len(it) for it in asks.literals if isinstance(it, list))]
+                ends |= {max(0, it - near) for it in lengths for near in (0, 1)}
+        for end in ends:
+            if end < _LONGEST:
+                cell.questions.setdefault(_Question("state", "", (fields,), more_than=end), _Asks(sizes=(end,)))
+        lengths_asked = {
+            question.more_than: question for question in cell.questions
+            if question.more_than is not None and question.reads == (fields,)
+        }  # fmt: skip
+
+        def of(value: int, is_exact: bool) -> tuple[int, int | None]:
+            if is_exact:
+                there = cell.values[value]
+                there = there.like if isinstance(there, _Assumed) else there
+                number = len(collection_at(".".join(fields), there)[0])
+                return number, number
+            more = {n: cell.answer(it, cell.values[value]) for n, it in lengths_asked.items()}
+            low = max((n + 1 for n, is_so in more.items() if is_so), default=0)
+            return low, min((n for n, is_so in more.items() if not is_so), default=None)
+
+        given = self._given(cell, place)
+        return Length(
+            cell.number, of, max(lengths_asked) + 1, () if given is None else (given,), is_made,
         )  # fmt: skip
 
     def use(
@@ -1193,6 +1290,9 @@ def _in_words(value: Any, cell: _Cell) -> str:
         isinstance(value, dict) and _TOO_LARGE in value.values()
     ):
         return "a number that is too large for a condition"
+    if isinstance(value, list) and value and value == [value[0]] * len(value) and value[0] in _FILLED_WITH:
+        # What is in it can be anything else.
+        return f"a list with {'one thing' if len(value) == 1 else f'{len(value)} things'} in it"
     text = json.dumps(value, default=str, ensure_ascii=False)
     return text if len(text) <= 60 else f"{text[:57]}..."
 
@@ -1310,11 +1410,15 @@ def _outline(
         declared=_declared_inputs({"interface": interface}),
     )  # fmt: skip
     # First to know which steps there are, then with what each value is compared: a
-    # condition can read a step that stands further down.
-    for _ in range(3):
+    # condition can read a step that stands further down. Each value has to be one of its
+    # kind for all questions, so this ends with the first time that finds no new one.
+    times, asked, before = 0, 0, -1
+    while times < 3 or asked != before:
+        times, before = times + 1, asked
         for cell in builder.cells.values():
             cell.start_again()
         group = builder.dynamic(root, "", "the document", place)
+        asked = sum(len(cell.questions) for cell in builder.cells.values())
     return group, [
         Rule(
             r.step, r.only_after, r.when, r.at_most, r.always_after, met(r.when),

@@ -111,6 +111,8 @@ class Graph:
         self._inside: dict[int, tuple[bool, bool]] = {}
         self._fails: dict[int, _Failure | None] = {}
         self._needed: set[int] = set()
+        #: The loops over the list in a cell.
+        self._loops: dict[int, set[int]] = {}
         self._kept: dict[int, bool] = {}
         self._find_needed()
         ends = self.ends = self._ends()
@@ -154,6 +156,12 @@ class Graph:
             return
         if isinstance(effect, (If, Loop)) and effect.condition is not None:
             self._needed.update(effect.condition.reads)
+        if isinstance(effect, Loop) and effect.length is not None:
+            # What one loop alone asks, each list can answer as it likes.
+            loops = self._loops.setdefault(effect.length.cell, set())
+            loops.add(id(effect))
+            if len(loops) > 1 or effect.length.is_made:
+                self._needed.add(effect.length.cell)
         for child in _children(effect):
             self._look(child)
 
@@ -376,8 +384,7 @@ class Graph:
         for effect in effects:
             if not self.keeps(effect):
                 continue
-            if isinstance(effect, (If, Loop)) and effect.condition is not None:
-                found.update((given.cell, given) for given in effect.condition.given)
+            found.update((given.cell, given) for given in _given(effect))
             inner = self._given_in(_children(effect))
             for cell in _own_values(effect):
                 inner.pop(cell, None)
@@ -385,16 +392,15 @@ class Graph:
         return found
 
     def _read(self, node: int) -> None:
-        condition = self.nodes[node].condition
+        condition, step = self.nodes[node].condition, self.nodes[node].step
         if condition is not None:
-            self.nodes[node].reads = tuple(
-                slot for cell in condition.reads if (slot := self._slot_of(cell)) is not None
-            )
+            self.nodes[node].reads = self.slots_of(condition.reads)
+        elif isinstance(step, Loop) and step.length is not None:
+            self.nodes[node].reads = self.slots_of((step.length.cell,))
 
     def _loop(self, loop: Loop, to: _Exits) -> int:
         if loop.condition is None and loop.items is None and loop.source in self.settled:
-            # Nothing is said about a list with one thing in it.
-            loop = replace(loop, items=1, too_long=False)
+            loop = replace(loop, is_exact=True)
         inner, roles = self._marked(loop, to)
         cells = self.slots_of(loop.cells)
         empty = tuple((slot, UNSET) for slot in cells)
@@ -408,6 +414,10 @@ class Graph:
         else:
             limit = loop.items if loop.items is not None else loop.most
             counted = limit if limit is not None else loop.least
+            if limit is None and loop.length is not None:
+                counted = loop.length.counted
+            elif limit is None and loop.is_exact:
+                counted = 1
             self.has_more = self.has_more or counted > self.passes
             count = self._new_slot() if counted else None
             top = self._add(
@@ -417,8 +427,7 @@ class Graph:
                 )
             )  # fmt: skip
             self._read(top)
-            given = loop.condition.given if loop.condition is not None else ()
-            top, question = self._give(given, top, inner.stop), top
+            top, question = self._give(_given(loop), top, inner.stop), top
             after_failure = {"fail": inner.failed, "break": inner.ok}.get(loop.on_error, top)
             # A condition reads the pass before one that fails, and `last` is that.
             after_failure = self._set(unknown, after_failure)
@@ -470,9 +479,10 @@ class Graph:
         passes = self._add(
             Node(
                 "passes", loop.path, loop, ok=tree, failed=too_long, stop=to.stop,
-                numbers=tuple(numbers),
+                numbers=tuple(numbers), most=most,
             )
         )  # fmt: skip
+        self._read(passes)
         return self._give(self._given_in((loop,)).values(), passes, to.stop)
 
     def _has_order(self, own: bool, other: bool) -> bool:
@@ -645,6 +655,13 @@ def _children(effect: Effect) -> tuple[Effect, ...]:
     if isinstance(effect, Use):
         return (effect.child,)
     return ()
+
+
+def _given(effect: Effect) -> tuple[Given, ...]:
+    """The values that are there before *effect* asks for them."""
+    if isinstance(effect, (If, Loop)) and effect.condition is not None:
+        return effect.condition.given
+    return effect.length.given if isinstance(effect, Loop) and effect.length is not None else ()
 
 
 def _own_values(effect: Effect) -> tuple[int, ...]:

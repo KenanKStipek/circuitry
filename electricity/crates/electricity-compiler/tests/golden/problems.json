@@ -9396,6 +9396,86 @@
     ]
   },
   {
+    "name": "an inline document with a rule that names no step",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, inline: \"effects:\\n  - {type: yield, name: look, template: x}\\nfinally:\\n  - {type: yield, name: tidy, template: x}\\nrules:\\n  - {step: lok, at_most: 1}\\n\"}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "inline 'u': Inline orchestration validation failed:\n  - rules[0].step: there is no step 'lok' — did you mean 'look'?",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:181@190",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "one that isn't checked, one with a tag and one that lets go on",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u, inline: \"effects:\\n  - {type: yield, name: look, template: x}\\nfinally:\\n  - {type: yield, name: tidy, template: x}\\nrules:\\n  - {step: lok, at_most: 1}\\n\", validate: false}\n  - {type: use, name: v, inline: \"effects:\\n  - {type: yield, name: look, template: x}\\nfinally:\\n  - {type: yield, name: tidy, template: x}\\nrules:\\n  - {step: lok, at_most: 1}\\n# {{input.x}}\\n\"}\n  - {type: use, name: w, inline: \"effects:\\n  - {type: yield, name: look, template: x}\\nfinally:\\n  - {type: yield, name: tidy, template: x}\\nrules:\\n  - {step: lok, at_most: 1}\\n\", on_error: skip}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "warning",
+        "message": "inline 'w': Inline orchestration validation failed:\n  - rules[0].step: there is no step 'lok' — did you mean 'look'?",
+        "document_path": "effects[2]",
+        "span": "3:4@409-3:197@602",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "an inline document in another one, with a rule about a used document",
+    "entry": "flows/a.yml",
+    "files": {
+      "flows/a.yml": "effects:\n  - {type: use, name: u, inline: \"effects:\\n  - {type: use, name: in, inline: \\\"effects:\\\\n  - {type: use, name: u, path: b.yml}\\\\nrules:\\\\n  - {step: lok, at_most: 1}\\\\n\\\"}\\n\"}\n",
+      "flows/b.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\n",
+      "b.yml": "effects:\n  - {type: yield, name: lok, template: x}\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "inline 'in': Inline orchestration validation failed:\n  - rules[0].step: there is no step 'lok' — did you mean 'look'?",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:177@186",
+        "fix": null
+      }
+    ]
+  },
+  {
+    "name": "documents from a library with rules",
+    "entry": "a.yml",
+    "files": {
+      "a.yml": "effects:\n  - {type: use, name: u0, ref: wrong}\n  - {type: use, name: u1, ref: wrong, validate: false}\n  - {type: use, name: u2, ref: none}\nruntime: {library: {sources: [{type: folder, path: lib}]}}\n",
+      "lib/wrong.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\nrules:\n  - {step: lok, at_most: 1}\n",
+      "lib/none.yml": "effects:\n  - {type: yield, name: look, template: x}\nfinally:\n  - {type: yield, name: tidy, template: x}\nrules: [{step: lok}]\n"
+    },
+    "problems": [
+      {
+        "code": "child-document",
+        "severity": "error",
+        "message": "lib/wrong.yml: Orchestration <root>/lib/wrong.yml validation failed:\n  - rules[0].step: there is no step 'lok' — did you mean 'look'?",
+        "document_path": "effects[0]",
+        "span": "1:4@13-1:37@46",
+        "fix": null
+      },
+      {
+        "code": "host-setting",
+        "severity": "warning",
+        "message": "Applied host settings from a.yml: runtime.library.sources",
+        "document_path": "",
+        "span": null,
+        "fix": null
+      }
+    ]
+  },
+  {
     "name": "a used document that isn't there",
     "entry": "a.yml",
     "files": {

@@ -56,7 +56,7 @@ printf %s "$1"
 VALUES: list[Any] = [
     None, True, False, 0, 1, 1.0, 0.5, -3, 2**60, 2**70, "", "a", "b", "true", "1", [], ["a"], {},
     {"k": None}, {"k": "a"}, {"k": "b"}, {"k": 1}, {"k": False}, {"k": {}}, {"k": {"m": "a"}},
-    {"k": {"m": None}}, {"k": ["a"]}, {"j": "a"}, {"k": "a", "j": None},
+    {"k": {"m": None}}, {"k": ["a"]}, {"j": "a"}, {"k": "a", "j": None}, [1, 2], [0, 1, 2],
 ]  # fmt: skip
 LITERALS = [*["'a'", "'b'", "null", "true", "false"] * 2, "1", "0", "0.5", "''", "'true'", '"a"']
 FIELDS = ["", "", "", ".k", ".k", ".k.m", "['k']", ".j"]
@@ -80,6 +80,11 @@ FORMS = [
     "{} > 0", "{} <= 1", "{} < 1.5", "size({}) > 1", "size({}) == 0", "has({}.k)", "{} in ['a', 'b', 1]",
     "{}", "{}.startsWith('a')", "{}.k.startsWith('a')", "{}.matches('^[ab]$')",
 ]  # fmt: skip
+#: Questions about a list that loops go through.
+OF_LISTS = [
+    "size({}) > 0", "size({}) > 0", "size({}) > 1", "size({}) == 2", "size({}) <= 2", "{} != []",
+    "{} != []", "{} == []", "{} == [1, 2]", "{} != [0]",
+]  # fmt: skip
 #: Questions about the inputs of the run, and about what a loop goes through.
 OUTSIDE = [
     "state.input.mode == 'a'", "state.input.mode == 'a'", "state.input.mode != 'b'", "size(state.input.mode) > 0",
@@ -97,6 +102,12 @@ class Case:
         self.names = 0
         self.steps = 0
         self.questions = 0
+        #: The path of each prompt, by the number of its question.
+        self.asked: dict[str, str] = {}
+        #: The paths of the prompts, one for each time that a model is called.
+        self.calls: list[str] = []
+        #: How often a prompt is tried, by the settings of the run.
+        self.tries: int | None = None
         self.loops = 0
         #: What the questions are answered with, by the path of the step.
         self.answers: dict[str, Any] = {}
@@ -163,6 +174,10 @@ class Case:
         paths = [*(name for names in seen for name in names), *own, "nothing"]
         parts = []
         for _ in range(pick.choice([1, 1, 2])):
+            if (lists := self._lists()) and self._one(0.3):
+                part = pick.choice(OF_LISTS).format(f"state.input.{pick.choice(lists)}")
+                parts.append(f"!({part})" if self._one(0.2) else part)
+                continue
             if self._one(0.3):
                 part = pick.choice(OUTSIDE if self.in_each else OUTSIDE[:-8])
                 parts.append(f"!({part})" if self._one(0.2) else part)
@@ -176,6 +191,12 @@ class Case:
             "mode": "cel", "expr": pick.choice([" && ", " || "]).join(parts),
             **({"strict": True} if self._one(0.2) else {}),
         }  # fmt: skip
+
+    def _lists(self) -> list[str]:
+        """The lists so far that the document that is being made has for its loops."""
+        if self.lists is not None:
+            return self.lists
+        return [name for name in self.inputs if name.startswith("items")]
 
     def _items(self) -> list[int]:
         return [self.random.randint(0, 3) for _ in range(self.random.randint(0, 3))]
@@ -240,7 +261,12 @@ class Case:
             node = {"type": "use", "name": name, **on_error}
             if self.lists:
                 child["interface"] = {"inputs": {each: {"type": "array"} for each in self.lists}}
-                node["inputs"] = {each: self._items() for each in self.lists}
+                from_here = [name for name in self.inputs if name.startswith("items")]
+                node["inputs"] = {
+                    each: {"from": f"input.{pick.choice(from_here)}"}
+                    if around is None and from_here and self._one(0.4) else self._items()
+                    for each in self.lists
+                }  # fmt: skip
             if self._one(0.5):
                 mode = pick.choice(["a", "b", "{{input.mode}}", {"from": "input.mode"}])
                 node["inputs"] = {**node.get("inputs", {}), "mode": mode}
@@ -271,6 +297,8 @@ class Case:
                 **({"else": self._list(1, depth + 1, inner, seen)} if self._one(0.6) else {}),
             }  # fmt: skip
         is_while = self._one(0.5)
+        given = [f"prime.{name}.value" for names in seen for name in names
+                 if name.rpartition(".")[2] in self.any_value]
         self.in_each += not is_while
         body = self._list(count, depth + 1, inner, seen)
         self.in_each -= not is_while
@@ -284,13 +312,17 @@ class Case:
             if self._one(0.3):
                 node["min_iterations"] = 1
         else:
-            self.loops += 1
-            items = f"items{self.loops}"
-            if self.lists is None:
-                self.inputs[items] = self._items()
+            there = [*(f"input.{name}" for name in self._lists()), *given]
+            if there and self._one(0.5):
+                items = pick.choice(there)
             else:
-                self.lists.append(items)
-            node["each"] = {"in": f"input.{items}", "as": "item"}
+                self.loops += 1
+                items = f"input.items{self.loops}"
+                if self.lists is None:
+                    self.inputs[f"items{self.loops}"] = self._items()
+                else:
+                    self.lists.append(f"items{self.loops}")
+            node["each"] = {"in": items, "as": "item"}
             node["max_iterations"] = pick.randint(2, 3)
             if self._one(0.5):
                 node["flow"] = "tree"
@@ -320,6 +352,7 @@ class Case:
             self.questions += 1
             node = {"type": "prompt", "name": name, "prompt_type": "boolean"}
             node["template"] = f"Yes? {self.questions}"
+            self.asked[str(self.questions)] = full
             if self._one(0.3):
                 node["on_error"] = pick.choice(["skip", "continue"])
             return node
@@ -404,14 +437,16 @@ class _Model:
 
     name = "ollama"
 
-    def __init__(self, seed: int, plan: dict[str, list[str]] | None) -> None:
-        self.random = random.Random(seed)
-        self.plan = plan
+    def __init__(self, case: Case) -> None:
+        self.random = random.Random(case.seed)
+        self.plan, self.case = case.plan, case
 
     def generate(self, *args: Any, **kwargs: Any) -> GenerateResult:
         text = self.random.choice(["yes", "no", "yes", "no", "perhaps"])
+        asked = re.search(r"Yes\? (\d+)", str((args, kwargs)))
+        if asked is not None and asked[1] in self.case.asked:
+            self.case.calls.append(self.case.asked[asked[1]])
         if self.plan is not None:
-            asked = re.search(r"Yes\? (\d+)", str((args, kwargs)))
             assert asked is not None
             left = self.plan.get(asked[1])
             text = left.pop(0) if left else "no"
@@ -427,6 +462,7 @@ def plain(path: str) -> str:
 
 
 def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
+    from circuitry.cli.config import CircuitryConfig
     from circuitry.cli.runtime_shim import RunRequest, run
 
     seen: list[Seen] = []
@@ -440,8 +476,8 @@ def run_in_cof(case: Case, document: Path) -> tuple[list[Seen], bool]:
             orchestration_path=document, state_path=None, out_path=None, dry_run=False,
             validate_only=False, initial_state={"input": case.inputs}, answers=case.answers,
             effect_start_observer=lambda path, _node: seen.append(Seen(BEGINS, plain(path))),
-            effect_observer=ended, adapter=_Model(case.seed, case.plan),
-            skip_preflight=True,
+            effect_observer=ended, adapter=_Model(case),
+            skip_preflight=True, config=CircuitryConfig(runtime=settings_of(case)) if settings_of(case) else None,
         )
     )
     assert result.began, f"it didn't begin: {result.error}"
@@ -485,12 +521,20 @@ def run_in_program(
     return [each for each in seen if each.path], running.returncode == 0
 
 
-def outline_of(document: Path, rules: list[dict[str, Any]]) -> Any:
+def settings_of(case: Case) -> dict[str, Any]:
+    return {} if case.tries is None else {"default_prompt_retries": case.tries}
+
+
+def outline_of(
+    document: Path, rules: list[dict[str, Any]], settings: dict[str, Any] | None = None
+) -> Any:
     orch = json.loads(document.read_text())
     root = compile_orchestration(
         orch=orch, document_dir=document.parent, confinement_root=document.parent, trusted=True
     )
-    return _outline(root, rules, root_path=document, interface=orch["interface"])
+    return _outline(
+        root, rules, root_path=document, interface=orch["interface"], runtime=settings
+    )
 
 
 def _is_hidden(event: Event) -> bool:
@@ -499,7 +543,7 @@ def _is_hidden(event: Event) -> bool:
 
 def why_not_offered(case: Case, document: Path, seen: list[Seen], is_ok: bool, with_stop: bool = False) -> str | None:
     """Where the model doesn't offer what the run did, or None if it always does."""
-    root, _, builder = outline_of(document, [])
+    root, _, builder = outline_of(document, [], settings_of(case))
     cells = {cell.number: cell for cell in builder.cells.values()}
     moves = Moves(Graph(root, None, passes=8, follow_all=True, with_stops=with_stop, with_open=True))
 
@@ -606,16 +650,19 @@ def run_in(
         os.chdir(there)
         for key, old in before.items():
             os.environ.pop(key) if old is None else os.environ.update({key: old})
-    return seen, is_ok, log.read_text().splitlines()
+    return seen, is_ok, [*log.read_text().splitlines(), *(f"B {path}" for path in case.calls)]
 
 
 def look_at(
-    seed: int, folder: Path, program: str | None = None, *, with_stop: bool = False
-) -> str:
+    seed: int, folder: Path, program: str | None = None, *, with_stop: bool = False,
+    tries: int | None = None,
+) -> str:  # fmt: skip
     """Runs the document of *seed*. What the run did has to be a way through the
     model, and no rule that holds can be broken by it. *program*: the engine that runs
-    it, if not this one. *with_stop*: somebody stops the run at some moment."""
+    it, if not this one. *with_stop*: somebody stops the run at some moment. *tries*: how
+    often a prompt is tried, by the settings of the run."""
     case = Case(seed, with_models=program is None)
+    case.tries = tries
     document = case.write(folder)
     stop_at = case.random.randint(0, 2 * case.steps) if with_stop else None
     seen, is_ok, log = run_in(folder, case, document, program, stop_at)
@@ -624,7 +671,10 @@ def look_at(
     except TooManyStates:
         return "?"
     assert problem is None, f"seed {seed}, {stop_at=}: {problem}\n{json.dumps(case.document)}\n{case.files}"
-    root, rules, _ = outline_of(document, case.rules())
+    asked = [] if tries is None else [
+        {"step": path, "at_most": most} for path in case.asked.values() for most in (1, 2)
+    ]  # fmt: skip
+    root, rules, _ = outline_of(document, [*case.rules(), *asked], settings_of(case))
     verdicts = prove(root, rules)
     for verdict in verdicts:
         if verdict.result == HOLDS and not (with_stop and verdict.unless_stopped):

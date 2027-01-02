@@ -14,7 +14,8 @@ use crate::finding::{Code, Correction, Finding, messages};
 use crate::library_sources::Registry;
 use crate::state_ns::{TYPE_NAMES, validate_cel_syntax};
 use crate::use_children::{
-    Kind, dict_get, follow_use, is_truthy, load_child, parse_inline, start, trimmed_str_field,
+    Kind, dict_get, follow_use, is_truthy, iter_use_children, load_child, parse_inline, start,
+    trimmed_str_field,
 };
 use electricity_value::difflib::only_close_name;
 use electricity_value::{Dict, Value};
@@ -73,8 +74,21 @@ impl Steps {
 }
 
 /// Whether *document* has rules.
-pub fn has_rules(document: &Value) -> bool {
+pub(crate) fn has_rules(document: &Value) -> bool {
     dict_get(document, "rules").is_some_and(is_truthy)
+}
+
+/// Whether *document* has rules, or one that it uses, as far as they are known before a run.
+pub fn has_rules_to_prove(
+    document: &Value,
+    entry: Entry<'_>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> bool {
+    has_rules(document)
+        || iter_use_children(document, Some(entry), came_in, runtime, true)
+            .iter()
+            .any(|child| has_rules(&child.document))
 }
 
 /// The sentences of [`rule_findings`].
@@ -85,6 +99,17 @@ pub fn rule_errors(
     runtime: Option<&Value>,
 ) -> Vec<String> {
     messages(rule_findings(document, entry, came_in, runtime))
+}
+
+/// The same of a document in an `inline:`, whose paths lead from *folder*.
+pub fn inline_rule_errors(
+    document: &Value,
+    folder: Option<&Path>,
+    came_in: Option<&Path>,
+    runtime: Option<&Value>,
+) -> Vec<String> {
+    let file = folder.map(|folder| folder.join("inline.yml"));
+    rule_errors(document, file.as_deref().map(Entry::Text), came_in, runtime)
 }
 
 /// One for each step that a rule of *document* names and that is nowhere, and for each
