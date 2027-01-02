@@ -532,10 +532,11 @@ def run_in_program(
     (folder / "answers.json").write_text(json.dumps(case.answers))
     given = [f"{name}={value if isinstance(value, str) else json.dumps(value)}"
              for name, value in case.inputs.items()]
+    (folder / "home").mkdir()
     running = subprocess.Popen(
         [program, "run", str(document), "--events", str(events), "--answers", "answers.json",
          *(part for each in given for part in ("-e", each))],
-        cwd=folder, env=dict(os.environ), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        cwd=folder, env={**os.environ, "HOME": str(folder / "home")}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE, text=True,
     )  # fmt: skip
     if stop_at is not None:

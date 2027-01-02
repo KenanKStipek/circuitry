@@ -133,6 +133,11 @@ So `value >= 0.8` in the `expect` of a step is enough for a rule `when: "value >
 What a step can give is taken into account, too: the `options` of a question, yes or no for
 `prompt_type: boolean`, the types in the `schema` of a prompt, the `outputs` of a `use`.
 
+An `expect` can ask about another step: behind `expect: "state.prime.approve.value == 'yes'"`
+the run only goes on after a yes. A question can also have a step of its own, with the tool `cel`.
+With `expr: "state.prime.approve.value == 'yes'"` in the step `ok`, `if: state.prime.ok.value` asks
+the same as that expression in the `if` itself.
+
 With any other question, such as `value.startsWith('ok')` or `value.matches('^[0-9]+$')`, the
 check knows that the same one has the same answer. It doesn't know which answers go together:
 that nothing begins with `ok` and with `no`, for example.
@@ -141,6 +146,10 @@ Some questions can go either way each time:
 
 - One that compares two values with each other, or asks about the `meta` of a step. If a rule
   could only be broken by two such answers that may not go together, it isn't called broken.
+- One about what a step makes of another value: `json`, `math`, `regex`, a `yield` with a template, and
+  `cel` with an expression that gives more than true or false, such as a number. The check knows where
+  it comes from, but not which value gives which. If a rule could only be broken by two answers that
+  may not go together, it isn't called broken.
 - One about what the run itself decides: which pass it is (`state.iter`), which branch an `if` has
   chosen (`value.branch`), how a loop has ended or what it has collected
   (`value.termination`, `value.collected`), the pass before (`prev`), and a step in a document that a
