@@ -787,7 +787,7 @@ class _Builder:
         if cell.path[-1] == _ITEM:
             schema = next(each for each in place.items if each.cell == cell.path).schema
         elif cell.path[-2:-1] == (_INPUT,):
-            schema = place.ranges.get(cell.path[-1], {})
+            schema = place.ranges.get(cell.path[-1], {} if place.fixed is None else None)
         else:
             schema = self.ranges.get(cell.number)
         return _field_of(schema, fields)
@@ -795,7 +795,7 @@ class _Builder:
     def _passed_on(self, value: Any, place: _Place) -> tuple[tuple[Source, ...], Any]:
         """Of what a template, or an input of a ``use``, is made, and what can come of it. It is
         known for one that only passes something on."""
-        from .use import reference_path
+        from .use import reference_as, reference_path
 
         path = reference_path(value)
         is_text = path is None
@@ -804,7 +804,8 @@ class _Builder:
         if path is None:
             return (None,), None
         where = ("state", *path.split("."))
-        schema = self._range(where, place)
+        # As JSON, it is a text that not each text can be.
+        schema = None if reference_as(value) is not None else self._range(where, place)
         return self._origins(where, place), _as_type(schema, "string") if is_text else schema
 
     def _worked_out(self, effect: ToolDefinition, place: _Place) -> tuple[tuple[Source, ...], Any]:
@@ -817,7 +818,8 @@ class _Builder:
             parts = self.expression(expr).parts
             reads = [read for part in parts for read in part.reads]
             if len(reads) == 1 and expr.strip() == ".".join(reads[0].path):
-                return self._origins(reads[0].path, place), self._range(reads[0].path, place)
+                schema = None if "schema" in params else self._range(reads[0].path, place)
+                return self._origins(reads[0].path, place), schema
         if effect.provider == "json" and params.get("mode") == "parse":
             guess, schema = self._passed_on(params.get("input"), place)
             if _as_type(schema, "string") == {"type": "string"}:
@@ -874,6 +876,8 @@ class _Builder:
                 shown = f"{place.document[-2]}: {shown}"
                 if name in place.fixed:
                     values = sure = [place.fixed[name]]
+                elif name not in place.made_of and is_open:
+                    values = sure = [_ABSENT]
                 else:
                     guess = place.made_of.get(name, (None,))
                     sure = self._sure(cell, place.ranges.get(name), values)
@@ -1218,7 +1222,8 @@ class _Builder:
                 self._can_be(cell, {"enum": [effect.template]})
                 answers = self.answers(cell, [effect.template], None, "")
                 return StepOutline(path, shown, answers, number, 1, False, absorbs, False)
-            guess, schema = self._passed_on(effect.template, place)
+            # A name in it can be that of one of its own inputs.
+            guess, schema = ((None,), None) if effect.inputs else self._passed_on(effect.template, place)
             self._is_made_of(cell, guess)
             self._can_be(cell, schema)
             answers = self._in_range(cell, schema, guess, _KINDS["string"])
@@ -1587,7 +1592,9 @@ def _replaced(text: str, part: _Part, read: _Read, fields: tuple[str, ...]) -> s
 
 #: Tools that give the same each time for the same, and fail each time or never. Whether one
 #: can, is a question to what it works with.
-_WORK_IT_OUT = ("cel", "json", "math", "regex")
+_WORK_IT_OUT = (
+    "base64", "cel", "csv", "hash", "hex", "html_extract", "json", "math", "regex", "validate_yaml", "xml",
+)  # fmt: skip
 #: A template that only puts in one thing.
 _ONE_TAG = re.compile(r"\{\{\{?&?\s*([\w.]+)\s*\}?\}\}")
 
@@ -1655,10 +1662,12 @@ def _maker(schema: Any) -> Callable[[Any], Any]:
     """Makes of a value one that *schema* allows, or ``_ABSENT``."""
     from .schema_corners import extended_validator
 
+    fits = None if _is_free(schema) else extended_validator(schema).is_valid
+
     def made(value: Any) -> Any:
         whole = _filled(value, schema)
         try:
-            return whole if extended_validator(schema).is_valid(whole) else _ABSENT
+            return whole if (_is_of(schema, whole) if fits is None else fits(whole)) else _ABSENT
         except Exception:  # The schema is none, or a part of one.
             return _ABSENT
 

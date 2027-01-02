@@ -114,7 +114,7 @@ class _Search:
             if found is None:
                 return None
             way, before = found
-            if behind := _behind_a_condition(graph, way):
+            if behind := _behind_a_condition(graph, way) - self.followed:
                 self.followed |= behind
                 continue
             if not any(move.said.is_rough for move in way):

@@ -155,6 +155,36 @@ def test_an_answer_goes_into_used_documents_and_out_again(tmp_path: Path) -> Non
     assert found[2:4] == ['ship: input.ok is "yes"', "ship the condition is true"]
 
 
+def test_what_a_used_document_is_given(tmp_path: Path) -> None:
+    def ship(expr: str, **keys: Any) -> dict[str, Any]:
+        inner = {"interface": {"inputs": {"x": {}}}, "effects": [when(expr, PAY)]}
+        (tmp_path / "ship.yml").write_text(yaml.safe_dump(inner))
+        return {"type": "use", "name": "ship", "path": "ship.yml", **keys}
+
+    says = parsed("b")
+    five = ship("state.input.x == 5", inputs={"x": {"from": "prime.b.value"}})
+    is_said(BROKEN, [says, five], NEVER, folder=tmp_path)
+    # As JSON, it is a text.
+    five = ship("state.input.x == 5", inputs={"x": {"from": "prime.b.value", "as": "json"}})
+    is_said(UNDECIDED, [says, five], NEVER, folder=tmp_path)
+    # Nothing is given, so nothing is there.
+    is_said(HOLDS, [ship("state.input.x == 5")], NEVER, folder=tmp_path)
+    is_said(BROKEN, [ship("!has(state.input.x)")], NEVER, folder=tmp_path)
+
+
+def test_a_schema_of_cel_limits_what_it_passes_on() -> None:
+    other = when("state.prime.ok.value == 'x'", PAY)
+    is_said(BROKEN, [step("b"), cel(VALUE), other], NEVER)
+    is_said(UNDECIDED, [step("b"), cel(VALUE, schema={"enum": ["y"]}), other], NEVER)
+
+
+def test_a_yield_can_have_inputs_of_its_own() -> None:
+    said = passes("said", "item") | {"inputs": {"item": "fixed"}}
+    steps = each("input.all", said, when("state.prime.said.value == 'x'", PAY))
+    is_said(UNDECIDED, [steps], NEVER)
+    is_said(BROKEN, [each("input.all", passes("said", "item"), steps["body"][1])], NEVER)
+
+
 def test_what_is_passed_on_is_as_limited_as_its_source() -> None:
     said, again = passes("said", "prime.approve.value"), "state.prime.said.value == '{}'"
     is_said(BROKEN, [ASKS, said, when(again.format("no"), PAY)], NEVER)
@@ -173,6 +203,16 @@ def test_nobody_knows_what_a_step_makes_of_another_value() -> None:
     read = tool("n", "json", mode="parse", input="{{prime.b.value}}")
     is_said(BROKEN, [step("b"), read, when("state.prime.n.value.ok == true", PAY)], NEVER)
     is_said(BROKEN, [step("b"), read, each("prime.n.value", PAY)], NEVER)
+
+
+def test_which_tools_work_something_out() -> None:
+    """Each that only reads its own params, but for those that say something new each time."""
+    from circuitry.core.rules_outline import _WORK_IT_OUT
+    from circuitry.plugins.capabilities import PLUGIN_CAPABILITIES
+    from circuitry.plugins.factory import PLUGIN_REGISTRY
+
+    only_params = {*PLUGIN_REGISTRY} - {*PLUGIN_CAPABILITIES}
+    assert only_params - {"clock", "process_list", "system_info", "uuid"} == {*_WORK_IT_OUT}
 
 
 def test_a_step_that_works_something_out_fails_each_time_or_never() -> None:
