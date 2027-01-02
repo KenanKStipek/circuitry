@@ -264,6 +264,35 @@ def test_both_engines_keep_and_run_the_same(
     assert all(final == finals[0] for final in finals)
 
 
+@pytest.mark.parametrize("writer", ENGINES)
+def test_a_kept_step_has_its_exact_number(
+    tmp_path: Path, electricity_binary: Path, writer: str
+) -> None:
+    """CEL counts with a double for it (#1336)."""
+    case = _case(
+        tmp_path,
+        f"""
+  - {{name: order, type: tool, provider: json, params: {{mode: parse, input: '{{"wei": 12345678901234567891}}'}}}}
+  - {STOP}
+  - type: if
+    name: large
+    if: {{mode: cel, expr: "state.prime.order.value.wei > 1e18"}}
+    then: [{{type: yield, name: says, template: "{{{{prime.order.value.wei}}}}"}}]
+""",
+    )
+    code, first, _ = _run(writer, electricity_binary, case, "first.json", "-e", "go=not JSON")
+    assert (code, first["prime"]["order"]["value"]) == (1, {"wei": 12345678901234567891})
+    for reader in ENGINES:
+        code, state, started = _run(
+            reader, electricity_binary, case, f"{reader}.json",
+            "--state", "first.json", "--resume", "last", "-e", "go=1",
+        )  # fmt: skip
+        assert code == 0, state["prime"]["meta"]
+        assert "prime.order" not in started
+        assert state["prime"]["order"]["value"] == {"wei": 12345678901234567891}
+        assert state["prime"]["large"]["says"]["value"] == "12345678901234567891"
+
+
 NAME = "{{_timestamp}}-{{_run_id}}"
 WRITE = f"{{name: write, type: tool, provider: fs, params: {{mode: write, path: 'out/{NAME}.txt', content: hi}}}}"
 READ = f"{{name: read, type: tool, provider: fs, params: {{mode: read, path: 'out/{NAME}.txt'}}}}"

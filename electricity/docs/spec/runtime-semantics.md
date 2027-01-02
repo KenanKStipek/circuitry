@@ -826,7 +826,7 @@ string (`_compile`, `core/cel_eval.py`). Two call shapes:
 |---|---|
 | `None` | `null` |
 | `bool` | `celtypes.BoolType` |
-| `int` | `celtypes.IntType` |
+| `int` | `celtypes.IntType`; outside of CEL's 64 bits `celtypes.DoubleType`, and as a key left out |
 | `float` | `celtypes.DoubleType` |
 | `str` | `celtypes.StringType` |
 | `bytes` | `celtypes.BytesType` |
