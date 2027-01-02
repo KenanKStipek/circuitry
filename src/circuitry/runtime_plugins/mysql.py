@@ -2,69 +2,40 @@
 
 Optional dep: ``mysql-connector-python``. Its extra is ``mysql``.
 
-Configuration sources, in priority order:
-  1. Env var ``MYSQL_URL`` (DSN parsed by mysql-connector).
-  2. Standard MYSQL env vars: ``MYSQL_HOST``, ``MYSQL_USER``,
-     ``MYSQL_PASSWORD``, ``MYSQL_DATABASE``, ``MYSQL_PORT``.
-  3. ``runtime.runtime_plugins.mysql.{dsn,host,user,password,database,port}``
-     in config.json.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+from collections.abc import Mapping
 from typing import Any
-from urllib.parse import urlparse
 
+from ..recorders.settings import address_in
 from ._sql_persistence import SqlPersistenceBase
 from ._sql_schema import MYSQL
 
 
-def _parse_dsn(dsn: str) -> dict[str, Any]:
-    """Parse a ``mysql://user:pass@host:port/db`` URI into kwargs."""
-    parsed = urlparse(dsn)
-    out: dict[str, Any] = {}
-    if parsed.hostname:
-        out["host"] = parsed.hostname
-    if parsed.port:
-        out["port"] = parsed.port
-    if parsed.username:
-        out["user"] = parsed.username
-    if parsed.password:
-        out["password"] = parsed.password
-    if parsed.path and parsed.path != "/":
-        out["database"] = parsed.path.lstrip("/")
-    return out
-
-
-def _resolve_kwargs(runtime_config: dict[str, Any]) -> dict[str, Any]:
-    cfg_section = (
-        (runtime_config or {}).get("runtime_plugins", {}).get("mysql", {})
-    )
-    dsn = os.environ.get("MYSQL_URL") or cfg_section.get("dsn")
-    if dsn:
-        return _parse_dsn(dsn)
-    kwargs: dict[str, Any] = {}
-    for env_key, kw in (
-        ("MYSQL_HOST", "host"),
-        ("MYSQL_USER", "user"),
-        ("MYSQL_PASSWORD", "password"),
-        ("MYSQL_DATABASE", "database"),
-        ("MYSQL_PORT", "port"),
-    ):
-        if os.environ.get(env_key):
-            kwargs[kw] = os.environ[env_key]
-    for key in ("host", "user", "password", "database", "port"):
-        if cfg_section.get(key) is not None and key not in kwargs:
-            kwargs[key] = cfg_section[key]
-    if "port" in kwargs:
-        kwargs["port"] = int(kwargs["port"])
-    return kwargs
+def _connection_of(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """What the driver calls the address, or the settings that say it in parts."""
+    if settings["url"]:
+        read = address_in("mysql", "url", settings["url"])
+        assert read is not None  # MySQL has no addresses in pairs.
+        found = {
+            "host": read.host,
+            "port": read.port,
+            "user": read.user,
+            "password": read.password,
+            "database": read.path,
+        }
+    else:
+        found = {name: settings[name] for name in ("host", "user", "password", "database", "port")}
+    return {name: value for name, value in found.items() if value}
 
 
 class MysqlPlugin(SqlPersistenceBase):
     name: str = "mysql"
+    kind = "mysql"
     dialect = MYSQL
 
     def _check_dep(self) -> tuple[bool, list[str]]:
@@ -78,14 +49,14 @@ class MysqlPlugin(SqlPersistenceBase):
             return False, ["library:mysql-connector-python"]
         return True, []
 
-    def _open_connection(self, runtime_config: dict[str, Any]) -> Any:
+    def _open_connection(self, settings: Mapping[str, Any]) -> Any:
         import mysql.connector  # type: ignore[import-not-found]
 
-        kwargs = _resolve_kwargs(runtime_config)
+        kwargs = _connection_of(settings)
         if not kwargs:
             raise RuntimeError(
-                "mysql: connection params not set. Set MYSQL_URL or "
-                "MYSQL_HOST/USER/PASSWORD/DATABASE."
+                "mysql: it needs `url`, or `host` and `database`, or the variables "
+                "MYSQL_URL, or MYSQL_HOST and MYSQL_DATABASE."
             )
         return mysql.connector.connect(**kwargs)
 

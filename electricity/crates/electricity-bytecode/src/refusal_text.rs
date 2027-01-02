@@ -76,10 +76,10 @@ pub fn format_refusal(refusal: &Refusal) -> String {
 }
 
 /// The preview-marker refusal for a document/config that configures
-/// persistence or runtime plugins (issue #431's "Out of scope"
+/// persistence or recorders (issue #431's "Out of scope"
 /// section: "refused with the preview marker, after the step-6/9
 /// validation" -- PR #441) -- *reason* names what was
-/// configured ("runtime.persistence"/"runtime plugins (...)"). No
+/// configured ("runtime.persistence"/"runtime.record_to (...)"). No
 /// `EffectPath` to report, unlike [`format_refusal`]'s own per-effect
 /// refusals: this is a run-level setting, not a node in the compiled
 /// tree.
@@ -90,10 +90,39 @@ pub fn format_config_refusal(reason: &str) -> String {
     )
 }
 
+/// `recorders/address.py::as_name`: *text*, which should be the name of a recorder, for a
+/// message. An address or a setting in its place can have a password in it.
+pub fn recorder_name(text: &str) -> String {
+    let is_no_name = ["://", "@", "="].iter().any(|sign| text.contains(sign));
+    if is_no_name { "?" } else { text }.to_string()
+}
+
+/// `recorders/address.py::looks_like_a_key`: a part of *text* is long, with letters and digits,
+/// as no kind of recorder is called.
+pub fn looks_like_a_key(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| {
+            part.len() >= 16
+                && part.contains(|c: char| c.is_ascii_digit())
+                && part.contains(|c: char| c.is_ascii_alphabetic())
+        })
+}
+
 /// What [`format_config_refusal`] is told about a document's `plugins:`.
 pub fn runtime_plugins_reason(plugins: &[Value]) -> String {
-    let names: Vec<String> = plugins.iter().map(Value::py_str).collect();
-    format!("runtime plugins ({})", names.join(", "))
+    let names: Vec<String> = plugins
+        .iter()
+        .map(|plugin| recorder_name(&plugin.py_str()))
+        .collect();
+    format!("plugins ({})", names.join(", "))
+}
+
+/// What [`format_config_refusal`] is told about `runtime.record_to`, with the kinds in it.
+pub fn recorders_reason(kinds: &[String]) -> String {
+    if kinds.is_empty() {
+        return "runtime.record_to".to_string();
+    }
+    format!("runtime.record_to ({})", kinds.join(", "))
 }
 
 /// The adapters Circuitry knows and electricity has no builder for, ever.

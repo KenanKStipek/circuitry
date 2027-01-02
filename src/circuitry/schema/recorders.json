@@ -1,0 +1,1690 @@
+{
+  "schema_version": "1",
+  "kinds": {
+    "text": "text",
+    "int": "whole number",
+    "bool": "true or false",
+    "mapping": "mapping"
+  },
+  "groups": [
+    {
+      "name": "Files",
+      "recorders": [
+        "jsonl",
+        "sqlite",
+        "duckdb"
+      ]
+    },
+    {
+      "name": "Databases",
+      "recorders": [
+        "postgres",
+        "cockroachdb",
+        "mysql",
+        "mssql",
+        "clickhouse",
+        "surrealdb"
+      ]
+    },
+    {
+      "name": "Documents and keys",
+      "recorders": [
+        "mongodb",
+        "couchdb",
+        "firestore",
+        "elasticsearch",
+        "opensearch",
+        "redis",
+        "memcached",
+        "dynamodb"
+      ]
+    },
+    {
+      "name": "Buckets",
+      "recorders": [
+        "s3",
+        "gcs",
+        "azure_blob",
+        "r2"
+      ]
+    },
+    {
+      "name": "Messages",
+      "recorders": [
+        "kafka",
+        "rabbitmq",
+        "nats"
+      ]
+    },
+    {
+      "name": "Logs, traces and numbers",
+      "recorders": [
+        "opentelemetry",
+        "honeycomb",
+        "sentry",
+        "datadog",
+        "prometheus",
+        "cloudwatch",
+        "loki"
+      ]
+    }
+  ],
+  "recorders": {
+    "jsonl": {
+      "group": "Files",
+      "about": "Adds a line of JSON to a file for everything that happens in a run.",
+      "module": "circuitry.runtime_plugins.jsonl_file",
+      "settings": [
+        {
+          "name": "path",
+          "kind": "text",
+          "about": "The file.",
+          "needed": false,
+          "default": "./circuitry-runs.jsonl",
+          "variables": [
+            "CIRCUITRY_JSONL_PATH"
+          ]
+        },
+        {
+          "name": "include_effects",
+          "kind": "bool",
+          "about": "Writes a line for every step. Reports have a line in any case.",
+          "needed": false,
+          "default": true,
+          "variables": [
+            "CIRCUITRY_JSONL_INCLUDE_EFFECTS"
+          ]
+        }
+      ],
+      "example": "jsonl"
+    },
+    "sqlite": {
+      "group": "Files",
+      "about": "Writes each run, and each of its steps, into the tables of an SQLite file.",
+      "module": "circuitry.runtime_plugins.sqlite",
+      "settings": [
+        {
+          "name": "path",
+          "kind": "text",
+          "about": "The file.",
+          "needed": false,
+          "default": "./circuitry-runs.db",
+          "variables": [
+            "CIRCUITRY_SQLITE_PATH"
+          ],
+          "old_names": [
+            "db_path"
+          ]
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_SQLITE_STORE_RAW"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "sqlite",
+        "path": "runs.db"
+      }
+    },
+    "duckdb": {
+      "group": "Files",
+      "about": "Writes each run, and each of its steps, into the tables of a DuckDB file.",
+      "module": "circuitry.runtime_plugins.duckdb",
+      "extra": "duckdb",
+      "libraries": [
+        "duckdb"
+      ],
+      "settings": [
+        {
+          "name": "path",
+          "kind": "text",
+          "about": "The file.",
+          "needed": false,
+          "default": "./circuitry-runs.duckdb",
+          "variables": [
+            "CIRCUITRY_DUCKDB_PATH"
+          ],
+          "old_names": [
+            "db_path"
+          ]
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_DUCKDB_STORE_RAW"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "duckdb",
+        "path": "runs.duckdb"
+      }
+    },
+    "postgres": {
+      "group": "Databases",
+      "about": "Writes each run, and each of its steps, into the tables of a Postgres database.",
+      "module": "circuitry.runtime_plugins.postgres",
+      "extra": "postgres",
+      "libraries": [
+        "psycopg2-binary"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the database, with the login.",
+          "needed": false,
+          "default_about": "what `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and `PGPORT` say",
+          "variables": [
+            "DATABASE_URL",
+            "CIRCUITRY_POSTGRES_DSN"
+          ],
+          "secret": true,
+          "example": "postgresql://user:password@host:5432/database",
+          "old_names": [
+            "dsn"
+          ]
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_POSTGRES_STORE_RAW"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "postgres",
+        "url": {
+          "secret": "postgres_url"
+        }
+      }
+    },
+    "cockroachdb": {
+      "group": "Databases",
+      "about": "Writes each run, and each of its steps, into the tables of a CockroachDB database.",
+      "module": "circuitry.runtime_plugins.cockroachdb",
+      "extra": "cockroachdb",
+      "libraries": [
+        "psycopg2-binary"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the database, with the login.",
+          "needed": true,
+          "variables": [
+            "CRDB_URL",
+            "DATABASE_URL"
+          ],
+          "secret": true,
+          "example": "postgresql://user:password@host:26257/database",
+          "old_names": [
+            "dsn"
+          ]
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_COCKROACHDB_STORE_RAW"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "cockroachdb",
+        "url": {
+          "secret": "cockroachdb_url"
+        }
+      }
+    },
+    "mysql": {
+      "group": "Databases",
+      "about": "Writes each run, and each of its steps, into the tables of a MySQL or MariaDB database.",
+      "module": "circuitry.runtime_plugins.mysql",
+      "extra": "mysql",
+      "libraries": [
+        "mysql-connector-python"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the database, with the login. Without it, the other settings say where it is.",
+          "needed": false,
+          "variables": [
+            "MYSQL_URL"
+          ],
+          "secret": true,
+          "example": "mysql://user:password@host:3306/database",
+          "old_names": [
+            "dsn"
+          ]
+        },
+        {
+          "name": "host",
+          "kind": "text",
+          "about": "The server.",
+          "needed": false,
+          "variables": [
+            "MYSQL_HOST"
+          ]
+        },
+        {
+          "name": "port",
+          "kind": "int",
+          "about": "Its port, usually 3306.",
+          "needed": false,
+          "variables": [
+            "MYSQL_PORT"
+          ]
+        },
+        {
+          "name": "database",
+          "kind": "text",
+          "about": "The database.",
+          "needed": false,
+          "variables": [
+            "MYSQL_DATABASE"
+          ]
+        },
+        {
+          "name": "user",
+          "kind": "text",
+          "about": "Who logs in.",
+          "needed": false,
+          "variables": [
+            "MYSQL_USER"
+          ]
+        },
+        {
+          "name": "password",
+          "kind": "text",
+          "about": "The password.",
+          "needed": false,
+          "variables": [
+            "MYSQL_PASSWORD"
+          ],
+          "secret": true
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_MYSQL_STORE_RAW"
+          ]
+        }
+      ],
+      "one_of": [
+        [
+          "url"
+        ],
+        [
+          "database"
+        ]
+      ],
+      "example": {
+        "kind": "mysql",
+        "url": {
+          "secret": "mysql_url"
+        }
+      }
+    },
+    "mssql": {
+      "group": "Databases",
+      "about": "Writes each run, and each of its steps, into the tables of a SQL Server database.",
+      "module": "circuitry.runtime_plugins.mssql",
+      "extra": "mssql",
+      "libraries": [
+        "pyodbc"
+      ],
+      "setup": "Microsoft's ODBC driver for SQL Server has to be on the computer, too.",
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the database, with the login, or an ODBC connection string.",
+          "needed": true,
+          "variables": [
+            "MSSQL_URL"
+          ],
+          "secret": true,
+          "example": "mssql://user:password@host:1433/database",
+          "old_names": [
+            "connection_string"
+          ]
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_MSSQL_STORE_RAW"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "mssql",
+        "url": {
+          "secret": "mssql_url"
+        }
+      }
+    },
+    "clickhouse": {
+      "group": "Databases",
+      "about": "Writes each run, and each of its steps, into the tables of a ClickHouse database.",
+      "module": "circuitry.runtime_plugins.clickhouse",
+      "extra": "clickhouse",
+      "libraries": [
+        "clickhouse-connect"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the database, with the login. Without it, the other settings say where it is.",
+          "needed": false,
+          "variables": [
+            "CLICKHOUSE_URL"
+          ],
+          "secret": true,
+          "example": "http://user:password@host:8123/database"
+        },
+        {
+          "name": "host",
+          "kind": "text",
+          "about": "The server.",
+          "needed": false,
+          "variables": [
+            "CLICKHOUSE_HOST"
+          ]
+        },
+        {
+          "name": "port",
+          "kind": "int",
+          "about": "Its port, usually 8123.",
+          "needed": false,
+          "variables": [
+            "CLICKHOUSE_PORT"
+          ]
+        },
+        {
+          "name": "database",
+          "kind": "text",
+          "about": "The database.",
+          "needed": false,
+          "variables": [
+            "CLICKHOUSE_DATABASE"
+          ]
+        },
+        {
+          "name": "user",
+          "kind": "text",
+          "about": "Who logs in.",
+          "needed": false,
+          "variables": [
+            "CLICKHOUSE_USER"
+          ],
+          "old_names": [
+            "username"
+          ]
+        },
+        {
+          "name": "password",
+          "kind": "text",
+          "about": "The password.",
+          "needed": false,
+          "variables": [
+            "CLICKHOUSE_PASSWORD"
+          ],
+          "secret": true
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_CLICKHOUSE_STORE_RAW"
+          ]
+        }
+      ],
+      "one_of": [
+        [
+          "url"
+        ],
+        [
+          "host"
+        ]
+      ],
+      "example": {
+        "kind": "clickhouse",
+        "url": {
+          "secret": "clickhouse_url"
+        }
+      }
+    },
+    "surrealdb": {
+      "group": "Databases",
+      "about": "Writes each run, and each of its steps, into the tables of a SurrealDB database.",
+      "module": "circuitry.runtime_plugins.surrealdb",
+      "extra": "surrealdb",
+      "libraries": [
+        "surrealdb"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server.",
+          "needed": false,
+          "default": "ws://localhost:8000/rpc",
+          "variables": [
+            "SURREAL_URL"
+          ],
+          "secret": true,
+          "example": "ws://localhost:8000/rpc"
+        },
+        {
+          "name": "namespace",
+          "kind": "text",
+          "about": "The namespace.",
+          "needed": false,
+          "default": "circuitry",
+          "variables": [
+            "SURREAL_NAMESPACE"
+          ]
+        },
+        {
+          "name": "database",
+          "kind": "text",
+          "about": "The database.",
+          "needed": false,
+          "default": "circuitry",
+          "variables": [
+            "SURREAL_DATABASE"
+          ]
+        },
+        {
+          "name": "user",
+          "kind": "text",
+          "about": "Who logs in.",
+          "needed": false,
+          "variables": [
+            "SURREAL_USER"
+          ]
+        },
+        {
+          "name": "password",
+          "kind": "text",
+          "about": "The password.",
+          "needed": false,
+          "variables": [
+            "SURREAL_PASS"
+          ],
+          "secret": true
+        },
+        {
+          "name": "token",
+          "kind": "text",
+          "about": "Logs in with a token, in place of a user and a password.",
+          "needed": false,
+          "variables": [
+            "SURREAL_TOKEN"
+          ],
+          "secret": true
+        },
+        {
+          "name": "store_raw",
+          "kind": "bool",
+          "about": "Keeps the whole answer of a tool, too.",
+          "needed": false,
+          "default_about": "`true`, or `false` where `environment` is `prod` or `test`",
+          "variables": [
+            "CIRCUITRY_SURREALDB_STORE_RAW"
+          ]
+        }
+      ],
+      "example": "surrealdb"
+    },
+    "mongodb": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as a document in a MongoDB collection.",
+      "module": "circuitry.runtime_plugins.mongodb",
+      "extra": "mongodb",
+      "libraries": [
+        "pymongo"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server, with the login.",
+          "needed": false,
+          "default": "mongodb://localhost:27017",
+          "variables": [
+            "MONGODB_URI"
+          ],
+          "secret": true,
+          "example": "mongodb://user:password@host:27017",
+          "old_names": [
+            "uri"
+          ]
+        },
+        {
+          "name": "database",
+          "kind": "text",
+          "about": "The database.",
+          "needed": false,
+          "default": "circuitry",
+          "variables": [
+            "MONGODB_DATABASE"
+          ]
+        },
+        {
+          "name": "collection",
+          "kind": "text",
+          "about": "The collection.",
+          "needed": false,
+          "default": "runs",
+          "variables": [
+            "MONGODB_COLLECTION"
+          ]
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "mongodb"
+    },
+    "couchdb": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as a document in a CouchDB database.",
+      "module": "circuitry.runtime_plugins.couchdb",
+      "extra": "couchdb",
+      "libraries": [
+        "requests"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the database, with the login. Without it, the other settings say where it is.",
+          "needed": false,
+          "variables": [
+            "COUCHDB_URL"
+          ],
+          "secret": true,
+          "example": "http://user:password@host:5984/database"
+        },
+        {
+          "name": "host",
+          "kind": "text",
+          "about": "The server, with its port: `localhost:5984`, or `https://` before it.",
+          "needed": false,
+          "variables": [
+            "COUCHDB_HOST"
+          ],
+          "secret": true,
+          "example": "https://host:6984"
+        },
+        {
+          "name": "database",
+          "kind": "text",
+          "about": "The database.",
+          "needed": false,
+          "variables": [
+            "COUCHDB_DATABASE"
+          ]
+        },
+        {
+          "name": "user",
+          "kind": "text",
+          "about": "Who logs in.",
+          "needed": false,
+          "variables": [
+            "COUCHDB_USER"
+          ]
+        },
+        {
+          "name": "password",
+          "kind": "text",
+          "about": "The password.",
+          "needed": false,
+          "variables": [
+            "COUCHDB_PASSWORD"
+          ],
+          "secret": true
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "one_of": [
+        [
+          "url"
+        ],
+        [
+          "host",
+          "database"
+        ]
+      ],
+      "example": {
+        "kind": "couchdb",
+        "url": {
+          "secret": "couchdb_url"
+        }
+      }
+    },
+    "firestore": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as a document in Google Firestore.",
+      "module": "circuitry.runtime_plugins.firestore",
+      "extra": "firestore",
+      "libraries": [
+        "google-cloud-firestore"
+      ],
+      "setup": "It logs in as Google's own tools do, such as with `GOOGLE_APPLICATION_CREDENTIALS`.",
+      "settings": [
+        {
+          "name": "collection",
+          "kind": "text",
+          "about": "The collection.",
+          "needed": false,
+          "default": "runs",
+          "variables": [
+            "FIRESTORE_COLLECTION"
+          ]
+        },
+        {
+          "name": "project",
+          "kind": "text",
+          "about": "The project at Google Cloud.",
+          "needed": false,
+          "default_about": "the one of your login",
+          "variables": [
+            "FIRESTORE_PROJECT"
+          ]
+        },
+        {
+          "name": "database",
+          "kind": "text",
+          "about": "The database.",
+          "needed": false,
+          "default": "(default)",
+          "variables": [
+            "FIRESTORE_DATABASE"
+          ]
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "firestore"
+    },
+    "elasticsearch": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as a document in an Elasticsearch index.",
+      "module": "circuitry.runtime_plugins.elasticsearch",
+      "extra": "elasticsearch",
+      "libraries": [
+        "elasticsearch"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server.",
+          "needed": true,
+          "variables": [
+            "ES_URL",
+            "ELASTICSEARCH_URL"
+          ],
+          "secret": true,
+          "example": "https://user:password@host:9200"
+        },
+        {
+          "name": "api_key",
+          "kind": "text",
+          "about": "The key.",
+          "needed": false,
+          "variables": [
+            "ELASTICSEARCH_API_KEY"
+          ],
+          "secret": true
+        },
+        {
+          "name": "index",
+          "kind": "text",
+          "about": "The index.",
+          "needed": false,
+          "default": "circuitry-runs"
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": {
+        "kind": "elasticsearch",
+        "url": {
+          "secret": "elasticsearch_url"
+        }
+      }
+    },
+    "opensearch": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as a document in an OpenSearch index.",
+      "module": "circuitry.runtime_plugins.opensearch",
+      "extra": "opensearch",
+      "libraries": [
+        "opensearch-py"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server.",
+          "needed": true,
+          "variables": [
+            "OPENSEARCH_URL"
+          ],
+          "secret": true,
+          "example": "https://user:password@host:9200"
+        },
+        {
+          "name": "user",
+          "kind": "text",
+          "about": "Who logs in.",
+          "needed": false,
+          "variables": [
+            "OPENSEARCH_USER"
+          ]
+        },
+        {
+          "name": "password",
+          "kind": "text",
+          "about": "The password.",
+          "needed": false,
+          "variables": [
+            "OPENSEARCH_PASSWORD"
+          ],
+          "secret": true
+        },
+        {
+          "name": "index",
+          "kind": "text",
+          "about": "The index.",
+          "needed": false,
+          "default": "circuitry-runs"
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": {
+        "kind": "opensearch",
+        "url": {
+          "secret": "opensearch_url"
+        }
+      }
+    },
+    "redis": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as JSON in Redis, under the key `run:<run id>`.",
+      "module": "circuitry.runtime_plugins.redis",
+      "extra": "redis",
+      "libraries": [
+        "redis"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server, with the login.",
+          "needed": false,
+          "default": "redis://localhost:6379",
+          "variables": [
+            "REDIS_URL"
+          ],
+          "secret": true,
+          "example": "redis://:password@host:6379/0"
+        },
+        {
+          "name": "key_prefix",
+          "kind": "text",
+          "about": "What stands before `run:` in each key.",
+          "needed": false
+        },
+        {
+          "name": "ttl_seconds",
+          "kind": "int",
+          "about": "How long a run is kept, in seconds.",
+          "needed": false,
+          "default_about": "for ever"
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "redis"
+    },
+    "memcached": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as JSON in Memcached, under the key `run:<run id>`.",
+      "module": "circuitry.runtime_plugins.memcached",
+      "extra": "memcached",
+      "libraries": [
+        "pymemcache"
+      ],
+      "setup": "Memcached forgets everything when it restarts, and has no list of what is in it.",
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The server, with its port.",
+          "needed": false,
+          "default": "localhost:11211",
+          "variables": [
+            "MEMCACHED_URL"
+          ],
+          "secret": true,
+          "example": "host:11211"
+        },
+        {
+          "name": "ttl_seconds",
+          "kind": "int",
+          "about": "How long a run is kept, in seconds.",
+          "needed": false,
+          "default_about": "as long as the server has room"
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "memcached"
+    },
+    "dynamodb": {
+      "group": "Documents and keys",
+      "about": "Keeps the state of each run as an item in a DynamoDB table.",
+      "module": "circuitry.runtime_plugins.dynamodb",
+      "extra": "dynamodb",
+      "libraries": [
+        "boto3"
+      ],
+      "setup": "The table has to be there, with `run_id` (a text) as its partition key. It logs in as AWS's own tools do.",
+      "settings": [
+        {
+          "name": "table",
+          "kind": "text",
+          "about": "The table.",
+          "needed": true,
+          "variables": [
+            "DYNAMODB_TABLE"
+          ]
+        },
+        {
+          "name": "region",
+          "kind": "text",
+          "about": "The region of AWS.",
+          "needed": false,
+          "default_about": "the one of your login",
+          "variables": [
+            "DYNAMODB_REGION"
+          ]
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": {
+        "kind": "dynamodb",
+        "table": "runs"
+      }
+    },
+    "s3": {
+      "group": "Buckets",
+      "about": "Writes the state of each run into a file of its own in an S3 bucket.",
+      "module": "circuitry.runtime_plugins.s3",
+      "extra": "s3-runtime",
+      "libraries": [
+        "boto3"
+      ],
+      "setup": "It logs in as AWS's own tools do.",
+      "settings": [
+        {
+          "name": "bucket",
+          "kind": "text",
+          "about": "The bucket.",
+          "needed": true,
+          "variables": [
+            "S3_BUCKET"
+          ]
+        },
+        {
+          "name": "prefix",
+          "kind": "text",
+          "about": "What the name of each file begins with.",
+          "needed": false,
+          "default": "runs/",
+          "variables": [
+            "S3_PREFIX"
+          ]
+        },
+        {
+          "name": "region",
+          "kind": "text",
+          "about": "The region of AWS.",
+          "needed": false,
+          "default_about": "the one of your login",
+          "variables": [
+            "AWS_REGION",
+            "S3_REGION"
+          ]
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": {
+        "kind": "s3",
+        "bucket": "runs"
+      }
+    },
+    "gcs": {
+      "group": "Buckets",
+      "about": "Writes the state of each run into a file of its own in a bucket of Google Cloud Storage.",
+      "module": "circuitry.runtime_plugins.gcs",
+      "extra": "gcs",
+      "libraries": [
+        "google-cloud-storage"
+      ],
+      "setup": "It logs in as Google's own tools do, such as with `GOOGLE_APPLICATION_CREDENTIALS`.",
+      "settings": [
+        {
+          "name": "bucket",
+          "kind": "text",
+          "about": "The bucket.",
+          "needed": true,
+          "variables": [
+            "GCS_BUCKET"
+          ]
+        },
+        {
+          "name": "prefix",
+          "kind": "text",
+          "about": "What the name of each file begins with.",
+          "needed": false,
+          "default": "runs/",
+          "variables": [
+            "GCS_PREFIX"
+          ]
+        },
+        {
+          "name": "project",
+          "kind": "text",
+          "about": "The project at Google Cloud.",
+          "needed": false,
+          "default_about": "the one of your login",
+          "variables": [
+            "GCS_PROJECT"
+          ]
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": {
+        "kind": "gcs",
+        "bucket": "runs"
+      }
+    },
+    "azure_blob": {
+      "group": "Buckets",
+      "about": "Writes the state of each run into a file of its own in a container of Azure Blob Storage.",
+      "module": "circuitry.runtime_plugins.azure_blob",
+      "extra": "azure-blob",
+      "libraries": [
+        "azure-storage-blob",
+        "azure-identity"
+      ],
+      "settings": [
+        {
+          "name": "container",
+          "kind": "text",
+          "about": "The container.",
+          "needed": true,
+          "variables": [
+            "AZURE_BLOB_CONTAINER"
+          ]
+        },
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The connection string that Azure shows for the storage account, with its key.",
+          "needed": false,
+          "variables": [
+            "AZURE_STORAGE_CONNECTION_STRING"
+          ],
+          "secret": true,
+          "example": "DefaultEndpointsProtocol=https;AccountName=name;AccountKey=key;EndpointSuffix=core.windows.net",
+          "old_names": [
+            "connection_string"
+          ]
+        },
+        {
+          "name": "account_url",
+          "kind": "text",
+          "about": "The address of the storage account, in place of `url`: it then logs in as Azure's own tools do.",
+          "needed": false,
+          "variables": [
+            "AZURE_STORAGE_ACCOUNT_URL"
+          ],
+          "secret": true,
+          "example": "https://name.blob.core.windows.net"
+        },
+        {
+          "name": "prefix",
+          "kind": "text",
+          "about": "What the name of each file begins with.",
+          "needed": false,
+          "default": "runs/"
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "one_of": [
+        [
+          "url"
+        ],
+        [
+          "account_url"
+        ]
+      ],
+      "example": {
+        "kind": "azure_blob",
+        "container": "runs",
+        "url": "DefaultEndpointsProtocol=https;AccountName=name;AccountKey=key;EndpointSuffix=core.windows.net"
+      }
+    },
+    "r2": {
+      "group": "Buckets",
+      "about": "Writes the state of each run into a file of its own in a bucket of Cloudflare R2.",
+      "module": "circuitry.runtime_plugins.r2",
+      "extra": "r2",
+      "libraries": [
+        "boto3"
+      ],
+      "settings": [
+        {
+          "name": "bucket",
+          "kind": "text",
+          "about": "The bucket.",
+          "needed": true,
+          "variables": [
+            "R2_BUCKET"
+          ]
+        },
+        {
+          "name": "account_id",
+          "kind": "text",
+          "about": "The ID of your account.",
+          "needed": true,
+          "variables": [
+            "R2_ACCOUNT_ID"
+          ]
+        },
+        {
+          "name": "access_key_id",
+          "kind": "text",
+          "about": "The ID of the key.",
+          "needed": true,
+          "variables": [
+            "R2_ACCESS_KEY_ID"
+          ]
+        },
+        {
+          "name": "secret_access_key",
+          "kind": "text",
+          "about": "The key.",
+          "needed": true,
+          "variables": [
+            "R2_SECRET_ACCESS_KEY"
+          ],
+          "secret": true
+        },
+        {
+          "name": "prefix",
+          "kind": "text",
+          "about": "What the name of each file begins with.",
+          "needed": false,
+          "default": "runs/"
+        },
+        {
+          "name": "endpoint_url",
+          "kind": "text",
+          "about": "The address of R2.",
+          "needed": false,
+          "default_about": "`https://<account_id>.r2.cloudflarestorage.com`",
+          "secret": true,
+          "example": "https://<account_id>.eu.r2.cloudflarestorage.com"
+        },
+        {
+          "name": "update_per_effect",
+          "kind": "bool",
+          "about": "Writes the state again after every step, so that you can watch a run.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": {
+        "kind": "r2",
+        "bucket": "runs",
+        "account_id": "runs",
+        "access_key_id": "runs",
+        "secret_access_key": {
+          "secret": "r2_secret_access_key"
+        }
+      }
+    },
+    "kafka": {
+      "group": "Messages",
+      "about": "Sends a message to a Kafka topic for everything that happens in a run.",
+      "module": "circuitry.runtime_plugins.kafka",
+      "extra": "kafka",
+      "libraries": [
+        "confluent-kafka"
+      ],
+      "settings": [
+        {
+          "name": "brokers",
+          "kind": "text",
+          "about": "The servers, with commas between them: `one:9092,two:9092`.",
+          "needed": true,
+          "variables": [
+            "KAFKA_BROKERS",
+            "KAFKA_BOOTSTRAP_SERVERS"
+          ]
+        },
+        {
+          "name": "topic",
+          "kind": "text",
+          "about": "Where the messages go.",
+          "needed": false,
+          "default": "circuitry-runs"
+        },
+        {
+          "name": "publish_per_effect",
+          "kind": "bool",
+          "about": "Sends a message for every step and every report.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "client_id",
+          "kind": "text",
+          "about": "What it calls itself.",
+          "needed": false
+        },
+        {
+          "name": "producer_config",
+          "kind": "mapping",
+          "about": "Other settings of the library, by its own names, such as `sasl.password`.",
+          "needed": false,
+          "secret": true
+        }
+      ],
+      "example": {
+        "kind": "kafka",
+        "brokers": "localhost:9092"
+      }
+    },
+    "rabbitmq": {
+      "group": "Messages",
+      "about": "Sends a message to RabbitMQ for everything that happens in a run.",
+      "module": "circuitry.runtime_plugins.rabbitmq",
+      "extra": "rabbitmq",
+      "libraries": [
+        "pika"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server, with the login.",
+          "needed": false,
+          "default": "amqp://guest:guest@localhost:5672/",
+          "variables": [
+            "RABBITMQ_URL"
+          ],
+          "secret": true,
+          "example": "amqp://user:password@host:5672/"
+        },
+        {
+          "name": "topic",
+          "kind": "text",
+          "about": "The queue, or the routing key where there is an `exchange`.",
+          "needed": false,
+          "default": "circuitry-runs"
+        },
+        {
+          "name": "publish_per_effect",
+          "kind": "bool",
+          "about": "Sends a message for every step and every report.",
+          "needed": false,
+          "default": true
+        },
+        {
+          "name": "exchange",
+          "kind": "text",
+          "about": "The exchange.",
+          "needed": false,
+          "default_about": "RabbitMQ's own, which sends to the queue `topic`"
+        },
+        {
+          "name": "exchange_type",
+          "kind": "text",
+          "about": "What kind of exchange it is.",
+          "needed": false,
+          "default": "direct"
+        },
+        {
+          "name": "durable",
+          "kind": "bool",
+          "about": "The queue, or the exchange, is there after a restart.",
+          "needed": false,
+          "default": false
+        }
+      ],
+      "example": "rabbitmq"
+    },
+    "nats": {
+      "group": "Messages",
+      "about": "Sends a message to NATS for everything that happens in a run.",
+      "module": "circuitry.runtime_plugins.nats",
+      "extra": "nats",
+      "libraries": [
+        "nats-py"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server, with the login.",
+          "needed": false,
+          "default": "nats://localhost:4222",
+          "variables": [
+            "NATS_URL"
+          ],
+          "secret": true,
+          "example": "nats://user:password@host:4222"
+        },
+        {
+          "name": "topic",
+          "kind": "text",
+          "about": "Where the messages go.",
+          "needed": false,
+          "default": "circuitry-runs"
+        },
+        {
+          "name": "publish_per_effect",
+          "kind": "bool",
+          "about": "Sends a message for every step and every report.",
+          "needed": false,
+          "default": true
+        }
+      ],
+      "example": "nats"
+    },
+    "opentelemetry": {
+      "group": "Logs, traces and numbers",
+      "about": "Sends a trace of each run, with a span for each step, to an OpenTelemetry collector.",
+      "module": "circuitry.runtime_plugins.opentelemetry",
+      "extra": "opentelemetry",
+      "libraries": [
+        "opentelemetry-api",
+        "opentelemetry-sdk",
+        "opentelemetry-exporter-otlp-proto-http"
+      ],
+      "setup": "The other variables of OpenTelemetry (`OTEL_...`) count, too.",
+      "settings": [
+        {
+          "name": "endpoint",
+          "kind": "text",
+          "about": "The address of the collector, without `/v1/traces`.",
+          "needed": false,
+          "default_about": "the spans are printed on the screen",
+          "variables": [
+            "OTEL_EXPORTER_OTLP_ENDPOINT"
+          ],
+          "secret": true,
+          "example": "http://localhost:4318"
+        },
+        {
+          "name": "service_name",
+          "kind": "text",
+          "about": "What the traces call Circuitry.",
+          "needed": false,
+          "default": "circuitry",
+          "variables": [
+            "OTEL_SERVICE_NAME"
+          ]
+        }
+      ],
+      "example": "opentelemetry"
+    },
+    "honeycomb": {
+      "group": "Logs, traces and numbers",
+      "about": "Sends a trace of each run to Honeycomb.",
+      "module": "circuitry.runtime_plugins.honeycomb",
+      "extra": "honeycomb",
+      "libraries": [
+        "opentelemetry-api",
+        "opentelemetry-sdk",
+        "opentelemetry-exporter-otlp-proto-http"
+      ],
+      "settings": [
+        {
+          "name": "api_key",
+          "kind": "text",
+          "about": "The key.",
+          "needed": true,
+          "variables": [
+            "HONEYCOMB_API_KEY"
+          ],
+          "secret": true
+        },
+        {
+          "name": "dataset",
+          "kind": "text",
+          "about": "The dataset.",
+          "needed": false,
+          "default": "circuitry",
+          "variables": [
+            "HONEYCOMB_DATASET"
+          ]
+        },
+        {
+          "name": "api_host",
+          "kind": "text",
+          "about": "The address of Honeycomb, such as the one for Europe.",
+          "needed": false,
+          "default": "https://api.honeycomb.io",
+          "variables": [
+            "HONEYCOMB_API_HOST"
+          ],
+          "secret": true,
+          "example": "https://api.eu1.honeycomb.io"
+        }
+      ],
+      "example": {
+        "kind": "honeycomb",
+        "api_key": {
+          "secret": "honeycomb_api_key"
+        }
+      }
+    },
+    "sentry": {
+      "group": "Logs, traces and numbers",
+      "about": "Tells Sentry when a run fails, with the steps that came before.",
+      "module": "circuitry.runtime_plugins.sentry",
+      "extra": "sentry",
+      "libraries": [
+        "sentry-sdk"
+      ],
+      "only_once": "Sentry's library has one address for the whole program",
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address that Sentry shows for your project (its DSN).",
+          "needed": true,
+          "variables": [
+            "SENTRY_DSN"
+          ],
+          "secret": true,
+          "example": "https://key@o0.ingest.sentry.io/0",
+          "old_names": [
+            "dsn"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "sentry",
+        "url": "https://key@o0.ingest.sentry.io/0"
+      }
+    },
+    "datadog": {
+      "group": "Logs, traces and numbers",
+      "about": "Counts runs, steps and tokens in Datadog, through the agent on the same computer.",
+      "module": "circuitry.runtime_plugins.datadog",
+      "extra": "datadog",
+      "libraries": [
+        "datadog"
+      ],
+      "only_once": "Datadog's library has one key for the whole program",
+      "settings": [
+        {
+          "name": "api_key",
+          "kind": "text",
+          "about": "The key.",
+          "needed": true,
+          "variables": [
+            "DD_API_KEY"
+          ],
+          "secret": true
+        },
+        {
+          "name": "app_key",
+          "kind": "text",
+          "about": "The key of the application.",
+          "needed": false,
+          "variables": [
+            "DD_APP_KEY"
+          ],
+          "secret": true
+        }
+      ],
+      "example": {
+        "kind": "datadog",
+        "api_key": {
+          "secret": "datadog_api_key"
+        }
+      }
+    },
+    "prometheus": {
+      "group": "Logs, traces and numbers",
+      "about": "Counts runs, steps and tokens for Prometheus.",
+      "module": "circuitry.runtime_plugins.prometheus",
+      "extra": "prometheus",
+      "libraries": [
+        "prometheus-client"
+      ],
+      "settings": [
+        {
+          "name": "pushgateway",
+          "kind": "text",
+          "about": "The Pushgateway that gets the numbers at the end of a run.",
+          "needed": false,
+          "default_about": "they stay in the program, for one that embeds Circuitry",
+          "variables": [
+            "PROMETHEUS_PUSHGATEWAY"
+          ],
+          "secret": true,
+          "example": "http://host:9091"
+        },
+        {
+          "name": "job",
+          "kind": "text",
+          "about": "What the numbers are sent as.",
+          "needed": false,
+          "default": "circuitry",
+          "variables": [
+            "PROMETHEUS_JOB"
+          ]
+        }
+      ],
+      "example": "prometheus"
+    },
+    "cloudwatch": {
+      "group": "Logs, traces and numbers",
+      "about": "Writes a line to CloudWatch Logs for everything that happens in a run.",
+      "module": "circuitry.runtime_plugins.cloudwatch",
+      "extra": "cloudwatch",
+      "libraries": [
+        "boto3"
+      ],
+      "setup": "The log group has to be there. It logs in as AWS's own tools do.",
+      "settings": [
+        {
+          "name": "log_group",
+          "kind": "text",
+          "about": "The log group.",
+          "needed": true,
+          "variables": [
+            "CLOUDWATCH_LOG_GROUP"
+          ]
+        },
+        {
+          "name": "log_stream",
+          "kind": "text",
+          "about": "The log stream.",
+          "needed": false,
+          "default_about": "one for each run, `circuitry-<run id>`"
+        },
+        {
+          "name": "region",
+          "kind": "text",
+          "about": "The region of AWS.",
+          "needed": false,
+          "default_about": "the one of your login",
+          "variables": [
+            "CLOUDWATCH_REGION"
+          ]
+        }
+      ],
+      "example": {
+        "kind": "cloudwatch",
+        "log_group": "runs"
+      }
+    },
+    "loki": {
+      "group": "Logs, traces and numbers",
+      "about": "Writes a line to Grafana Loki for everything that happens in a run.",
+      "module": "circuitry.runtime_plugins.loki",
+      "extra": "loki",
+      "libraries": [
+        "requests"
+      ],
+      "settings": [
+        {
+          "name": "url",
+          "kind": "text",
+          "about": "The address of the server.",
+          "needed": true,
+          "variables": [
+            "LOKI_URL"
+          ],
+          "secret": true,
+          "example": "http://host:3100"
+        },
+        {
+          "name": "user",
+          "kind": "text",
+          "about": "Who logs in.",
+          "needed": false,
+          "variables": [
+            "LOKI_USER"
+          ]
+        },
+        {
+          "name": "password",
+          "kind": "text",
+          "about": "The password.",
+          "needed": false,
+          "variables": [
+            "LOKI_PASSWORD"
+          ],
+          "secret": true
+        },
+        {
+          "name": "labels",
+          "kind": "mapping",
+          "about": "More labels for each line.",
+          "needed": false
+        }
+      ],
+      "example": {
+        "kind": "loki",
+        "url": "http://host:3100"
+      }
+    }
+  }
+}

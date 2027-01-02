@@ -197,7 +197,7 @@ pub fn dump_ir(
 
 use electricity_bytecode::{
     EffectPath, default_adapter_called_directly, first_unsupported, format_config_refusal,
-    format_permanent_adapter_refusal, format_refusal, runtime_plugins_reason,
+    format_permanent_adapter_refusal, format_refusal, recorders_reason, runtime_plugins_reason,
 };
 use electricity_config::CircuitryConfig;
 use electricity_config::run_limits::LimitKind;
@@ -1920,7 +1920,7 @@ pub async fn run_orchestration_with_config(
     }
 
     // After step 9's own validation: a document/config that actually
-    // *configures* persistence or runtime plugins is refused with the
+    // *configures* persistence or recorders is refused with the
     // preview marker, exactly like any other unsupported content --
     // `validate_persistence`/`validate_persistence_block` (already run
     // inside `pre_input_checks`) only ever rejects a malformed block,
@@ -1943,8 +1943,12 @@ pub async fn run_orchestration_with_config(
             began: false,
         };
     }
-    if !effective.plugins.is_empty() {
-        let reason = runtime_plugins_reason(&effective.plugins);
+    let recorders = electricity_config::recorder_kinds(effective.runtime.as_ref());
+    if !effective.plugins.is_empty() || recorders.is_some() {
+        let reason = match &recorders {
+            Some(kinds) => recorders_reason(kinds),
+            None => runtime_plugins_reason(&effective.plugins),
+        };
         return RunResult {
             ok: false,
             out_path: None,

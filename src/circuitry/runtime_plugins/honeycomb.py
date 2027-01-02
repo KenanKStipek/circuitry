@@ -2,7 +2,7 @@
 exporter for an OpenTelemetry tracer.
 
 Honeycomb accepts OTLP traces directly; this plugin sets the OTLP
-endpoint and the ``x-honeycomb-team`` header from environment, then
+endpoint and the ``x-honeycomb-team`` header, then
 delegates to OpenTelemetry's tracer for span creation. The implementation
 is intentionally close to ``opentelemetry`` plugin's so both end up
 emitting the same span schema.
@@ -10,15 +10,7 @@ emitting the same span schema.
 Optional deps: ``opentelemetry-api``, ``opentelemetry-sdk``,
 ``opentelemetry-exporter-otlp-proto-http``. Their extra is ``honeycomb``.
 
-Required:
-  - ``HONEYCOMB_API_KEY`` (or ``runtime_plugins.honeycomb.api_key``).
-
-Optional:
-  - ``HONEYCOMB_DATASET`` / ``runtime_plugins.honeycomb.dataset``
-    (default ``"circuitry"``) — sets the ``service.name`` resource
-    attribute.
-  - ``HONEYCOMB_API_HOST`` / ``runtime_plugins.honeycomb.api_host``
-    (default ``"https://api.honeycomb.io"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
@@ -26,18 +18,19 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
-import os
 import threading
 from typing import Any
 
 from ..preflight import CheckResult
 from ..python_libraries import how_to_add, libraries_of
+from ..recorders.settings import Recorder, address_in
 
 logger = logging.getLogger(__name__)
 
 
-class HoneycombPlugin:
+class HoneycombPlugin(Recorder):
     name: str = "honeycomb"
+    kind = "honeycomb"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -59,7 +52,7 @@ class HoneycombPlugin:
             api = sdk = otlp = False
         if not (api and sdk and otlp):
             missing.append("library:opentelemetry-exporter-otlp-proto-http")
-        if not os.environ.get("HONEYCOMB_API_KEY"):
+        if not self.has_setting("api_key"):
             missing.append("env:HONEYCOMB_API_KEY")
         return (not missing, missing)
 
@@ -82,39 +75,23 @@ class HoneycombPlugin:
                 )
             except ImportError:
                 logger.warning(
-                    "honeycomb: opentelemetry deps missing; plugin is a no-op. %s",
+                    "honeycomb: opentelemetry deps missing; it writes nothing down. %s",
                     how_to_add(*libraries_of("honeycomb")),
                 )
                 return
 
-            cfg = (
-                (context.runtime_config or {})
-                .get("runtime_plugins", {})
-                .get("honeycomb", {})
-            )
-            api_key = (
-                os.environ.get("HONEYCOMB_API_KEY") or cfg.get("api_key")
-            )
-            if not api_key:
-                logger.info("honeycomb: no API key; plugin is a no-op.")
+            settings = self.settings(context.runtime_config)
+            if not settings["api_key"]:
+                logger.info("honeycomb: no API key; it writes nothing down.")
                 return
-            dataset = (
-                os.environ.get("HONEYCOMB_DATASET")
-                or cfg.get("dataset")
-                or "circuitry"
-            )
-            api_host = (
-                os.environ.get("HONEYCOMB_API_HOST")
-                or cfg.get("api_host")
-                or "https://api.honeycomb.io"
-            )
+            address_in(self.kind, "api_host", settings["api_host"])
 
             exporter = OTLPSpanExporter(
-                endpoint=f"{api_host}/v1/traces",
-                headers={"x-honeycomb-team": api_key},
+                endpoint=f"{settings['api_host'].rstrip('/')}/v1/traces",
+                headers={"x-honeycomb-team": settings["api_key"]},
             )
             self._provider = TracerProvider(
-                resource=Resource.create({"service.name": dataset})
+                resource=Resource.create({"service.name": settings["dataset"]})
             )
             self._provider.add_span_processor(BatchSpanProcessor(exporter))
             self._tracer = trace.get_tracer(

@@ -25,6 +25,7 @@ below render the schema with the appropriate substitutions.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,15 @@ class SqlDialect:
         pre_ddl: optional statements run before the table DDL — e.g.
             DuckDB needs ``CREATE SEQUENCE`` before the auto-increment
             column references it via ``DEFAULT nextval(...)``.
+        key_type: column type for ``run_id``, which has to be one that a key
+            can have.
+        text_type: column type for every other text.
+        creates: how the statement for a table begins that does nothing if the
+            table is there.
+        inline_indexes: the indexes as a part of the table, for a store that has
+            no ``CREATE INDEX IF NOT EXISTS``.
+        has_zones: whether a timestamp can be a text with its offset
+            (``...+00:00``). Otherwise the driver gets a ``datetime`` in UTC.
     """
 
     autoincrement: str
@@ -50,6 +60,18 @@ class SqlDialect:
     timestamp_type: str
     placeholder: str
     pre_ddl: tuple[str, ...] = ()
+    key_type: str = "TEXT"
+    text_type: str = "TEXT"
+    creates: str = "CREATE TABLE IF NOT EXISTS {table}"
+    inline_indexes: tuple[str, ...] = ()
+    has_zones: bool = True
+
+    def timestamp(self, iso: str) -> str | datetime:
+        """*iso* as the driver takes it."""
+        if self.has_zones:
+            return iso
+        read = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        return read.astimezone(timezone.utc).replace(tzinfo=None) if read.tzinfo else read
 
 
 SQLITE = SqlDialect(
@@ -75,8 +97,15 @@ COCKROACHDB = POSTGRES
 MYSQL = SqlDialect(
     autoincrement="BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY",
     json_type="JSON",
-    timestamp_type="TIMESTAMP NULL",
+    timestamp_type="DATETIME(6)",
     placeholder="%s",
+    key_type="VARCHAR(255)",
+    text_type="MEDIUMTEXT",
+    inline_indexes=(
+        "INDEX idx_effect_results_run (run_id)",
+        "INDEX idx_effect_results_path (state_path(191))",
+    ),
+    has_zones=False,
 )
 
 
@@ -107,6 +136,12 @@ MSSQL = SqlDialect(
     json_type="NVARCHAR(MAX)",
     timestamp_type="DATETIME2",
     placeholder="?",
+    key_type="NVARCHAR(255)",
+    text_type="NVARCHAR(MAX)",
+    creates="IF OBJECT_ID(N'{table}', N'U') IS NULL CREATE TABLE {table}",
+    # (A text as long as a path can be has no index there.)
+    inline_indexes=("INDEX idx_effect_results_run (run_id)",),
+    has_zones=False,
 )
 
 
@@ -125,27 +160,28 @@ CLICKHOUSE = SqlDialect(
 
 def runs_ddl(dialect: SqlDialect) -> str:
     return (
-        "CREATE TABLE IF NOT EXISTS runs (\n"
-        "  run_id TEXT PRIMARY KEY,\n"
-        "  orchestration_path TEXT NOT NULL,\n"
-        "  status TEXT NOT NULL,\n"
+        f"{dialect.creates.format(table='runs')} (\n"
+        f"  run_id {dialect.key_type} PRIMARY KEY,\n"
+        f"  orchestration_path {dialect.text_type} NOT NULL,\n"
+        f"  status {dialect.text_type} NOT NULL,\n"
         f"  started_at {dialect.timestamp_type} NOT NULL,\n"
         f"  ended_at {dialect.timestamp_type},\n"
-        "  error TEXT,\n"
+        f"  error {dialect.text_type},\n"
         f"  inputs {dialect.json_type}\n"
         ")"
     )
 
 
 def effect_results_ddl(dialect: SqlDialect) -> str:
+    indexes = "".join(f",\n  {index}" for index in dialect.inline_indexes)
     return (
-        "CREATE TABLE IF NOT EXISTS effect_results (\n"
+        f"{dialect.creates.format(table='effect_results')} (\n"
         f"  id {dialect.autoincrement},\n"
-        "  run_id TEXT NOT NULL REFERENCES runs(run_id),\n"
-        "  state_path TEXT NOT NULL,\n"
-        "  effect_name TEXT NOT NULL,\n"
-        "  effect_type TEXT NOT NULL,\n"
-        "  parent_path TEXT,\n"
+        f"  run_id {dialect.key_type} NOT NULL REFERENCES runs(run_id),\n"
+        f"  state_path {dialect.text_type} NOT NULL,\n"
+        f"  effect_name {dialect.text_type} NOT NULL,\n"
+        f"  effect_type {dialect.text_type} NOT NULL,\n"
+        f"  parent_path {dialect.text_type},\n"
         "  iteration_index INTEGER,\n"
         f"  value {dialect.json_type},\n"
         f"  raw {dialect.json_type},\n"
@@ -153,12 +189,13 @@ def effect_results_ddl(dialect: SqlDialect) -> str:
         "  tokens_received INTEGER,\n"
         f"  started_at {dialect.timestamp_type} NOT NULL,\n"
         f"  ended_at {dialect.timestamp_type} NOT NULL,\n"
-        "  status TEXT NOT NULL,\n"
-        "  error TEXT\n"
+        f"  status {dialect.text_type} NOT NULL,\n"
+        f"  error {dialect.text_type}{indexes}\n"
         ")"
     )
 
 
+#: For a store whose table hasn't them in it: :attr:`SqlDialect.inline_indexes`.
 INDEX_DDL = (
     (
         "CREATE INDEX IF NOT EXISTS idx_effect_results_run "

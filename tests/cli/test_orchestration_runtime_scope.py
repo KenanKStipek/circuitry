@@ -251,7 +251,9 @@ def test_trusted_config_loads_unlisted_document_plugin(
     )
 
     assert result.state["runtime"]["plugins"]["loaded"] == [name]
-    assert result.warnings == [f"Applied host settings from orch.yml: plugins: {name}"]
+    notice, old_form = result.warnings
+    assert notice == f"Applied host settings from orch.yml: plugins: {name}"
+    assert f'{{"record_to": [{{"module": "{name}"}}]}}' in old_form
 
 
 @dataclass

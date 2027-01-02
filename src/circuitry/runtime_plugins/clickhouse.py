@@ -18,13 +18,7 @@ Schema notes:
     portability — ClickHouse 24.x has a native JSON type, but the
     String approach works on every version with no settings.
 
-Configuration:
-  * Env var ``CLICKHOUSE_URL`` — connection URL
-    (e.g. ``http://default:password@host:8123/database``).
-  * Or ``CLICKHOUSE_HOST`` + ``CLICKHOUSE_USER`` + ``CLICKHOUSE_PASSWORD``
-    + ``CLICKHOUSE_DATABASE`` + ``CLICKHOUSE_PORT``.
-  * Or ``runtime.runtime_plugins.clickhouse.{url,host,...}`` in
-    config.json.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
@@ -32,20 +26,19 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
-import os
 import threading
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlparse
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder, address_in
 from ._sql_persistence import (
-    coerce_bool,
     extract_inputs,
     infer_effect_type,
-    resolve_environment,
+    stores_raw,
 )
-from ._sql_schema import default_store_raw, parse_effect_path
+from ._sql_schema import parse_effect_path
 
 logger = logging.getLogger(__name__)
 
@@ -88,48 +81,28 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _resolve_client_kwargs(runtime_config: dict[str, Any]) -> dict[str, Any]:
-    cfg_section = (
-        (runtime_config or {}).get("runtime_plugins", {}).get("clickhouse", {})
-    )
-    url = os.environ.get("CLICKHOUSE_URL") or cfg_section.get("url")
-    if url:
-        parsed = urlparse(url)
-        kwargs: dict[str, Any] = {}
-        if parsed.hostname:
-            kwargs["host"] = parsed.hostname
-        if parsed.port:
-            kwargs["port"] = parsed.port
-        if parsed.username:
-            kwargs["username"] = parsed.username
-        if parsed.password:
-            kwargs["password"] = parsed.password
-        if parsed.path and parsed.path != "/":
-            kwargs["database"] = parsed.path.lstrip("/")
-        if parsed.scheme.startswith("https"):
-            kwargs["secure"] = True
-        return kwargs
-
-    kwargs = {}
-    for env_key, kw in (
-        ("CLICKHOUSE_HOST", "host"),
-        ("CLICKHOUSE_USER", "username"),
-        ("CLICKHOUSE_PASSWORD", "password"),
-        ("CLICKHOUSE_DATABASE", "database"),
-        ("CLICKHOUSE_PORT", "port"),
-    ):
-        if os.environ.get(env_key):
-            kwargs[kw] = os.environ[env_key]
-    for k in ("host", "username", "password", "database", "port"):
-        if cfg_section.get(k) is not None and k not in kwargs:
-            kwargs[k] = cfg_section[k]
-    if "port" in kwargs:
-        kwargs["port"] = int(kwargs["port"])
-    return kwargs
+def _connection_of(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """What the driver calls the address, or the settings that say it in parts."""
+    if settings["url"]:
+        read = address_in("clickhouse", "url", settings["url"])
+        assert read is not None  # ClickHouse has no addresses in pairs.
+        found = {
+            "host": read.host,
+            "port": read.port,
+            "username": read.user,
+            "password": read.password,
+            "database": read.path,
+            "secure": read.scheme == "https",
+        }
+    else:
+        found = {name: settings[name] for name in ("host", "password", "database", "port")}
+        found["username"] = settings["user"]
+    return {name: value for name, value in found.items() if value}
 
 
-class ClickhousePlugin:
+class ClickhousePlugin(Recorder):
     name: str = "clickhouse"
+    kind = "clickhouse"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -140,12 +113,10 @@ class ClickhousePlugin:
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         with self._lock:
-            self._client = self._open_client(context.runtime_config or {})
+            settings = self.settings(context.runtime_config)
+            self._client = self._open_client(settings)
             self._ensure_schema()
-            self._store_raw = self._resolve_store_raw(
-                context.runtime_config or {},
-                config_environment=getattr(context, "environment", None),
-            )
+            self._store_raw = stores_raw(settings, context)
             self._run_id = context.run_id
             self._effect_id_counter = 0
             self._client.insert(
@@ -225,8 +196,8 @@ class ClickhousePlugin:
                 )
             except Exception as exc:
                 logger.warning(
-                    "clickhouse plugin failed to record effect %r: %s",
-                    effect_path, exc, exc_info=True,
+                    "%s failed to write down step %r: %s",
+                    self.name, effect_path, self.without_secrets(str(exc)),
                 )
                 raise
 
@@ -250,33 +221,20 @@ class ClickhousePlugin:
 
     # ------------------------------------------------------------------
 
-    def _open_client(self, runtime_config: dict[str, Any]) -> Any:
+    def _open_client(self, settings: Mapping[str, Any]) -> Any:
         import clickhouse_connect  # type: ignore[import-not-found]
 
-        kwargs = _resolve_client_kwargs(runtime_config)
+        kwargs = _connection_of(settings)
         if not kwargs:
             raise RuntimeError(
-                "clickhouse: connection params not set. Set CLICKHOUSE_URL "
-                "or CLICKHOUSE_HOST + auth env vars."
+                "clickhouse: it needs `url`, or `host`, or the variables CLICKHOUSE_URL "
+                "or CLICKHOUSE_HOST."
             )
         return clickhouse_connect.get_client(**kwargs)
 
     def _ensure_schema(self) -> None:
         self._client.command(_RUNS_DDL)
         self._client.command(_EFFECT_RESULTS_DDL)
-
-    def _resolve_store_raw(
-        self, runtime_config: dict[str, Any], *, config_environment: str | None = None
-    ) -> bool:
-        env = resolve_environment(config_environment)
-        env_raw = os.environ.get("CIRCUITRY_CLICKHOUSE_STORE_RAW")
-        cfg_section = (
-            (runtime_config or {}).get("runtime_plugins", {}).get("clickhouse", {})
-        )
-        return coerce_bool(
-            env_raw,
-            coerce_bool(cfg_section.get("store_raw"), default_store_raw(env)),
-        )
 
     def _finalize_run(
         self, *, run_id: str, status: str, error: str | None

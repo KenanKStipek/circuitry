@@ -691,6 +691,13 @@ fn what_only_the_config_of_a_run_has_is_told_before_it() {
         told(&json!({"plugins": ["a.b"]}), QUICK),
         [of_config("plugins")]
     );
+    let records = json!({"runtime": {"record_to": ["jsonl"]}});
+    assert_eq!(told(&records, QUICK), [of_config("runtime.record_to")]);
+    let none = format!("runtime: {{record_to: []}}\n{QUICK}");
+    assert_eq!(told(&records, &none), []);
+    let own = format!("runtime: {{record_to: [{{kind: sqlite}}]}}\n{QUICK}");
+    let of_document = only_in_cof(UnsupportedKind::Field, "runtime.record_to", &[]);
+    assert_eq!(told(&json!({}), &own), [of_document]);
     // Those are only allowed.
     assert_eq!(told(&json!({"enabled_plugins": ["a.b"]}), QUICK), []);
 
@@ -1655,7 +1662,12 @@ fn a_run_goes_on_without_the_studio_and_the_next_one_can_stop_it() {
     page.runs.stop(&id).unwrap();
     page.runs.stop(&id).unwrap();
     page.wait("end", |page| page.status() == Some(RunStatus::Stopped));
-    assert!(page.runs.stop(&id).is_err());
+    // Its files say so first. The program is there for a moment longer, and can still be told.
+    let started = Instant::now();
+    while page.runs.stop(&id).is_ok() {
+        assert!(started.elapsed() < PATIENCE, "its program never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

@@ -48,7 +48,7 @@ Warning HostSetting [] - Applied host settings from unsupported.yml: runtime.ada
 Warning InvalidValue [effects[1].body[2].provider_fallbacks[1]] 18:91-18:100 effects[1].body[2].provider_fallbacks[1]: there is no adapter 'litellm/x' — did you mean 'litellm'?
   fix 18:91-18:100 "litellm"
 unsupported Adapter "litellm" [adapter] 1:10-1:17 electricity <version> is a preview and can't run this orchestration: adapter 'litellm' has no electricity builder and is refused permanently; use `cof run` instead
-unsupported Field "plugins" [plugins] 2:1-2:8 electricity <version> is a preview and can't run this orchestration: runtime plugins (my_plugin) is not supported until a later milestone; use `cof run` instead
+unsupported Field "plugins" [plugins] 2:1-2:8 electricity <version> is a preview and can't run this orchestration: plugins (my_plugin) is not supported until a later milestone; use `cof run` instead
 unsupported Field "runtime.persistence" [runtime.persistence] 6:3-6:14 electricity <version> is a preview and can't run this orchestration: runtime.persistence is not supported until a later milestone; use `cof run` instead
 unsupported Tool "web_search" [effects[0].provider] 10:15-10:29 electricity <version> is a preview and can't run this orchestration: prime.search is a tool effect with provider "web_search"; use `cof run` instead
 unsupported Tool "web_fetch" [effects[1].body[0].provider] 16:44-16:53 electricity <version> is a preview and can't run this orchestration: prime.every.<pass of loop #0>.page is a tool effect with provider "web_fetch"; use `cof run` instead

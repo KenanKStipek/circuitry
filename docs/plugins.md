@@ -1,19 +1,49 @@
-# Plugin Extension Guide
+# A recorder of your own
 
-Circuitry exposes stable runtime plugin hooks for adding sidecar capabilities without patching core execution logic.
+Circuitry tells a recorder what a run does, and the recorder writes it down. [Recorders](recorders.md) has those that come with it. This page is for the case that none of them goes where you want: you write a class in Python, and name its module in your config. That is the only thing that is still called a plugin here.
 
-## Contract Version
+## A short one
 
-- Current plugin contract version: `1`
-- Reported in run state at `runtime.plugins.contract_version`
+Save this as `my_recorder.py`:
+
+```python
+class Recorder:
+    name = "my-recorder"
+
+    def on_run_start(self, *, state, context):
+        settings = context.runtime_config["runtime_plugins"]["my-recorder"]
+        self.file = open(settings["to"], "a")
+        print("started", context.orchestration_path, file=self.file)
+
+    def on_run_success(self, *, state, context):
+        print("done", file=self.file)
+        self.file.close()
+
+    def on_run_failure(self, *, state, context, error):
+        print("failed:", error, file=self.file)
+        self.file.close()
+```
+
+Name it in your config, with its settings beside it:
+
+```json
+{"runtime": {"record_to": [{"module": "my_recorder:Recorder", "to": "runs.txt"}]}}
+```
+
+Python has to find the module: for a try, `PYTHONPATH=. cof run learn/hello --config config.json`.
+
+## The version
+
+- The version of these hooks: `1`
+- Reported in the state of a run at `runtime.plugins.contract_version`
 
 ## Hook Interface
 
-A plugin must implement all hooks:
+A recorder has to have these three hooks:
 
 ```python
-class MyPlugin:
-    name = "my-plugin"
+class MyRecorder:
+    name = "my-recorder"
 
     def on_run_start(self, *, state, context):
         ...
@@ -30,11 +60,9 @@ Context fields:
 - `orchestration_path`
 - `dry_run`
 - `validate_only`
-- `runtime_config`
-- `environment` — `CircuitryConfig.environment` (`"dev"`/`"prod"`/`"test"`); the
-  config-level half of the SQL/`surrealdb`/`clickhouse` persistence plugins'
-  `store_raw` cascade (env vars still win — see
-  [Runtime Plugin Catalog](runtime-plugins.md))
+- `runtime_config`: the `runtime` of the run. What stands beside `module` is in it under
+  `runtime_plugins.<name>`, as you wrote it; each `{"secret": ...}` has its value there.
+- `environment`: `"dev"`, `"prod"` or `"test"`, from the config
 - `label` — the run's label (`--label`, else the document's rendered `name:`),
   or `None`
 
@@ -42,12 +70,12 @@ A run that fails before its first step, for a missing input or profile, for
 example, calls `on_run_start` and then `on_run_failure` with the `error`. `state`
 is what there is by then: no effect has a node in it, and `runtime` can lack
 what the run didn't get to. When the run fails before its settings are known,
-the plugins of the config are called, not those that the document names.
+the recorders of the config are called, not those that the document names.
 
 ## Per-effect hooks (optional)
 
 Two further hooks bracket every effect. Both are optional and dispatched
-behind the same guard: a plugin may implement either, both, or neither, and
+behind the same guard: a recorder may have either, both, or neither, and
 one written before these hooks existed keeps working untouched.
 
 ```python
@@ -79,8 +107,8 @@ or a parallel `dynamic` fires its pair at its full path
 (`prime.diagnoses.iter_3.diagnose`) as it starts and lands, not when the
 whole container finishes. Those calls come from the worker thread running the
 iteration or branch, so pairs from sibling branches interleave and a hook can
-be entered from several threads at once: a plugin that keeps state across
-calls guards it with a lock, as every bundled runtime plugin does.
+be entered from several threads at once: a recorder that keeps state across
+calls guards it with a lock, as every recorder of Circuitry does.
 
 `state` in these calls has a copy of each container around the effect, with its `meta`,
 because the other branches go on writing there. So a hook can go through all of it. Treat it
@@ -91,13 +119,13 @@ A `use` effect fires its own pair and its child orchestration's effects fire
 theirs inside it, at paths namespaced under the use node: a child effect
 `greet` inside `use: sub` reports as `prime.sub.greet`, and a `use` nested in
 a `use` composes the same way (`prime.outer.inner.leaf`). The child's *state*
-stays isolated — what a plugin receives is the child's own effect node, and
+stays isolated — what a recorder receives is the child's own effect node, and
 what lands in parent state is still whatever the `outputs:` mapping declares.
 
-Embedded callers get the same two events without writing a plugin, via
+Embedded callers get the same two events without writing a recorder, via
 `RunRequest.effect_start_observer` and `RunRequest.effect_observer` — both
 `(effect_path, effect_node)` callables, composed with (not in place of) any
-configured plugins.
+configured recorders.
 
 ## Report hook (optional)
 
@@ -110,19 +138,18 @@ so a report never counts as work:
         ...
 ```
 
-Same optionality guard as `on_effect_start`/`on_effect_complete`: a plugin
-missing this method is skipped silently, and a plugin written before this
+Same optionality guard as `on_effect_start`/`on_effect_complete`: a recorder
+missing this method is skipped silently, and a recorder written before this
 hook existed keeps working untouched. `report` is a dict with the same
 fields as the `--events` report line minus its envelope (`v`/`seq`/`ev`):
 `ts` (ISO 8601 UTC, millisecond precision), `path`, `level`, `message`, then
 either `data` or `data_truncated` (the compact JSON's byte count, past
-16 KiB — see [Runtime Plugin Catalog](runtime-plugins.md)'s own note on the
-built-ins that forward it). A failure here is logged and isolated exactly
+16 KiB; [what the recorders of Circuitry do with it](recorders.md#what-becomes-of-a-report)). A failure here is logged and isolated exactly
 like every other hook; a report must never fail a run.
 
 ```python
-class MyPlugin:
-    name = "my-plugin"
+class MyRecorder:
+    name = "my-recorder"
 
     def on_run_start(self, *, state, context):
         ...
@@ -137,36 +164,31 @@ class MyPlugin:
         print(f"[{report['level']}] {report['path']}: {report['message']}")
 ```
 
-Embedded callers get the same event without writing a plugin, via
+Embedded callers get the same event without writing a recorder, via
 `RunRequest.report_observer` — the same `(path, level, message, data)`
 callable `Store.fire_report` takes, composed with (not in place of) any
-configured plugins and with `--events`' own report line.
+configured recorders and with `--events`' own report line.
 
-## Registration
+## How to name it
 
-Configure plugin identifiers in `config.json`. An orchestration's own `plugins:` list only loads identifiers that config already lists in `plugins` or `enabled_plugins` (others are skipped with a warning), unless the document is trusted — a file you run by path, or any document once the host sets `trust_orchestration_runtime`:
+`{"module": "..."}` in [`runtime.record_to`](recorders.md#how-to-set-it) can be:
 
-```json
-{
-  "plugins": [
-    "my_package.plugins:make_plugin"
-  ]
-}
-```
-
-Supported identifier forms:
 - `module:attr`
-- `module` with exported `plugin` symbol
+- `module`, which then has to have something called `plugin`
 
-If `attr` is callable, it is invoked as a zero-arg factory.
+If it is a class or a function, it is called without arguments. The same module can be there twice, with other settings: each entry is an object of its own.
 
-## Failure Isolation
+If your config has the list `enabled_plugins`, the same text has to be in it.
 
-Plugin load/hook failures are non-fatal by default and recorded at:
+[The old form](runtime-plugins.md), the list `plugins`, goes on working.
+
+## When it fails
+
+A hook that raises never ends the run. What it said is recorded at:
 - `runtime.plugins.events[*]`
 
-A name in `plugins` that is no plugin is also one of the run's warnings, with the
-file that names it, and `cof doctor` shows it.
+A module that isn't there is said before the run, by `cof check` and `cof doctor`, too. In the
+old list `plugins`, it is a warning, and the run goes on without it.
 
 Each event includes:
 - `plugin`
@@ -174,11 +196,9 @@ Each event includes:
 - `ok`
 - `error`
 
-This isolates extension failures from core runtime determinism while keeping failures observable.
-
 ## Compatibility Guidance
 
-- Keep plugins idempotent where possible.
+- The same run can be told twice, such as after `--resume`: make that no problem.
 - Avoid mutating execution-critical state paths unless explicitly intended.
 - Treat hook signatures and contract version as stable API surface.
-- Validate plugin behavior with automated tests against both success and failure runs.
+- Test it with a run that succeeds and one that fails.

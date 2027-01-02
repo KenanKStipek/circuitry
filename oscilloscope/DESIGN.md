@@ -28,7 +28,7 @@ CYBERDINER_TOKEN=... osi do-thing.yml config.json
 - a tree branch that fails the run under `stop_on_error`;
 - one SIGINT, two SIGINTs, and one SIGTERM.
 
-The p1–p5 runs were repeated with a small probe runtime plugin. It logged every `on_effect_start` and `on_effect_complete` call, with its time and thread. The reflector was not probed.
+The p1–p5 runs were repeated with a small probe recorder. It logged every `on_effect_start` and `on_effect_complete` call, with its time and thread. The reflector was not probed.
 
 ---
 
@@ -263,7 +263,7 @@ The runtime already has exactly the right hooks (`on_effect_start`/`on_effect_co
 
 | Option | Why not |
 |---|---|
-| The `jsonl-file` runtime plugin | It needs a `plugins` entry in config, and osi passes configs unchanged. It has no start event. It reads `runtime_plugins.jsonl-file`, not `runtime.runtime_plugins` *(from code)*, and appends across runs by default. |
+| The `jsonl-file` recorder | It needs a `plugins` entry in config, and osi passes configs unchanged. It has no start event. It reads `runtime_plugins.jsonl-file`, not `runtime.runtime_plugins` *(from code)*, and appends across runs by default. |
 | A start marker written into the live state | *(before issue #634.)* Tree branches lived in isolated stores until they merged, so they would still have been invisible. Adding one also changes the state shape, which both engines must reproduce byte for byte. |
 | Flushing the mirror on start | Costs a full serialisation per start, for precision `--events` already gives for free. |
 

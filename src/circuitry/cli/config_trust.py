@@ -3,7 +3,7 @@
 A ``circuitry.config.json`` / ``config.json`` found in cwd can come with a
 cloned repository, yet it carries the same authority as the user's own
 config: adapter endpoints, tool binaries and environments, MCP server
-commands, persistence targets, runtime plugins. So, like ``direnv allow``,
+commands, persistence targets, recorders. So, like ``direnv allow``,
 :func:`~circuitry.cli.config.resolve_config` applies a discovered file only
 once the user has trusted it with ``cof trust``.
 
@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
+
+from .redaction import redact_old_recorders, redact_plugins, redact_recorder
 
 TRUST_STORE_FILENAME = "trusted.json"
 TRUST_STORE_VERSION = 1
@@ -243,7 +245,16 @@ def flatten_settings(config: dict[str, Any], prefix: str = "") -> list[tuple[str
     pairs: list[tuple[str, Any]] = []
     for key, value in config.items():
         dotted = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(value, dict) and value:
+        if dotted == "runtime.record_to" and isinstance(value, list):
+            # One line for each recorder, without the login of an address.
+            pairs.extend((f"{dotted}[{at}]", redact_recorder(entry)) for at, entry in enumerate(value))
+        elif dotted == "runtime.record_to":
+            pairs.append((dotted, redact_recorder(value)))
+        elif dotted == "runtime.runtime_plugins" and isinstance(value, dict) and value:
+            pairs.extend(flatten_settings(redact_old_recorders(value), dotted))
+        elif dotted in ("plugins", "enabled_plugins") and not isinstance(value, dict):
+            pairs.append((dotted, redact_plugins(value)))
+        elif isinstance(value, dict) and value:
             pairs.extend(flatten_settings(value, dotted))
         else:
             pairs.append((dotted, value))
@@ -269,9 +280,9 @@ _LIMITS = frozenset(
 
 def host_sensitive_reason(dotted_key: str) -> str | None:
     """Why a setting reaches beyond the project, or None for an ordinary one."""
-    parts = dotted_key.split(".")
+    parts = dotted_key.partition("[")[0].split(".")
     if parts[0] == "plugins":
-        return "imports Python modules as runtime plugins"
+        return "recorder: imports Python modules, which are told of each run"
     if parts[0] == "trust_orchestration_runtime":
         return "lets orchestration documents set host settings"
     if parts[0] != "runtime" or len(parts) < 2:
@@ -296,7 +307,7 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
             return "database: where a login and its data are sent, and whether encrypted"
         if "binary" in parts[2:] or "env" in parts[2:]:
             return "tool binary or environment: what Circuitry executes"
-        return "tool plugin setting"
+        return "tool setting"
     if section == "secrets":
         if "command" in parts[3:]:
             return "secret: a command Circuitry starts to get it"
@@ -304,7 +315,9 @@ def host_sensitive_reason(dotted_key: str) -> str | None:
     if section == "persistence":
         return "persistence: where run state is written"
     if section == "runtime_plugins":
-        return "persistence backend: where run state is sent"
+        return "recorder: where each run is written down or sent"
+    if section == "record_to":
+        return "recorder: where each run is written down or sent"
     if section == "library":
         return "library source: where orchestrations are fetched from"
     return None

@@ -280,7 +280,7 @@ def test_check_extensions_reports_tool_plugin_table(
     result = runner.invoke(app, ["doctor", "--config", str(config)])
 
     assert result.exit_code == 0
-    assert "Tool plugins" in result.output
+    assert "Tools (" in result.output
     assert "json" in result.output
 
 
@@ -312,7 +312,7 @@ def test_check_extensions_reports_runtime_plugin_ok(
     result = runner.invoke(app, ["doctor", "--config", str(config)])
 
     assert result.exit_code == 0
-    assert "Runtime plugins" in result.output
+    assert "Recorders (configured)" in result.output
     assert "recording-plugin" in result.output
 
 

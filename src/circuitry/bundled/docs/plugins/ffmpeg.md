@@ -11,7 +11,7 @@ Transcoding, format conversion, image compositing, adding text overlays, combini
 `runtime.plugins.ffmpeg.binary` (absolute path, `~` expanded) and
 `runtime.plugins.ffmpeg.env` select a specific ffmpeg build and its
 process environment, replacing the default `PATH` search when set. See
-[Binary tool plugins: `binary` and `env`](./binary-tools.md) for the
+[Binary tools: `binary` and `env`](./binary-tools.md) for the
 full picture (also covers `imagemagick` and 17 other subprocess-wrapping
 plugins) — unset, behaviour is unchanged.
 

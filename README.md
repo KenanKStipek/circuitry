@@ -59,7 +59,7 @@ Totals: 2.6s  ·  1 effect  ·  ↑17 ↓79 tok
 
 The script installs the newest `main`; each [release](https://github.com/KenanKStipek/circuitry/releases) has a wheel. `man cof` (or `cof man [COMMAND]`, which works even where `MANPATH` doesn't reach the installed pages) has every command with its options, environment variables, files, exit status, and examples.
 
-Hosted providers read their keys from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …); `cof doctor` shows what is reachable. [`config.example.json`](src/circuitry/bundled/examples/config.example.json) shows the documented config keys, and [`.env.example`](src/circuitry/bundled/examples/.env.example) lists every hosted adapter's and tool plugin's credential env var, with placeholder values, if you'd rather write the files by hand than run `cof setup`. Storage and observability runtime plugins (Postgres, Datadog, Sentry, …) have their own env vars, documented per plugin in [`docs/runtime-plugins.md`](docs/runtime-plugins.md).
+Hosted providers read their keys from the environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …); `cof doctor` shows what is reachable. [`config.example.json`](src/circuitry/bundled/examples/config.example.json) shows the documented config keys, and [`.env.example`](src/circuitry/bundled/examples/.env.example) lists every hosted adapter's and tool's credential env var, with placeholder values, if you'd rather write the files by hand than run `cof setup`. What writes your runs down (a file, Postgres, Datadog, …) is a recorder: [`docs/recorders.md`](docs/recorders.md) has all of them, with their settings and variables.
 
 ### The desktop app
 
@@ -173,7 +173,7 @@ Nine effects, in three kinds:
 - **Structure composes:** `dynamic` runs effects in sequence (`chain`) or in parallel (`tree`).
 - **Cybernetic effects steer:** `if`, `loop` and `reflector` read the shadow state and decide what runs next: a branch, another pass, a new plan.
 
-Out of the box: <!-- doc-counts:start provider-count -->32<!-- doc-counts:end provider-count --> model providers (Ollama, llama.cpp and vLLM locally; OpenAI, Anthropic, Gemini and OpenRouter hosted) and <!-- doc-counts:start tool-plugin-count -->79<!-- doc-counts:end tool-plugin-count --> tool plugins (git, GitHub, files, HTTP, shell, pytest, ffmpeg, ImageMagick, MCP, …). Models, adapters, tools and limits live in config, not in the document, so the same orchestration runs against a local 8B model or a hosted one. An optional complexity layer scores each prompt, routes it to the cheapest capable model and splits what is too big.
+Out of the box: <!-- doc-counts:start provider-count -->32<!-- doc-counts:end provider-count --> model providers (Ollama, llama.cpp and vLLM locally; OpenAI, Anthropic, Gemini and OpenRouter hosted) and <!-- doc-counts:start tool-plugin-count -->79<!-- doc-counts:end tool-plugin-count --> tools (git, GitHub, files, HTTP, shell, pytest, ffmpeg, ImageMagick, MCP, …). Models, adapters, tools and limits live in config, not in the document, so the same orchestration runs against a local 8B model or a hosted one. An optional complexity layer scores each prompt, routes it to the cheapest capable model and splits what is too big.
 
 ## From Python, or from Claude
 

@@ -7,35 +7,33 @@ effects leading up to the error.
 
 Optional dep: ``sentry-sdk``. Its extra is ``sentry``.
 
-Auth: ``SENTRY_DSN`` env var (or ``runtime_plugins.sentry.dsn``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import logging
-import os
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder, address_in
 
 logger = logging.getLogger(__name__)
 
 
-class SentryPlugin:
+class SentryPlugin(Recorder):
     name: str = "sentry"
+    kind = "sentry"
 
     def __init__(self) -> None:
         self._sentry_sdk: Any = None
-        self._dsn: str | None = None
 
     def _check_dep(self) -> tuple[bool, list[str]]:
         if importlib.util.find_spec("sentry_sdk") is None:
             return False, ["library:sentry-sdk"]
-        if not (os.environ.get("SENTRY_DSN")):
-            # Surface as missing only if there is no runtime config DSN
-            # either; we can't tell at check() time without a context
-            # so we report the env var as a candidate hint.
+        if not self.has_setting("url"):
+            # One of the old lists: what the config has isn't known here.
             return False, ["env:SENTRY_DSN"]
         return True, []
 
@@ -46,21 +44,14 @@ class SentryPlugin:
         except ImportError:
             return
         self._sentry_sdk = sentry_sdk
-        cfg = (
-            (context.runtime_config or {})
-            .get("runtime_plugins", {})
-            .get("sentry", {})
-        )
-        dsn = (
-            os.environ.get("SENTRY_DSN") or cfg.get("dsn")
-        )
-        if not dsn:
-            logger.info("sentry: no DSN configured; plugin is a no-op.")
+        url = self.settings(context.runtime_config)["url"]
+        if not url:
+            logger.info("sentry: no address; only a program that set up Sentry itself hears of the run.")
             return
-        self._dsn = dsn
+        address_in(self.kind, "url", url)
         # init() is idempotent — if the host already initialised
         # sentry, this just configures additional scopes.
-        sentry_sdk.init(dsn=dsn)
+        sentry_sdk.init(dsn=url)
         sentry_sdk.set_tag("circuitry.run_id", context.run_id)
         sentry_sdk.set_tag(
             "circuitry.orchestration_path", str(context.orchestration_path)

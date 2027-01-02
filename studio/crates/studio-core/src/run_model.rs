@@ -9,7 +9,7 @@ use electricity_bytecode::PERMANENTLY_REFUSED_ADAPTERS;
 use electricity_compiler::library::is_cached;
 use electricity_config::{
     ConfigForRun, ConfigLayer, effective_settings_with_profile, persistence_enabled,
-    resolve_config_for_run,
+    recorder_kinds, resolve_config_for_run,
 };
 use electricity_platform::run_place::RunPlace;
 use electricity_value::pycompat::py_strip;
@@ -90,7 +90,9 @@ pub struct ForRun {
     pub runtime: Option<Value>,
     /// It has a `runtime.persistence` that is on, which electricity refuses.
     pub persists: bool,
-    /// It has runtime plugins, which electricity refuses.
+    /// It has a `runtime.record_to` with something in it, which electricity refuses.
+    pub records: bool,
+    /// It has recorders in the old list, which electricity refuses, too.
     pub has_plugins: bool,
     /// Its adapter, by its own name, if electricity never has that one.
     pub refused_adapter: Option<String>,
@@ -184,6 +186,7 @@ pub fn for_run(
     let is_refused = PERMANENTLY_REFUSED_ADAPTERS.contains(&&*target);
     Ok(ForRun {
         persists: persistence_enabled(settings.runtime.as_ref()),
+        records: recorder_kinds(settings.runtime.as_ref()).is_some(),
         has_plugins: !settings.plugins.is_empty(),
         refused_adapter: is_refused.then_some(target),
         runtime: settings.runtime,

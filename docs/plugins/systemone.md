@@ -20,7 +20,7 @@ To branch or loop on one yes/no question, no effect is needed: an
 [`if`](../orchestration-reference.md#if) or `while` asks it itself, with
 [`mode: decision`](#as-a-condition).
 
-This is a **tool plugin** (`provider: systemone`). It needs no extra install.
+This is a **tool** (`provider: systemone`). It needs no extra install.
 
 ## Host settings
 

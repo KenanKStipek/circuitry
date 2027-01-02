@@ -4,17 +4,13 @@ Optional dep: ``confluent-kafka``. Its extra is ``kafka``.
 
 Publishes JSON-encoded lifecycle events to the configured topic.
 
-Config sources (priority order):
-  1. Env var ``KAFKA_BROKERS`` / ``KAFKA_BOOTSTRAP_SERVERS`` /
-     ``runtime_plugins.kafka.brokers`` (required).
-  2. ``runtime_plugins.kafka.topic`` (default ``"circuitry-runs"``).
-  3. ``runtime_plugins.kafka.publish_per_effect`` (bool, default True).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+from collections.abc import Mapping
 from typing import Any
 
 from ._pubsub import PubSubBase
@@ -22,6 +18,7 @@ from ._pubsub import PubSubBase
 
 class KafkaPlugin(PubSubBase):
     name: str = "kafka"
+    kind = "kafka"
 
     def __init__(self) -> None:
         super().__init__()
@@ -32,26 +29,15 @@ class KafkaPlugin(PubSubBase):
             return False, ["library:confluent-kafka"]
         return True, []
 
-    def _open_publisher(self, runtime_config: dict[str, Any]) -> None:
+    def _open_publisher(self, settings: Mapping[str, Any]) -> None:
         from confluent_kafka import Producer  # type: ignore[import-not-found]
 
-        cfg = (runtime_config or {}).get("runtime_plugins", {}).get("kafka", {})
-        brokers = (
-            os.environ.get("KAFKA_BROKERS")
-            or os.environ.get("KAFKA_BOOTSTRAP_SERVERS")
-            or cfg.get("brokers")
-        )
-        if not brokers:
-            raise RuntimeError(
-                "kafka: brokers not configured. Set KAFKA_BROKERS or "
-                "runtime.runtime_plugins.kafka.brokers."
-            )
-        producer_config: dict[str, Any] = {"bootstrap.servers": brokers}
-        if isinstance(cfg.get("client_id"), str):
-            producer_config["client.id"] = cfg["client_id"]
-        # Forward any caller-supplied librdkafka config dict verbatim.
-        for k, v in (cfg.get("producer_config") or {}).items():
-            producer_config[str(k)] = v
+        if not settings["brokers"]:
+            raise RuntimeError("kafka: it needs `brokers`, or the variable KAFKA_BROKERS.")
+        producer_config: dict[str, Any] = {"bootstrap.servers": settings["brokers"]}
+        if settings["client_id"]:
+            producer_config["client.id"] = settings["client_id"]
+        producer_config.update(settings["producer_config"] or {})
         self._producer = Producer(producer_config)
 
     def _publish(self, topic: str, payload: bytes) -> None:

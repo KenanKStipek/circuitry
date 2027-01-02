@@ -13,12 +13,11 @@ landed — not from whenever this plugin happens to be invoked, so a span's
 duration is the effect's real wall time, not zero.
 
 Optional deps: ``opentelemetry-api`` and ``opentelemetry-sdk`` plus an
-exporter — defaults to OTLP HTTP if ``OTEL_EXPORTER_OTLP_ENDPOINT`` is
-set, else falls back to a console exporter (for local debugging).
+exporter: OTLP over HTTP if it has an ``endpoint``, else a console
+exporter (for local debugging).
 Their extra is ``opentelemetry``.
 
-Configuration is honored via the standard OTEL_* env vars
-(``OTEL_EXPORTER_OTLP_ENDPOINT``, ``OTEL_SERVICE_NAME``, etc).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
@@ -28,11 +27,13 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
 from ..preflight import CheckResult
 from ..python_libraries import how_to_add
+from ..recorders.settings import Recorder, address_in
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +52,9 @@ def _iso_to_ns(value: Any) -> int | None:
     return int(dt.timestamp() * 1_000_000_000)
 
 
-class OpentelemetryPlugin:
+class OpentelemetryPlugin(Recorder):
     name: str = "opentelemetry"
+    kind = "opentelemetry"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -90,7 +92,7 @@ class OpentelemetryPlugin:
             missing.append("library:opentelemetry-sdk")
         return (not missing, missing)
 
-    def _build_provider(self) -> Any:
+    def _build_provider(self, settings: Mapping[str, Any]) -> Any:
         from opentelemetry.sdk.resources import (
             Resource,  # type: ignore[import-not-found]
         )
@@ -102,18 +104,24 @@ class OpentelemetryPlugin:
             ConsoleSpanExporter,
         )
 
-        service_name = os.environ.get("OTEL_SERVICE_NAME") or "circuitry"
         provider = TracerProvider(
-            resource=Resource.create({"service.name": service_name})
+            resource=Resource.create({"service.name": settings["service_name"]})
         )
 
-        otlp_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
-        if otlp_endpoint:
+        endpoint = settings["endpoint"]
+        if endpoint:
+            address_in(self.kind, "endpoint", endpoint)
             try:
                 from opentelemetry.exporter.otlp.proto.http.trace_exporter import (  # type: ignore[import-not-found]
                     OTLPSpanExporter,
                 )
-                exporter = OTLPSpanExporter()
+                # The library reads the variable by itself, and others that go before it.
+                is_from_variable = endpoint == os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+                exporter = (
+                    OTLPSpanExporter()
+                    if is_from_variable
+                    else OTLPSpanExporter(endpoint=f"{endpoint.rstrip('/')}/v1/traces")
+                )
             except ImportError:
                 logger.warning(
                     "opentelemetry: OTLP exporter unavailable, falling back to "
@@ -160,7 +168,7 @@ class OpentelemetryPlugin:
         with self._lock:
             from opentelemetry import trace  # type: ignore[import-not-found]
 
-            self._provider = self._build_provider()
+            self._provider = self._build_provider(self.settings(context.runtime_config))
             tracer = trace.get_tracer("circuitry", tracer_provider=self._provider)
             self._tracer = tracer
             self._run_span = tracer.start_span(

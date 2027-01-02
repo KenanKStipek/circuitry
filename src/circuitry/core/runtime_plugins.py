@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import importlib
 import logging
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from ..preflight import CheckResult
+from ..recorders.address import as_name, is_no_name
+from ..recorders.kinds import is_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +100,8 @@ class PluginLoadResult:
     #: Whether ``error`` is a :class:`PluginNameError`'s: the setting is wrong,
     #: not the plugin's code.
     wrong_name: bool = False
+    #: Whether the list ``enabled_plugins`` lets it be loaded.
+    is_enabled: bool = True
 
 
 class PluginNameError(ValueError):
@@ -113,25 +118,27 @@ def load_plugins(
 
     When ``allowed`` is non-None, plugin IDs not in the list are skipped
     with a "not in enabled_plugins allowlist" error (the import is not
-    attempted). ``allowed`` of ``[]`` locks down all runtime plugins;
+    attempted). A recorder that comes with Circuitry can be there by its
+    module or its kind. ``allowed`` of ``[]`` locks down all runtime plugins;
     ``None`` is default-open.
     """
     results: list[PluginLoadResult] = []
-    for plugin_id in plugin_ids:
-        if allowed is not None and plugin_id not in allowed:
+    for plugin_id in map(as_name, plugin_ids):
+        if not is_enabled(plugin_id, allowed):
             results.append(
                 PluginLoadResult(
                     plugin_id=plugin_id,
                     plugin=None,
                     error=(
                         f"plugin '{plugin_id}' not in enabled_plugins "
-                        f"allowlist (enabled: {allowed})"
+                        f"allowlist (enabled: {[as_name(str(it)) for it in allowed or []]})"
                     ),
+                    is_enabled=False,
                 )
             )
             continue
         try:
-            plugin = _load_single_plugin(plugin_id)
+            plugin = load_one_plugin(plugin_id)
             results.append(PluginLoadResult(plugin_id=plugin_id, plugin=plugin))
         except PluginNameError as e:
             results.append(
@@ -219,25 +226,29 @@ def invoke_plugins(
                 }
             )
         except Exception as e:
+            said = _without_secrets(plugin, str(e))
             logger.warning(
-                "Plugin %r hook %r failed: %s", plugin_name, hook_name, e, exc_info=True,
+                "Recorder %r hook %r failed: %s\n%s",
+                plugin_name, hook_name, said, _without_secrets(plugin, traceback.format_exc()),
             )
             events.append(
                 {
                     "plugin": plugin_name,
                     "hook": hook_name,
                     "ok": False,
-                    "error": str(e),
+                    "error": said,
                 }
             )
 
     return events
 
 
-def _load_single_plugin(plugin_id: str) -> RuntimePlugin:
+def load_one_plugin(plugin_id: str) -> RuntimePlugin:
     plugin_id = plugin_id.strip()
     if not plugin_id:
         raise PluginNameError("Plugin identifier cannot be empty")
+    if is_no_name(plugin_id) or plugin_id == "?":
+        raise PluginNameError("An address or a setting stands where the name of a recorder has to be.")
 
     module_name, _, attr_name = plugin_id.partition(":")
     try:
@@ -247,25 +258,25 @@ def _load_single_plugin(plugin_id: str) -> RuntimePlugin:
         if e.name is None or not f"{module_name}.".startswith(f"{e.name}."):
             raise
         raise PluginNameError(
-            f"There is no runtime plugin {plugin_id!r}: Python finds no module {e.name!r}."
+            f"There is no recorder {plugin_id!r}: Python finds no module {e.name!r}."
         ) from e
     except (TypeError, ValueError) as e:
         if module_name and not module_name.startswith("."):
             raise
         raise PluginNameError(
-            f"There is no runtime plugin {plugin_id!r}: it has to be the name of a module."
+            f"There is no recorder {plugin_id!r}: it has to be the name of a module."
         ) from e
     if attr_name:
         attr = getattr(module, attr_name, None)
         if attr is None:
             raise PluginNameError(
-                f"There is no runtime plugin {plugin_id!r}: the module has no {attr_name!r}."
+                f"There is no recorder {plugin_id!r}: the module has no {attr_name!r}."
             )
     else:
         attr = getattr(module, "plugin", None)
         if attr is None:
             raise PluginNameError(
-                f"{plugin_id!r} is no runtime plugin: "
+                f"{plugin_id!r} is no recorder: "
                 "Plugin module must expose a 'plugin' symbol or use module:attr"
             )
 
@@ -281,6 +292,13 @@ def _validate_plugin(instance: Any, plugin_id: str) -> None:
             raise PluginNameError(
                 f"Plugin '{plugin_id}' does not implement required hook: {required}"
             )
+
+
+def _without_secrets(plugin: RuntimePlugin, text: str) -> str:
+    """*text* as the recorder lets others see it: what a library says can have an address
+    with a password in it."""
+    clean = getattr(plugin, "without_secrets", None)
+    return str(clean(text)) if callable(clean) else text
 
 
 def _plugin_name(plugin: RuntimePlugin) -> str:

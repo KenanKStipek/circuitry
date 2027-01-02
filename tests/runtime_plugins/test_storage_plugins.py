@@ -322,7 +322,7 @@ def test_dynamodb_requires_table_name(
         run_id="r", orchestration_path=tmp_path / "x.yml",
         dry_run=False, validate_only=False, runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="dynamodb: table"):
+    with pytest.raises(RuntimeError, match="dynamodb: it needs `table`"):
         plugin.on_run_start(state={}, context=ctx)
 
 
@@ -658,7 +658,7 @@ def test_s3_requires_bucket(
         run_id="r", orchestration_path=tmp_path / "x.yml",
         dry_run=False, validate_only=False, runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="s3: bucket"):
+    with pytest.raises(RuntimeError, match="s3: it needs `bucket`"):
         plugin.on_run_start(state={}, context=ctx)
 
 

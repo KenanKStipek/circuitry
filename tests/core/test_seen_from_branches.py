@@ -423,6 +423,6 @@ effects:
             then: [{type: tool, name: second, provider: cel, params: {expr: "2"}}]
 """,
         inputs={"items": [1]},
-        config=CircuitryConfig(plugins=["slow_reader"]),
+        config=CircuitryConfig(runtime={"record_to": [{"module": "slow_reader"}]}),
     )
     assert plugin.notes == ["1"]

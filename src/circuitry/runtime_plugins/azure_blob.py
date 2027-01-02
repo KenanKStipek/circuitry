@@ -5,51 +5,24 @@ container.
 
 Optional dep: ``azure-storage-blob``. Its extra is ``azure-blob``.
 
-Auth (priority order):
-  1. ``AZURE_STORAGE_CONNECTION_STRING`` env or
-     ``runtime_plugins.azure-blob.connection_string``.
-  2. ``AZURE_STORAGE_ACCOUNT_URL`` env or
-     ``runtime_plugins.azure-blob.account_url`` (uses the
-     ``DefaultAzureCredential`` chain — managed identity / CLI / etc).
-
-Required:
-  - ``AZURE_BLOB_CONTAINER`` / ``runtime_plugins.azure-blob.container``.
-
-Optional:
-  - ``runtime_plugins.azure-blob.prefix`` (default ``"runs/"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
+from collections.abc import Mapping
 from typing import Any
 
 from ..python_libraries import how_to_add
+from ..recorders.settings import address_in
 from ._snapshot_persistence import SnapshotPersistenceBase
-
-
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str | None]:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("azure-blob", {})
-    return {
-        "connection_string": (
-            os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
-            or cfg.get("connection_string")
-        ),
-        "account_url": (
-            os.environ.get("AZURE_STORAGE_ACCOUNT_URL")
-            or cfg.get("account_url")
-        ),
-        "container": (
-            os.environ.get("AZURE_BLOB_CONTAINER") or cfg.get("container")
-        ),
-        "prefix": cfg.get("prefix") or "runs/",
-    }
 
 
 class AzureBlobPlugin(SnapshotPersistenceBase):
     name: str = "azure-blob"
+    kind = "azure_blob"
 
     def __init__(self) -> None:
         super().__init__()
@@ -66,22 +39,21 @@ class AzureBlobPlugin(SnapshotPersistenceBase):
             return False, ["library:azure-storage-blob"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         from azure.storage.blob import (
             BlobServiceClient,  # type: ignore[import-not-found]
         )
 
-        cfg = _resolve_config(context.runtime_config or {})
-        if not cfg["container"]:
+        if not settings["container"]:
             raise RuntimeError(
-                "azure-blob: container not configured. Set "
-                "AZURE_BLOB_CONTAINER or runtime.runtime_plugins.azure-blob.container."
+                "azure_blob: it needs `container`, or the variable AZURE_BLOB_CONTAINER."
             )
-        if cfg["connection_string"]:
+        if settings["url"]:
+            address_in(self.kind, "url", settings["url"])
             self._service = BlobServiceClient.from_connection_string(
-                cfg["connection_string"]
+                settings["url"]
             )
-        elif cfg["account_url"]:
+        elif settings["account_url"]:
             try:
                 from azure.identity import (  # type: ignore[import-not-found]
                     DefaultAzureCredential,
@@ -89,21 +61,21 @@ class AzureBlobPlugin(SnapshotPersistenceBase):
                 creds = DefaultAzureCredential()
             except ImportError as exc:
                 raise RuntimeError(
-                    "azure-blob: account_url requires azure-identity. "
+                    "azure_blob: `account_url` needs azure-identity. "
                     f"{how_to_add('azure-identity')}"
                 ) from exc
             self._service = BlobServiceClient(
-                account_url=cfg["account_url"], credential=creds
+                account_url=settings["account_url"], credential=creds
             )
         else:
             raise RuntimeError(
-                "azure-blob: provide AZURE_STORAGE_CONNECTION_STRING or "
-                "AZURE_STORAGE_ACCOUNT_URL."
+                "azure_blob: it needs `url` or `account_url`, or one of the variables "
+                "AZURE_STORAGE_CONNECTION_STRING and AZURE_STORAGE_ACCOUNT_URL."
             )
         self._container_client = self._service.get_container_client(
-            cfg["container"]
+            settings["container"]
         )
-        self._prefix = cfg["prefix"] or "runs/"
+        self._prefix = settings["prefix"]
         if not self._prefix.endswith("/"):
             self._prefix = self._prefix + "/"
 

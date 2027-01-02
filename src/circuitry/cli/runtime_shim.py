@@ -7,7 +7,7 @@ import re
 import signal
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -138,6 +138,15 @@ from ..plugins.factory import build_plugin
 from ..plugins.sql import SqlPlugin
 from ..plugins.web_search import WebSearchPlugin
 from ..preflight import CheckResult, call_check
+from ..recorders.kinds import is_enabled
+from ..recorders.old_form import each_once
+from ..recorders.record_to import (
+    NO_RECORDERS,
+    Entry,
+    check_recorder,
+    load_recorders,
+    read_record_to,
+)
 from ..secrets import runtime_env_secret_paths
 from .allowlist import (
     ToolUsage,
@@ -167,7 +176,9 @@ from .effective_settings import (
     _merge_runtime,
     _split_orchestration_runtime,
     _web_search_settings,
+    old_form_warnings,
     orchestration_host_setting_warnings,
+    recorders_of_a_run,
     resolve_effective_settings,
     secret_definition_sources,
 )
@@ -418,7 +429,7 @@ class RunRequest:
     # `cof eval`: the steps that don't begin, and the value that each has instead.
     stand_ins: StandIns | None = None
     # `cof eval`: nothing outside hears of the run or keeps it, whatever the settings say:
-    # no runtime plugin and no `runtime.persistence`.
+    # no recorder and no `runtime.persistence`.
     leaves_no_trace: bool = False
     # `cof eval`: `validate` has proven the `rules:` of the document, once for all runs.
     rules_are_proven: bool = False
@@ -1083,11 +1094,17 @@ def run(req: RunRequest) -> RunResult:
                 req.decomposition_planner_path
             )
         if req.leaves_no_trace:
-            effective = replace(effective, plugins=[])
+            effective = replace(effective, plugins=[], record_to=NO_RECORDERS)
         else:
             persistence = build_persistence_backend(effective.runtime)
         plugins, plugin_events = _initialize_plugins(
-            effective.plugins, cfg=cfg, document=req.orchestration_path, warnings=warnings
+            effective.plugins,
+            effective.record_to.entries,
+            cfg=cfg,
+            document=req.orchestration_path,
+            warnings=warnings,
+            # A check before the first step says it, and then there is no run.
+            says_what_is_wrong=req.skip_preflight or req.dry_run or req.config is None,
         )
         plugins_loaded = True
 
@@ -1284,7 +1301,10 @@ def run(req: RunRequest) -> RunResult:
             state["runtime"]["shared_library"] = req.shared_library_metadata
         state["runtime"]["plugins"] = {
             "contract_version": PLUGIN_CONTRACT_VERSION,
-            "configured": list(effective.plugins),
+            "configured": [
+                *effective.plugins,
+                *(entry.label for entry in effective.record_to.entries),
+            ],
             "loaded": [getattr(p, "name", type(p).__name__) for p in plugins],
             "events": plugin_events,
         }
@@ -2138,14 +2158,20 @@ def run(req: RunRequest) -> RunResult:
                 failure_cfg = req.config or CircuitryConfig()
                 if not (plugins_loaded or interrupted or req.validate_only):
                     # The run failed before it knew all its settings: the
-                    # plugins of the config, not those of the document.
+                    # recorders of the config, not those of the document.
+                    record_to = read_record_to(failure_cfg.runtime)
+                    configured_plugins = each_once(failure_cfg.plugins, record_to)[0]
                     plugins, load_events = _initialize_plugins(
-                        failure_cfg.plugins,
+                        configured_plugins,
+                        record_to.entries,
                         cfg=failure_cfg,
                         document=req.orchestration_path,
                         warnings=warnings,
                     )
-                    plugins_meta["configured"] = list(failure_cfg.plugins)
+                    plugins_meta["configured"] = [
+                        *configured_plugins,
+                        *(entry.label for entry in record_to.entries),
+                    ]
                     plugins_meta["loaded"] = [
                         getattr(p, "name", type(p).__name__) for p in plugins
                     ]
@@ -2820,6 +2846,34 @@ def _validate(
         # once, building it, by `alias_config_errors` above -- drop the
         # identical message `adapter_api_key_env_errors` would add for the
         # same entry rather than listing it twice.
+        orch_plugins = orch.get("plugins")
+        orch_plugins = orch_plugins if isinstance(orch_plugins, list) else []
+        recorders_config = config or CircuitryConfig()
+        if not all(isinstance(it, str) for it in recorders_config.plugins):
+            no_names = "Plugins must be strings. A recorder with its settings goes into runtime.record_to."
+            return {
+                "ok": False,
+                "errors": _coded([no_names], "invalid-config"),
+                "warnings": lint_warnings,
+            }
+        _, record_to = recorders_of_a_run(
+            merged_runtime,
+            [*recorders_config.plugins, *(it for it in orch_plugins if isinstance(it, str) and trusted)],
+            cfg=recorders_config,
+            orch_runtime=accepted_orch_runtime,
+            document_name=orchestration_path.name,
+        )
+        lint_warnings += record_to.warnings
+        lint_warnings += old_form_warnings(
+            orch_plugins,
+            accepted_orch_runtime,
+            merged_runtime,
+            cfg=recorders_config,
+            trusted=trusted,
+            document_name=orchestration_path.name,
+        )
+        if record_to.errors:
+            return {"ok": False, "errors": list(record_to.errors), "warnings": lint_warnings}
         merged_alias_errors = alias_config_errors(merged_runtime)
         merged_api_key_env_errors = [
             e for e in adapter_api_key_env_errors(merged_runtime) if e not in merged_alias_errors
@@ -3006,8 +3060,8 @@ def preflight_runtime(
     config_runtime: dict[str, Any] | None, run_runtime: dict[str, Any] | None
 ) -> dict[str, Any]:
     """*config_runtime* plus the adapter aliases *run_runtime* defines, its
-    settings for ``web_search``, which say the engine that has to be set up, and
-    its libraries, which say what a ``ref:`` leads to.
+    settings for ``web_search``, which say the engine that has to be set up, its
+    libraries, which say what a ``ref:`` leads to, and its recorders with its secrets.
 
     Preflight builds adapters from the config alone, not from the run's merge
     of config and a trusted document's ``runtime:``. An alias that only the
@@ -3023,8 +3077,9 @@ def preflight_runtime(
     web_search = _web_search_settings(run_runtime)
     if web_search:
         base["plugins"] = {**(base.get("plugins") or {}), "web_search": web_search}
-    if "library" in (run_runtime or {}):
-        base["library"] = (run_runtime or {})["library"]
+    for name in ("library", "record_to", "secrets"):
+        if name in (run_runtime or {}):
+            base[name] = (run_runtime or {})[name]
     return base
 
 
@@ -3044,7 +3099,7 @@ def preflight(
     Labels are prefixed by category for actionable error messages:
       * ``adapter:<name>``
       * ``tool:<name>``
-      * ``runtime_plugin:<name>``
+      * ``recorder:<name>``
       * ``library_ref:<ref>``
 
     Adapters that can only be built at runtime (host_claude needs a
@@ -3152,18 +3207,24 @@ def preflight(
             continue
         results.append((f"tool:{tool_name}", call_check(tool)))
 
-    if config.plugins:
+    record_to = read_record_to(runtime_cfg)
+    for entry in record_to.entries:
+        # (`runtime.record_to` was already read, with a warning for one that isn't enabled.)
+        if is_enabled(entry.module, config.enabled_plugins):
+            results.append((f"recorder:{entry.label}", check_recorder(entry, runtime_cfg)))
+    plugins = each_once(config.plugins, record_to)[0]
+    if plugins:
         # Plugin load failures are non-fatal warnings — surfaced via the
         # ``runtime.plugins.events`` log, not preflight. Preflight only
         # exercises ``check()`` on plugins that loaded cleanly.
         for load_result in load_plugins(
-            list(config.plugins), allowed=config.enabled_plugins
+            plugins, allowed=config.enabled_plugins
         ):
             if load_result.plugin is None:
                 continue
             name = getattr(load_result.plugin, "name", load_result.plugin_id)
             results.append(
-                (f"runtime_plugin:{name}", call_check(load_result.plugin))
+                (f"recorder:{name}", call_check(load_result.plugin))
             )
 
     return results
@@ -3310,7 +3371,7 @@ def classify_preflight_results(
     ``tool:<name>`` result is soft in the same way (#1081), and there the
     ``on_error`` of a group around the effect counts too. One that says itself
     that the run goes on without it (``is_absorbed``) is soft. Everything else
-    (already-ok results, runtime_plugin/library_ref results, an unknown
+    (already-ok results, recorder/library_ref results, an unknown
     adapter or tool name, and those with at least one non-tolerant usage)
     stays hard: an adapter that doesn't exist is a configuration mistake, not
     a missing credential the run can degrade past. An alias
@@ -3570,16 +3631,27 @@ def _require_resolved_settings(
 
 def _initialize_plugins(
     plugin_ids: list[str],
+    entries: Sequence[Entry],
     *,
     cfg: CircuitryConfig,
     document: Path,
     warnings: list[str],
+    says_what_is_wrong: bool = False,
 ) -> tuple[list[RuntimePlugin], list[dict[str, Any]]]:
     loaded_plugins: list[RuntimePlugin] = []
     events: list[dict[str, Any]] = []
 
-    for result in load_plugins(plugin_ids, allowed=cfg.enabled_plugins):
-        if result.wrong_name:
+    places = {entry.label: entry.place for entry in entries}
+    for result in [
+        *load_plugins(plugin_ids, allowed=cfg.enabled_plugins),
+        *load_recorders(entries, cfg.enabled_plugins),
+    ]:
+        if result.plugin_id in places:
+            if result.error is not None and result.is_enabled and says_what_is_wrong:
+                warnings.append(
+                    f"{places[result.plugin_id]}: {result.error} The run goes on without it."
+                )
+        elif result.wrong_name:
             place = where_a_plugin_is_configured(result.plugin_id, cfg, document)
             warnings.append(
                 f"{result.error} It is in 'plugins' in {place}. The run goes on without it."

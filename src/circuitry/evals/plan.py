@@ -367,6 +367,7 @@ def _preflight(
     if asks and effective.adapter:
         orch["adapter"] = effective.adapter
     runtime = preflight_runtime(config.runtime, effective.runtime)
+    runtime.pop("record_to", None)  # No run here writes anything down.
     path = checked.evals.document
     document = DocumentText(
         yaml.safe_dump(orch, allow_unicode=False).encode("utf-8"), Path("steps.yml"), path

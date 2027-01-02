@@ -8,19 +8,13 @@ process workloads should reach for postgres / mysql.
 Loaded via ``circuitry.runtime_plugins.sqlite`` (uses the module-level
 ``plugin`` factory) or the explicit ``circuitry.runtime_plugins.sqlite:plugin``.
 
-Configuration sources, in priority order:
-  1. Env var ``CIRCUITRY_SQLITE_PATH`` for the database file.
-  2. Env var ``CIRCUITRY_SQLITE_STORE_RAW`` (truthy: ``1``, ``true``, ``yes``).
-  3. ``runtime.runtime_plugins.sqlite.{db_path,store_raw}`` in
-     config.json (read from ``PluginContext.runtime_config``).
-  4. Defaults: ``./circuitry-runs.db`` and ``store_raw=true`` in
-     ``CIRCUITRY_ENV=dev``, else ``false``.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
-import os
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -31,18 +25,15 @@ from ._sql_schema import SQLITE
 
 class SqlitePlugin(SqlPersistenceBase):
     name: str = "sqlite"
+    kind = "sqlite"
     dialect = SQLITE
 
     def _check_dep(self) -> tuple[bool, list[str]]:
         # sqlite3 ships with the Python stdlib.
         return True, []
 
-    def _open_connection(self, runtime_config: dict[str, Any]) -> sqlite3.Connection:
-        env_db = os.environ.get("CIRCUITRY_SQLITE_PATH")
-        cfg_section = (runtime_config or {}).get("runtime_plugins", {}).get("sqlite", {})
-        db_path = Path(
-            env_db or cfg_section.get("db_path") or "./circuitry-runs.db"
-        ).expanduser()
+    def _open_connection(self, settings: Mapping[str, Any]) -> sqlite3.Connection:
+        db_path = Path(settings["path"]).expanduser()
         db_path.parent.mkdir(parents=True, exist_ok=True)
         # check_same_thread=False — on_effect_complete may fire from
         # ThreadPoolExecutor workers in tree-flow execution. The

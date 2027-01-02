@@ -32,6 +32,7 @@ from problem_cases import CASES, USED_DOCUMENTS, file_name
 
 from circuitry.cli.runtime_shim import validate
 from circuitry.core.finding import PROBLEM_CODES
+from circuitry.recorders.old_form import OLD_WAY
 
 ELECTRICITY = Path(__file__).resolve().parent.parent
 ROOT = ELECTRICITY.parent
@@ -62,6 +63,9 @@ def problems(path: Path) -> list[dict[str, Any]]:
             "fix": problem["fix"] and [place(problem["fix"]["span"]), problem["fix"]["text"]],
         }
         for problem in report["problems"]
+        # electricity runs nothing that names a recorder, in the old form or the new one:
+        # that is what it says of such a document, and not how to write it.
+        if OLD_WAY not in problem["message"]
     ]
 
 

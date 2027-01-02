@@ -46,6 +46,10 @@ What a tool takes is in one place: `PARAMS` in its own module
 tool's code, then run `python scripts/generate-tool-params.py`, which writes the
 tables in the docs and `src/circuitry/schema/tool-params.json` from it.
 `tests/plugins/test_tool_params.py` runs every tool against its table.
+What a recorder (`runtime.record_to`) takes is in one table,
+`src/circuitry/recorders/kinds.py`; the same script writes `docs/recorders.md` and
+`src/circuitry/schema/recorders.json` from it, and `tests/recorders/test_kinds.py`
+runs every recorder against it.
 
 Install from `requirements-dev.txt` before running any of the above — don't
 trust a `ruff`/`mypy` already on `PATH`. Tool versions are pinned there
