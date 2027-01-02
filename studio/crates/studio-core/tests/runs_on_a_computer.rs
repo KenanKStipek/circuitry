@@ -1662,7 +1662,12 @@ fn a_run_goes_on_without_the_studio_and_the_next_one_can_stop_it() {
     page.runs.stop(&id).unwrap();
     page.runs.stop(&id).unwrap();
     page.wait("end", |page| page.status() == Some(RunStatus::Stopped));
-    assert!(page.runs.stop(&id).is_err());
+    // Its files say so first. The program is there for a moment longer, and can still be told.
+    let started = Instant::now();
+    while page.runs.stop(&id).is_ok() {
+        assert!(started.elapsed() < PATIENCE, "its program never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
