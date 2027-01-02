@@ -60,7 +60,9 @@ def say(
     if overrides:
         root, _ = apply_effect_overrides(root, overrides, profile_name="p")
     path = folder / "doc.yml" if folder is not None else None
-    outline, rules = document_outline(root, orch["rules"], root_path=path, runtime=runtime)
+    outline, rules = document_outline(
+        root, orch["rules"], root_path=path, interface=orch.get("interface"), runtime=runtime
+    )
     return prove(outline, rules)[0]
 
 
@@ -768,6 +770,19 @@ def test_what_the_run_decides_itself_and_nobody_follows_breaks_nothing(
     assert found.way[-1].step.endswith(("pay", "repair"))
     # One that a run can break before it comes to such a question is broken.
     assert say([step(rule["step"]), *steps], rule).result == BROKEN
+
+
+@pytest.mark.parametrize("flow", ["chain", "tree"])
+def test_a_longer_way_that_needs_no_such_answer_still_breaks_a_rule(flow: str) -> None:
+    collected = loop(
+        step("pay"), name="b", flow=flow, each={"in": "prime.a.collected.value", "as": "it"}
+    )
+    asks = ask("sure", "yes", "no")
+    other = [asks, when("state.prime.sure.value == 'yes'", when(None, step("pay"), name="other"))]
+    steps = [loop(step("approve"), **COLLECTS), when(None, collected, name="way", **{"else": other})]
+    assert way(steps, AFTER)[-2:] == [
+        "way.other the model says yes", "way.other.pay runs, and approve hasn't ended before",
+    ]  # fmt: skip
 
 
 def test_what_a_used_document_gives_back_is_followed() -> None:

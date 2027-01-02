@@ -14,10 +14,10 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Sized
 from dataclasses import dataclass, field
 from functools import cache
-from itertools import product
+from itertools import count, product
 from math import prod
 from os.path import commonprefix
 from pathlib import Path
@@ -475,14 +475,17 @@ class _Cell:
             if len(read) > len(at) and read[: len(at)] == at
         )
         literals = [it for asks in asked for it in asks.literals]
-        text = "another text"
-        while text in literals:
-            text += "!"
-        number = next(it for it in _FILLED_WITH if it not in literals)
+        # Of each type, something that is none of the literals, and is in none of them.
+        taken = [*literals, *(one for it in literals if isinstance(it, (list, dict)) for one in it)]
+        text = next(it for it in ("another text" + "!" * n for n in count()) if it not in taken)
+        number = next(it for it in (*_FILLED_WITH, *_more_than(taken, 0.5)) if it not in taken)
+        whole_number = next(it for it in _more_than(taken, _SOME_WHOLE) if it not in taken)
         same = [one for it in literals if _is_number(it) for one in (float(it), int(it)) if one == it]
         if any(isinstance(it, bool) for it in literals):
             same += [0, 1, 0.0, 1.0]  # For `in`, they are the same as false and true.
-        found = [*literals, *same, text, number, _SOME_WHOLE, True, False, None, [], {}, _TOO_LARGE]
+        found = [*literals, *same, text, number, whole_number, True, False, None, [], {}, _TOO_LARGE]
+        if any(isinstance(it, list) for it in literals):
+            found.append([number])
         numbers = {it for asks in asked for it in asks.numbers}
         sizes = {max(0, it + near) for asks in asked for it in asks.sizes for near in (-1, 0, 1)}
         if numbers:
@@ -490,7 +493,8 @@ class _Cell:
         if numbers or sizes or any(not asks.is_all for asks in asked):
             sizes |= {0, 1}
         for size in sizes:
-            found.append(next(each * size for each in "xyz" if each * size not in literals or not size))
+            texts = (chr(ord("x") + n) * size for n in count())
+            found.append(next(it for it in texts if it not in literals or not size))
             found.append([number] * size)
         maps: list[dict[str, Any]] = [{}]
         for name in inside:
@@ -520,6 +524,11 @@ class _Cell:
                 whole = {name: whole}
             kinds.setdefault(self.answers(whole, at), value)
         return list(kinds.values())
+
+
+def _more_than(taken: Sized, first: float) -> Iterator[float]:
+    """One more number than there are in *taken*."""
+    return (first + n for n in range(len(taken) + 1))
 
 
 def _as_decimal(value: Any) -> Any:
@@ -708,7 +717,7 @@ class _Builder:
         values = cell.candidates()
         if path[-1] == _ITEM:
             shown, _, source, values_of = next(each for each in place.items if each[1] == path)
-            guess = (None if source is None else ("item", source),)
+            guess = (("item", source),)
             if any(one.number == source and one.is_looked_into for one in self.cells.values()):
                 guess = (*guess, source)  # What is known of the list can say what is in it.
             if values_of is not None:
@@ -1264,16 +1273,26 @@ def _is_of(schema: Mapping[str, Any], value: Any) -> bool:
 
 def _filled(value: Any, schema: Any) -> Any:
     """*value* with what *schema* says that it has to have."""
-    if not isinstance(value, dict) or not isinstance(schema, Mapping):
+    if not isinstance(schema, Mapping):
+        return value
+    items = schema.get("items")
+    if isinstance(value, list) and isinstance(items, Mapping):
+        return [_filled(one if _is_of(items, one) else _plain(items), items) for one in value]
+    if not isinstance(value, dict):
         return value
     fields = schema.get("properties") or {}
     made = {name: _filled(one, fields.get(name)) for name, one in value.items()}
     for name in schema.get("required") or ():
         if name not in made:
             field = fields.get(name) or {}
-            plain = _PLAIN.get(str(field.get("type")), "a text")
-            made[name] = _filled(field["enum"][0] if field.get("enum") else plain, field)
+            made[name] = _filled(_plain(field), field)
     return made
+
+
+def _plain(schema: Mapping[str, Any]) -> Any:
+    """Something that *schema* allows, most likely."""
+    enum = schema.get("enum")
+    return enum[0] if enum else _PLAIN.get(str(schema.get("type")), "a text")
 
 
 _PLAIN = {"number": 0.5, "integer": 1, "boolean": True, "array": [], "object": {}}
