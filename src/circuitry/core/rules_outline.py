@@ -14,14 +14,14 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence, Sized
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Sized
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, partial
 from itertools import count, product
 from math import prod
 from os.path import commonprefix
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..rules.outline import (
     UNKNOWN,
@@ -337,6 +337,7 @@ class _Cell:
     what a loop goes through."""
 
     number: int
+    path: tuple[str, ...] = ()
     questions: dict[_Question, _Asks] = field(default_factory=dict)
     values: list[Any] = field(default_factory=list)
     is_followed: bool = True
@@ -345,8 +346,8 @@ class _Cell:
     limits: dict[int, tuple[Callable[[Any], bool], bool]] = field(default_factory=dict)
     #: The loops over it, or over a list in it.
     loops: set[int] = field(default_factory=set)
-    #: Whether a step leaves one of a few values there, which are known.
-    has_few: bool = False
+    #: Whether the run can go on after a step has left nothing there.
+    can_be_missing: bool = False
     _candidates: dict[Any, list[Any]] = field(default_factory=dict)
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
@@ -503,10 +504,13 @@ class _Cell:
             found.append([number])
         numbers = {it for asks in asked for it in asks.numbers}
         sizes = {max(0, it + near) for asks in asked for it in asks.sizes for near in (-1, 0, 1)}
-        if numbers:
-            found += _around({*numbers, *(it for it in literals if _is_number(it))})
+        limits = [it for name in ("minimum", "maximum") if _is_number(it := schema.get(name))]
+        if numbers or limits:
+            found += _around({*numbers, *limits, *(it for it in literals if _is_number(it))})
         if numbers or sizes or any(not asks.is_all for asks in asked):
             sizes |= {0, 1}
+        lengths = [schema.get(name) for name in ("minItems", "maxItems")]
+        sizes |= {it for it in lengths if isinstance(it, int) and 0 < it < _LONGEST}
         for size in sizes:
             texts = (chr(ord("x") + n) * size for n in count())
             found.append(next(it for it in texts if it not in literals or not size))
@@ -522,6 +526,9 @@ class _Cell:
                 for value in ((_ABSENT, *values) if name not in schema.get("required", ()) else values)
             ]
         found += maps
+        of_each = schema.get("items")
+        if isinstance(of_each, Mapping) and isinstance(of_each.get("enum"), list):
+            found += [of_each["enum"], *([it] for it in of_each["enum"])]
         if any(isinstance(it, dict) for it in literals):
             found += [{**one, text: 0} for one in maps]
         for size in sizes:
@@ -532,6 +539,9 @@ class _Cell:
         if asked:  # In a field that nobody asks for, it is read with the whole.
             found += [[_TOO_LARGE], *({**one, text: _TOO_LARGE} for one in maps)]
         kinds: dict[Any, Any] = {}
+        only = [schema["const"]] if "const" in schema else schema.get("enum")
+        if isinstance(only, list):
+            found = [*only, *(one for it in only if _is_number(it) for one in (float(it), int(it)) if one == it)]
         found = [value for value in found if _is_of(schema, value) and (can_be is None or can_be(value))]
         for value in found:
             whole = value
@@ -581,6 +591,17 @@ def _around(numbers: set[Any]) -> list[Any]:
 # -- the document ---------------------------------------------------------------------
 
 
+class _Item(NamedTuple):
+    """What a loop goes through: the name that it has there, its cell, the list that it is
+    from, also as it is written out, and what it can be."""
+
+    name: str
+    cell: tuple[str, ...]
+    source: Source
+    written: list[Any] | None
+    schema: Any
+
+
 @dataclass(frozen=True)
 class _Place:
     """Where a step stands: its path, and what it can read from there."""
@@ -597,14 +618,15 @@ class _Place:
     folder: Path | None = None
     came_in: Path | None = None
     around: tuple[Path, ...] = ()
-    #: The names that loops give to what they go through, innermost first, with its cell
-    #: and the list that it is from, also as it is written out.
-    items: tuple[tuple[str, tuple[str, ...], Source, list[Any] | None], ...] = ()
+    #: What loops go through there, innermost first.
+    items: tuple[_Item, ...] = ()
     #: The ``interface.inputs`` of the document, and for one that a ``use`` runs what its
     #: inputs are, as far as that is written there, and of what the others are made.
     declared: Mapping[str, Any] = field(default_factory=dict)
     fixed: Mapping[str, Any] | None = None
     made_of: Mapping[str, tuple[Source, ...]] = field(default_factory=dict)
+    #: What each input can be, as far as that is known: see ``_Builder._range``.
+    ranges: Mapping[str, Any] = field(default_factory=dict)
     #: The path of the cells of the document.
     document: tuple[str, ...] = ()
 
@@ -625,6 +647,14 @@ class _Builder:
         self.cells: dict[tuple[str, ...], _Cell] = {}
         #: Where a group or a loop leaves something of its own.
         self.containers: set[tuple[str, ...]] = set()
+        #: What the value in a cell is made of, by its number and the field in it ("" for all
+        #: of it): also what stands behind that, to the first one. Empty for a step that says
+        #: something new.
+        self.made_of: dict[Source, dict[str, set[Source]]] = {}
+        #: What the steps can leave in a cell: see ``_range``. As the last time has found it,
+        #: and as this time does.
+        self.ranges: dict[int, Any] = {}
+        self._ranges: dict[int, Any] = {}
         self._children: dict[Any, Any] = {}
         self._expressions: dict[str, _Expression] = {}
         complexity = (runtime or {}).get("complexity")
@@ -646,7 +676,7 @@ class _Builder:
         return self._expressions[expr]
 
     def cell(self, path: tuple[str, ...]) -> _Cell:
-        return self.cells.setdefault(path, _Cell(len(self.cells)))
+        return self.cells.setdefault(path, _Cell(len(self.cells), path))
 
     def _locate(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
         """The cell that *path*, as it is in an expression, reads at *place*, and
@@ -670,12 +700,11 @@ class _Builder:
 
     def _outside(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
         """The same for an input, and for what a loop goes through."""
-        names = [name for name, *_ in place.items]
+        names = [each.name for each in place.items]
         if not path or any(at[-1] == path[0] for at in (*self.cells, *self.containers)):
             return None  # A step of that name can stand before it.
         if path[0] in names:
-            _, where, *_ = place.items[names.index(path[0])]
-            return self.cell(where), path[1:]
+            return self.cell(place.items[names.index(path[0])].cell), path[1:]
         if path[0] != "input" or len(path) < 2:
             return None
         cell = self.cell((*place.document, _INPUT, path[1]))
@@ -689,67 +718,94 @@ class _Builder:
         return found if found is not None and found[0].is_followed else None
 
     def _source(self, path: tuple[str, ...], place: _Place) -> Source:
-        """What *path* reads, for two conditions that read the same. None for what the run
-        itself decides, and nobody follows: how a loop went, what an `if` has chosen."""
+        """What *path* reads, for two conditions that read the same. None for what nobody
+        follows: how a loop went, what an `if` has chosen, what is in `state.runtime`."""
         found = self._locate(path, place)
         if found is None and "meta" in path[3:]:
             found = self._locate((*path[: path.index("meta", 3)], "value"), place)
-        if found is not None:
-            return found[0].number
-        return ".".join(path) if path[1:2] in (("input",), ("runtime",)) else None
+        return None if found is None else found[0].number
 
     def _origins(self, path: tuple[str, ...], place: _Place) -> tuple[Source, ...]:
-        """What *path* reads, and what that is made of, for a step that works with it. None
-        also for what can't be anything: nobody has looked whether it has such a value."""
+        """What *path* reads, and what that is made of, to the first one."""
         found = self._locate(path, place)
         if found is None:
             return (self._source(path, place),)
-        cell = found[0]
-        at = next(at for at, one in self.cells.items() if one is cell)
-        if at[-1] == _ITEM:
-            _, _, source, written = next(each for each in place.items if each[1] == at)
-            return (cell.number, ("item", source), *(() if written is None else (None,)))
-        if at[-2:-1] == (_INPUT,) and place.fixed is not None:
-            return cell.number, *place.made_of.get(at[-1], (None,))
-        return (None,) if cell.has_few else (cell.number,)
+        cell, fields = found
+        if cell.path[-1] == _ITEM:
+            # What its list is made of, the loop has asked: see `made_of` there.
+            source = next(each for each in place.items if each.cell == cell.path).source
+            return cell.number, ("item", source)
+        if cell.path[-2:-1] == (_INPUT,) and place.fixed is not None:
+            return cell.number, *place.made_of.get(cell.path[-1], ())
+        behind = self.made_of.get(cell.number, {})
+        names = [*fields[:1], ""] if fields and fields[0] in behind else list(behind)
+        return cell.number, *(it for name in names for it in behind.get(name, ()))
 
-    def _given_to(self, effect: ToolDefinition, place: _Place) -> tuple[Source, ...]:
-        """What a tool works with that gives the same each time for the same. Empty for one
-        that can give something new."""
-        from .use import reference_path
+    def _is_made_of(self, cell: _Cell, sources: Iterable[Source], name: str = "") -> None:
+        """A step leaves something in *cell* that is made of these, or in its field *name*."""
+        there = self.made_of.setdefault(cell.number, {}).setdefault(name, set())
+        there.update(each for each in sources if each != cell.number)
 
-        if effect.provider not in ("cel", "json", "math", "regex"):
-            return ()
-        found: list[Source] = [None] if effect.params_json else []
-        todo: list[Any] = list((effect.params or {}).values())
-        expr = (effect.params or {}).get("expr")
-        if effect.provider == "cel" and isinstance(expr, str) and "{{" not in expr:
-            reads = [read.path for part in self.expression(expr).parts for read in part.reads]
-            found += [it for path in reads for it in self._origins(path, place)]
-        while todo:
-            value = todo.pop()
-            if (path := reference_path(value)) is not None:
-                found += self._origins(("state", *path.split(".")), place)
-            elif isinstance(value, Mapping):
-                todo += value.values()
-            elif isinstance(value, (list, tuple)):
-                todo += value
-            elif isinstance(value, str) and "{{" in value:
-                tags = [tag[1] for tag in _ONE_TAG.finditer(value)]
-                found += [it for tag in tags for it in self._origins(("state", *tag.split(".")), place)]
-                if "{{" in _ONE_TAG.sub("", value):
-                    found.append(None)
-        return tuple(dict.fromkeys(found)) or (None,)
+    def _can_be(self, cell: _Cell, schema: Any) -> None:
+        """A step leaves any value in *cell* that *schema* allows. None: nobody knows which."""
+        is_same = self._ranges.get(cell.number, schema) == schema and _depth(schema) < _DEEPEST
+        self._ranges[cell.number] = schema if is_same else None
 
-    def _sources(self, value: Any, place: _Place) -> tuple[Source, ...]:
-        """Of what a template, or an input of a ``use``, is made. None stands for what
-        nobody can say."""
+    def _range(self, path: tuple[str, ...], place: _Place) -> Any:
+        """What can be at *path*, as a JSON schema: each value that it allows. None if nobody
+        knows."""
+        found = self._locate(path, place)
+        if found is None:
+            return None
+        cell, fields = found
+        if cell.path[-1] == _ITEM:
+            schema = next(each for each in place.items if each.cell == cell.path).schema
+        elif cell.path[-2:-1] == (_INPUT,):
+            schema = place.ranges.get(cell.path[-1], {})
+        else:
+            schema = self.ranges.get(cell.number)
+        return _field_of(schema, fields)
+
+    def _passed_on(self, value: Any, place: _Place) -> tuple[tuple[Source, ...], Any]:
+        """Of what a template, or an input of a ``use``, is made, and what can come of it. It is
+        known for one that only passes something on."""
         from .use import reference_path
 
         path = reference_path(value)
+        is_text = path is None
         if path is None and isinstance(value, str) and (tag := _ONE_TAG.fullmatch(value)):
             path = tag[1]
-        return (None,) if path is None else (self._source(("state", *path.split(".")), place),)
+        if path is None:
+            return (None,), None
+        where = ("state", *path.split("."))
+        schema = self._range(where, place)
+        return self._origins(where, place), _as_type(schema, "string") if is_text else schema
+
+    def _worked_out(self, effect: ToolDefinition, place: _Place) -> tuple[tuple[Source, ...], Any]:
+        """The same for a tool that gives the same each time for the same. It is known for
+        what is at a path, and for the JSON in a text that can be any."""
+        params = effect.params or {}
+        if effect.params_json:
+            return (None,), None
+        if effect.provider == "cel" and isinstance(expr := params.get("expr"), str) and "{{" not in expr:
+            parts = self.expression(expr).parts
+            reads = [read for part in parts for read in part.reads]
+            if len(reads) == 1 and expr.strip() == ".".join(reads[0].path):
+                return self._origins(reads[0].path, place), self._range(reads[0].path, place)
+        if effect.provider == "json" and params.get("mode") == "parse":
+            guess, schema = self._passed_on(params.get("input"), place)
+            if _as_type(schema, "string") == {"type": "string"}:
+                return guess, {}
+        return (None,), None
+
+    def _in_range(
+        self, cell: _Cell, schema: Any, guess: tuple[Source, ...], can_be: Callable[[Any], bool],
+        expect: ExpectDef | None = None,
+    ) -> tuple[Answer, ...]:  # fmt: skip
+        """The answers of a step that passes something on, which is made of *guess*: sure are
+        those that *schema* allows."""
+        made = _never if schema is None else _maker(schema)
+        return self._that_fit(cell, schema, made, expect, guess, can_be)
 
     def _not_followed(self, path: tuple[str, ...], place: _Place) -> _Results:
         """What a part can give that reads *path*, of whose value nothing is known."""
@@ -770,38 +826,51 @@ class _Builder:
 
     def _given(self, cell: _Cell, place: _Place) -> Given | None:
         """What an input can be, or what a loop goes through. None for the cell of a step."""
-        path = next(path for path, one in self.cells.items() if one is cell)
         guess: tuple[Source, ...] = ()
-        values = cell.candidates()
-        if path[-1] == _ITEM:
-            shown, _, source, values_of = next(each for each in place.items if each[1] == path)
+        sure: list[Any] = []
+        name, values = cell.path[-1], cell.candidates()
+        if name == _ITEM:
+            shown, _, source, written, schema = next(each for each in place.items if each.cell == cell.path)
             guess = (("item", source),)
             if any(one.number == source and one.is_looked_into for one in self.cells.values()):
                 guess = (*guess, source)  # What is known of the list can say what is in it.
-            if values_of is not None:
-                # Which of them it is, only a list of one says.
-                values, guess = values_of, () if len(values_of) == 1 else (None,)
-        elif path[-2:-1] == (_INPUT,):
-            name = path[-1]
+            if written is None:
+                sure = self._sure(cell, schema, values)
+            else:  # Which of them it is, only a list of one says.
+                values, sure = written, written if len(written) == 1 else []
+        elif cell.path[-2:-1] == (_INPUT,):
             shown = f"input.{name}"
             declared = place.declared.get(name) or {}
-            if "default" not in declared and not declared.get("required"):
-                values = [*values, _ABSENT]
-            if place.fixed is not None:
+            is_open = "default" not in declared and not declared.get("required")
+            if place.fixed is None:
+                values = sure = [*values, _ABSENT] if is_open else values
+            else:
                 shown = f"{place.names[-1] if place.names else 'use'}: {shown}"
                 if name in place.fixed:
-                    values = [place.fixed[name]]
+                    values = sure = [place.fixed[name]]
                 else:
                     guess = place.made_of.get(name, (None,))
+                    sure = self._sure(cell, place.ranges.get(name), values)
+                    values = [*values, _ABSENT] if is_open else values
         else:
             return None
         found: dict[int, Answer] = {}
-        for value in values if cell.is_followed else ():
+        for value, by in (*((it, guess) for it in sure), *((it, (None,)) for it in values)) if cell.is_followed else ():
             said = "isn't there" if value is _ABSENT else f"is {_in_words(value, cell)}"
             number = cell.kind_of(value)
             is_assumed = isinstance(value, _Assumed)
-            found.setdefault(number, Answer(number, said, guess=guess, is_assumed=is_assumed))
+            found.setdefault(number, Answer(number, said, guess=by, is_assumed=is_assumed))
         return Given(cell.number, shown, tuple(found.values()))
+
+    @staticmethod
+    def _sure(cell: _Cell, schema: Any, values: list[Any]) -> list[Any]:
+        """Something of each kind that *schema* allows, of what can be in *cell*."""
+        if schema is None or not cell.is_followed:
+            return []
+        if _is_free(schema):
+            return [it for it in values if isinstance(it, _Assumed) or _is_of(schema, it)]
+        made = (_maker(schema)(one) for one in cell.kinds((), schema) or ())
+        return [one for one in made if one is not _ABSENT]
 
     def _question_of(
         self, part: _Part, place: _Place, is_side: bool, root: str = "state", own: _Cell | None = None
@@ -823,11 +892,13 @@ class _Builder:
 
     def _unfollowed(self, path: tuple[str, ...], place: _Place, own: _Cell | None) -> tuple[Source, ...]:
         """What a part of a condition goes by that reads *path* and isn't followed."""
-        if own is None:
-            return (self._source(path, place),)
-        if path[0] != "state":
+        if own is not None and path[0] != "state":
             return (own.number,)
-        return tuple(None if it == own.number else it for it in self._origins(path, place))
+        number = None if own is None else own.number
+        found = self._origins(path, place)
+        if not _is_free(self._range(path, place)):
+            found = (*found, None)  # Nobody has looked whether it has such a value.
+        return tuple(None if it == number else it for it in found)
 
     def condition(
         self, expr: str, strict: bool, place: _Place,
@@ -973,24 +1044,34 @@ class _Builder:
 
     def _with_schema(self, cell: _Cell, schema: Any) -> tuple[Answer, ...]:
         """The answers of a prompt whose *schema* leaves out some values."""
-        import jsonschema  # type: ignore[import-untyped]
+        return self._that_fit(cell, schema, _maker(schema))
 
-        from .schema_corners import extended_validator
-
+    def _that_fit(
+        self, cell: _Cell, schema: Any, made: Callable[[Any], Any], expect: ExpectDef | None = None,
+        guess: tuple[Source, ...] = (), can_be: Callable[[Any], bool] | None = None,
+    ) -> tuple[Answer, ...]:  # fmt: skip
+        """The answers of a step that doesn't let each value through. *made*: one that it does,
+        for a value of the kind that it is to be; ``_ABSENT`` if there is none. *can_be*: what
+        else there can be, for a *schema* that is only what is sure."""
         found = cell.kinds((), schema) if cell.is_followed else None
         found = None if found is None else cell.with_assumed(found)
         if found is None:
-            return self.answers(cell, None, None, "", (None,))
-        try:
-            fits = extended_validator(schema).is_valid
-            whole = [_filled(one, schema) for one in found if not isinstance(one, _Assumed)]
-            sure = self.answers(cell, [one for one in whole if fits(one)], None, "")
-        except jsonschema.exceptions.SchemaError:
-            sure = ()
-        known = {answer.value for answer in sure}
-        # Nobody has looked whether the schema has one for what these stand for.
-        others = self.answers(cell, found, None, "", (None,))
-        return (*sure, *(answer for answer in others if answer.value not in known))
+            return self.answers(cell, None, expect, "", (None,))
+        is_any = can_be is not None and _is_free(schema)
+        whole = [one if isinstance(one, _Assumed) else made(one) for one in found]
+        sure = [one for one in whole if one is not _ABSENT and (is_any or not isinstance(one, _Assumed))]
+        return self._first_sure(cell, sure, guess, found if can_be is None else cell.candidates(can_be), expect)
+
+    def _first_sure(
+        self, cell: _Cell, sure: list[Any], guess: tuple[Source, ...], others: list[Any],
+        expect: ExpectDef | None,
+    ) -> tuple[Answer, ...]:  # fmt: skip
+        """The answers of each kind that is in *sure*, and of the *others*: nobody has looked
+        whether there is one."""
+        found = self.answers(cell, sure, expect, "", guess)
+        known = {answer.value for answer in found}
+        unsure = self.answers(cell, others, expect, "", (None,))
+        return (*found, *(answer for answer in unsure if answer.value not in known))
 
     # -- steps
 
@@ -1011,6 +1092,8 @@ class _Builder:
         if name and is_leaf:
             cell = self.cell(cells)
             cell.kind_of(None)  # What a step leaves that is switched off, or passed over.
+            is_off = not getattr(effect, "enabled", True)
+            cell.can_be_missing |= is_off or getattr(effect, "on_error", "fail") != "fail"
             for rule in self.rules:
                 if rule.when is not None and rule.roles_of(StepOutline(path, shown))[1]:
                     self._ask_of(rule.when, "when", cell)
@@ -1037,13 +1120,16 @@ class _Builder:
         if isinstance(effect, UseDefinition):
             return self.use(effect, path, shown, inner, cell, attempts, absorbs)
         if isinstance(effect, YieldDefinition):
-            fixed = "{{" not in effect.template
-            cell.has_few = cell.has_few or fixed
-            values: list[Any] | None = [effect.template] if fixed else None
             cell.limits[id(effect)] = _is_text, True
-            guess = () if fixed else self._sources(effect.template, place)
-            answers = self.answers(cell, values, None, "", guess)
-            return StepOutline(path, shown, answers, number, 1, not fixed, absorbs, False)
+            if "{{" not in effect.template:
+                self._can_be(cell, {"enum": [effect.template]})
+                answers = self.answers(cell, [effect.template], None, "")
+                return StepOutline(path, shown, answers, number, 1, False, absorbs, False)
+            guess, schema = self._passed_on(effect.template, place)
+            self._is_made_of(cell, guess)
+            self._can_be(cell, schema)
+            answers = self._in_range(cell, schema, guess, _KINDS["string"])
+            return StepOutline(path, shown, answers, number, 1, True, absorbs, False)
         if isinstance(effect, PromptDefinition):
             if retries is None and self.prompt_attempts is None:
                 return StepOutline(path, shown, (), number)
@@ -1053,14 +1139,18 @@ class _Builder:
                     attempts = max(1, self.prompt_attempts or 1)
                 return Open(path, shown, why, number, absorbs, attempts)
             is_bool = effect.prompt_type == "boolean"
-            cell.has_few = cell.has_few or is_bool
             can_be = _OF_PROMPT.get(effect.prompt_type, _anything)
             cell.limits[id(effect)] = can_be, effect.prompt_type in ("boolean", "text")
+            # An empty answer is no number, and so a failure. As a text, it is null.
+            can_be = _KINDS.get(effect.prompt_type, can_be)
             if retries is None and self.prompt_attempts is not None:
                 attempts = max(1, self.prompt_attempts)
                 if self.prompt_attempts < 1:  # No model is asked, and the step gives null.
+                    self._can_be(cell, {"enum": [None]})
                     answers = self.answers(cell, [None], None, "")
                     return StepOutline(path, shown, answers, number, 1, True, absorbs, False)
+            by_type = {"boolean": {"enum": [True, False]}, "number": {"type": "number"}, "text": {"type": "string"}}
+            self._can_be(cell, by_type.get(effect.prompt_type, effect.schema or {}))
             if effect.schema and can_be is _anything:
                 answers = self._with_schema(cell, effect.schema)
             else:
@@ -1079,17 +1169,32 @@ class _Builder:
         expects = self._expects(effect.expect, cell, inner)
         works_out = self._works_out(effect, cell, inner)
         options = [True, False, None] if works_out is not None else _options(effect)
-        cell.has_few = cell.has_few or options is not None
-        can_be = _is_text if _gives_text(effect) else _anything
+        form = _form(effect) if options is None and effect.provider == "ask" else None
+        of_type = _type_of(effect, form)
         cell.limits[id(effect)] = (
-            (can_be, can_be is _is_text) if options is None
+            (lambda value: value is None or _matches_type(value, of_type), of_type in ("string", "boolean"))
+            if options is None and of_type is not None
+            else (_anything, False) if options is None
             else (lambda value: value is None or value in options, True)
         )  # fmt: skip
         said = "somebody answers" if options is not None and works_out is None else ""
-        guess = self._given_to(effect, inner) if works_out is None else ()
+        guess, schema = (), {} if of_type is None else {"type": of_type}
+        if effect.provider in _WORK_IT_OUT:
+            guess, schema = self._worked_out(effect, inner)
+            self._is_made_of(cell, guess)
+        elif effect.provider == "ask":
+            schema = {"enum": options} if options is not None else None if form is None else _schema_of(form)
+        self._can_be(cell, schema)
         needs = ("yes", "no", "empty") if works_out is not None else ()
         by_value = None if expects is not None else effect.expect
-        answers = self.answers(cell, options, by_value, said, guess, can_be, needs)
+        if works_out is None and effect.provider in _WORK_IT_OUT:
+            answers = self._in_range(cell, schema, guess, _anything, by_value)
+        elif effect.provider == "ask" and options is None and not (form and _is_any_text(form)):
+            made = _never if form is None else partial(_answer_to, form)
+            answers = self._that_fit(cell, schema, made, by_value)
+        else:
+            can_be = _is_written if effect.provider == "ask" else _KINDS.get(of_type, _anything)
+            answers = self.answers(cell, options, by_value, said, (), can_be, needs)
         if effect.provider == "ask":
             attempts = 1
         is_strict = works_out is not None and bool((effect.params or {}).get("strict"))
@@ -1097,7 +1202,7 @@ class _Builder:
         is_gate = is_strict or expects is not None or (has_others and by_value is not None)
         return StepOutline(
             path, shown, answers, number, attempts, True, absorbs,
-            works_out is None or "schema" in (effect.params or {}), works_out, expects,
+            effect.provider not in _WORK_IT_OUT, works_out, expects,
             is_gate and not absorbs,
         )  # fmt: skip
 
@@ -1135,11 +1240,15 @@ class _Builder:
         is_named = bool(path)
         cells = (*place.cells, _PASS) if is_named else place.cells
         each, items_of, source = effect.each_def, place.items, None
+        made_of: tuple[Source, ...] = ()
         item = (*place.cells, shown, str(len(place.items)), _ITEM)
         if each is not None:
-            source = self._source(("state", *each.in_path.split(".")), place)
+            in_path = ("state", *each.in_path.split("."))
+            source = self._source(in_path, place)
+            made_of = tuple(dict.fromkeys(it for it in self._origins(in_path, place) if it != source))
             written = self._written(each.in_path, place)
-            items_of = ((each.as_name, item, source, written), *items_of)
+            schema = _of_each(self._range(in_path, place))
+            items_of = (_Item(each.as_name, item, source, written, schema), *items_of)
         inner = place.but(
             cells=cells,
             frames=((region_effect_names(effect.body), cells), *place.frames),
@@ -1176,8 +1285,8 @@ class _Builder:
             path, shown, body, condition, items, too_long, effect.min_iterations, most,
             effect.on_error, at_once, tuple(own.values()), is_named,
             tuple(number for path, number in own.items() if path not in direct),
-            place.in_unnamed, source, self.cells[item].number if item in self.cells else None,
-            length,
+            place.in_unnamed, source, made_of,
+            self.cells[item].number if item in self.cells else None, length,
         )  # fmt: skip
 
     @staticmethod
@@ -1185,7 +1294,7 @@ class _Builder:
         """The list at *in_path*, if it is in an input whose value is known before the run."""
         root, _, path = in_path.partition(".")
         name, _, fields = path.partition(".")
-        is_item = any(shown == root for shown, *_ in place.items)
+        is_item = any(each.name == root for each in place.items)
         if root != "input" or is_item or place.fixed is None or name not in place.fixed:
             return None
         return collection_at(fields, place.fixed[name])[0]
@@ -1201,9 +1310,11 @@ class _Builder:
         cell, fields = found
         cell.loops.add(id(loop))
         # It can be the list of another document, or be in one that several loops go through.
-        made_of = place.made_of.get(path[1], (None,)) if path[0] == "input" else (None,)
-        around = [of for _, where, of, _ in place.items if self.cells.get(where) is cell]
-        is_made = None not in made_of or any(
+        made_of = place.made_of.get(path[1], ()) if path[0] == "input" else ()
+        around = [each.source for each in place.items if self.cells.get(each.cell) is cell]
+        schema = self._range(("state", *path), place)
+        has_limits = cell.can_be_missing or (schema is not None and not _is_free(schema))
+        is_made = has_limits or any(each is not None for each in made_of) or any(
             one.number in around and len(one.loops) > 1 for one in self.cells.values()
         )
         asked = {question: asks for question, asks in cell.questions.items() if question.more_than is None}
@@ -1252,24 +1363,38 @@ class _Builder:
         expects = self._expects(effect.expect, cell, place)
         cells = (*place.cells, _CHILD)
         names = region_effect_names(child.effects) | region_effect_names(child.finally_effects)
+        given = {name: self._passed_on(value, place) for name, value in (effect.inputs or {}).items()}
         inner = _Place(
             place.names, cells, ((names, cells),), (), False, folder, came_in, around,
             (), declared, _fixed_inputs(declared, effect.inputs or {}),
-            {name: self._sources(value, place) for name, value in (effect.inputs or {}).items()},
+            {name: guess for name, (guess, _) in given.items()},
+            {
+                name: _as_type(schema, (declared.get(name) or {}).get("type"))
+                for name, (_, schema) in given.items()
+            },
             cells,
         )  # fmt: skip
         group = self.dynamic(child, "", shown, inner)
         own = [(p, c.number) for p, c in self.cells.items() if p[: len(cells)] == cells]
         outputs = normalize_outputs(effect.outputs, context="") or child_outputs
         cell.limits[id(effect)] = (lambda value: value is None or (bool(outputs) and isinstance(value, dict))), not outputs
-        values = self._of_outputs(cell, outputs) if cell.is_followed else None
         asked = {read[0] for one in cell.questions for read in one.reads if read}
-        guess = tuple(
-            it for name, path in outputs.items() if name in asked
-            for it in self._origins(("state", *path.split(".")), inner)
-        )  # fmt: skip
+        made_of, fields = {}, {}
+        for name, at in outputs.items():
+            made_of[name] = self._origins(("state", *at.split(".")), inner)
+            self._is_made_of(cell, made_of[name], name)
+            schema = self._range(("state", *at.split(".")), inner)
+            fields[name] = {"not": {}} if schema is None else schema
+        self._can_be(cell, {"type": "object", "properties": fields, "required": list(fields)} if fields else {"enum": [None]})
+        guess = tuple(it for name, each in made_of.items() if name in asked for it in each)
         by_value = None if expects is not None else effect.expect
-        answers = self.answers(cell, values, by_value, "", guess)
+        values = self._of_outputs(outputs, asked, cell.candidates(_is_map) if outputs else [None])
+        fields = {name: one for name, one in fields.items() if name in asked}
+        sure = values
+        if not all(_is_free(one) for one in fields.values()):
+            whole = {"type": "object", "properties": fields, "required": list(fields)}
+            sure = self._of_outputs(outputs, asked, self._sure(cell, whole, []))
+        answers = self._first_sure(cell, sure, guess, values, by_value)
         is_gate = expects is not None or (bool(guess) and by_value is not None)
         return UseOutline(
             path, shown, group, answers, cell.number, attempts, absorbs,
@@ -1278,20 +1403,20 @@ class _Builder:
             expects, is_gate and not absorbs,
         )  # fmt: skip
 
-    def _of_outputs(self, cell: _Cell, outputs: Mapping[str, str]) -> list[Any]:
-        """The values that a ``use`` can have: a map with each of its *outputs*, or null if
-        it has none."""
+    @staticmethod
+    def _of_outputs(outputs: Mapping[str, str], asked: set[str], found: list[Any]) -> list[Any]:
+        """The values that a ``use`` can have: each map in *found* with all of its *outputs*.
+        Without any, it is null."""
         if not outputs:
             return [None]
-        found: list[Any] = []
-        asked = {read[0] for one in cell.questions for read in one.reads if read}
-        for value in cell.candidates(_is_map):
-            like = value.like if isinstance(value, _Assumed) else value
+        made_whole: list[Any] = []
+        for value in found:
+            like = value.like if isinstance(value, _Assumed) else value or {}
             # What nobody asks for can be anything, also a number that no condition can read.
             rest = _TOO_LARGE if _TOO_LARGE in like.values() else 0
             made = {name: like.get(name, None if name in asked else rest) for name in outputs}
-            found.append(made if like is value else _Assumed(made, value.says))
-        return found
+            made_whole.append(_Assumed(made, value.says) if isinstance(value, _Assumed) else made)
+        return made_whole
 
     def _child(self, effect: UseDefinition, place: _Place) -> Any:
         """The document that *effect* runs, compiled, with the place of what is in it;
@@ -1362,12 +1487,86 @@ def _replaced(text: str, part: _Part, read: _Read, fields: tuple[str, ...]) -> s
     return before + ".".join((_HERE, *fields)) + after
 
 
+#: Tools that give the same each time for the same, and fail each time or never. Whether one
+#: can, is a question to what it works with.
+_WORK_IT_OUT = ("cel", "json", "math", "regex")
 #: A template that only puts in one thing.
 _ONE_TAG = re.compile(r"\{\{\{?&?\s*([\w.]+)\s*\}?\}\}")
 
 
+#: A schema deeper than that isn't followed: one that a loop puts into itself has no end.
+_DEEPEST = 12
+#: The keys of a schema that only say of which type a value is, and those of one whose fields
+#: each stand for themselves.
+_ONLY_TYPE = frozenset({"type", "title", "description", "default", "examples", "$schema"})
+_ONLY_FIELDS = _ONLY_TYPE | {"properties", "required", "additionalProperties"}
+
+
+def _is_free(schema: Any) -> bool:
+    """Whether *schema* allows each value there is, or each one of a type."""
+    return isinstance(schema, Mapping) and _ONLY_TYPE.issuperset(schema)
+
+
+def _depth(schema: Any) -> int:
+    inner = schema.values() if isinstance(schema, Mapping) else schema if isinstance(schema, list) else ()
+    return 1 + max(map(_depth, inner), default=0)
+
+
+def _field_of(schema: Any, fields: Sequence[str]) -> Any:
+    """Of a value that *schema* allows, what can be in the field that *fields* lead to. None if
+    that isn't said there."""
+    for name in fields:
+        if _is_free(schema) and schema.get("type", "object") == "object":
+            schema = {}
+        elif isinstance(schema, Mapping) and _ONLY_FIELDS.issuperset(schema):
+            schema = (schema.get("properties") or {}).get(name)
+        else:
+            return None
+    return schema
+
+
+def _of_each(schema: Any) -> Any:
+    """The same for what is in a list."""
+    if _is_free(schema):
+        return {} if schema.get("type", "array") == "array" else None
+    known = _ONLY_TYPE | {"items", "minItems", "maxItems"}
+    return schema.get("items", {}) if isinstance(schema, Mapping) and known.issuperset(schema) else None
+
+
+def _as_type(schema: Any, kind: Any) -> Any:
+    """What comes of the values that *schema* allows, where only one of the type *kind* can be:
+    as a text, or read from one. None if nobody knows."""
+    if schema is None or kind is None:
+        return schema
+    there = schema.get("type")
+    if _is_free(schema) and there in (None, "string", kind):
+        return {"type": kind}
+    values = schema.get("enum")
+    is_it = isinstance(values, list) and values and all(_matches_type(each, str(kind)) for each in values)
+    return schema if there == kind or is_it else None
+
+
+def _maker(schema: Any) -> Callable[[Any], Any]:
+    """Makes of a value one that *schema* allows, or ``_ABSENT``."""
+    from .schema_corners import extended_validator
+
+    def made(value: Any) -> Any:
+        whole = _filled(value, schema)
+        try:
+            return whole if extended_validator(schema).is_valid(whole) else _ABSENT
+        except Exception:  # The schema is none, or a part of one.
+            return _ABSENT
+
+    return made
+
+
 def _is_text(value: Any) -> bool:
     return value is None or isinstance(value, str)
+
+
+def _is_written(value: Any) -> bool:
+    """Whether it is an answer that a question takes: a text with something in it."""
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _is_map(value: Any) -> bool:
@@ -1379,8 +1578,15 @@ def _anything(_value: Any) -> bool:
 
 
 def _is_of(schema: Mapping[str, Any], value: Any) -> bool:
-    """Whether *value* has a type that *schema* allows. Of every type there is a value for
-    each answer, so nothing else is missing then."""
+    """Whether *value* has a type that *schema* allows, and is within its limits. Of every
+    type there is a value for each answer, also between the limits, so nothing else is
+    missing then."""
+    size: Any = len(value) if isinstance(value, list) else value
+    names = ("minItems", "maxItems") if isinstance(value, list) else ("minimum", "maximum")
+    least, most = (limit if _is_number(limit := schema.get(name)) else None for name in names)
+    is_size = isinstance(size, (int, float)) and not isinstance(size, bool)
+    if is_size and ((least is not None and size < least) or (most is not None and size > most)):
+        return False
     types = schema.get("type")
     if types is None:
         return True
@@ -1418,6 +1624,10 @@ def _plain(schema: Mapping[str, Any]) -> Any:
 
 _PLAIN = {"number": 0.5, "integer": 1, "boolean": True, "array": [], "object": {}}
 
+#: What a step gives that has gone well, by the type of it: never null.
+_KINDS: dict[str | None, Callable[[Any], bool]] = {
+    kind: partial(_matches_type, declared_type=kind) for kind in ("string", "number")
+}
 #: What a prompt can give, by its ``prompt_type``, if that isn't any JSON value.
 _OF_PROMPT: dict[str, Callable[[Any], bool]] = {
     "text": _is_text,
@@ -1466,22 +1676,124 @@ def _fixed_inputs(declared: Mapping[str, Any], inputs: Mapping[str, Any]) -> dic
         return {}
 
 
-def _gives_text(effect: ToolDefinition) -> bool:
-    """Whether the value of a tool can only be a text, or null."""
-    params = effect.params or {}
+def _type_of(effect: ToolDefinition, form: Mapping[str, Any] | None) -> str | None:
+    """The type that the value of a tool has, if it is always the same. *form*: of ``ask``."""
+    if form is not None:
+        return str(form["fields"][0]["type"]) if form["single"] else "object"
+    is_text = effect.provider == "shell" and not effect.params_json and "parse" not in (effect.params or {})
+    return "string" if is_text else None
+
+
+#: The keys of a question, a field or an option that only change what a person reads.
+_ONLY_SHOWN = ("title", "details", "question", "label", "description", "preview", "page")
+
+
+def _form(effect: ToolDefinition) -> Mapping[str, Any] | None:
+    """What ``ask`` asks for. None if that is only known during the run."""
+    from ..ask.form import read_form
+
+    def is_open(value: Any) -> bool:
+        return isinstance(value, str) and "{{" in value
+
+    def fixed(one: Any) -> Any:
+        """*one* with some text for what is only shown, and without what counts if nobody
+        answers: that is an answer as well."""
+        if not isinstance(one, Mapping):
+            return one
+        found = {name: value for name, value in one.items() if name not in ("default", "countdown")}
+        for name in _ONLY_SHOWN:
+            if is_open(found.get(name)):
+                found[name] = "a text"
+        if isinstance(found.get("options"), list):
+            found["options"] = [fixed(each) for each in found["options"]]
+        return found
+
     if effect.params_json:
-        return False
-    if effect.provider == "shell":
-        return "parse" not in params
-    options = params.get("options")
-    if options is not None and not (
-        isinstance(options, list)
-        and all(isinstance(each.get("value") if isinstance(each, dict) else each, str) for each in options)
-    ):  # fmt: skip
-        return False
-    return effect.provider == "ask" and "question" in params and (
-        params.get("type", "string") == "string" and "fields" not in params
-    )  # fmt: skip
+        return None
+    params = fixed(effect.params or {})
+    if isinstance(params.get("fields"), Mapping):
+        params["fields"] = {name: fixed(one) for name, one in params["fields"].items()}
+    form = read_form(params, step="a step", is_open=is_open).form
+    return None if form is None else form.data
+
+
+def _is_any_text(form: Mapping[str, Any]) -> bool:
+    """Whether the answer to *form* can be any text there is."""
+    entry = form["fields"][0]
+    is_free = entry["type"] == "string" and "format" not in entry and entry["required"]
+    return bool(form["single"]) and is_free and (entry.get("options") is None or bool(entry.get("other")))
+
+
+def _schema_of(form: Mapping[str, Any]) -> dict[str, Any]:
+    """What an answer to *form* can be. ``_answer_to`` knows it for sure."""
+
+    def of(entry: Mapping[str, Any]) -> dict[str, Any]:
+        options = None if entry.get("other") else entry.get("options")
+        values = None if options is None else [each["value"] for each in options]
+        least, most = entry.get("min"), entry.get("max")
+        found: dict[str, Any] = {"type": entry["type"]}
+        if entry["type"] == "array":
+            if entry["required"]:  # Otherwise it can be empty all the same.
+                found["minItems"] = max(1, least or 0)
+            if values is not None:
+                found |= {"items": {"enum": values}, "maxItems": min(len(values), most or len(values))}
+            elif most is not None:
+                found["maxItems"] = most
+        elif values is not None:
+            found = {"enum": values}
+        else:
+            found |= {name: limit for name, limit in (("minimum", least), ("maximum", most)) if limit is not None}
+        if "when" in entry or not (entry["required"] or entry["type"] == "array"):
+            can_be_null = {"enum": [*found["enum"], None]} if "enum" in found else {"type": [entry["type"], "null"]}
+            found |= can_be_null
+        if "format" in entry or "when" in entry:
+            found["not"] = {}  # Not each of these, and nobody has looked which.
+        return found
+
+    fields = {entry["name"]: of(entry) for entry in form["fields"]}
+    if form["single"]:
+        return fields["value"]
+    return {"type": "object", "properties": fields, "required": list(fields)}
+
+
+def _answer_to(form: Mapping[str, Any], value: Any) -> Any:
+    """What ``ask`` gives for an answer with what is in *value*, or ``_ABSENT`` if it doesn't
+    take that."""
+    from ..ask.form import look_at_answer
+
+    fields = form["fields"]
+    given = {"value": value} if form["single"] else value
+    if not isinstance(given, dict) or not {entry["name"] for entry in fields}.issuperset(given):
+        return _ABSENT
+    answer = {entry["name"]: given.get(entry["name"], _some_answer(entry)) for entry in fields}
+    for entry in fields:
+        name, options = entry["name"], entry.get("options")
+        if isinstance(answer[name], list) and options is not None and answer[name][:1] == [_FILLED_WITH[0]]:
+            answer[name] = [each["value"] for each in options][: len(answer[name])]
+    looked = look_at_answer(form, answer["value"] if form["single"] else answer)
+    if looked.problems:
+        return _ABSENT
+    return looked.values["value"] if form["single"] else looked.values
+
+
+def _some_answer(entry: Mapping[str, Any]) -> Any:
+    """Something that the field *entry* takes, most likely."""
+    values = [each["value"] for each in entry.get("options") or ()]
+    if entry["type"] == "array":
+        least = max(1, int(entry.get("min", 1)))
+        return (values or ["a text"] * least)[:least]
+    if values:
+        return values[0]
+    if "format" in entry:
+        of_format = {"date": "2026-12-30", "time": "14:30", "date-time": "2026-12-30T14:30"}
+        return of_format.get(entry["format"], ".")
+    if entry["type"] in ("integer", "number"):
+        return entry.get("min", entry.get("max", 1))
+    return _PLAIN.get(entry["type"], "a text")
+
+
+def _never(_value: Any) -> Any:
+    return _ABSENT
 
 
 def _interface(document: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, str]]:
@@ -1556,18 +1868,24 @@ def _outline(
     names = region_effect_names(root.effects) | region_effect_names(root.finally_effects)
     place = _Place(
         frames=((names, ()),), folder=folder, came_in=came_in,
-        declared=_declared_inputs({"interface": interface}),
+        declared=(inputs := _declared_inputs({"interface": interface})),
+        ranges={name: {"type": one["type"]} if isinstance(one.get("type"), str) else {} for name, one in inputs.items()},
     )  # fmt: skip
     # First to know which steps there are, then with what each value is compared: a
     # condition can read a step that stands further down. Each value has to be one of its
-    # kind for all questions, so this ends with the first time that finds no new one.
+    # kind for all questions, so this ends with the first time that finds no new one, and
+    # nothing new that a value is made of.
     times, asked, before = 0, 0, -1
-    while times < 3 or asked != before:
-        times, before = times + 1, asked
+    ranges: dict[int, Any] = {}
+    while times < 3 or asked != before or ranges != builder.ranges:
+        times, before, ranges = times + 1, asked, builder.ranges
         for cell in builder.cells.values():
             cell.start_again()
+        builder._ranges = {}
         group = builder.dynamic(root, "", "the document", place)
+        builder.ranges = builder._ranges
         asked = sum(len(cell.questions) for cell in builder.cells.values())
+        asked += sum(len(each) for of in builder.made_of.values() for each in of.values())
     return group, [
         Rule(
             r.step, r.only_after, r.when, r.at_most, r.always_after, met(r.when),

@@ -146,7 +146,8 @@ class Length:
     #: As many passes are counted, as that is asked about the list.
     counted: int
     given: tuple[Given, ...] = ()
-    #: Whether it is made of a value that has a cell of its own.
+    #: Whether it has to be followed all the same: it is made of a value that has a cell of
+    #: its own, or not every list can be there.
     is_made: bool = False
 
 
@@ -172,8 +173,9 @@ class Loop:
     stale: tuple[int, ...] = ()
     #: Whether it can begin again with what it left itself.
     again: bool = False
-    #: The list, and the cell of what the loop goes through.
+    #: The list, what that is made of, and the cell of what the loop goes through.
     source: Source = None
+    made_of: tuple[Source, ...] = ()
     item: int | None = None
     length: Length | None = None
     #: Whether the list is the one that stands for all of its kind.

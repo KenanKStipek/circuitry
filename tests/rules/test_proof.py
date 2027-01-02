@@ -194,6 +194,7 @@ def test_a_number_that_cel_can_t_have_ends_a_run() -> None:
     always = {"step": "reply", "always": True}
     asks = when("state.prime.check.value == 'ok' || true", step("x", on_error="skip"))
     assert way([parsed("check", on_error="skip"), asks, step("reply")], always) == [
+        "check gives a number that is too large for a condition",
         "if the condition fails",
         "the end reply never ran",
     ]
@@ -204,7 +205,9 @@ def test_a_number_that_cel_can_t_have_ends_a_run() -> None:
     sure = {"type": "prompt", "name": "check", "template": "?", "prompt_type": "boolean"}
     assert holds([sure | {"on_error": "skip"}, asks, step("reply")], always)
     asks = when("state.input.mode == 'fast'", step("x", on_error="skip"))
-    assert way([asks, step("reply")], always)[0] == "if the condition fails"
+    assert way([asks, step("reply")], always)[:2] == [
+        "input.mode is a number that is too large for a condition", "if the condition fails",
+    ]  # fmt: skip
     for kind, result in (("string", HOLDS), ("number", BROKEN)):
         root = compile_orchestration(orch={"effects": [asks, step("reply")]}, trusted=True)
         outline, rules = document_outline(
@@ -810,9 +813,11 @@ def test_what_a_step_passes_on_isn_t_something_new() -> None:
     again = when("state.prime.said.value == 'no'", step("pay"))
     steps = [ask("approve", "yes", "no"), when(IS_YES, passed_on, again)]
     assert say(steps, {"step": "pay", "at_most": 0}).result == UNDECIDED
-    # Alone, it says what it likes.
-    steps = [ask("approve", "yes", "no"), passed_on, again]
-    assert say(steps, {"step": "pay", "at_most": 0}).result == BROKEN
+    # Alone, it says what the one before it can.
+    never = {"step": "pay", "at_most": 0}
+    assert say([ask("approve", "yes", "no"), passed_on, again], never).result == BROKEN
+    assert say([ask("approve", "yes", "never"), passed_on, again], never).result == UNDECIDED
+    assert say([step("approve"), passed_on, again], never).result == BROKEN
 
 
 def cel(expr: str, **keys: Any) -> dict[str, Any]:

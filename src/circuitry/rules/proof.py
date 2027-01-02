@@ -93,6 +93,9 @@ class _Search:
         self.guesses: frozenset[Source] = frozenset()
         #: What no guess is made about.
         self.settled: frozenset[Source] = frozenset()
+        #: Steps that the rule has nothing to do with, and a way went by how one failed that
+        #: a run only comes to with certain values.
+        self.followed: frozenset[int] = frozenset()
 
     def run(self, *, with_open: bool = False, with_stops: bool = False) -> tuple[Line, ...] | None:
         """The shortest way that breaks the rule, or None if there is none.
@@ -103,13 +106,17 @@ class _Search:
         passes = self.passes
         while True:
             graph = Graph(
-                self.root, self.rule, passes, with_stops, with_open, self.follow_all, settled=self.settled
-            )
+                self.root, self.rule, passes, with_stops, with_open, self.follow_all,
+                settled=self.settled, followed=self.followed,
+            )  # fmt: skip
             moves = Moves(graph)
             found = self._look(moves, with_open)
             if found is None:
                 return None
             way, before = found
+            if behind := _behind_a_condition(graph, way):
+                self.followed |= behind
+                continue
             if not any(move.said.is_rough for move in way):
                 self.unsure = [
                     f"{graph.nodes[move.said.node].path}: {step.why}"
@@ -174,6 +181,13 @@ def _way(came_from: dict, state: object) -> list[Move]:
     return moves[::-1]
 
 
+def _behind_a_condition(graph: Graph, way: list[Move]) -> frozenset[int]:
+    """What fails on *way* without a word of the values that it takes to come there."""
+    nodes = (graph.nodes[move.said.node] for move in way if move.said.what == "fails")
+    fails = (node.fails for node in nodes if node.kind == "choice" and node.fails is not None)
+    return frozenset(each.step for each in fails if not each.is_sure)
+
+
 def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
     """What would have to answer more than one question on *way* as it is there, and nobody
     has looked whether it can. One question, each value can answer as it likes."""
@@ -181,6 +195,8 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
     guessed: set[Source] = set()
     found: set[Source] = set()
     lists: dict[Source, _List] = {}
+    #: The lists that were gone through, each with what it is made of.
+    made_of: dict[Source, tuple[Source, ...]] = {}
     #: The loops over a list that go on, with their passes so far.
     begun: dict[int, int] = {}
     for move in way:
@@ -188,10 +204,16 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
         node = graph.nodes[said.node] if said.node >= 0 else None
         uses = [(use.source, use.times, use.is_guess) for use in said.uses]
         loop = node.step if node is not None and node.kind in ("loop", "passes") else None
-        if (
-            isinstance(loop, Loop) and loop.condition is None
-            and loop.items is None and not loop.is_exact
-        ):  # fmt: skip
+        if not isinstance(loop, Loop) or loop.condition is not None or loop.items is not None:
+            loop = None
+        elif node is not None and not node.reads and loop.source not in made_of:
+            # How many things are in it, and which, is one question to all of these. (Of a
+            # list whose value is followed, that value has asked it.)
+            made_of[loop.source] = loop.made_of
+            uses += [(each, 1, True) for each in loop.made_of]
+            if loop.is_exact:  # That it is a list, and has one thing in it.
+                uses.append((loop.source, 1, True))
+        if loop is not None and not loop.is_exact:
             if loop.source not in lists:
                 uses.append((loop.source, 1, True))
             there = lists.setdefault(loop.source, _List())
@@ -224,6 +246,10 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
                     times.pop(source, None)
                     guessed.discard(source)
                     lists.pop(source, None)
+                    made_of = {
+                        of: behind for of, behind in made_of.items()
+                        if of != source and source not in behind
+                    }  # fmt: skip
                 continue
             times[source] = times.get(source, 0) + often
             if is_guess:

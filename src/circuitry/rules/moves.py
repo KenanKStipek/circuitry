@@ -119,9 +119,7 @@ class Moves:
 
     def _at_choice(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         yield Said(at, "goes well"), (), node.ok, known
-        uses = tuple(Uses(cell, 1, True) for cell in node.fails[2])
-        if self.graph.with_open or self._is_allowed(uses):
-            yield Said(at, "fails", None, False, uses), (), node.failed, known
+        yield Said(at, "fails"), (), node.failed, known
 
     def _at_mark(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         yield Said(at, node.what), (Event(node.step, node.what, node.roles),), node.ok, known
@@ -292,8 +290,10 @@ class Moves:
 
     def _is_of_no_known_list(self, loop: Loop) -> bool:
         """Whether nobody can say how many passes *loop* has, and no guess may be made."""
-        is_unknown = loop.condition is None and loop.items is None and loop.source is None
-        return is_unknown and not self.graph.with_open and None in self.graph.settled
+        if loop.condition is not None or loop.items is not None or self.graph.with_open:
+            return False
+        unknown = {*loop.made_of, *(() if loop.source is not None else (None,))}
+        return not unknown.isdisjoint(self.graph.settled)
 
     def _things(self, loop: Loop, node: Node, known: Known) -> tuple[int, int | None]:
         """How many things are in the list of *loop*, at least and at most."""

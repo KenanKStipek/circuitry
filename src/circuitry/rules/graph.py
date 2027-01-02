@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import NamedTuple
 
 from .outline import (
     STALE,
@@ -38,7 +39,15 @@ __all__ = ["Graph", "Node"]
 ENDED_WELL, ENDED_FAILED, ENDED_STOPPED, LEFT_OUT = "well", "failed", "stopped", "left out"
 
 
-_Failure = tuple[str, str, tuple[int, ...]]
+class _Failure(NamedTuple):
+    """How something can fail that the rule has nothing to do with."""
+
+    shown: str
+    what: str
+    #: The step that fails, by its ``id``.
+    step: int
+    #: Whether a run always comes to that step: it isn't behind a condition.
+    is_sure: bool = True
 
 
 @dataclass
@@ -72,9 +81,8 @@ class Node:
     skips: bool = False
     reads: tuple[int, ...] = ()
     dead: tuple[int, ...] = ()
-    #: The step at a choice that fails there, what happens to it, and the values that
-    #: have to be so for it.
-    fails: _Failure = ("", "", ())
+    #: What fails at a choice.
+    fails: _Failure | None = None
     given: Given | None = None
 
 
@@ -99,6 +107,8 @@ class Graph:
     follow_all: bool = False
     #: What a way may make no guess about.
     settled: frozenset[Source] = frozenset()
+    #: Steps that are followed, whatever the rule has to do with them.
+    followed: frozenset[int] = frozenset()
     nodes: list[Node] = field(default_factory=list)
     slots: int = 0
     start: int = 0
@@ -169,7 +179,7 @@ class Graph:
             self._look(child)
 
     def keeps(self, effect: Effect) -> bool:
-        if self.follow_all:
+        if self.follow_all or id(effect) in self.followed:
             return True
         kept = self._kept.get(id(effect))
         if kept is None:
@@ -177,19 +187,38 @@ class Graph:
             kept = (
                 any(self._own_roles(effect))
                 or cell in self._needed
-                or (isinstance(effect, (Step, Use)) and self._is_gate(effect))
+                or self._is_gate(effect)
                 or any(self.keeps(child) for child in _children(effect))
             )
             self._kept[id(effect)] = kept
         return kept
 
-    def _is_gate(self, effect: Step | Use) -> bool:
-        """Whether the run only goes on behind it with some values that matter."""
+    def _is_gate(self, effect: Effect) -> bool:
+        """Whether the run only goes on behind it with some values that matter, or never."""
+        if isinstance(effect, (If, Loop)):
+            return self._is_question_that_matters(effect)
+        if not isinstance(effect, (Step, Use)) or effect.absorbs:
+            return False
         is_asked = any(answer.weight or False in answer.passes for answer in effect.answers)
-        return effect.is_gate or (is_asked and effect.cell in self._guessed and not effect.absorbs)
+        never = not any(True in answer.passes for answer in effect.answers)
+        return effect.is_gate or never or (is_asked and effect.cell in self._guessed)
+
+    def _is_question_that_matters(self, effect: If | Loop) -> bool:
+        """Whether *effect* asks about a value that something else asks about, too, and the
+        run doesn't go on behind it with each one."""
+        condition = effect.condition
+        if condition is None:
+            length = effect.length if isinstance(effect, Loop) and effect.too_long else None
+            return length is not None and effect.on_error == "fail" and length.cell in self._needed
+        if condition.by_model:
+            return False
+        ends = isinstance(effect, Loop) or (effect.on_error == "fail" and _can_fail(condition, False))
+        asked = {*condition.reads, *condition.guesses} - {None}
+        return ends and not asked.isdisjoint(self._needed | self._guessed)
 
     def first_failure(self, effect: Effect) -> _Failure | None:
-        """The first step that can make *effect* fail, and how, if there is one."""
+        """The first step that can make *effect* fail, and how, if there is one: better one
+        that a run always comes to."""
         if id(effect) not in self._fails:
             self._fails[id(effect)] = self._first_failure(effect)
         return self._fails[id(effect)]
@@ -198,29 +227,38 @@ class Graph:
         if isinstance(effect, Off):
             return None
         if isinstance(effect, Step):
-            can_fail = effect.can_fail and (self.with_open or effect.surely_fails)
-            if not can_fail and effect.works_out is not None:
-                can_fail = _can_fail(effect.works_out, True)
-            return (effect.shown, "fails", ()) if can_fail and not effect.absorbs else None
+            is_sure = effect.can_fail and (self.with_open or effect.surely_fails)
+            if effect.absorbs or not (is_sure or (effect.works_out and _can_fail(effect.works_out, True))):
+                return None
+            return _Failure(effect.shown, "fails", id(effect), is_sure)
         if isinstance(effect, Use) and not self.with_open and not effect.absorbs:
             if effect.expects or any(False in answer.passes for answer in effect.answers):
-                return effect.shown, "fails", ()
+                return _Failure(effect.shown, "fails", id(effect))
             return self.first_failure(effect.child)
         if isinstance(effect, (Use, Open)):
-            return None if effect.absorbs else (effect.shown, "fails", ())
+            return None if effect.absorbs else _Failure(effect.shown, "fails", id(effect))
+        inside = self._first_of(_children(effect))
         if isinstance(effect, Group):
-            if effect.absorbs:
-                return None
-        elif effect.on_error != "fail":
+            return None if effect.absorbs else inside
+        condition = effect.condition
+        by_model = condition is not None and condition.by_model
+        own = None
+        if effect.on_error != "fail":
             # An `if` takes only the failure of its question, a loop all of them.
             if isinstance(effect, Loop):
                 return None
         elif isinstance(effect, Loop) and effect.too_long and self.with_open:
-            return effect.shown, "its list is longer than max_iterations", ()
-        elif effect.condition is not None and _can_fail(effect.condition, not self.with_open):
-            what = "question" if effect.condition.by_model else "condition"
-            return effect.shown, f"the {what} fails", effect.condition.reads
-        return next((name for c in _children(effect) if (name := self.first_failure(c))), None)
+            own = _Failure(effect.shown, "its list is longer than max_iterations", id(effect), False)
+        elif condition is not None and _can_fail(condition, not self.with_open):
+            what = "question" if by_model else "condition"
+            own = _Failure(effect.shown, f"the {what} fails", id(effect), by_model)
+        always = by_model or (isinstance(effect, Loop) and max(effect.least, effect.items or 0) > 0)
+        if inside is not None and not always:
+            inside = inside._replace(is_sure=False)
+        return _first_sure((own, inside))
+
+    def _first_of(self, effects: Iterable[Effect]) -> _Failure | None:
+        return _first_sure(self.first_failure(effect) for effect in effects)
 
     # -- nodes ---------------------------------------------------------------------
 
@@ -264,8 +302,7 @@ class Graph:
             if self.keeps(run[0]):
                 ok = self._effect(run[0], here)
             else:
-                name = next((name for one in run if (name := self.first_failure(one))), None)
-                ok = self._choice(name, here)
+                ok = self._choice(self._first_of(run), here)
         return ok
 
     def _choice(self, fails: _Failure | None, to: _Exits) -> int:
@@ -710,6 +747,11 @@ def _cells_in(effect: Effect) -> list[int]:
     for child in _children(effect):
         found.extend(_cells_in(child))
     return found
+
+
+def _first_sure(failures: Iterable[_Failure | None]) -> _Failure | None:
+    found = [each for each in failures if each is not None]
+    return next((each for each in found if each.is_sure), found[0] if found else None)
 
 
 def _can_fail(condition: Condition, sure: bool) -> bool:
