@@ -14,25 +14,28 @@ use crate::{
     DocumentOrigin, compile_document, document_text, groups, library, project_root, provider_names,
     tool_param_check,
 };
+use electricity_bytecode::OwnNames;
 use electricity_value::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The errors, and the warnings about what an `on_error` on the way there
 /// lets go on. *path* is the document's own, *trusted* whether it is the
-/// user's own, *runtime* what a run of it would have.
+/// user's own, *runtime* what a run of it would have, *own_names* the app's.
 pub(crate) fn child_findings(
     document: &Value,
     path: &Path,
     trusted: bool,
     runtime: Option<&Value>,
     known_groups: &BTreeSet<String>,
+    own_names: &OwnNames,
 ) -> (Vec<Finding>, Vec<Finding>) {
     let own_path = document_path(path);
     let (folder, came_in) = start(Some(document_text::Entry::File(path)), None, runtime);
     let mut check = ChildCheck {
         runtime,
         known_groups,
+        own_names,
         root: own_path.clone(),
         seen: HashSet::new(),
         seen_entries: HashSet::new(),
@@ -87,6 +90,7 @@ struct Problem {
 struct ChildCheck<'a> {
     runtime: Option<&'a Value>,
     known_groups: &'a BTreeSet<String>,
+    own_names: &'a OwnNames,
     root: PathBuf,
     /// The file, whether it is tolerated and whether it is validated: a run
     /// loads it anew for each `use`.
@@ -263,7 +267,7 @@ impl ChildCheck<'_> {
     }
 
     fn look_for_tools(&mut self, document: &Value, path: &Path, tolerant: bool) {
-        let mut wrong = provider_names::unknown_tool_findings(document);
+        let mut wrong = provider_names::unknown_tool_findings(document, self.own_names);
         if wrong.is_empty() {
             wrong = tool_param_check::tool_param_findings(document, &|_| false).errors;
         }

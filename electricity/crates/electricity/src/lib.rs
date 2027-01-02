@@ -17,6 +17,7 @@ use std::path::Path;
 
 pub mod events;
 pub mod from_step;
+pub mod host;
 mod kept_steps;
 pub mod label;
 pub mod live_state;
@@ -42,6 +43,7 @@ use electricity_ask::{PausedTime, People};
 pub use electricity_platform::screen::put_back_at_the_end as put_terminal_back;
 pub use electricity_platform::terminal::without_controls;
 pub use electricity_vm::CancellationToken;
+pub use host::Host;
 pub use run::{DocumentText, RunRequest, RunResult, Signal};
 
 /// `electricity_tools::service::join_pending_teardowns` -- re-exported
@@ -56,6 +58,11 @@ pub use electricity_tools::service::join_pending_teardowns;
 /// everything the run has started on a genuine *second* SIGINT/SIGTERM
 /// (#796, #1083) without its own direct dependency on `electricity-tools`.
 pub use electricity_tools::run_processes::kill_every_process;
+
+/// The example in the README, compiled.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;
 
 /// The crate's version, taken from the workspace's `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -138,6 +145,7 @@ pub fn check_options(
         config_runtime: config_runtime_block(config_path),
         inputs: inputs.clone(),
         profile_inputs: indexmap::IndexMap::new(),
+        own_names: Default::default(),
     }
 }
 
@@ -246,13 +254,14 @@ fn extra_supported_providers() -> &'static [&'static str] {
 /// production run's own [`electricity_vm::RunContext::registry`] is
 /// left with nothing registered at all through M1-A; `test-tools`'
 /// `sleep`/`fail` still register as singletons (stateless, so there is
-/// nothing per-attempt for either to restart).
-fn tool_registry() -> electricity_tools::ToolRegistry {
+/// nothing per-attempt for either to restart). The tools of *host* are in it
+/// too.
+fn tool_registry(host: &Host) -> electricity_tools::ToolRegistry {
     // `mut` is only exercised under `test-tools` -- a plain release
     // build's own registry is never mutated after construction, now
     // that `json` no longer registers a singleton here.
     #[allow(unused_mut)]
-    let mut registry = electricity_tools::ToolRegistry::new();
+    let mut registry = host.tool_registry();
     #[cfg(feature = "test-tools")]
     {
         registry.register(Box::new(electricity_tools::test_tools::SleepTool));
@@ -1238,6 +1247,16 @@ pub fn config_error_for_run(
 /// function already wrote to *store* rather than reporting it, so a
 /// refused run leaves no `--out`/`--events`/`--live-state` trace at all.
 pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> RunResult {
+    run_orchestration_with(req, &Host::new(), token).await
+}
+
+/// [`run_orchestration`] for an app with models and tools of its own: a document
+/// names those of *host* like any other.
+pub async fn run_orchestration_with(
+    req: &RunRequest,
+    host: &Host,
+    token: &CancellationToken,
+) -> RunResult {
     // Step 1: config -- a config error exits 1 with Circuitry's own
     // text and writes no --out (no state exists yet to write). Resolved
     // here, and only here, for a caller that hasn't already resolved it
@@ -1265,7 +1284,7 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
         };
     };
     match electricity_config::resolve_config(config_path, &env_vars) {
-        Ok(cfg) => run_orchestration_with_config(cfg, req, token, &|_| {}).await,
+        Ok(cfg) => run_with(cfg, req, host, token, &|_| {}).await,
         Err(err) => RunResult {
             ok: false,
             out_path: None,
@@ -1296,6 +1315,16 @@ pub async fn run_orchestration(req: &RunRequest, token: &CancellationToken) -> R
 pub async fn run_orchestration_with_config(
     cfg: CircuitryConfig,
     req: &RunRequest,
+    token: &CancellationToken,
+    say_at_once: &dyn Fn(&str),
+) -> RunResult {
+    run_with(cfg, req, &Host::new(), token, say_at_once).await
+}
+
+async fn run_with(
+    cfg: CircuitryConfig,
+    req: &RunRequest,
+    host: &Host,
     token: &CancellationToken,
     say_at_once: &dyn Fn(&str),
 ) -> RunResult {
@@ -1463,6 +1492,7 @@ pub async fn run_orchestration_with_config(
         config_runtime: cfg.runtime.clone(),
         inputs: req.inputs.clone(),
         profile_inputs: indexmap::IndexMap::new(),
+        own_names: host.names().clone(),
     };
     let loaded = match &req.text {
         None => electricity_compiler::prepare_document(&req.orchestration_path, &check_options),
@@ -1686,6 +1716,15 @@ pub async fn run_orchestration_with_config(
         Ok(granted) => granted,
         Err(refusal) => fail!(refusal),
     };
+    let refused = electricity_compiler::library::refused_own_tools(
+        loaded.entry(),
+        &loaded.document,
+        consent_runtime.as_ref(),
+        host.names(),
+    );
+    if !refused.is_empty() {
+        fail!(refused.join("; "));
+    }
 
     // `--profile <path>` (issue #495): loaded right after the
     // allowlist check and before effective settings (DESIGN §6.11,
@@ -1848,7 +1887,9 @@ pub async fn run_orchestration_with_config(
     // position next to `RunContext`'s own construction (previously at
     // the unbuildable-adapter refusals below): the up-front alias
     // check right after this needs it before preflight ever runs.
-    let adapters = electricity_adapters::build_registry();
+    let mut adapters = electricity_adapters::build_registry();
+    host.add_adapters(&mut adapters);
+    let registry = tool_registry(host);
 
     // Every alias in the merged runtime is validated up front here,
     // whether or not any effect actually selects it (#656), identical
@@ -2320,7 +2361,7 @@ pub async fn run_orchestration_with_config(
     // dependency), so it runs once here, on the already-compiled
     // program, in the one crate that depends on both.
     let unknown_allow_tools =
-        electricity_vm::generated_doc::unknown_allow_tools_errors(&program.root);
+        electricity_vm::generated_doc::unknown_allow_tools_errors(&program.root, host.names());
     if !unknown_allow_tools.is_empty() {
         fail!(unknown_allow_tools.join("; "));
     }
@@ -2578,6 +2619,7 @@ pub async fn run_orchestration_with_config(
             &loaded.document,
             preflight_runtime.as_ref(),
             &adapters,
+            &registry,
             token,
         )
         .await,
@@ -2588,7 +2630,8 @@ pub async fn run_orchestration_with_config(
     let known_adapters =
         preflight::known_adapter_names(&preflight_results, preflight_runtime.as_ref(), &adapters);
     let known_adapters: Vec<&str> = known_adapters.iter().map(String::as_str).collect();
-    let known_tools = preflight::known_tool_names(&preflight_results, preflight_runtime.as_ref());
+    let known_tools =
+        preflight::known_tool_names(&preflight_results, preflight_runtime.as_ref(), &registry);
     let known_tools: Vec<&str> = known_tools.iter().map(String::as_str).collect();
     // Of the environment: a run that goes on with this one needs those that are set now.
     let mut needed_variables: std::collections::BTreeSet<String> =
@@ -2888,7 +2931,6 @@ pub async fn run_orchestration_with_config(
     let answers = answers.or_of(people);
 
     let model = effective.model.clone().unwrap_or_default();
-    let registry = tool_registry();
     let orchestration_dir = document_folder(&program);
     let run_ctx = RunContext {
         registry: &registry,

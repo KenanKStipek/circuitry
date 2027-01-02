@@ -301,6 +301,7 @@ fn golden_corpus_validate_plan() {
             &runtime_config,
             &electricity_vm::Frame::root(),
             "",
+            &Default::default(),
         );
         if let Some(message) = &case.raises {
             assert_eq!(got, Err(message.clone()), "case {}", case.name);

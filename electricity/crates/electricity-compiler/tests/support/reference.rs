@@ -111,6 +111,7 @@ impl Case {
                 config_runtime: None,
                 inputs: options.inputs.clone(),
                 profile_inputs: IndexMap::new(),
+                own_names: Default::default(),
             },
             None => CheckOptions {
                 skip_preflight: true,
@@ -118,6 +119,7 @@ impl Case {
                 config_runtime: None,
                 inputs: IndexMap::new(),
                 profile_inputs: IndexMap::new(),
+                own_names: Default::default(),
             },
         }
     }

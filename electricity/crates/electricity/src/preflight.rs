@@ -17,11 +17,13 @@
 use electricity_compiler::Entry;
 use electricity_compiler::use_children::{RefProblem, check_use_refs};
 use electricity_config::preflight::{self, CheckResult as PreflightCheckResult};
+use electricity_tools::ToolRegistry;
 use electricity_value::{CancellationToken, Value};
 use electricity_vm::adapter::{
     Adapter, AdapterError, AdapterRegistry, CallContext, CheckResult, GenerateOptions,
     GenerateResult, PyExc,
 };
+use electricity_vm::exec::tool::resolve_plugin;
 use futures::FutureExt;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
@@ -233,7 +235,7 @@ pub fn preflight_runtime(
 
 /// `cli/runtime_shim.py::classify_preflight_results`'s own
 /// `is_known_adapter`, for the names *results* failed on: Circuitry's
-/// full registry plus each alias in *runtime* that builds. A name
+/// full registry, the app's own ([`crate::Host`]), and each alias in *runtime* that builds. A name
 /// that is neither is hard, never skippable.
 pub fn known_adapter_names(
     results: &[PreflightResult],
@@ -241,10 +243,7 @@ pub fn known_adapter_names(
     adapters: &AdapterRegistry,
 ) -> Vec<String> {
     let runtime_value = runtime.cloned().unwrap_or(Value::None);
-    let mut known: Vec<String> = electricity_vm::adapter_names::ADAPTER_NAMES
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect();
+    let mut known = Vec::from_iter(adapters.known_names());
     for (label, result) in results {
         let Some(name) = label.strip_prefix("adapter:") else {
             continue;
@@ -295,13 +294,17 @@ pub fn variables_of_adapters(
 
 /// The tools that *results* failed on and that do build: they are there, and
 /// only not ready.
-pub fn known_tool_names(results: &[PreflightResult], runtime: Option<&Value>) -> Vec<String> {
+pub fn known_tool_names(
+    results: &[PreflightResult],
+    runtime: Option<&Value>,
+    tools: &ToolRegistry,
+) -> Vec<String> {
     let runtime = runtime.cloned().unwrap_or(Value::None);
     results
         .iter()
         .filter(|(_, result)| !result.ok)
         .filter_map(|(label, _)| label.strip_prefix("tool:"))
-        .filter(|name| electricity_tools::build_plugin(name, &runtime).is_ok())
+        .filter(|name| resolve_plugin(tools, name, &runtime).is_ok())
         .map(str::to_string)
         .collect()
 }
@@ -349,6 +352,7 @@ pub async fn run_preflight(
     document: &Value,
     config_runtime: Option<&Value>,
     adapters: &AdapterRegistry,
+    tools: &ToolRegistry,
     token: &CancellationToken,
 ) -> Vec<PreflightResult> {
     let (mut adapter_refs, mut tool_refs) = preflight::preflight_refs(document, true);
@@ -384,8 +388,8 @@ pub async fn run_preflight(
             return results;
         }
         let label = format!("tool:{name}");
-        let result = match electricity_tools::build_plugin(&name, &runtime_value) {
-            Ok(tool) => call_tool_check(tool.as_ref()),
+        let result = match resolve_plugin(tools, &name, &runtime_value) {
+            Ok(tool) => call_tool_check(tool.as_dyn()),
             Err(err) => PreflightCheckResult {
                 ok: false,
                 missing: Vec::new(),
@@ -553,6 +557,17 @@ fn warn_for_prompt(
 mod tests {
     use super::*;
     use electricity_value::Dict;
+
+    /// Of an app that has no tools of its own.
+    async fn run_preflight(
+        document: &Value,
+        config_runtime: Option<&Value>,
+        adapters: &AdapterRegistry,
+        token: &CancellationToken,
+    ) -> Vec<PreflightResult> {
+        let tools = ToolRegistry::new();
+        super::run_preflight(document, config_runtime, adapters, &tools, token).await
+    }
 
     fn doc_with_adapter(adapter: &str, effects: Vec<Value>) -> Value {
         let mut dict = Dict::new();

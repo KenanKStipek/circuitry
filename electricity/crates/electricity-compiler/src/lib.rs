@@ -197,6 +197,7 @@ pub use pipeline::{
 };
 pub use structural::{structural_errors, unknown_key_warnings};
 
+use electricity_bytecode::OwnNames;
 use electricity_value::Value;
 use std::fmt;
 use std::path::PathBuf;
@@ -363,6 +364,9 @@ pub struct CheckOptions {
     /// *inputs* -- never sniffed/re-stringified the way an `-e` value
     /// is. Empty by default, so every existing caller is unaffected.
     pub profile_inputs: indexmap::IndexMap<String, Value>,
+    /// The tools and adapters of the app that will run the document
+    /// (`electricity::Host::names`), which are then no mistakes.
+    pub own_names: OwnNames,
 }
 
 /// Matches `runtime_shim.validate(...)`'s return shape.

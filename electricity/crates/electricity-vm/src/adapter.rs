@@ -17,9 +17,9 @@
 //! (`core/prompt.py`).
 
 use async_trait::async_trait;
-use electricity_bytecode::EffectPath;
+use electricity_bytecode::{EffectPath, OwnNames};
 use electricity_value::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use crate::CancellationToken;
@@ -160,6 +160,24 @@ pub struct GenerateResult {
     /// the text refers to them: empty when a provider that can search
     /// didn't, `None` for one that reports no sources.
     pub citations: Option<Vec<Value>>,
+}
+
+impl GenerateResult {
+    /// An answer of which nothing but its *text* is known.
+    pub fn new(text: impl Into<String>) -> Self {
+        GenerateResult {
+            text: text.into(),
+            raw: Value::Dict(Default::default()),
+            tokens_sent: None,
+            tokens_received: None,
+            tokens_cached_in: None,
+            tokens_cache_write: None,
+            finish_reason: None,
+            warnings: Vec::new(),
+            cost_usd: None,
+            citations: None,
+        }
+    }
 }
 
 /// What [`Adapter::generate`] needs beyond *model*/*prompt*/*options*
@@ -477,7 +495,7 @@ impl AdapterRegistry {
         names
             .into_iter()
             .filter(|name| {
-                crate::adapter_names::ADAPTER_NAMES.contains(&name.as_str())
+                self.known_names().contains(name)
                     || alias_target(name, runtime_config).as_deref() != Some("litellm")
             })
             .filter_map(|name| match self.build(&name, runtime_config) {
@@ -554,6 +572,16 @@ impl AdapterRegistry {
         names
     }
 
+    /// Circuitry's adapters, built here or not, and the app's own
+    /// (`electricity::Host`): those that only this registry has.
+    pub fn known_names(&self) -> BTreeSet<String> {
+        let own = OwnNames {
+            adapters: self.builders.keys().cloned().collect(),
+            ..OwnNames::default()
+        };
+        own.all_adapters()
+    }
+
     /// `adapters/factory.py::build_adapter`. *adapter_name* is
     /// normalized (`.strip().lower()`) before lookup; *runtime_config*
     /// is the merged `runtime:` block, from which this reads
@@ -562,7 +590,7 @@ impl AdapterRegistry {
     /// The unknown-adapter message's own "Supported adapters" list is
     /// *not* this registry's own key set -- it is
     /// [`crate::adapter_names::ADAPTER_NAMES`], Circuitry's **full**
-    /// registry (PR #454: `supported_names` alone
+    /// registry, and the app's own (PR #454: `supported_names` alone
     /// only ever lists what this one Rust crate has built so far,
     /// empty through M1-A -- not what `build_adapter`'s own message
     /// would say for the same *adapter_name*).
@@ -576,7 +604,7 @@ impl AdapterRegistry {
             return self.build_alias(&normalized, runtime_config);
         }
         let builder = self.builders.get(normalized.as_str()).ok_or_else(|| {
-            let supported = crate::adapter_names::ADAPTER_NAMES.join(", ");
+            let supported = Vec::from_iter(self.known_names()).join(", ");
             AdapterError {
                 message: format!(
                     "Unknown adapter: {}. Supported adapters: {supported}. Check runtime.adapters.<adapter_name> and default_adapter/adapter resolution.",
@@ -605,6 +633,13 @@ impl AdapterRegistry {
             return Err(value_error(format!(
                 "runtime.adapters.{name}.adapter is set, but {} is a built-in adapter; \
                  an alias needs a name of its own",
+                Value::Str(name.to_string()).py_repr()
+            )));
+        }
+        if self.builders.contains_key(name) {
+            return Err(value_error(format!(
+                "runtime.adapters.{name}.adapter is set, but {} is an adapter of the app that \
+                 runs this; an alias needs a name of its own",
                 Value::Str(name.to_string()).py_repr()
             )));
         }

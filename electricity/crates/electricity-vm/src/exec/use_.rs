@@ -1813,8 +1813,12 @@ async fn attempt_once<R: ParamsCtx>(
                 .iter()
                 .any(|it| it == name)
         };
-        let unknown =
-            electricity_compiler::provider_names::unknown_tool_errors(&loaded.document, &is_known);
+        let own = run_ctx.registry.own_names();
+        let unknown = electricity_compiler::provider_names::unknown_tool_errors(
+            &loaded.document,
+            own,
+            &is_known,
+        );
         if !unknown.is_empty() {
             return Err(refused(refusal, unknown, |errors| errors.join("; ")));
         }
@@ -1915,6 +1919,7 @@ async fn attempt_once<R: ParamsCtx>(
                 &generating_effect_path,
                 Some(&enclosing_shell_commands),
                 true,
+                run_ctx.registry.own_names(),
             ));
             if !errors.is_empty() {
                 return Err(refused(refusal, errors, |errors| errors.join("; ")));

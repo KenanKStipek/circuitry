@@ -10,6 +10,7 @@ use crate::{
     DocumentOrigin, compile_document, compose, library, lint, pipeline, provider_names, structural,
     tool_param_check,
 };
+use electricity_bytecode::OwnNames;
 use electricity_value::Value;
 
 /// What [`check_draft`] found, as sentences. No errors means valid.
@@ -22,8 +23,13 @@ pub struct DraftCheck {
 /// Checks *document*. *runtime* is the run's own configuration: a library or an
 /// alias of an adapter that it has is one that the document may name. The
 /// document's own `runtime:` goes over it, as in a run. Without *run_compile*,
-/// the compiler is left out.
-pub fn check_draft(document: &Value, run_compile: bool, runtime: &Value) -> DraftCheck {
+/// the compiler is left out. *own* is what the app that runs it has besides.
+pub fn check_draft(
+    document: &Value,
+    run_compile: bool,
+    runtime: &Value,
+    own: &OwnNames,
+) -> DraftCheck {
     let (unknown_errors, unknown_warnings) = structural::unknown_keys(document);
     let mut warnings = lint::lint_findings(document);
     warnings.extend(unknown_warnings);
@@ -33,6 +39,7 @@ pub fn check_draft(document: &Value, run_compile: bool, runtime: &Value) -> Draf
         unknown_errors,
         run_compile,
         runtime,
+        own,
         &mut warnings,
     );
     DraftCheck { errors, warnings }
@@ -45,6 +52,7 @@ fn errors_of(
     unknown_errors: Vec<Finding>,
     run_compile: bool,
     runtime: &Value,
+    own: &OwnNames,
     warnings: &mut Vec<String>,
 ) -> Vec<String> {
     let errors = structural::structural_findings(document, unknown_errors);
@@ -54,7 +62,7 @@ fn errors_of(
     if let Some(error) = name_syntax_error(document) {
         return messages(vec![error]);
     }
-    let errors = provider_names::unknown_tool_findings(document);
+    let errors = provider_names::unknown_tool_findings(document, own);
     if !errors.is_empty() {
         return messages(errors);
     }
@@ -87,7 +95,7 @@ fn errors_of(
     let merged = merged.as_ref();
     let splits = lint::splitting_merge_findings(document, merged);
     warnings.extend(messages(splits));
-    let adapters = provider_names::misspelled_adapters(document, merged);
+    let adapters = provider_names::misspelled_adapters(document, merged, own);
     warnings.extend(messages(adapters));
 
     let mut errors = pipeline::setting_errors(document, merged);

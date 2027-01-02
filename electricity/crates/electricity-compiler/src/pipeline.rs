@@ -845,7 +845,7 @@ pub(crate) fn check_document(
 
     // A check says this of the document. A run doesn't: an `on_error` may let
     // it go on.
-    checked.errors = provider_names::unknown_tool_findings(document);
+    checked.errors = provider_names::unknown_tool_findings(document, &options.own_names);
     if !checked.errors.is_empty() {
         return checked;
     }
@@ -873,7 +873,7 @@ pub(crate) fn check_document(
     // The first of these that finds something is what is reported.
     let merged_runtime = merged_runtime_block(options, document);
     let runtime = merged_runtime.as_ref();
-    let adapters = provider_names::misspelled_adapters(document, runtime);
+    let adapters = provider_names::misspelled_adapters(document, runtime, &options.own_names);
     checked.warnings.extend(adapters);
     if let Err(err) = electricity_config::validate_complexity(document, runtime) {
         checked.errors = vec![complexity_finding(document, path, &err.0)];
@@ -897,8 +897,9 @@ pub(crate) fn check_document(
         if let (true, Some(path)) = (checked.errors.is_empty(), path) {
             let known = concurrency_group_names(runtime);
             let trusted = origin.trusted();
+            let own = &options.own_names;
             let (errors, warnings) =
-                child_check::child_findings(document, path, trusted, runtime, &known);
+                child_check::child_findings(document, path, trusted, runtime, &known, own);
             checked.errors = errors;
             checked.warnings.extend(warnings);
             let entry = Entry::File(path);

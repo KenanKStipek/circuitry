@@ -54,8 +54,13 @@ fn check_allowed(
         run_ctx.runtime_config,
     )
     .map_err(|refused| failure(PyExc::CapabilityConsentError, refused.message))?;
-    let refused =
-        crate::generated_doc::dispatch_errors(DECISION_PROVIDER, None, frame, effect_label);
+    let refused = crate::generated_doc::dispatch_errors(
+        DECISION_PROVIDER,
+        None,
+        frame,
+        effect_label,
+        run_ctx.registry.own_names(),
+    );
     if refused.is_empty() {
         Ok(())
     } else {
