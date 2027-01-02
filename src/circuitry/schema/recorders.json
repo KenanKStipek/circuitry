@@ -176,8 +176,9 @@
       "module": "circuitry.runtime_plugins.postgres",
       "extra": "postgres",
       "libraries": [
-        "psycopg2-binary"
+        "psycopg[binary]"
       ],
+      "setup": "Where only `psycopg2` is there, it goes on working for now, with a warning in every run.",
       "settings": [
         {
           "name": "url",
@@ -219,8 +220,9 @@
       "module": "circuitry.runtime_plugins.cockroachdb",
       "extra": "cockroachdb",
       "libraries": [
-        "psycopg2-binary"
+        "psycopg[binary]"
       ],
+      "setup": "Where only `psycopg2` is there, it goes on working for now, with a warning in every run.",
       "settings": [
         {
           "name": "url",
@@ -356,9 +358,9 @@
       "module": "circuitry.runtime_plugins.mssql",
       "extra": "mssql",
       "libraries": [
-        "pyodbc"
+        "mssql-python"
       ],
-      "setup": "Microsoft's ODBC driver for SQL Server has to be on the computer, too.",
+      "setup": "Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run. On a small Linux, such as a container, `mssql-python` needs three packages of the system: `libltdl7`, `libkrb5-3` and `libgssapi-krb5-2`, as Debian and Ubuntu call them.",
       "settings": [
         {
           "name": "url",

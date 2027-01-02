@@ -8,20 +8,19 @@ Each one runs where its address is set::
     MSSQL_URL='mssql://sa:<password>@127.0.0.1:1433/master?TrustServerCertificate=yes' \\
     pytest -m integration tests/integration/test_recorders_integration.py
 
-`mssql` runs here with the driver of the tool `sql`, which needs nothing beside Python:
-`pyodbc` would need Microsoft's ODBC driver on the computer.
+Postgres and SQL Server have two libraries, an old one and a new one (#1338). The tests take
+the one that the recorder would take, so they run with either of them installed alone. With
+both, they also compare what the two write. `pyodbc` needs Microsoft's ODBC driver, too.
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
-import re
 import sys
 from collections.abc import Iterator
-from importlib.machinery import ModuleSpec
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
@@ -30,7 +29,10 @@ import pytest
 
 from circuitry.cli.config import CircuitryConfig
 from circuitry.cli.runtime_shim import RunRequest, RunResult, run
+from circuitry.core.runtime_plugins import PluginContext
 from circuitry.recorders.kinds import KINDS
+from circuitry.recorders.record_to import load_recorders, read_record_to
+from circuitry.runtime_plugins import _sql_persistence
 
 pytestmark = [
     pytest.mark.integration,
@@ -40,7 +42,12 @@ pytestmark = [
 ]
 
 ADDRESSES = {"postgres": "DATABASE_URL", "mysql": "MYSQL_URL", "mariadb": "MARIADB_URL", "mssql": "MSSQL_URL"}
-LIBRARIES = {"postgres": "psycopg2", "mysql": "mysql.connector", "mssql": "mssql_python"}
+#: The new library first.
+LIBRARIES = {
+    "postgres": ("psycopg", "psycopg2"),
+    "mysql": ("mysql.connector",),
+    "mssql": ("mssql_python", "pyodbc"),
+}
 DOCUMENT = """
 effects:
   - {name: say, type: yield, template: "hi {{input.who}}"}
@@ -52,16 +59,15 @@ effects:
 """
 
 
-def _as_pyodbc(library: Any) -> Any:
-    library.pooling(enabled=False)  # Or a database couldn't be dropped after its last connection.
-
-    def connect(text: str) -> Any:
-        return library.connect(re.sub(r"Driver=\{[^}]*\};", "", text))
-
-    module: Any = ModuleType("pyodbc")
-    module.__spec__ = ModuleSpec("pyodbc", None)
-    module.connect, module.drivers = connect, lambda: ["ODBC Driver 18 for SQL Server"]
-    return module
+def _libraries(kind: str) -> list[Any]:
+    """Those that are there, in the order in which the recorder takes them."""
+    found = []
+    for name in LIBRARIES[kind]:
+        try:
+            found.append(importlib.import_module(name))
+        except ImportError:
+            continue
+    return found
 
 
 class Server:
@@ -74,23 +80,19 @@ class Server:
     def _connect(self, url: str) -> Any:
         read = urlsplit(url)
         login = {"host": read.hostname, "port": read.port, "user": read.username, "password": unquote(read.password or "")}
+        library = _libraries(self.kind)[0]
         if self.kind == "postgres":
-            import psycopg2
-
-            connection = psycopg2.connect(dbname=read.path[1:], **login)
+            connection = library.connect(dbname=read.path[1:], **login)
             connection.autocommit = True
             return connection
         if self.kind == "mssql":
-            import mssql_python
-
-            return mssql_python.connect(
-                f"Server={read.hostname},{read.port};Database={read.path[1:]};UID={read.username};"
+            driver = f"Driver={{{library.drivers()[-1]}}};" if library.__name__ == "pyodbc" else ""
+            return library.connect(
+                f"{driver}Server={read.hostname},{read.port};Database={read.path[1:]};UID={read.username};"
                 f"PWD={{{login['password']}}};{read.query.replace('&', ';')}",
                 autocommit=True,
             )
-        import mysql.connector
-
-        return mysql.connector.connect(database=read.path[1:], autocommit=True, **login)
+        return library.connect(database=read.path[1:], autocommit=True, **login)
 
     def ask(self, url: str, sql: str) -> list[tuple[Any, ...]]:
         connection = self._connect(url)
@@ -114,9 +116,15 @@ def server(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
     if not url:
         pytest.skip(f"{ADDRESSES[request.param]} isn't set")
     kind = "mysql" if request.param == "mariadb" else request.param
-    library = pytest.importorskip(LIBRARIES[kind])
-    if kind == "mssql":
-        monkeypatch.setitem(sys.modules, "pyodbc", _as_pyodbc(library))
+    libraries = _libraries(kind)
+    if not libraries:
+        pytest.skip(f"no library for {kind} is installed")
+    for library in libraries if kind == "mssql" else ():
+        # Or a database couldn't be dropped after its last connection.
+        if library.__name__ == "pyodbc":
+            library.pooling = False
+        else:
+            library.pooling(enabled=False)
     for setting in KINDS[kind].settings:
         for variable in setting.variables:
             monkeypatch.delenv(variable, raising=False)
@@ -182,6 +190,84 @@ def test_two_databases_in_one_run_and_the_old_form_have_the_same_rows(
         "prime.say", "prime.each.iter_0.id", "prime.each.iter_1.id", "prime.each", "prime",
     ]  # fmt: skip
     assert urlsplit(server.url).password not in json.dumps(result.state, default=str).split('"')
+
+    is_old = _libraries(server.kind)[0].__name__ != LIBRARIES[server.kind][0]
+    assert len([it for it in result.warnings if "a later version" in it]) == is_old
+
+
+#: What could come out differently: every type that a row has, and signs that mean something
+#: to a library or to SQL.
+STEPS: list[tuple[str, dict[str, Any]]] = [
+    ("prime.a", {"value": "100 %s, 5 %, %(a)s, ? 'x' \\ \"y\" {z} \n\t Zoë 🦊", "meta": {"tokens_sent": 1, "tokens_received": 0}}),
+    ("prime.each.iter_3.b", {
+        "value": {"b": [1, 2.5, None, True, 10**25, 1e-7], "a": {"ü": "x" * 9000}},
+        "meta": {
+            "raw": {"stdout": "a\r\nb", "n": -0.0}, "stdout": "x", "error": "it's 50 % wrong: ?",
+            "created_at": "2026-07-01T14:00:00.123456+02:00", "completed_at": "2026-07-01T12:00:01Z",
+        },
+    }),
+    ("prime.c", {"value": None, "meta": {}}),
+    ("prime.d", {"value": "", "meta": {"error": ""}}),
+    ("prime.e", {"value": False, "meta": {"tokens_sent": 2**31 - 1}}),
+]  # fmt: skip
+AS_TEXT = {"postgres": "CAST({} AS TEXT)", "mssql": "CONVERT(NVARCHAR(MAX), {}, 121)"}
+COLUMNS = {
+    "runs": "orchestration_path status started_at ended_at error inputs",
+    "effect_results": "state_path effect_name effect_type parent_path iteration_index value raw "
+    "tokens_sent tokens_received started_at ended_at status error",
+}
+
+
+def test_both_libraries_write_the_same_rows_into_the_same_tables(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    libraries = _libraries(server.kind)
+    if len(libraries) < 2:
+        pytest.skip(f"only {libraries[0].__name__} is installed")
+    monkeypatch.setattr(_sql_persistence, "now_iso", lambda: "2027-01-02T03:04:05.678901+00:00")
+    url = server.new_database()
+    # The old one makes the tables, and the new one goes on with them, and the other way round.
+    other = server.new_database()
+    for place, names in ((url, ("old", "new", "old again")), (other, ("new", "old", "new again"))):
+        for name in names:
+            with monkeypatch.context() as patched:
+                used = libraries[1 if name.startswith("old") else 0]
+                if name.startswith("old"):
+                    patched.setitem(sys.modules, LIBRARIES[server.kind][0], None)
+                connect = used.connect
+                calls: list[str] = []
+                patched.setattr(used, "connect", lambda *a, _c=connect, _n=calls, **k: _n.append("") or _c(*a, **k))
+                _write(server.kind, place, name)
+                assert len(calls) == 1, f"{used.__name__} wasn't used for {name}"
+
+    found = [_as_texts(server, place, name) for place, name in (
+        (url, "old"), (url, "new"), (url, "old again"), (other, "new"), (other, "old"), (other, "new again")
+    )]  # fmt: skip
+    assert len(found[0]) == 1 + len(STEPS)
+    assert "🦊" in str(found[0][1]) or "\\ud83e" in str(found[0][1])
+    for rows in found[1:]:
+        assert rows == found[0]
+
+
+def _write(kind: str, url: str, run_id: str) -> None:
+    (loaded,) = load_recorders(read_record_to({"record_to": [{"kind": kind, "url": url, "store_raw": True}]}).entries, None)
+    recorder: Any = loaded.plugin
+    context = PluginContext(
+        run_id=run_id, orchestration_path=Path("50 % ?/Zoë.yml"), dry_run=False, validate_only=False, runtime_config={}
+    )
+    recorder.on_run_start(state={"input": {"who": "Zoë %s", "n": [1, None]}}, context=context)
+    for path, result in STEPS:
+        recorder.on_effect_complete(state={}, context=context, effect_path=path, effect_result=result)
+    recorder.on_run_failure(state={}, context=context, error="a 'wrong' %s ? 🦊")
+
+
+def _as_texts(server: Server, url: str, run_id: str) -> list[tuple[Any, ...]]:
+    rows = []
+    for table, columns in COLUMNS.items():
+        texts = ", ".join(AS_TEXT[server.kind].format(column) for column in columns.split())
+        order = "id" if table == "effect_results" else "run_id"
+        rows += server.ask(url, f"SELECT {texts} FROM {table} WHERE run_id = '{run_id}' ORDER BY {order}")
+    return rows
 
 
 def test_a_server_that_says_no_ends_no_run_and_the_password_stays_out(server: Server, tmp_path: Path) -> None:

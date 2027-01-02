@@ -139,7 +139,7 @@ It needs the library `duckdb`.
 
 Writes each run, and each of its steps, into the tables of a Postgres database.
 
-It needs the library `psycopg2-binary`.
+It needs the library `psycopg[binary]`. Where only `psycopg2` is there, it goes on working for now, with a warning in every run.
 
 ```json
 {"runtime": {"record_to": [{"kind": "postgres", "url": {"secret": "postgres_url"}}]}}
@@ -154,7 +154,7 @@ It needs the library `psycopg2-binary`.
 
 Writes each run, and each of its steps, into the tables of a CockroachDB database.
 
-It needs the library `psycopg2-binary`.
+It needs the library `psycopg[binary]`. Where only `psycopg2` is there, it goes on working for now, with a warning in every run.
 
 ```json
 {"runtime": {"record_to": [{"kind": "cockroachdb", "url": {"secret": "cockroachdb_url"}}]}}
@@ -189,7 +189,7 @@ It needs the library `mysql-connector-python`. It has to have `url`, or `databas
 
 Writes each run, and each of its steps, into the tables of a SQL Server database.
 
-It needs the library `pyodbc`. Microsoft's ODBC driver for SQL Server has to be on the computer, too.
+It needs the library `mssql-python`. Where only `pyodbc`, with Microsoft's ODBC driver for SQL Server, is there, it goes on working for now, with a warning in every run. On a small Linux, such as a container, `mssql-python` needs three packages of the system: `libltdl7`, `libkrb5-3` and `libgssapi-krb5-2`, as Debian and Ubuntu call them.
 
 ```json
 {"runtime": {"record_to": [{"kind": "mssql", "url": {"secret": "mssql_url"}}]}}

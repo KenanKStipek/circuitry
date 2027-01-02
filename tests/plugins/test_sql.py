@@ -450,6 +450,8 @@ def test_mssql_gets_its_address_in_microsofts_form(here: Path, monkeypatch: pyte
     for address in (
         "mssql://ada:a%3Bb%7D@db.test:1444/shop?TrustServerCertificate=yes",
         "DRIVER={ODBC Driver 18 for SQL Server};Server=db.test,1444;Initial Catalog=shop;User Id=ada;Password={a;b}}};TrustServerCertificate=yes",
+        # Of a key that is there twice, the first one counts, also by its other name.
+        "Server=db.test,1444;Database=shop;UID=ada;PWD={a;b}}};TrustServerCertificate=yes;Server=other;User=eve;Database=;",
     ):
         monkeypatch.setenv("MSSQL_URL", address)
         execute(step)

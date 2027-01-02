@@ -88,10 +88,12 @@ jobs:
           # What the driver of SQL Server needs on Linux.
           sudo apt-get -qq update
           sudo apt-get -qq install -y libltdl7 libkrb5-3 libgssapi-krb5-2
+          # What the old library for it needs (`pyodbc`, below), from Microsoft's own packages.
+          sudo ACCEPT_EULA=Y apt-get -qq install -y msodbcsql18
           pip install -e ".[tools,sql]" -c electricity/scripts/generator-constraints.txt
           pip install -r requirements-dev.txt
-          # The recorder for Postgres has another driver than the tool.
-          pip install "psycopg2-binary>=2.9"
+          # The old libraries of the recorders, whose rows have to be the same.
+          pip install "psycopg2-binary>=2.9" "pyodbc>=5.0"
 
       # Not every image has a shell to ask its own server with, so the tool asks.
       - name: Wait for the servers
@@ -127,3 +129,9 @@ jobs:
           PGPASSWORD: pw
           PGDATABASE: postgres
         run: pytest -m integration tests/integration/test_postgres_tool_integration.py
+
+      # Last, as nothing else runs without the new ones.
+      - name: Run the tests of the recorders with the old libraries alone
+        run: |
+          pip uninstall -y psycopg psycopg-binary mssql-python
+          pytest -m integration tests/integration/test_recorders_integration.py -rs -k "postgres or mssql"

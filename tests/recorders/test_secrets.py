@@ -98,14 +98,16 @@ def failing_drivers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         raise OSError(said)
 
     for name, attribute in {
-        "psycopg2": "connect", "pyodbc": "connect", "mysql.connector": "connect",
+        "psycopg": "connect", "psycopg2": "connect", "mssql_python": "connect", "pyodbc": "connect",
+        "mysql.connector": "connect",
         "clickhouse_connect": "get_client", "pymongo": "MongoClient", "opensearchpy": "OpenSearch",
         "elasticsearch": "Elasticsearch", "redis": "from_url", "pika": "URLParameters", "surrealdb": "Surreal",
         "nats": "connect", "requests": "Session", "azure.storage.blob": "BlobServiceClient",
     }.items():  # fmt: skip
         fake = MagicMock()
         setattr(fake, attribute, fails)
-        fake.drivers.return_value = ["SQL Server"]
+        fake.drivers.return_value = ["ODBC Driver 18 for SQL Server"]
+        fake.ConnectionStringParseError = KeyError
         if name == "azure.storage.blob":
             fake.BlobServiceClient = MagicMock(from_connection_string=fails)
         if name == "requests":
@@ -161,11 +163,56 @@ def test_what_a_library_says_goes_without_the_login_into_the_state_and_the_log(
     assert not started["ok"]
     assert failing_drivers
     assert "cannot connect" in started["error"]
+    _is_not_shown(secret, result, caplog, capfd)
+
+
+def _is_not_shown(
+    secret: str, result: RunResult, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
     out = capfd.readouterr()
     everything = [json.dumps(result.state, default=str), caplog.text, *result.warnings, out.out, out.err]
     for text in everything:
         for shown in {secret, secret.replace("%40", "@").replace("%2F", "/")}:
             assert shown not in text
+
+
+@pytest.mark.parametrize("secret", ["SECRET_4", "a%40b%2Fc", "a}b"])
+@pytest.mark.parametrize(
+    ("name", "written"),
+    [
+        ("postgres", "postgresql://user:{0}@host/d"),
+        ("postgres", IN_PAIRS["postgres"]),
+        ("cockroachdb", "postgresql://user:{0}@host/d"),
+        ("mssql", "mssql://user:{0}@host/d"),
+        ("mssql", IN_PAIRS["mssql"]),
+    ],
+)
+@pytest.mark.parametrize("new_one", ["is missing", "can't read the address"])
+def test_the_drivers_from_before_show_no_login_either(
+    new_one: str,
+    name: str,
+    written: str,
+    secret: str,
+    failing_drivers: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    address = written.format(secret)
+    if new_one == "is missing":
+        for module in ("psycopg", "mssql_python"):
+            monkeypatch.setitem(sys.modules, module, None)
+    elif name == "mssql":
+        address += "&a=b" if "?" in address else "?a=b" if "://" in address else ";a=b"
+        sys.modules["mssql_python"].connect = MagicMock(side_effect=KeyError(address))
+    else:
+        pytest.skip("both of them read an address with libpq")
+    with caplog.at_level(logging.DEBUG):
+        result = _run(tmp_path, {"record_to": [{"kind": name, "url": address}]})
+
+    assert len(failing_drivers) == 1
+    _is_not_shown(secret, result, caplog, capfd)
 
 
 def test_a_secret_of_the_config_is_not_seen_either(
@@ -422,7 +469,7 @@ def test_the_library_of_postgres_gets_a_login_that_it_cannot_misread(
 ) -> None:
     """It ends a login at the first `@`, and would then say `y@db` as if that were the host."""
     _run(tmp_path, {"record_to": [{"kind": name, "url": "postgres://u:x@y@db:1,db2:2/runs?sslmode=require"}]})
-    assert failing_drivers == ["cannot connect: ('postgres://u:x%40y@db:1,db2:2/runs?sslmode=require',) {}"]
+    assert failing_drivers == ["cannot connect: ('postgres://u:x%40y@db:1,db2:2/runs?sslmode=require',) {'prepare_threshold': None}"]
 
 
 def test_a_password_in_place_of_the_name_of_a_secret_is_in_no_sentence_and_on_no_screen() -> None:

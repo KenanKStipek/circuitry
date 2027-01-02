@@ -5,9 +5,8 @@ postgres`` (whole-run snapshots, :mod:`circuitry.core.store.postgres`) and
 the ``postgres`` runtime plugin (runs/effects, :mod:`circuitry.
 runtime_plugins.postgres`): neither lets a document query a table.
 
-Optional dep: ``psycopg[binary]``, as for ``sql``, and *not* the extra
-``postgres``, which has ``psycopg2-binary`` in it for the
-unrelated ``postgres`` *runtime* plugin above (#851).
+Optional dep: ``psycopg[binary]``, as for ``sql`` and for the unrelated ``postgres``
+*runtime* plugin above, whose extra ``postgres`` has it.
 
 Auth: credentials are read from the environment ONLY — ``DATABASE_URL`` (a
 full libpq connection URI) or the standard libpq variables (``PGHOST``,

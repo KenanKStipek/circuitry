@@ -138,6 +138,7 @@ _MESSAGE_FOR_EACH_STEP = Setting(
     "publish_per_effect", "Sends a message for every step and every report.", "bool", default=True
 )
 _POSTGRES_ADDRESS = "postgresql://user:password@host:5432/database"
+_OLD_DRIVER = "Where only {} is there, it goes on working for now, with a warning in every run."
 _A_BUCKET_FILE = "Writes the state of each run into a file of its own"
 
 
@@ -244,6 +245,7 @@ _ALL: tuple[RecorderKind, ...] = (
             _raw("postgres"),
         ),
         extra="postgres",
+        setup=_OLD_DRIVER.format("`psycopg2`"),
     ),
     RecorderKind(
         "cockroachdb",
@@ -264,6 +266,7 @@ _ALL: tuple[RecorderKind, ...] = (
             _raw("cockroachdb"),
         ),
         extra="cockroachdb",
+        setup=_OLD_DRIVER.format("`psycopg2`"),
     ),
     RecorderKind(
         "mysql",
@@ -306,7 +309,9 @@ _ALL: tuple[RecorderKind, ...] = (
             _raw("mssql"),
         ),
         extra="mssql",
-        setup="Microsoft's ODBC driver for SQL Server has to be on the computer, too.",
+        setup=_OLD_DRIVER.format("`pyodbc`, with Microsoft's ODBC driver for SQL Server,")
+        + " On a small Linux, such as a container, `mssql-python` needs three packages of the system: "
+        "`libltdl7`, `libkrb5-3` and `libgssapi-krb5-2`, as Debian and Ubuntu call them.",
     ),
     RecorderKind(
         "clickhouse",
