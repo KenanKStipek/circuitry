@@ -66,6 +66,8 @@ class Node:
     what: str = ""
     writes: tuple[tuple[int, int], ...] = ()
     slot: int | None = None
+    #: Where it is noted how the step went.
+    meta: int | None = None
     most: int = 0
     #: How many passes begin at the same time, each of which is another way.
     numbers: tuple[int, ...] = ()
@@ -183,10 +185,9 @@ class Graph:
             return True
         kept = self._kept.get(id(effect))
         if kept is None:
-            cell = getattr(effect, "cell", None)
             kept = (
                 any(self._own_roles(effect))
-                or cell in self._needed
+                or not self._needed.isdisjoint(_own_cells(effect))
                 or self._is_gate(effect)
                 or any(self.keeps(child) for child in _children(effect))
             )
@@ -195,26 +196,29 @@ class Graph:
 
     def _is_gate(self, effect: Effect) -> bool:
         """Whether the run only goes on behind it with some values that matter, or never."""
-        if isinstance(effect, (If, Loop)):
-            return self._is_question_that_matters(effect)
+        if isinstance(effect, Loop) and effect.condition is None:
+            # One whose list is too long fails.
+            length = effect.length if effect.too_long and effect.on_error == "fail" else None
+            return length is not None and length.cell in self._needed
+        if isinstance(effect, Loop):
+            return self._matters(effect.condition)
+        if isinstance(effect, If):
+            return effect.on_error == "fail" and self._matters(effect.condition, if_it_fails=True)
         if not isinstance(effect, (Step, Use)) or effect.absorbs:
             return False
+        if any(self._matters(condition, if_it_fails=True) for condition in _asked_by(effect)):
+            return True
         is_asked = any(answer.weight or False in answer.passes for answer in effect.answers)
         never = not any(True in answer.passes for answer in effect.answers)
         return effect.is_gate or never or (is_asked and effect.cell in self._guessed)
 
-    def _is_question_that_matters(self, effect: If | Loop) -> bool:
-        """Whether *effect* asks about a value that something else asks about, too, and the
-        run doesn't go on behind it with each one."""
-        condition = effect.condition
-        if condition is None:
-            length = effect.length if isinstance(effect, Loop) and effect.too_long else None
-            return length is not None and effect.on_error == "fail" and length.cell in self._needed
-        if condition.by_model:
+    def _matters(self, condition: Condition | None, *, if_it_fails: bool = False) -> bool:
+        """Whether *condition* asks about a value that something else asks about, too. Then not
+        every one can be there where the run goes on. *if_it_fails*: if that is why."""
+        if condition is None or condition.by_model or (if_it_fails and not _can_fail(condition, False)):
             return False
-        ends = isinstance(effect, Loop) or (effect.on_error == "fail" and _can_fail(condition, False))
         asked = {*condition.reads, *condition.guesses} - {None}
-        return ends and not asked.isdisjoint(self._needed | self._guessed)
+        return not asked.isdisjoint(self._needed | self._guessed)
 
     def first_failure(self, effect: Effect) -> _Failure | None:
         """The first step that can make *effect* fail, and how, if there is one: better one
@@ -276,6 +280,9 @@ class Graph:
         if cell not in self._cells:
             self._cells[cell] = self._new_slot()
         return self._cells[cell]
+
+    def _slot_of_meta(self, effect: Step | Use | Open | Off) -> int | None:
+        return None if effect.meta is None else self._slot_of(effect.meta.cell)
 
     def _new_slot(self) -> int:
         self.slots += 1
@@ -368,8 +375,10 @@ class Graph:
         if isinstance(effect, Step):
             return self._step(effect, to)
         if isinstance(effect, Off):
-            slot = self._slot_of(effect.cell)
-            return to.ok if slot is None else self._set(((slot, 0),), to.ok)
+            slot, meta = self._slot_of(effect.cell), self._slot_of_meta(effect)
+            noted = UNKNOWN if effect.meta is None else effect.meta.well[0].value
+            writes = ((slot, 0), (meta, noted))
+            return self._set(tuple((at, value) for at, value in writes if at is not None), to.ok)
         if isinstance(effect, If):
             return self._if(effect, to)
         if isinstance(effect, Loop):
@@ -385,15 +394,17 @@ class Graph:
 
     def _step(self, step: Step, to: _Exits) -> int:
         roles = self._roles_as_numbers(step)
-        slot = self._slot_of(step.cell)
+        slot, meta = self._slot_of(step.cell), self._slot_of_meta(step)
         tries = self._new_slot() if step.attempts > 1 else None
         run = self._add(
             Node(
-                "run", step.path, step, ok=to.ok, stop=to.stop, roles=roles, slot=slot,
+                "run", step.path, step, ok=to.ok, stop=to.stop, roles=roles, slot=slot, meta=meta,
                 failed=to.ok if step.absorbs else to.failed,
             )
         )  # fmt: skip
-        begin = self._add(Node("begin", step.path, step, ok=run, stop=to.stop, roles=roles, slot=slot))
+        begin = self._add(
+            Node("begin", step.path, step, ok=run, stop=to.stop, roles=roles, slot=slot, meta=meta)
+        )
         self.nodes[run].other = begin
         self._read(run)
         if tries is None:
@@ -591,15 +602,15 @@ class Graph:
         """It can fail before its document begins, and is tried once then; and after
         that has ended, when its outputs or ``expect`` aren't as they have to be."""
         roles = self._roles_as_numbers(use)
-        slot = self._slot_of(use.cell)
+        slot, meta = self._slot_of(use.cell), self._slot_of_meta(use)
         tries = self._new_slot() if use.attempts > 1 else None
         failed = to.ok if use.absorbs else to.failed
         entry = self._add(Node("run", use.path, use, ok=to.ok, failed=failed, stop=to.stop,
-                               roles=roles, slot=slot, what="after"))  # fmt: skip
+                               roles=roles, slot=slot, meta=meta, what="after"))  # fmt: skip
         begin = self._add(Node("begin", use.path, use, stop=to.stop, roles=roles,
-                               failed=failed, slot=slot, what="use"))  # fmt: skip
-        over = self._add(Node("run", use.path, use, failed=failed, stop=to.stop,
-                              roles=roles, slot=slot, what="failed", other=begin))  # fmt: skip
+                               failed=failed, slot=slot, meta=meta, what="use"))  # fmt: skip
+        over = self._add(Node("run", use.path, use, failed=failed, stop=to.stop, roles=roles,
+                              slot=slot, meta=meta, what="failed", other=begin))  # fmt: skip
         self.nodes[entry].other = begin
         self._read(entry)
         stop = to.stop
@@ -629,7 +640,7 @@ class Graph:
         run = self._add(
             Node(
                 "open", effect.path, effect, ok=to.ok, stop=to.stop, roles=roles, slot=slot,
-                writes=tries,
+                meta=self._slot_of_meta(effect), writes=tries,
                 failed=to.ok if effect.absorbs else to.failed,
                 branches=tuple(role for role, is_in in enumerate(inside) if is_in),
             )
@@ -741,9 +752,15 @@ def _own_values(effect: Effect) -> tuple[int, ...]:
     return (effect.item,) if isinstance(effect, Loop) and effect.item is not None else ()
 
 
+def _own_cells(effect: Effect) -> tuple[int, ...]:
+    """What *effect* writes itself: its value, and how it went."""
+    meta = getattr(effect, "meta", None)
+    cells = (getattr(effect, "cell", None), None if meta is None else meta.cell)
+    return tuple(cell for cell in cells if cell is not None)
+
+
 def _cells_in(effect: Effect) -> list[int]:
-    cell = getattr(effect, "cell", None)
-    found = [] if cell is None else [cell]
+    found = list(_own_cells(effect))
     for child in _children(effect):
         found.extend(_cells_in(child))
     return found

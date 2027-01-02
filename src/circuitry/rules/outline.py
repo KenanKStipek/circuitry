@@ -24,6 +24,7 @@ __all__ = [
     "If",
     "Length",
     "Loop",
+    "Meta",
     "Off",
     "Open",
     "Source",
@@ -62,6 +63,15 @@ class Answer:
     weight: int = 0
     #: What has to come of the condition that the step works out, for it to give this.
     needs: frozenset[str] | None = None
+
+
+@dataclass(frozen=True)
+class Meta:
+    """What is noted of how a step went, where a condition asks for that."""
+
+    cell: int
+    well: tuple[Answer, ...]
+    failed: tuple[Answer, ...]
 
 
 @dataclass(frozen=True)
@@ -114,6 +124,7 @@ class Step:
     #: Whether what comes behind it is only reached with certain values, also of other
     #: steps.
     is_gate: bool = False
+    meta: Meta | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -123,6 +134,7 @@ class Off:
     path: str
     shown: str
     cell: int | None = None
+    meta: Meta | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -207,6 +219,7 @@ class Use:
     inputs: tuple[int, ...] = ()
     expects: Condition | None = None
     is_gate: bool = False
+    meta: Meta | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -219,6 +232,7 @@ class Open:
     cell: int | None = None
     absorbs: bool = False
     attempts: int = 1
+    meta: Meta | None = None
 
 
 Effect = Union[Step, Off, If, Loop, Group, Use, Open]  # noqa: UP007

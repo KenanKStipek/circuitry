@@ -45,6 +45,8 @@ def lines_of(graph: Graph, rule: Rule, way: list[Move], known: int) -> tuple[Lin
             what = str(said.detail) if said.detail else "ends"
             if said.what == FAILED:
                 what = "fails" if not said.detail else f"{said.detail}, and that isn't expected"
+            if said.note:
+                what = f"{what}, with {said.note}"
             at = running.pop(shown, None)
             if at is not None and at == len(lines) - 1:
                 if what != "ends":

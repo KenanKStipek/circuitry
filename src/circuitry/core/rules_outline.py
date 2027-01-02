@@ -15,7 +15,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Sized
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from itertools import count, product
 from math import prod
@@ -34,6 +34,7 @@ from ..rules.outline import (
     If,
     Length,
     Loop,
+    Meta,
     Off,
     Open,
     Source,
@@ -61,9 +62,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = ["document_outline"]
 
-#: A pass of a named loop, the document that a ``use`` runs, its inputs, and what a loop
-#: goes through, in the path of a cell.
-_PASS, _CHILD, _INPUT, _ITEM = "last", "()", "(input)", "(item)"
+#: A pass of a named loop, the document that a ``use`` runs, its inputs, what a loop goes
+#: through, and the ``meta`` of a step, in the path of a cell.
+_PASS, _CHILD, _INPUT, _ITEM, _META = "last", "()", "(input)", "(item)", "(meta)"
 _MANY = 1_000_000
 _ABSENT = object()
 #: A number that no condition can read: the one that does so fails.
@@ -320,6 +321,11 @@ class _Assumed:
     #: It answers as this one what isn't in *says*.
     like: Any
     says: Mapping[tuple[str, str], bool | str]
+
+    @property
+    def is_odd(self) -> bool:
+        """Whether a question fails for it. Of those that there are for sure, none does."""
+        return any(said not in (True, False) for said in self.says.values())
 
     def answer(self, question: _Question) -> bool | str | None:
         said = self.says.get((question.text, question.root))
@@ -683,9 +689,9 @@ class _Builder:
         the field in it. None if that can't be told for sure."""
         if path[:2] != ("state", "prime"):
             return self._outside(path[1:], place) if path[:1] == ("state",) else None
-        if "value" not in path[3:]:
+        at = next((n for n in range(3, len(path)) if path[n] in ("value", "meta")), None)
+        if at is None:
             return None
-        at = path.index("value", 3)
         names, fields = path[2:at], path[at + 1 :]
         found = {(*before, *names) for there, before in place.frames if names[0] in there}
         if len(found) != 1:
@@ -696,6 +702,8 @@ class _Builder:
             if whole[: len(loop)] == loop and all(len(before) < len(loop) for before in direct):
                 return None
         cell = self.cells.get(whole) if whole not in self.containers else None
+        if cell is not None and path[at] == "meta":
+            cell = self.cell((*whole, _META))
         return None if cell is None else (cell, fields)
 
     def _outside(self, path: tuple[str, ...], place: _Place) -> tuple[_Cell, tuple[str, ...]] | None:
@@ -721,15 +729,13 @@ class _Builder:
         """What *path* reads, for two conditions that read the same. None for what nobody
         follows: how a loop went, what an `if` has chosen, what is in `state.runtime`."""
         found = self._locate(path, place)
-        if found is None and "meta" in path[3:]:
-            found = self._locate((*path[: path.index("meta", 3)], "value"), place)
         return None if found is None else found[0].number
 
     def _origins(self, path: tuple[str, ...], place: _Place) -> tuple[Source, ...]:
         """What *path* reads, and what that is made of, to the first one."""
         found = self._locate(path, place)
         if found is None:
-            return (self._source(path, place),)
+            return (None,)
         cell, fields = found
         if cell.path[-1] == _ITEM:
             # What its list is made of, the loop has asked: see `made_of` there.
@@ -845,7 +851,7 @@ class _Builder:
             if place.fixed is None:
                 values = sure = [*values, _ABSENT] if is_open else values
             else:
-                shown = f"{place.names[-1] if place.names else 'use'}: {shown}"
+                shown = f"{place.document[-2]}: {shown}"
                 if name in place.fixed:
                     values = sure = [place.fixed[name]]
                 else:
@@ -859,7 +865,8 @@ class _Builder:
             said = "isn't there" if value is _ABSENT else f"is {_in_words(value, cell)}"
             number = cell.kind_of(value)
             is_assumed = isinstance(value, _Assumed)
-            found.setdefault(number, Answer(number, said, guess=by, is_assumed=is_assumed))
+            own = (*by, None) if isinstance(value, _Assumed) and value.is_odd else by
+            found.setdefault(number, Answer(number, said, guess=own, is_assumed=is_assumed))
         return Given(cell.number, shown, tuple(found.values()))
 
     @staticmethod
@@ -1025,10 +1032,12 @@ class _Builder:
                 continue
             passes = frozenset({True}) if expect is None else _EITHER
             own, questions = guess, weight
+            if isinstance(value, _Assumed) and value.is_odd:
+                own = (*guess, None)
             if asked:
                 passes = self.says(asked, "value", cell, number)
                 if len(passes) > 1:  # Nobody follows the value. It is one of the questions.
-                    own, questions = (*guess, cell.number), weight - 1
+                    own, questions = (*own, cell.number), weight - 1
             words = None
             if values is not None and said:
                 words = f"{said}: {value if isinstance(value, str) else json.dumps(value, default=str)}"
@@ -1079,6 +1088,61 @@ class _Builder:
         return tuple(self.effect(effect, place) for effect in effects)
 
     def effect(self, effect: Any, place: _Place) -> Effect:
+        found = self._effect(effect, place)
+        if not isinstance(found, (StepOutline, UseOutline, Off, Open)) or found.cell is None:
+            return found
+        meta = self._meta_of(effect, self.cells.get((*place.cells, effect.name, _META)))
+        return found if meta is None else replace(found, meta=meta)
+
+    def _meta_of(self, effect: Any, cell: _Cell | None) -> Meta | None:
+        """What is noted of how *effect* went, if a condition reads that: whether it has
+        failed, and how its program ended. Nobody knows the rest before a run."""
+        if cell is None or not cell.questions:
+            return None
+        if not getattr(effect, "enabled", True):
+            return Meta(cell.number, self.answers(cell, [{"disabled": True}], None, ""), ())
+        asked = {read[0] if read else "" for one in cell.questions for read in one.reads}
+        params = getattr(effect, "params", None) or {}
+        is_program = isinstance(effect, ToolDefinition) and effect.provider == "shell" and not effect.params_json
+        about_error = [asks for one, asks in cell.questions.items() if ("error",) in one.reads]
+        is_known = asked <= ({"error", "exit_code"} if is_program else {"error"}) and all(
+            asks.is_all and not asks.sizes and not asks.numbers and set(asks.literals) <= {None}
+            for asks in about_error  # Whether there is one. Nobody knows what it says.
+        )
+        #: A program that ends with an error has failed, if that isn't allowed.
+        is_strict = is_program and not params.get("allow_nonzero")
+        #: Something else can be wrong with the output of one that has ended well.
+        is_looked_at = "parse" in params or getattr(effect, "expect", None) is not None
+
+        def answers(error: Any, code: Any, can_be: Callable[[Any], bool]) -> tuple[Answer, ...]:
+            fields = {name: one for name, one in (("error", error), ("exit_code", code)) if name in asked}
+            schema = {"type": "object", "properties": fields, "required": list(fields)} if is_known else None
+            found = self._in_range(cell, schema, (), can_be)
+            sure = [answer for answer in found if None not in answer.guess]
+            # If there is only one that is sure, it needs no words.
+            words = {answer.value: _noted(cell.values[answer.value]) if len(sure) > 1 else None for answer in found}
+            return tuple(replace(answer, said=words[answer.value]) for answer in found)
+
+        def went_well(value: Any) -> bool:
+            return isinstance(value, dict) and value.get("error") is None and not (
+                is_strict and value.get("exit_code")
+            )  # fmt: skip
+
+        def has_failed(value: Any) -> bool:
+            return isinstance(value, dict) and isinstance(
+                value.get("error", None if "error" in asked else ""), str
+            ) and (is_looked_at or not is_program or value.get("exit_code") != 0)  # fmt: skip
+
+        cell.limits[id(effect)] = (lambda value: value is None or isinstance(value, dict)), is_known
+        ends = {"type": "integer", "minimum": 0, "maximum": 255}
+        fails = {"type": ["integer", "null"], "minimum": 0 if is_looked_at else 1, "maximum": 255}
+        return Meta(
+            cell.number,
+            answers({"const": None}, {"const": 0} if is_strict else ends, went_well),
+            answers({"type": "string", "minLength": 1}, fails, has_failed),
+        )
+
+    def _effect(self, effect: Any, place: _Place) -> Effect:
         name = effect.name if isinstance(getattr(effect, "name", None), str) else None
         names = (*place.names, name) if name else place.names
         path = ".".join(names) if name else ""
@@ -1245,7 +1309,8 @@ class _Builder:
         if each is not None:
             in_path = ("state", *each.in_path.split("."))
             source = self._source(in_path, place)
-            made_of = tuple(dict.fromkeys(it for it in self._origins(in_path, place) if it != source))
+            behind = (*self._origins(in_path, place), *(() if self._range(in_path, place) is not None else (None,)))
+            made_of = tuple(dict.fromkeys(it for it in behind if it != source))
             written = self._written(each.in_path, place)
             schema = _of_each(self._range(in_path, place))
             items_of = (_Item(each.as_name, item, source, written, schema), *items_of)
@@ -1273,7 +1338,7 @@ class _Builder:
         # The passes of a `while` run one after the other, whatever its `flow` says.
         is_tree = effect.flow == "tree" and each is not None
         at_once = max(1, effect.max_concurrency or _MANY) if is_tree else 0
-        direct = {(*cells, name) for name in region_effect_names(effect.body)}
+        direct = {(*cells, name, *more) for name in region_effect_names(effect.body) for more in ((), (_META,))}
         own = {
             path: cell.number for path, cell in self.cells.items()
             if path[: len(cells)] == cells and path[len(cells) : len(cells) + 1]
@@ -1562,6 +1627,12 @@ def _maker(schema: Any) -> Callable[[Any], Any]:
 
 def _is_text(value: Any) -> bool:
     return value is None or isinstance(value, str)
+
+
+def _noted(value: Any) -> str | None:
+    """What is noted of a step, in words: how its program has ended."""
+    code = None if isinstance(value, _Assumed) or not isinstance(value, dict) else value.get("exit_code")
+    return None if code is None else f"meta.exit_code {json.dumps(code)}"
 
 
 def _is_written(value: Any) -> bool:

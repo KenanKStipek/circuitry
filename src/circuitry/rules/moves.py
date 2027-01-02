@@ -66,6 +66,8 @@ class Said(NamedTuple):
     #: The loop has more passes than were counted here.
     is_rough: bool = False
     uses: tuple[Uses, ...] = ()
+    #: What else is noted of a step that has ended.
+    note: str | None = None
 
 
 class Move(NamedTuple):
@@ -128,16 +130,33 @@ class Moves:
         return known[node.writes[0][0]] if node.writes else 1
 
     def _at_begin(self, at: int, node: Node, known: Known) -> Iterator[Any]:
+        step = node.step
+        assert isinstance(step, (Step, Use))
         attempt = self._attempt(node, known)
-        began = Event(node.step, BEGINS, node.roles, 0, attempt)
-        uses = (Uses(getattr(node.step, "cell", None), 0),)
+        began = Event(step, BEGINS, node.roles, 0, attempt)
+        uses = (Uses(step.cell, 0), *(() if step.meta is None else (Uses(step.meta.cell, 0),)))
         said = Said(at, BEGINS, attempt, False, uses)
-        yield said, (began,), node.ok, _put(known, node.slot, UNKNOWN)
+        yield said, (began,), node.ok, _put(_put(known, node.slot, UNKNOWN), node.meta, UNKNOWN)
         if node.what == "use" and self.graph.with_open:
-            absorbs = node.step.absorbs  # type: ignore[union-attr]
-            then = _put(known, node.slot, 0 if absorbs else UNKNOWN)
-            events = (began, Event(node.step, FAILED, node.roles, 0, attempt))
-            yield Said(at, "can't begin"), events, node.failed, then
+            events = (began, Event(step, FAILED, node.roles, 0, attempt))
+            for _, _, then in self._noted(node, _put(known, node.slot, 0 if step.absorbs else UNKNOWN), False):
+                yield Said(at, "can't begin"), events, node.failed, then
+
+    def _noted(
+        self, node: Node, known: Known, is_well: bool
+    ) -> Iterator[tuple[str | None, tuple[Uses, ...], Known]]:
+        """What can be noted of the step at *node* that has ended: in words if that isn't
+        clear from how it did, what a way goes by then, and what the run knows."""
+        meta = None if node.meta is None or node.step is None else getattr(node.step, "meta", None)
+        if meta is None:
+            yield None, (), known
+            return
+        for answer in meta.well if is_well else meta.failed:
+            uses = tuple(Uses(source, 1, True) for source in answer.guess)
+            if answer.is_assumed:
+                uses = (*uses, Uses(meta.cell, 0, True))
+            if self._is_allowed(uses):
+                yield answer.said, uses, _put(known, node.meta, answer.value)
 
     def _at_run(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         step = node.step
@@ -165,8 +184,8 @@ class Moves:
                 passes, uses = frozenset(each == "yes" for each in can_be), (*uses, *more)
             if True in passes:
                 event = Event(step, WELL, node.roles, answer.value, attempt)
-                then = _put(known, node.slot, answer.value)
-                yield Said(at, WELL, answer.said, False, uses), (event,), node.ok, then
+                for note, more, then in self._noted(node, _put(known, node.slot, answer.value), True):
+                    yield Said(at, WELL, answer.said, False, (*uses, *more), note), (event,), node.ok, then
             if False in passes and fails is None:
                 is_asked = answer.weight > 0 or step.expects is not None
                 fails = answer.said, uses if is_asked else by_itself
@@ -178,8 +197,8 @@ class Moves:
             return
         why, uses = fails
         event = Event(step, FAILED, node.roles, 0, attempt)
-        then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
-        yield Said(at, FAILED, why, False, uses), (event,), node.failed, then
+        for note, more, then in self._noted(node, _put(known, node.slot, 0 if step.absorbs else UNKNOWN), False):
+            yield Said(at, FAILED, why, False, (*uses, *more), note), (event,), node.failed, then
         if attempt < step.attempts:
             tries = node.writes[0][0]
             event = event._replace(again=True)
@@ -330,6 +349,7 @@ class Moves:
         for role in node.branches:
             for what in (BEGINS, WELL, FAILED):
                 yield Said(at, MAY_RUN, role), (Event(None, what, (role,), UNKNOWN),), at, known
+        known = _put(known, node.meta, UNKNOWN)
         then = _put(known, node.slot, UNKNOWN)
         yield Said(at, WELL), (Event(step, WELL, node.roles, UNKNOWN),), node.ok, then
         then = _put(known, node.slot, 0 if step.absorbs else UNKNOWN)
