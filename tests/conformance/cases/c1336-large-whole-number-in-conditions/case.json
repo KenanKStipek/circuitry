@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1336",
+  "description": "`expect`, `if`, `while`, the `expect` of a `use`, the `when` of a form and the `cel` tool count a whole number that is too large for CEL as a decimal one. Templates, `from:`, the inputs of another document, the answer of the form and the state have the exact number.",
+  "engines": ["python", "electricity"],
+  "expect": "success",
+  "stdin": "{\"wei\": 12345678901234567891, \"why\": \"A large order\"}\n"
+}

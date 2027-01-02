@@ -1,0 +1,7 @@
+{
+  "spec_case": "issue #1336",
+  "description": "The result of a `cel` step would have a whole number that is too large for CEL. It isn't rounded silently: the step fails and names the number.",
+  "engines": ["python", "electricity"],
+  "expect": "failure",
+  "error_compare": "exact"
+}

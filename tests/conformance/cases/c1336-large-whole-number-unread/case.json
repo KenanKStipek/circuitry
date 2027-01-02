@@ -1,0 +1,6 @@
+{
+  "spec_case": "issue #1336",
+  "description": "The answer of a step has a whole number that is too large for CEL. A later `expect` that doesn't read it doesn't notice it, and the state has the exact number.",
+  "engines": ["python", "electricity"],
+  "expect": "success"
+}

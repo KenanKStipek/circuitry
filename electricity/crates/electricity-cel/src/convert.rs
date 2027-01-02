@@ -4,9 +4,9 @@
 //! This is also the sandbox boundary: nothing converted here can carry a
 //! live reference back into the caller's data beyond what CEL itself can
 //! express, and anything with no CEL counterpart becomes CEL `null` —
-//! except a `Value::Int` too large for `i64`, which [`to_cel`] rejects
-//! with [`ConvertError::Overflow`] rather than silently mapping to
-//! `null`, and a *value* nested deeper than
+//! except a `Value::Int` too large for `i64`, which becomes a `double`
+//! ([`refuse_rounded`] keeps it out of a result that somebody keeps), and
+//! a *value* nested deeper than
 //! [`electricity_value::MAX_DEPTH`], which [`to_cel`] rejects with
 //! [`ConvertError::Depth`] rather than recursing further — reachable
 //! with a run-time-built `Value` (`state`/`value`/`meta` are never read
@@ -28,17 +28,11 @@ use cel::objects::{Key, Map as CelMap};
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use electricity_value::{Dict, IntValue, Value};
 use indexmap::IndexMap;
+use num_bigint::{BigInt, Sign};
 
 /// Why [`to_cel`] could not convert a `Value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConvertError {
-    /// *value* held a `Value::Int` too large for `i64`: CEL's `int` is a
-    /// 64-bit signed integer by spec, unlike Python's unbounded `int`.
-    /// `celtypes.IntType.__new__` (`celpy`) raises `ValueError("overflow")`
-    /// for exactly this case rather than tolerating it — so this, not a
-    /// silent `null`, is `_to_cel`'s real behavior for a big int the
-    /// expression actually reads (`core/cel_eval.py`).
-    Overflow,
     /// *value* nested deeper than [`electricity_value::MAX_DEPTH`] —
     /// never produced by this workspace's own JSON/YAML readers, but
     /// reachable from a run-time-built `Value` (a future state merge or
@@ -51,7 +45,6 @@ pub enum ConvertError {
 impl fmt::Display for ConvertError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConvertError::Overflow => write!(f, "overflow"),
             ConvertError::Depth => write!(f, "nesting too deep"),
         }
     }
@@ -93,7 +86,8 @@ fn to_cel_at_depth(value: &Value, depth: usize) -> Result<cel::Value, ConvertErr
     Ok(match value {
         Value::None => cel::Value::Null,
         Value::Bool(b) => cel::Value::Bool(*b),
-        Value::Int(i) => int_to_cel(i)?,
+        Value::Int(IntValue::Small(n)) => cel::Value::Int(*n),
+        Value::Int(big) => cel::Value::Float(big.to_f64()),
         Value::Float(f) => cel::Value::Float(*f),
         Value::Str(s) => cel::Value::String(Arc::new(s.clone())),
         Value::Bytes(b) => cel::Value::Bytes(Arc::new(b.clone())),
@@ -128,23 +122,15 @@ fn to_cel_at_depth(value: &Value, depth: usize) -> Result<cel::Value, ConvertErr
     })
 }
 
-fn int_to_cel(i: &IntValue) -> Result<cel::Value, ConvertError> {
-    match i {
-        IntValue::Small(n) => Ok(cel::Value::Int(*n)),
-        IntValue::Big(_) => Err(ConvertError::Overflow),
-    }
-}
-
 /// A `Value` dict key with no CEL [`Key`] counterpart drops that entry,
 /// with one exception ([`NULL_KEY_SENTINEL`] below): CEL map keys must
 /// be `bool`/`int`/`uint`/`string`, and there is no value in that set
 /// that represents "no counterpart" the way `null` does for a value
-/// position. A key too large for `i64` raises [`ConvertError::Overflow`]
-/// instead of being dropped, matching every other big-int read.
+/// position. A whole number too large for `i64` is such a key, too.
 fn dict_to_cel(entries: &electricity_value::Dict, depth: usize) -> Result<CelMap, ConvertError> {
     let mut map = IndexMap::with_capacity(entries.len());
     for (key, value) in entries {
-        if let Some(key) = to_cel_key(key)? {
+        if let Some(key) = to_cel_key(key) {
             map.insert(key, to_cel_at_depth(value, depth + 1)?);
         }
     }
@@ -178,23 +164,113 @@ fn dict_to_cel(entries: &electricity_value::Dict, depth: usize) -> Result<CelMap
 /// `celtypes.MapType`'s own key-type check, which rejects `None` too.
 pub(crate) const NULL_KEY_SENTINEL: &str = "\u{0}electricity-cel: key with no CEL counterpart, collapsed like Circuitry's own null key\u{0}";
 
-fn to_cel_key(key: &Value) -> Result<Option<Key>, ConvertError> {
+fn to_cel_key(key: &Value) -> Option<Key> {
     match key {
-        Value::Bool(b) => Ok(Some(Key::Bool(*b))),
-        Value::Int(IntValue::Small(n)) => Ok(Some(Key::Int(*n))),
-        Value::Int(IntValue::Big(_)) => Err(ConvertError::Overflow),
-        Value::Str(s) => Ok(Some(Key::String(Arc::new(s.clone())))),
-        Value::None | Value::Date(_) => {
-            Ok(Some(Key::String(Arc::new(NULL_KEY_SENTINEL.to_string()))))
-        }
+        Value::Bool(b) => Some(Key::Bool(*b)),
+        Value::Int(IntValue::Small(n)) => Some(Key::Int(*n)),
+        Value::Str(s) => Some(Key::String(Arc::new(s.clone()))),
+        Value::None | Value::Date(_) => Some(Key::String(Arc::new(NULL_KEY_SENTINEL.to_string()))),
         // A `float`/`datetime`/`bytes`/nested `list`/`dict` key keeps
         // its own, real CEL value in Python (`DoubleType`/
         // `TimestampType`/...), reachable through `in`, never
         // collapsing with a `None` key the way the two cases above do
         // — `cel::objects::Key` has no variant for any of them, so
         // this crate still drops the entry; a known, documented
-        // divergence (`lib.rs`'s crate docs).
-        _ => Ok(None),
+        // divergence (`lib.rs`'s crate docs). An `int` too large for
+        // `i64` is left out in both engines.
+        _ => None,
+    }
+}
+
+/// An error if *result*, which somebody keeps, has a number of *given* that
+/// [`to_cel`] has made a `double` of (`core/cel_eval.py`'s `_refuse_rounded`).
+///
+/// What `uint()` has made of that double is refused, too, unless it is the
+/// number that was given.
+pub(crate) fn refuse_rounded<'a>(
+    result: &cel::Value,
+    given: impl Iterator<Item = &'a Value>,
+) -> Result<(), String> {
+    let mut large = Large::default();
+    large.find(result);
+    if large.doubles.is_empty() && large.wholes.is_empty() {
+        return Ok(());
+    }
+    let mut lost: Option<&BigInt> = None;
+    for value in given {
+        large.lowest_lost(value, &mut lost);
+    }
+    let Some(number) = lost else {
+        return Ok(());
+    };
+    let limit = if number.sign() == Sign::Minus {
+        format!("down to {}", i64::MIN)
+    } else {
+        format!("up to {}", i64::MAX)
+    };
+    Err(format!(
+        "the result has {}, and CEL can only pass on whole numbers {limit} exactly. \
+         Take it from the step itself, with a tag or with from:",
+        digits_of(number)
+    ))
+}
+
+/// The numbers of a result that are as large as those that [`to_cel`] rounds.
+#[derive(Default)]
+struct Large {
+    doubles: Vec<f64>,
+    wholes: Vec<u64>,
+}
+
+impl Large {
+    fn find(&mut self, value: &cel::Value) {
+        match value {
+            cel::Value::Float(f) if f.abs() >= TWO_TO_63 => self.doubles.push(*f),
+            cel::Value::UInt(n) if *n > i64::MAX as u64 => self.wholes.push(*n),
+            cel::Value::List(items) => items.iter().for_each(|item| self.find(item)),
+            cel::Value::Map(map) => map.map.values().for_each(|item| self.find(item)),
+            _ => {}
+        }
+    }
+
+    /// Makes *lost* the lowest number of *value* that one of these was made of.
+    fn lowest_lost<'a>(&self, value: &'a Value, lost: &mut Option<&'a BigInt>) {
+        match value {
+            Value::Int(whole @ IntValue::Big(number)) => {
+                let rounded = whole.to_f64();
+                let is_lost = self.doubles.contains(&rounded)
+                    || (self
+                        .wholes
+                        .iter()
+                        .any(|n| u128::from(*n) == rounded as u128)
+                        && !self.wholes.iter().any(|n| BigInt::from(*n) == *number));
+                if is_lost && lost.is_none_or(|lowest| number < lowest) {
+                    *lost = Some(number);
+                }
+            }
+            Value::List(items) => items.iter().for_each(|item| self.lowest_lost(item, lost)),
+            Value::Dict(entries) => entries
+                .values()
+                .for_each(|item| self.lowest_lost(item, lost)),
+            _ => {}
+        }
+    }
+}
+
+const TWO_TO_63: f64 = 9_223_372_036_854_775_808.0;
+
+/// *number* as a text, of which only the beginning if it is very long.
+fn digits_of(number: &BigInt) -> String {
+    let digits = number.magnitude().to_string();
+    let sign = if number.sign() == Sign::Minus {
+        "-"
+    } else {
+        ""
+    };
+    if digits.len() <= 40 {
+        format!("{sign}{digits}")
+    } else {
+        format!("{sign}{}... ({} digits)", &digits[..20], digits.len())
     }
 }
 
@@ -379,10 +455,25 @@ mod tests {
         );
     }
 
+    fn whole(text: &str) -> Value {
+        Value::from(text.parse::<BigInt>().unwrap())
+    }
+
     #[test]
-    fn big_int_overflow_is_rejected_not_nulled() {
-        let huge: num_bigint::BigInt = "100000000000000000000".parse().unwrap();
-        assert_eq!(to_cel(&Value::from(huge)), Err(ConvertError::Overflow));
+    fn a_whole_number_outside_of_64_bits_is_a_double() {
+        for (number, double) in [
+            ("9223372036854775808", 9223372036854775808.0),
+            ("-9223372036854775809", -9223372036854775808.0),
+            ("12345678901234567891", 12345678901234567168.0),
+            (&format!("1{}", "0".repeat(400)), f64::INFINITY),
+            (&format!("-1{}", "0".repeat(400)), f64::NEG_INFINITY),
+        ] {
+            assert_eq!(to_cel(&whole(number)), Ok(cel::Value::Float(double)));
+        }
+        assert_eq!(
+            to_cel(&whole("-9223372036854775808")),
+            Ok(cel::Value::Int(i64::MIN))
+        );
     }
 
     #[test]
@@ -425,10 +516,13 @@ mod tests {
     }
 
     #[test]
-    fn dict_key_overflow_raises_instead_of_dropping() {
-        let huge: num_bigint::BigInt = "100000000000000000000".parse().unwrap();
+    fn a_key_outside_of_64_bits_is_left_out() {
         let mut d: Dict = Dict::new();
-        d.insert(Value::from(huge), Value::from(1_i64));
-        assert_eq!(to_cel(&Value::Dict(d)), Err(ConvertError::Overflow));
+        d.insert(whole("9223372036854775808"), Value::from(1_i64));
+        d.insert(whole("9223372036854775807"), Value::from(2_i64));
+        let cel::Value::Map(map) = to_cel(&Value::Dict(d)).unwrap() else {
+            panic!("expected a map");
+        };
+        assert_eq!(map.map.keys().collect::<Vec<_>>(), [&Key::Int(i64::MAX)]);
     }
 }

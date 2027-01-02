@@ -1,0 +1,3 @@
+{
+  "error": "prime.amounts: CEL evaluation failed for '[state.prime.order.value.wei, 1.0]': the result has 12345678901234567891, and CEL can only pass on whole numbers up to 9223372036854775807 exactly. Take it from the step itself, with a tag or with from:"
+}

@@ -1751,10 +1751,9 @@ regardless of which underlying crate is used:
   directly, `dict`→`MapType`, `list/tuple/set`→`ListType`, `datetime`→`TimestampType`,
   `timedelta`→`DurationType`; anything with no CEL counterpart maps to `null` — never the raw
   value, which is the sandbox boundary (no expression can reach an attribute/method/class
-  through state). An `int` too large for CEL's 64-bit `int` raises (`ValueError("overflow")` in
-  cel-python, `convert::ConvertError::Overflow`/`CelError::is_overflow` here) rather than becoming
-  `null`, read directly or as a dict key; the VM reproduces every one of Circuitry's own
-  per-call-site outcomes for that case, not just the raise itself (below). A dict key that
+  through state). An `int` too large for CEL's 64-bit `int` becomes a `double`, and is left
+  out as a dict key (issue #1336). A result that is kept (the `cel` tool, a form's `when`) fails
+  if it has such a number, rather than pass it on rounded (`convert::refuse_rounded`). A dict key that
   converts to Python's `None` in cel-python's own `_to_cel` (a bare `None` key, or a bare `date`,
   never a `datetime.datetime` — reachable from an ordinary YAML input file, not just data buried
   in `value`/`meta`) collapses here too, into one reserved sentinel key, matching cel-python's own
@@ -1769,21 +1768,6 @@ regardless of which underlying crate is used:
   still a known, documented divergence: it is **dropped** here, because `cel::objects::Key` has
   no variant for any of them, unlike the `None`/bare-`date` case above, which needed no new `Key`
   variant to fix; each is pinned the same way, by a corpus `divergent_condition` case.
-
-  **Overflow end to end**: `CelError::is_overflow()` lets a caller outside this crate reproduce
-  Circuitry's own per-call-site handling of a `ValueError("overflow")`, which Circuitry's own
-  `evaluate_cel_expect` raises *uncaught* — not a `CelEvaluationError` — because `core/cel_eval.py`
-  converts `value`/`meta`/`state` before its own `try`/`except`. `core/tool.py`'s attempt loop
-  catches every exception alike, overflow included: the attempt fails and retries up to the
-  step's own `retries:` policy, `meta.error` reads `"overflow"`, and `meta.expect` is never set
-  (a failed, non-raising expectation sets it; this never reaches that code). `core/use.py` also
-  catches it, but its own `except (ValueError, RecursionError)` re-raises immediately, with no
-  retry regardless of which attempt this is, wrapped as `"use '<name>' -> <label>: overflow"`
-  under `on_error: fail`. `electricity-vm`'s own `tool`/`use` dispatch (`exec/tool.rs`,
-  `exec/use_.rs`) branches on `is_overflow()` to reproduce both outcomes exactly; `if`/`while`
-  CEL (`exec/conditional.rs`, `exec/loop_.rs`) needs no such branch, because `evaluate_cel`'s own
-  conversion happens *inside* its `try`/`except`, so overflow there is wrapped as an ordinary
-  `CelEvaluationError` already — exactly what `evaluate_condition` already does.
 - **Heterogeneous equality** (runtime-semantics §4.3): cross-type `==` between non-numeric types
   is `False`, never an error; `int`/`uint`/`double` are one numeric family and compare across
   subtype at the top level (`1.0 == 1` → `True`). This is the opposite of Rust's/Python's native

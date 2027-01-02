@@ -1,0 +1,4 @@
+name: c1336-large-whole-number-unread
+effects:
+  - {name: order, type: tool, provider: json, params: {mode: parse, input: "{\"wei\": 12000000000000000000}"}}
+  - {name: check, type: tool, provider: json, params: {mode: parse, input: "2"}, expect: "value == 2"}

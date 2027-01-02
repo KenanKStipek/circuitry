@@ -92,6 +92,14 @@ type value again on the way back.
 
 Touched: `common/types/type_val.rs`, `objects.rs`.
 
+### `int()` and `uint()` say which number they have no place for
+
+`int_from_double` and `uint_from_double` said `integer overflow`. They name
+their limits and the number instead, in the words of `core/cel_eval.py`
+(issue #1336).
+
+Touched: `src/common/types/int.rs`, `src/common/types/uint.rs`.
+
 ## Keeping this in sync
 
 If `cel` publishes a new version electricity wants, re-vendor by copying
@@ -99,4 +107,5 @@ the new version's source over this directory (preserving this file,
 `LICENSE`, and the `indexmap` dependency) and re-applying the same
 source changes against the new version's `objects.rs`/
 `common/types/map.rs`/`src/lib.rs`/`common/types/list.rs`/`common/types/type_val.rs`/
+`common/types/int.rs`/`common/types/uint.rs`/
 `common/ast/mod.rs`/`parser/parser.rs`/`parser/macros.rs`.

@@ -319,7 +319,11 @@ fn int_from_double(this: &CelDouble) -> Result<Int, ExecutionError> {
     if !(value > (i64::MIN as f64) && value < (i64::MAX as f64)) {
         Err(ExecutionError::FunctionError {
             function: "int".to_owned(),
-            message: "integer overflow".to_owned(),
+            message: format!(
+                "int() goes from {} to {}, and {value} is outside of that",
+                i64::MIN,
+                i64::MAX
+            ),
         })
     } else {
         Ok(Int::from(value as i64))

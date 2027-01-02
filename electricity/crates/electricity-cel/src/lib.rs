@@ -26,43 +26,10 @@
 //! reject an empty/whitespace-only expression, with Circuitry's own
 //! wording (word-for-word with `core/cel_eval.py`, not `cel`'s).
 //!
-//! A `Value::Int` too large for CEL's 64-bit `int`, if the expression
-//! actually reads it, is a `CelError` from both entry points
-//! (`convert::ConvertError::Overflow`, [`CelError::is_overflow`]). For
-//! [`evaluate_condition`] this matches Python exactly: `_project`
-//! narrows what `_to_cel` ever sees to what the expression reads, so an
-//! unread big int elsewhere in `state` never raises, and one the
-//! expression *does* read is `ValueError("overflow")`, wrapped into
-//! `CelEvaluationError` the same as any other evaluation failure.
-//!
-//! For [`evaluate_expect`] this crate still raises a `CelError` — the
-//! same shape [`evaluate_condition`] already uses for its own overflow
-//! — but `evaluate_cel_expect` in `core/cel_eval.py` converts
-//! `value`/`meta`/`state` *before* its own `try`/`except`, so in Python
-//! the matching `ValueError` escapes **uncaught**: it is not a
-//! `CelEvaluationError`, and the two call sites that invoke
-//! `core.expect` handle that raw `ValueError` differently from each
-//! other and from a failed expectation:
-//!
-//! - `core.tool`'s attempt loop (`tool.py`) catches every exception from
-//!   the attempt, `ValueError` included: the attempt fails and is
-//!   retried up to the step's `retries:` policy, `meta.error` becomes
-//!   `"overflow"`, and `meta.expect` is never set (a failed expectation
-//!   sets it). `on_error: fail` then re-raises the bare `ValueError`.
-//! - `core.use` (`use.py`) catches it too, but re-raises a `ValueError`
-//!   **immediately, with no retry** — `meta.error` is `"overflow"`, and
-//!   `on_error: fail`'s message is `"use '<name>' -> <label>: overflow"`.
-//!
-//! Both differ from a genuinely failed expectation (`meta.expect.error`
-//! set, `meta.error` becoming `"expect failed: <summary>"`, retried up
-//! to `max_attempts` for `use`). [`CelError::is_overflow`] is exactly
-//! what lets `electricity-vm`'s own `tool`/`use` dispatch
-//! (`exec/tool.rs`, `exec/use_.rs`) reproduce both outcomes exactly,
-//! rather than treating this `CelError` as an ordinary evaluation
-//! failure the way `if`/`while` CEL (below) already can: it branches on
-//! `is_overflow()` before deciding how to report the failure, instead
-//! of always wrapping it the same way every other `CelError` gets
-//! wrapped.
+//! A `Value::Int` too large for CEL's 64-bit `int` is a `double` in every
+//! expression (issue #1336), and is left out as the key of a map.
+//! [`evaluate_value`] and [`evaluate_names`], whose results are kept, fail
+//! rather than pass on such a number rounded (`convert::refuse_rounded`).
 //!
 //! A `Value::Dict` key that converts, in Circuitry's own `_to_cel`
 //! (`core/cel_eval.py`), to Python's `None` — a bare `Value::None` key,
@@ -90,9 +57,7 @@
 //! placeholder, because `cel::objects::Key` has no variant for any of
 //! them: `Key` is `Int`/`Uint`/`Bool`/`String` only, so there is no way
 //! to keep such a key's own distinct identity the way the `null`
-//! sentinel above keeps `None`'s. A `Value::Int` too large for `i64` as
-//! a dict key raises `convert::ConvertError::Overflow` instead of being
-//! dropped or collapsed, matching every other big-int read.
+//! sentinel above keeps `None`'s.
 //!
 //! `has(X)` is rewritten, at parse time, into
 //! `!@not_strictly_false(__electricity_false(X))` (`macros` module
@@ -171,7 +136,8 @@ use std::sync::{Arc, OnceLock};
 
 use cel::common::types::CelType;
 use cel::{Context, Env};
-use electricity_value::Value;
+use electricity_value::{IntValue, Value};
+use num_bigint::BigInt;
 
 pub use nesting::{MAX_CEL_NESTING_DEPTH, MAX_SAFETY_CHAIN_DEPTH};
 
@@ -196,7 +162,6 @@ pub const MAX_EXPR_LENGTH: usize = 4096;
 pub struct CelError {
     message: String,
     expression: String,
-    overflow: bool,
     too_deeply_nested: bool,
 }
 
@@ -205,7 +170,6 @@ impl CelError {
         CelError {
             message,
             expression: expression.to_string(),
-            overflow: false,
             too_deeply_nested: false,
         }
     }
@@ -213,17 +177,6 @@ impl CelError {
     /// The CEL expression that failed.
     pub fn expression(&self) -> &str {
         &self.expression
-    }
-
-    /// Whether this is a big-int-overflow failure (`convert::ConvertError::Overflow`)
-    /// rather than a parse/compile/evaluation failure — see the module
-    /// docs' note on [`evaluate_expect`]'s big-int deviation: this is
-    /// what `electricity-vm`'s own `tool`/`use` dispatch branches on to
-    /// reproduce Circuitry's own `core.tool`/`core.use` handling of
-    /// that specific case, rather than treating it like any other
-    /// `CelError`.
-    pub fn is_overflow(&self) -> bool {
-        self.overflow
     }
 
     /// Whether this is a nesting-too-deep failure: the expression
@@ -385,8 +338,69 @@ fn compile(env: &Env, expr: &str) -> Result<cel::Program, CelError> {
     env.compile(expr).map_err(|e| compile_err(expr, &e))
 }
 
+/// What is wrong with *expr*, which doesn't parse. For a whole number that CEL
+/// has no room for, it is what Circuitry says
+/// (`core/cel_eval.py::_too_large_number`).
+fn parse_error_text(expr: &str, e: &cel::ParseErrors) -> String {
+    let is_number =
+        |e: &cel::ParseError| e.msg == "invalid int literal" || e.msg == "invalid uint literal";
+    if !e.errors.iter().all(is_number) {
+        return e.to_string();
+    }
+    e.errors
+        .iter()
+        .min_by_key(|e| e.pos)
+        .and_then(|e| too_large_number(expr, e.pos))
+        .unwrap_or_else(|| e.to_string())
+}
+
+/// *pos* is the line and the column, both from 1, of the number in *expr*.
+fn too_large_number(expr: &str, pos: (isize, isize)) -> Option<String> {
+    let line = expr.split('\n').nth(usize::try_from(pos.0 - 1).ok()?)?;
+    let (start, _) = line.char_indices().nth(usize::try_from(pos.1 - 1).ok()?)?;
+    let (before, rest) = line.split_at(start);
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(rest.len());
+    let literal = &rest[..end];
+    // A minus after a value is the operator, and else a part of the number.
+    let sign = match before.strip_suffix('-') {
+        Some(left)
+            if !left
+                .trim_end()
+                .ends_with(|c: char| c.is_alphanumeric() || "_)]}'\"".contains(c)) =>
+        {
+            "-"
+        }
+        _ => "",
+    };
+    let is_uint = literal.ends_with(['u', 'U']);
+    let digits = literal.trim_end_matches(['u', 'U']);
+    let number = match digits.strip_prefix("0x") {
+        Some(hex) => BigInt::parse_bytes(hex.as_bytes(), 16)?,
+        None => digits.parse::<BigInt>().ok()?,
+    };
+    let limits = if is_uint {
+        format!("with 'u' goes from 0 to {}", u64::MAX)
+    } else {
+        format!("goes from {} to {}", i64::MIN, i64::MAX)
+    };
+    let mut text = format!("{sign}{literal} is too large for CEL, where a whole number {limits}");
+    if IntValue::from_bigint(number.clone()).to_f64().is_finite() {
+        let digits = number.to_string();
+        let rest = digits[1..].trim_end_matches('0');
+        let point = if rest.is_empty() { "" } else { "." };
+        text += &format!(
+            ". Write {sign}{}{point}{rest}e{} or {sign}{digits}.0",
+            &digits[..1],
+            digits.len() - 1
+        );
+    }
+    Some(text)
+}
+
 fn compile_err(expr: &str, e: &cel::ParseErrors) -> CelError {
-    let text = e.to_string();
+    let text = parse_error_text(expr, e);
     if is_parser_recursion_limit(&text) {
         return CelError {
             too_deeply_nested: true,
@@ -672,6 +686,15 @@ fn evaluation_error_text(err: &cel::ExecutionError) -> String {
         {
             message.clone()
         }
+        // `int()`/`uint()` of a double that is none of theirs
+        // (`core/cel_eval.py::_outside_of`).
+        cel::ExecutionError::FunctionError { function, message }
+            if message
+                .strip_prefix(function.as_str())
+                .is_some_and(|rest| rest.starts_with("() goes from ")) =>
+        {
+            message.clone()
+        }
         other => other.to_string(),
     }
 }
@@ -723,23 +746,9 @@ fn unset_marker_path(err: &cel::ExecutionError) -> Option<&str> {
     }
 }
 
-/// `core/cel_eval.py`'s `ValueError("overflow")` for a `Value::Int` too
-/// large for CEL's 64-bit `int`, wrapped the same way a genuine
-/// evaluation failure is.
-fn overflow_err(expr: &str) -> CelError {
-    CelError {
-        overflow: true,
-        ..CelError::new(
-            expr,
-            format!("CEL evaluation failed for {}: overflow", py_repr(expr)),
-        )
-    }
-}
-
 /// A `value`/`meta`/`state` argument nested past
 /// [`electricity_value::MAX_DEPTH`] (`convert.rs`'s own module docs) —
-/// wrapped the same way a genuine evaluation failure is, same as
-/// [`overflow_err`].
+/// wrapped the same way a genuine evaluation failure is.
 fn convert_depth_err(expr: &str) -> CelError {
     CelError {
         too_deeply_nested: true,
@@ -755,7 +764,6 @@ fn convert_depth_err(expr: &str) -> CelError {
 
 fn convert_err(expr: &str, err: convert::ConvertError) -> CelError {
     match err {
-        convert::ConvertError::Overflow => overflow_err(expr),
         convert::ConvertError::Depth => convert_depth_err(expr),
     }
 }
@@ -804,7 +812,7 @@ fn truthy(value: &cel::Value) -> bool {
 /// legitimately false condition.
 pub fn evaluate_condition(expr: &str, state: &Value, strict: bool) -> Result<bool, CelError> {
     match evaluate_condition_inner(expr, state, strict, "condition is false")? {
-        ConditionOutcome::Value(value) => Ok(truthy(&value)),
+        ConditionOutcome::Value { value, .. } => Ok(truthy(&value)),
         ConditionOutcome::Unset(_) => Ok(false),
     }
 }
@@ -822,7 +830,7 @@ pub fn evaluate_condition(expr: &str, state: &Value, strict: bool) -> Result<boo
 #[doc(hidden)]
 pub fn unset_path(expr: &str, state: &Value, strict: bool) -> Result<Option<String>, CelError> {
     match evaluate_condition_inner(expr, state, strict, "condition is false")? {
-        ConditionOutcome::Value(_) => Ok(None),
+        ConditionOutcome::Value { .. } => Ok(None),
         ConditionOutcome::Unset(path) => Ok(Some(path)),
     }
 }
@@ -840,20 +848,37 @@ pub fn unset_path(expr: &str, state: &Value, strict: bool) -> Result<Option<Stri
 ///
 /// Every failure [`evaluate_condition`] raises on, raises here too, plus
 /// [`convert::to_json`]'s own failure for a result JSON cannot carry
-/// (bytes, a non-finite double, or anything else with no JSON form).
+/// (bytes, a non-finite double, or anything else with no JSON form), and one
+/// for a result with a number of *state* that CEL has rounded.
 pub fn evaluate_value(expr: &str, state: &Value, strict: bool) -> Result<Value, CelError> {
     match evaluate_condition_inner(expr, state, strict, "value is null")? {
-        ConditionOutcome::Value(value) => convert::to_json(value).map_err(|message| {
-            CelError::new(
-                expr,
-                format!(
-                    "CEL expression {} has no JSON value: {message}",
-                    py_repr(expr)
-                ),
-            )
-        }),
+        ConditionOutcome::Value { value, read } => kept(expr, value, std::iter::once(&read)),
         ConditionOutcome::Unset(_) => Ok(Value::None),
     }
+}
+
+/// *result* of *expr* as JSON, for somebody who keeps it. *given* is what the
+/// expression has read.
+fn kept<'a>(
+    expr: &str,
+    result: cel::Value,
+    given: impl Iterator<Item = &'a Value>,
+) -> Result<Value, CelError> {
+    convert::refuse_rounded(&result, given).map_err(|message| {
+        CelError::new(
+            expr,
+            format!("CEL evaluation failed for {}: {message}", py_repr(expr)),
+        )
+    })?;
+    convert::to_json(result).map_err(|message| {
+        CelError::new(
+            expr,
+            format!(
+                "CEL expression {} has no JSON value: {message}",
+                py_repr(expr)
+            ),
+        )
+    })
 }
 
 /// [`evaluate_condition`]'s own result, before the unset-path rule's
@@ -863,7 +888,11 @@ pub fn evaluate_value(expr: &str, state: &Value, strict: bool) -> Result<Value, 
 /// already-coerced bool so [`evaluate_value`] can convert it to JSON
 /// instead of applying [`truthy`].
 enum ConditionOutcome {
-    Value(cel::Value),
+    /// *read* is the part of the state that the expression reads.
+    Value {
+        value: cel::Value,
+        read: Value,
+    },
     Unset(String),
 }
 
@@ -891,9 +920,8 @@ fn evaluate_condition_inner(
     let collected = paths::collect_state_paths(program.expression());
 
     // Narrowed to what the expression actually reads (`_project` in
-    // `core/cel_eval.py`): a big int elsewhere in `state`, unread, must
-    // not make the conversion below fail, and converting is
-    // cheaper for a large `state` than a handful of paths warrant.
+    // `core/cel_eval.py`): converting is cheaper for a large `state` than
+    // a handful of paths warrant.
     let projected_state = if collected.reads_whole_state {
         state.clone()
     } else {
@@ -922,8 +950,7 @@ fn evaluate_condition_inner(
     paths::register(&mut ctx);
     let converted_state = convert::to_cel(&projected_state).map_err(|e| {
         // `core/cel_eval.py::evaluate_cel`'s own `compiled.context(ctx)`
-        // (which calls `_to_cel`, raising on a big int the expression
-        // actually reads) runs *inside* the same `try` block as the
+        // (which calls `_to_cel`) runs *inside* the same `try` block as the
         // evaluation below, under the same `logger.error("... %s",
         // expr, exc)` -- logged from the *raw* cause (`exc`), not the
         // wrapped exception, so this logs `e` itself, not the
@@ -984,7 +1011,10 @@ fn evaluate_condition_inner(
             ));
         }
     };
-    Ok(ConditionOutcome::Value(result))
+    Ok(ConditionOutcome::Value {
+        value: result,
+        read: projected_state,
+    })
 }
 
 /// Evaluates a tool/use `expect:` CEL expression and returns a bool.
@@ -1020,21 +1050,15 @@ pub fn evaluate_expect(
 ///
 /// # Errors
 ///
-/// Same as [`evaluate_expect`], plus a result that has no JSON value.
+/// Same as [`evaluate_expect`], plus a result that has no JSON value or a number
+/// of *names* that CEL has rounded.
 pub fn evaluate_names<'a>(
     expr: &str,
     names: impl Iterator<Item = (&'a str, &'a Value)>,
 ) -> Result<Value, CelError> {
-    let result = evaluate_bound(expr, names)?;
-    convert::to_json(result).map_err(|message| {
-        CelError::new(
-            expr,
-            format!(
-                "CEL expression {} has no JSON value: {message}",
-                py_repr(expr)
-            ),
-        )
-    })
+    let names: Vec<(&str, &Value)> = names.collect();
+    let result = evaluate_bound(expr, names.iter().copied())?;
+    kept(expr, result, names.iter().map(|(_, value)| *value))
 }
 
 fn evaluate_bound<'a>(
@@ -1126,8 +1150,8 @@ impl CelSyntaxError {
 }
 
 impl CelSyntaxError {
-    fn from_compile_error(e: impl std::fmt::Display) -> CelSyntaxError {
-        let text = e.to_string();
+    fn from_compile_error(expr: &str, e: &cel::ParseErrors) -> CelSyntaxError {
+        let text = parse_error_text(expr, e);
         if is_parser_recursion_limit(&text) {
             CelSyntaxError::TooDeeplyNested
         } else {
@@ -1190,7 +1214,7 @@ pub fn validate_syntax(expr: &str) -> Result<(), CelSyntaxError> {
     if nesting::safety_upper_bound(expr) > nesting::MAX_SAFETY_CHAIN_DEPTH {
         return Err(CelSyntaxError::TooDeeplyNested);
     }
-    let program = parsed(expr).map_err(CelSyntaxError::from_compile_error)?;
+    let program = parsed(expr).map_err(|e| CelSyntaxError::from_compile_error(expr, &e))?;
     if nesting::exceeds_max_nesting_depth(program.expression(), program.source_info()) {
         return Err(CelSyntaxError::TooDeeplyNested);
     }
@@ -1740,26 +1764,65 @@ mod tests {
     }
 
     #[test]
-    fn big_int_read_by_the_expression_raises() {
-        let huge: num_bigint::BigInt = "100000000000000000000".parse().unwrap();
-        let state = dict(vec![("n", Value::from(huge))]);
-        assert!(evaluate_condition("state.n == null", &state, false).is_err());
+    fn a_whole_number_outside_of_64_bits_counts_as_a_double() {
+        let wei = Value::from("12000000000000000000".parse::<BigInt>().unwrap());
+        let state = dict(vec![("wei", wei.clone())]);
+        let none = dict(vec![]);
+        assert_eq!(
+            evaluate_condition("state.wei > 1e18", &state, false),
+            Ok(true)
+        );
+        assert_eq!(
+            evaluate_expect("value == 2", &Value::from(2_i64), &none, &state),
+            Ok(true)
+        );
+        assert_eq!(
+            evaluate_value("state.wei / 1e18", &state, false),
+            Ok(Value::Float(12.0))
+        );
+        let refused = "the result has 12000000000000000000, and CEL can only pass on whole \
+                       numbers up to 9223372036854775807 exactly. Take it from the step \
+                       itself, with a tag or with from:";
+        assert_eq!(
+            evaluate_value("[state.wei]", &state, false)
+                .unwrap_err()
+                .to_string(),
+            format!("CEL evaluation failed for '[state.wei]': {refused}")
+        );
+        assert_eq!(
+            evaluate_names("wei", [("wei", &wei)].into_iter())
+                .unwrap_err()
+                .to_string(),
+            format!("CEL evaluation failed for 'wei': {refused}")
+        );
     }
 
     #[test]
-    fn big_int_not_read_by_the_expression_does_not_raise() {
-        // The conversion is narrowed to what the expression reads
-        // (`paths::project`): an unrelated big int elsewhere in `state`
-        // must not fail a condition that never looks at it.
-        let huge: num_bigint::BigInt = "100000000000000000000".parse().unwrap();
-        let state = dict(vec![
-            ("n", Value::from(huge)),
-            ("input", dict(vec![("ok", Value::Bool(true))])),
-        ]);
-        assert_eq!(
-            evaluate_condition("state.input.ok == true", &state, false),
-            Ok(true)
-        );
+    fn a_literal_outside_of_64_bits_says_what_to_write() {
+        for (expr, says) in [
+            (
+                "1 == 12000000000000000000",
+                "12000000000000000000 is too large for CEL, where a whole number goes from \
+                 -9223372036854775808 to 9223372036854775807. Write 1.2e19 or \
+                 12000000000000000000.0",
+            ),
+            (
+                "1 == -0x8000000000000001",
+                "-0x8000000000000001 is too large for CEL, where a whole number goes from \
+                 -9223372036854775808 to 9223372036854775807. Write -9.223372036854775809e18 \
+                 or -9223372036854775809.0",
+            ),
+        ] {
+            assert_eq!(
+                validate_syntax(expr),
+                Err(CelSyntaxError::Parse(says.to_string()))
+            );
+        }
+        // Another error beside it stays what the parser says.
+        let Err(CelSyntaxError::Parse(text)) = validate_syntax("12000000000000000000 + ]") else {
+            panic!("expected a parse error");
+        };
+        assert!(text.contains("Syntax error"), "{text}");
     }
 
     #[test]

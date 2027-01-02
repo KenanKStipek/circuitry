@@ -2125,16 +2125,7 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                         Value::from("expr"),
                                                         Value::from(expr.as_str()),
                                                     );
-                                                    // Deliberately *not* narrowed through
-                                                    // `exec::live_scope::build_cel_state`: unlike
-                                                    // `evaluate_condition`, `evaluate_expect`
-                                                    // converts its whole `state` with no
-                                                    // internal `project` of its own, so an unread
-                                                    // big int elsewhere in `state` already makes
-                                                    // it raise today (its own doc comment) --
-                                                    // narrowing here would silently drop that and
-                                                    // change behaviour, which issue #463 is
-                                                    // explicitly not about.
+                                                    // `expect:` sees the whole state, as in `cof`.
                                                     let state = ctx.whole();
                                                     match electricity_cel::evaluate_expect(
                                                         expr,
@@ -2161,32 +2152,6 @@ pub async fn execute_tool<R: ParamsCtx>(
                                                                     ),
                                                                 );
                                                             }
-                                                        }
-                                                        // `core/cel_eval.py::evaluate_cel_expect`
-                                                        // converts `value`/`meta`/`state` before
-                                                        // its own `try`/`except`, so the matching
-                                                        // `ValueError("overflow")` reaches
-                                                        // `core/tool.py` uncaught -- never a
-                                                        // `CelEvaluationError`, never a failed
-                                                        // expectation. `core/tool.py`'s own
-                                                        // `except Exception as expect_exc:
-                                                        // failure = expect_exc` catches it exactly
-                                                        // like any other attempt failure (retried
-                                                        // up to this step's own `retries:`
-                                                        // policy), but `meta.expect` is never set
-                                                        // (the escape happens before
-                                                        // `core/expect.py` would set it) and
-                                                        // `meta.error`/the bare, uncaught
-                                                        // `ValueError` an exhausted `on_error:
-                                                        // fail` re-raises both read "overflow",
-                                                        // not "expect failed: ...".
-                                                        Err(cel_err) if cel_err.is_overflow() => {
-                                                            expect_failed = true;
-                                                            failure = Some(electricity_tools::ToolError {
-                                                                py_class: electricity_tools::PyExc::ValueError,
-                                                                message: "overflow".to_string(),
-                                                                cause: electricity_tools::ErrorCause::None,
-                                                            });
                                                         }
                                                         Err(cel_err) => {
                                                             expect_meta.insert(
@@ -3514,16 +3479,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_overflowing_cel_expect_retries_then_fails_with_overflow_text() {
-        // Issue #400: `value` itself is too large for CEL's 64-bit
-        // `int` -- `evaluate_cel_expect`'s own `_to_cel` conversion
-        // raises a bare `ValueError("overflow")` before Circuitry's own
-        // `evaluate_expect` ever gets a `CelEvaluationError` to catch,
-        // so `core/tool.py`'s attempt loop sees it exactly like any
-        // other attempt exception: retried like normal, `meta.error`
-        // reads "overflow" (not "expect failed: ..."), and `meta.expect`
-        // is never set at all (a failed, non-raising expectation sets
-        // it; this never reaches that code).
+    async fn a_cel_expect_takes_a_whole_number_outside_of_64_bits() {
         let mut params = IndexMap::new();
         params.insert(Value::from("mode"), template("parse"));
         params.insert(Value::from("input"), template("1180591620717411303424"));
@@ -3533,7 +3489,7 @@ mod tests {
             backoff_ms: 0,
         };
         tool.expect = Some(ExpectCondition::Cel {
-            expr: "value == value".to_string(),
+            expr: "value > 1e18".to_string(),
         });
         let op = Op {
             kind: electricity_bytecode::NodeKind::Leaf(Box::new(
@@ -3571,15 +3527,9 @@ mod tests {
             .as_dict()
             .unwrap();
         let meta = node.get(&Value::from("meta")).unwrap().as_dict().unwrap();
-        assert_eq!(
-            meta.get(&Value::from("error")),
-            Some(&Value::from("overflow"))
-        );
-        assert!(!meta.contains_key(&Value::from("expect")));
-        assert_eq!(
-            meta.get(&Value::from("retries_used")),
-            Some(&Value::from(1i64))
-        );
+        assert_eq!(meta.get(&Value::from("error")), Some(&Value::None));
+        let expect = meta.get(&Value::from("expect")).unwrap().as_dict().unwrap();
+        assert_eq!(expect.get(&Value::from("result")), Some(&Value::Bool(true)));
     }
 
     #[tokio::test]
