@@ -354,15 +354,19 @@ class _Cell:
     loops: set[int] = field(default_factory=set)
     #: Whether a step leaves only some values there with which the run goes on, or nothing.
     has_limits: bool = False
+    #: Whether the tool ``cel`` has read it.
+    is_from_cel: bool = False
     _candidates: dict[Any, list[Any]] = field(default_factory=dict)
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
 
     def is_odd(self, value: Any) -> bool:
         """Whether nobody can say that there is such a value: a question fails for it that
-        fails for none that there is for sure, or a loop goes through something in it that no
-        condition can read."""
-        return value.is_odd if isinstance(value, _Assumed) else bool(self.loops) and _is_too_large(value)
+        fails for none that there is for sure, or it has something in it that no condition can
+        read, and one has, or a loop goes through it."""
+        if isinstance(value, _Assumed):
+            return value.is_odd
+        return (bool(self.loops) or self.is_from_cel) and _is_too_large(value)
 
     def allows(self, value: Any) -> bool:
         return not self.limits or any(can_be(value) for can_be, _ in self.limits.values())
@@ -673,6 +677,8 @@ class _Builder:
         #: and as this time does.
         self.ranges: dict[int, Any] = {}
         self._ranges: dict[int, Any] = {}
+        #: The cells of which that has no end: a loop puts what is there into itself.
+        self._endless: set[int] = set()
         self._children: dict[Any, Any] = {}
         self._expressions: dict[str, _Expression] = {}
         complexity = (runtime or {}).get("complexity")
@@ -766,8 +772,10 @@ class _Builder:
 
     def _can_be(self, cell: _Cell, schema: Any) -> None:
         """A step leaves any value in *cell* that *schema* allows. None: nobody knows which."""
-        is_same = self._ranges.get(cell.number, schema) == schema and _depth(schema) < _DEEPEST
-        self._ranges[cell.number] = schema if is_same else None
+        if _has_no_end(schema):
+            self._endless.add(cell.number)
+        is_same = self._ranges.get(cell.number, schema) == schema
+        self._ranges[cell.number] = schema if is_same and cell.number not in self._endless else None
 
     def _range(self, path: tuple[str, ...], place: _Place) -> Any:
         """What can be at *path*, as a JSON schema: each value that it allows. None if nobody
@@ -888,8 +896,13 @@ class _Builder:
             return []
         if _is_free(schema):
             return [it for it in values if isinstance(it, _Assumed) or _is_of(schema, it)]
-        made = (_maker(schema)(one) for one in cell.kinds((), schema) or ())
-        return [one for one in made if one is not _ABSENT]
+        found, made = cell.kinds((), schema), _maker(schema)
+        if found is not None and _ONLY_FIELDS.issuperset(schema) and all(
+            _is_free(one) for one in (schema.get("properties") or {}).values()
+        ):  # fmt: skip
+            found = cell.with_assumed(found)
+        whole = (one if isinstance(one, _Assumed) else made(one) for one in found or ())
+        return [one for one in whole if one is not _ABSENT]
 
     def _question_of(
         self, part: _Part, place: _Place, is_side: bool, root: str = "state", own: _Cell | None = None
@@ -1259,6 +1272,7 @@ class _Builder:
         )  # fmt: skip
         said = "somebody answers" if options is not None and works_out is None else ""
         guess, schema = (), {} if of_type is None else {"type": of_type}
+        cell.is_from_cel |= effect.provider == "cel"
         if effect.provider in _WORK_IT_OUT:
             guess, schema = self._worked_out(effect, inner)
             self._is_made_of(cell, guess)
@@ -1469,12 +1483,15 @@ class _Builder:
         self._can_be(cell, {"type": "object", "properties": fields, "required": list(fields)} if fields else {"enum": [None]})
         guess = tuple(it for name, each in made_of.items() if name in asked for it in each)
         by_value = None if expects is not None else effect.expect
-        values = self._of_outputs(outputs, asked, cell.candidates(_is_map) if outputs else [None])
-        fields = {name: one for name, one in fields.items() if name in asked}
-        sure = values
-        if not all(_is_free(one) for one in fields.values()):
-            whole = {"type": "object", "properties": fields, "required": list(fields)}
-            sure = self._of_outputs(outputs, asked, self._sure(cell, whole, []))
+        sure = values = [None]
+        if outputs:
+            known = {name: one for name, one in fields.items() if name in asked}
+            whole = {"type": "object", "properties": known, "required": list(known)}
+            rest = {name: one for name, one in fields.items() if name not in asked}
+            sure = _with_outputs(self._sure(cell, whole, []), known, {
+                name for name, one in rest.items() if _is_free(one) and _is_of(one, _TOO_LARGE)
+            }, rest)  # fmt: skip
+            values = _with_outputs(cell.candidates(_is_map), known, set(rest), rest)
         answers = self._first_sure(cell, sure, guess, values, by_value)
         is_gate = expects is not None or (bool(guess) and by_value is not None)
         return UseOutline(
@@ -1483,21 +1500,6 @@ class _Builder:
             tuple(number for p, number in own if p[len(cells)] == _INPUT),
             expects, is_gate and not absorbs,
         )  # fmt: skip
-
-    @staticmethod
-    def _of_outputs(outputs: Mapping[str, str], asked: set[str], found: list[Any]) -> list[Any]:
-        """The values that a ``use`` can have: each map in *found* with all of its *outputs*.
-        Without any, it is null."""
-        if not outputs:
-            return [None]
-        made_whole: list[Any] = []
-        for value in found:
-            like = value.like if isinstance(value, _Assumed) else value or {}
-            # What nobody asks for can be anything, also a number that no condition can read.
-            rest = _TOO_LARGE if _TOO_LARGE in like.values() else 0
-            made = {name: like.get(name, None if name in asked else rest) for name in outputs}
-            made_whole.append(_Assumed(made, value.says) if isinstance(value, _Assumed) else made)
-        return made_whole
 
     def _child(self, effect: UseDefinition, place: _Place) -> Any:
         """The document that *effect* runs, compiled, with the place of what is in it;
@@ -1554,6 +1556,21 @@ class _Builder:
         return child if isinstance(child, str) else (child, *where)
 
 
+def _with_outputs(
+    found: list[Any], asked: Iterable[str], can_be_large: set[str], rest: Iterable[str]
+) -> list[Any]:
+    """Each map in *found* as a ``use`` has it, with all of its outputs: those that somebody
+    has *asked* for, and the *rest*, where there can be a number that no condition can read."""
+    made_whole: list[Any] = []
+    for value in found:
+        like = value.like if isinstance(value, _Assumed) else value or {}
+        large = can_be_large if _TOO_LARGE in like.values() else ()
+        made = {name: like.get(name) for name in asked}
+        made |= {name: _TOO_LARGE if name in large else 0 for name in rest}
+        made_whole.append(_Assumed(made, value.says) if isinstance(value, _Assumed) else made)
+    return made_whole
+
+
 def _question_about_value(part: _Part, root: str, is_side: bool) -> _Question:
     """What *part* asks, which only reads ``value``."""
     text = part.text
@@ -1575,8 +1592,9 @@ _WORK_IT_OUT = ("cel", "json", "math", "regex")
 _ONE_TAG = re.compile(r"\{\{\{?&?\s*([\w.]+)\s*\}?\}\}")
 
 
-#: A schema deeper than that isn't followed: one that a loop puts into itself has no end.
-_DEEPEST = 12
+#: A schema that is deeper, or has more in it, isn't followed: one that a loop puts into
+#: itself has no end.
+_DEEPEST, _MOST_PARTS = 12, 5000
 #: The keys of a schema that only say of which type a value is, and those of one whose fields
 #: each stand for themselves.
 _ONLY_TYPE = frozenset({"type", "title", "description", "default", "examples", "$schema"})
@@ -1588,9 +1606,15 @@ def _is_free(schema: Any) -> bool:
     return isinstance(schema, Mapping) and _ONLY_TYPE.issuperset(schema)
 
 
-def _depth(schema: Any) -> int:
-    inner = schema.values() if isinstance(schema, Mapping) else schema if isinstance(schema, list) else ()
-    return 1 + max(map(_depth, inner), default=0)
+def _has_no_end(schema: Any) -> bool:
+    level, parts = [schema], 1
+    for _ in range(_DEEPEST):
+        inner = (one.values() if isinstance(one, Mapping) else one for one in level if isinstance(one, (Mapping, list)))
+        level = [part for parts_of_one in inner for part in parts_of_one]
+        parts += len(level)
+        if not level or parts > _MOST_PARTS:
+            return bool(level)
+    return True
 
 
 def _field_of(schema: Any, fields: Sequence[str]) -> Any:
@@ -1961,18 +1985,22 @@ def _outline(
     # First to know which steps there are, then with what each value is compared: a
     # condition can read a step that stands further down. Each value has to be one of its
     # kind for all questions, so this ends with the first time that finds no new one, and
-    # nothing new that a value is made of.
-    times, asked, before = 0, 0, -1
-    ranges: dict[int, Any] = {}
-    while times < 3 or asked != before or ranges != builder.ranges:
-        times, before, ranges = times + 1, asked, builder.ranges
+    # nothing new of what a value can be, or is made of.
+    times, found, before = 0, 0, -1
+    while times < 3 or found != before:
+        times, before, ranges = times + 1, found, builder.ranges
         for cell in builder.cells.values():
             cell.start_again()
         builder._ranges = {}
         group = builder.dynamic(root, "", "the document", place)
         builder.ranges = builder._ranges
-        asked = sum(len(cell.questions) for cell in builder.cells.values())
-        asked += sum(len(each) for of in builder.made_of.values() for each in of.values())
+        if builder.ranges != ranges:
+            # Of what a value is made, is said anew: some of it was only unknown before.
+            builder.made_of.clear()
+            found = -2
+            continue
+        found = sum(len(cell.questions) for cell in builder.cells.values())
+        found += sum(len(each) for of in builder.made_of.values() for each in of.values())
     return group, [
         Rule(
             r.step, r.only_after, r.when, r.at_most, r.always_after, met(r.when),

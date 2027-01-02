@@ -439,9 +439,9 @@ def test_what_is_only_known_during_the_run_can_be_tried_again() -> None:
 
 
 def test_a_condition_that_can_t_be_followed_goes_both_ways() -> None:
-    well = "state.prime.check.meta.exit_code == 0"
-    steps = [step("check"), when(well, step("approve")), when(well, step("pay"))]
-    found = say(steps, AFTER)
+    same = "state.prime.check.value == state.prime.other.value"
+    checks = [step("check"), step("other")]
+    found = say([*checks, when(same, step("approve")), when(same, step("pay"))], AFTER)
     # Nobody knows that it goes the same way twice.
     assert found.result == UNDECIDED
     assert found.reason == "nobody can say before a run whether this can happen"
@@ -450,7 +450,7 @@ def test_a_condition_that_can_t_be_followed_goes_both_ways() -> None:
         "pay runs, and approve hasn't ended before",
     ]  # fmt: skip
     # Once, it can go as it likes.
-    assert way([step("check"), when(well, step("pay"))], AFTER)[0] == "if the condition is true"
+    assert way([*checks, when(same, step("pay"))], AFTER)[0] == "if the condition is true"
 
 
 def test_there_is_a_limit() -> None:
@@ -619,7 +619,7 @@ def test_a_loop_has_as_many_passes_as_a_condition_says_of_its_list(flow: str) ->
         assert holds([when(some, step("approve")), pays], AFTER) == "always"
         assert holds([when(some, **{"then": [], "else": [pays]})], {"step": "pay", "at_most": 0}) == "always"
     found = way([when(f"size({orders}) > 1", step("approve")), pays], AFTER)
-    assert found[:2] == ["input.orders is a list with one thing or more in it", "if the condition is false"]
+    assert found[:2] == ["input.orders is a list with one thing in it", "if the condition is false"]
     assert found[-1] == "all.pay runs, and approve hasn't ended before"
 
     guarded = [when(f"size({orders}) <= 2", pays)]
@@ -924,7 +924,7 @@ def test_an_expect_and_a_condition_ask_about_the_same_meta() -> None:
         step("check", expect="meta.exit_code == 0"),
         when("state.prime.check.meta.exit_code != 0", step("pay")),
     ]
-    assert say(steps, {"step": "pay", "at_most": 0}).result == UNDECIDED
+    assert holds(steps, {"step": "pay", "at_most": 0}) == "always"
 
 
 def test_a_loop_whose_items_are_called_input(tmp_path: Path) -> None:
@@ -950,7 +950,9 @@ def test_nobody_says_that_a_step_gives_what_it_may_not_be_able_to_give() -> None
 
 def test_what_cel_can_t_work_out_fails() -> None:
     steps = [parsed("count", on_error="skip"), cel("state.prime.count.value > 1"), step("pay")]
-    assert way(steps, {"step": "pay", "always": True}) == ["ok fails", "the end pay never ran"]
+    assert way(steps, {"step": "pay", "always": True}) == [
+        'count gives "another text"', "ok fails", "the end pay never ran",
+    ]  # fmt: skip
     # Every text can be compared with one. Another tool can always fail.
     steps = [step("count", on_error="skip"), cel("state.prime.count.value == 'a'"), step("pay")]
     assert say(steps, {"step": "pay", "always": True}).result == UNDECIDED
