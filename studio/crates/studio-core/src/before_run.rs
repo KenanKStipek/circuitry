@@ -124,6 +124,7 @@ impl OnlyInCof {
         let mut all = Self::all_in(inspection);
         let settings = [
             ("runtime.persistence", run.persists),
+            ("runtime.record_to", run.records),
             ("plugins", run.has_plugins),
         ];
         for (name, has) in settings {

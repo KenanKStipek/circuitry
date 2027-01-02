@@ -390,7 +390,7 @@ def test_cockroachdb_requires_connection_string(
         validate_only=False,
         runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="cockroachdb: connection string"):
+    with pytest.raises(RuntimeError, match="cockroachdb: it needs `url`"):
         plugin.on_run_start(state={}, context=ctx)
 
 
@@ -400,12 +400,12 @@ def test_cockroachdb_requires_connection_string(
 
 
 def test_mysql_dsn_parsed_to_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify _resolve_kwargs converts a mysql:// DSN to driver kwargs
+    """A mysql:// address becomes what the driver takes,
     independent of whether mysql-connector is installed."""
     monkeypatch.setenv(
         "MYSQL_URL", "mysql://alice:secret@db.example:3306/inventory"
     )
-    kwargs = mysql_mod._resolve_kwargs({})
+    kwargs = mysql_mod._connection_of(mysql_mod.plugin().settings({}))
     assert kwargs["host"] == "db.example"
     assert kwargs["port"] == 3306
     assert kwargs["user"] == "alice"
@@ -420,7 +420,7 @@ def test_mysql_env_var_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MYSQL_PASSWORD", "p")
     monkeypatch.setenv("MYSQL_DATABASE", "d")
     monkeypatch.setenv("MYSQL_PORT", "3307")
-    kwargs = mysql_mod._resolve_kwargs({})
+    kwargs = mysql_mod._connection_of(mysql_mod.plugin().settings({}))
     assert kwargs == {
         "host": "h", "user": "u", "password": "p",
         "database": "d", "port": 3307,
@@ -484,7 +484,7 @@ def test_mssql_requires_connection_string(
         validate_only=False,
         runtime_config={},
     )
-    with pytest.raises(RuntimeError, match="connection string"):
+    with pytest.raises(RuntimeError, match="mssql: it needs `url`"):
         plugin.on_run_start(state={}, context=ctx)
 
 
@@ -592,7 +592,7 @@ def test_clickhouse_url_parsed_to_kwargs(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv(
         "CLICKHOUSE_URL", "https://alice:secret@ch.example:8443/analytics"
     )
-    kwargs = clickhouse_mod._resolve_client_kwargs({})
+    kwargs = clickhouse_mod._connection_of(clickhouse_mod.plugin().settings({}))
     assert kwargs["host"] == "ch.example"
     assert kwargs["port"] == 8443
     assert kwargs["username"] == "alice"
@@ -615,3 +615,45 @@ def test_clickhouse_failure_uses_alter_with_error(
     alter = next(c for c in client.commands if "ALTER TABLE runs" in c[0])
     assert alter[1]["status"] == "failed"
     assert alter[1]["error"] == "kaboom"
+
+
+# What was wrong on a real server: tests/integration/test_recorders_integration.py (#1327)
+
+
+def test_mysql_and_mssql_have_keys_and_indexes_that_their_servers_take() -> None:
+    for dialect, key in ((MYSQL, "VARCHAR(255)"), (MSSQL, "NVARCHAR(255)")):
+        assert f"run_id {key} PRIMARY KEY" in runs_ddl(dialect)
+        ddl = effect_results_ddl(dialect)
+        assert f"run_id {key} NOT NULL" in ddl
+        assert "INDEX idx_effect_results_run (run_id)" in ddl
+    # T-SQL has no `IF NOT EXISTS`.
+    assert runs_ddl(MSSQL).startswith("IF OBJECT_ID(N'runs', N'U') IS NULL CREATE TABLE runs (")
+    for dialect in (SQLITE, POSTGRES, DUCKDB):
+        assert "INDEX" not in effect_results_ddl(dialect)
+
+
+@pytest.mark.parametrize("iso", ["2027-01-01T14:00:00.500000+02:00", "2027-01-01T12:00:00.500000Z"])
+def test_a_store_without_time_zones_gets_utc(iso: str) -> None:
+    assert str(MYSQL.timestamp(iso)) == "2027-01-01 12:00:00.500000"
+    assert POSTGRES.timestamp(iso) == iso
+
+
+def test_an_address_of_sql_server_becomes_a_connection_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    given: list[str] = []
+    drivers = ["ODBC Driver 9 for SQL Server", "ODBC Driver 18 for SQL Server", "SQLite3"]
+    fake = types.SimpleNamespace(connect=given.append, drivers=lambda: drivers)
+    monkeypatch.setitem(sys.modules, "pyodbc", fake)
+    monkeypatch.setenv("MSSQL_URL", "mssql://sa:p%7Dw@db:1433/runs?TrustServerCertificate=yes")
+    recorder = mssql_mod.plugin()
+    recorder._open_connection(recorder.settings({}))
+    monkeypatch.setenv("MSSQL_URL", "Driver=x;Server=db;PWD=pw")
+    recorder._open_connection(recorder.settings({}))
+    assert given == [
+        ("Driver={ODBC Driver 18 for SQL Server};Server={db,1433};Database={runs};UID={sa};PWD={p}}w};"
+        "TrustServerCertificate={yes}"),
+        "Driver=x;Server=db;PWD=pw",
+    ]
+    drivers.clear()
+    monkeypatch.setenv("MSSQL_URL", "mssql://db/runs")
+    with pytest.raises(RuntimeError, match="ODBC driver for SQL Server isn't on this computer"):
+        recorder._open_connection(recorder.settings({}))

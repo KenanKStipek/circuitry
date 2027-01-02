@@ -10,6 +10,7 @@
 //! run must still fail on before reaching the refusal.
 
 use crate::util::{get, is_truthy};
+use electricity_bytecode::{looks_like_a_key, recorder_name};
 use electricity_value::{Dict, Value};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -189,6 +190,30 @@ pub fn persistence_enabled(runtime: Option<&Value>) -> bool {
         return false;
     };
     is_truthy(get(persistence_cfg, "enabled"))
+}
+
+/// The recorders that the merged `runtime:` names in `record_to`, each by its kind, or by its
+/// module if it is somebody's own: what writes a run down, which only `cof` can. `None` where
+/// there is none: no list, or an empty one. What is no list at all is an error for `cof`, and
+/// has no names here.
+pub fn recorder_kinds(runtime: Option<&Value>) -> Option<Vec<String>> {
+    let wanted = get(runtime?.as_dict()?, "record_to")?;
+    if wanted.is_none() {
+        return None;
+    }
+    let Some(entries) = wanted.as_list() else {
+        return Some(Vec::new());
+    };
+    let name = |entry: &Value| {
+        let of = |key| entry.as_dict().and_then(|entry| get(entry, key));
+        let module = of("module").filter(|_| of("kind").is_none());
+        match of("kind").or(module).unwrap_or(entry) {
+            // A module can have a long name, and no kind has.
+            Value::Str(name) if module.is_some() || !looks_like_a_key(name) => recorder_name(name),
+            _ => "?".to_string(),
+        }
+    };
+    (!entries.is_empty()).then(|| entries.iter().map(name).collect())
 }
 
 /// `build_persistence_backend(runtime)`'s own validation half: *runtime*

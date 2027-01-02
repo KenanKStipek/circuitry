@@ -11,29 +11,27 @@ lifecycle events (``on_run_start`` / ``on_run_success`` /
 Each subclass supplies:
   * ``name`` (str class attribute)
   * ``_check_dep(self) -> tuple[bool, list[str]]``
-  * ``_init_run(self, context: PluginContext) -> None`` — open the
+  * ``_init_run(self, settings) -> None`` — open the
     client / set up handles. Called once at ``on_run_start``.
   * ``_upsert_snapshot(self, run_id: str, snapshot: dict) -> None``
   * ``_teardown(self) -> None`` — release handles. Called at
     ``on_run_success`` / ``on_run_failure``.
 
-Per-plugin config is read from
-``runtime.runtime_plugins.<name>.<key>``; the standard knobs are:
-
-  * ``update_per_effect`` (bool, default False): when True, also
-    upsert the snapshot on every ``on_effect_complete``. Useful for
-    live-monitoring at the cost of write volume.
+The setting ``update_per_effect`` also writes the snapshot after every step, for
+watching a run, at the cost of more writes.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
 from ..core.saved_state import compact_last_aliases
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +40,7 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class SnapshotPersistenceBase:
+class SnapshotPersistenceBase(Recorder):
     """Base class for full-state-snapshot persistence plugins."""
 
     name: str = ""
@@ -59,7 +57,7 @@ class SnapshotPersistenceBase:
     def _check_dep(self) -> tuple[bool, list[str]]:
         raise NotImplementedError
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         """Open any per-run handles. Called from on_run_start before the
         first upsert."""
 
@@ -70,26 +68,15 @@ class SnapshotPersistenceBase:
         """Release handles. Called once at run completion."""
 
     # ------------------------------------------------------------------
-    # Configuration
-    # ------------------------------------------------------------------
-
-    def _resolve_update_per_effect(self, runtime_config: dict[str, Any]) -> bool:
-        cfg = (
-            (runtime_config or {}).get("runtime_plugins", {}).get(self.name, {})
-        )
-        return bool(cfg.get("update_per_effect", False))
-
-    # ------------------------------------------------------------------
     # Lifecycle hooks
     # ------------------------------------------------------------------
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         with self._lock:
             self._started_at = now_iso()
-            self._update_per_effect = self._resolve_update_per_effect(
-                context.runtime_config or {}
-            )
-            self._init_run(context)
+            settings = self.settings(context.runtime_config)
+            self._update_per_effect = settings["update_per_effect"]
+            self._init_run(settings)
             snapshot = self._build_snapshot(
                 state=state, context=context, status="running",
                 ended_at=None, error=None,

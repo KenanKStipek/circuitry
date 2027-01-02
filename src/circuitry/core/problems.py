@@ -20,6 +20,7 @@ from .document_check import near_miss
 from .finding import (
     BareInput,
     Finding,
+    RecordersOfToday,
     Rename,
     Replace,
     Rewrite,
@@ -36,6 +37,7 @@ from .positions import (
 )
 from .prompt_compose import all_effect_names
 from .state_ns import NAMESPACES, declared_input_names, root_effect_names
+from .yaml_load import read_yaml
 
 __all__ = ["finding_of", "problems"]
 
@@ -258,6 +260,9 @@ def _placed(
         key, value = pair
         if isinstance(found.fix, ToolOfAKind):
             return value.path, document.span_of(key.start, key.end), _kind_fix(document, at, found.fix)
+        if isinstance(found.fix, RecordersOfToday):
+            fix = _recorders_fix(document, at, found.fix, read)
+            return value.path, document.span_of(key.start, key.end), fix
         fix = _key_fix(document, at, key, found)
         if fix is None and not isinstance(found.fix, Rename):
             fix = _value_fix(document, value, found, read)
@@ -302,6 +307,95 @@ def _kind_fix(document: Document, step: _At, fix: ToolOfAKind) -> _Edit | None:
     )
     between = document.text[end:again]
     return document.span_of(start, last), text + between + more
+
+
+def _recorders_fix(
+    document: Document, root: _At, fix: RecordersOfToday, read: Callable[[], Any]
+) -> _Edit | None:
+    """One edit for ``plugins``, for ``runtime.runtime_plugins`` and for all between them.
+    ``None`` where it would take a comment away, or the document that it makes isn't the
+    one that is meant."""
+    pairs = {key.node.text: (key, value) for key, value in root.pairs()}
+    runtime = pairs.get("runtime")
+    old = runtime[1].get("runtime_plugins") if runtime is not None else None
+    taken_out = [pairs["plugins"], *([old] if old is not None else [])]
+    if any(at.through_alias for pair in (*taken_out, *filter(None, [runtime])) for at in pair):
+        return None
+    text = document.text
+
+    def span(pair: tuple[_At, _At]) -> tuple[int, int]:
+        start, end = pair[0].start, pair[1].end
+        return start, start + len(text[start:end].rstrip())
+
+    if any("#" in text[start:end] for start, end in map(span, taken_out)):
+        return None
+    edits = []
+    if runtime is None:
+        edits.append((*span(pairs["plugins"]), _record_to(document, root, fix, in_runtime=True)))
+    else:
+        edits.append(_without(text, root, span(pairs["plugins"])))
+        if old is not None:
+            edits.append((*span(old), _record_to(document, runtime[1], fix)))
+        elif runtime[1].node.pairs:
+            first = runtime[1].node.pairs[0][0].start
+            between = ", " if _is_flow(text, runtime[1]) else "\n" + _indent(text, first)
+            edits.append((first, first, _record_to(document, runtime[1], fix) + between))
+        else:
+            return None
+    edits.sort()
+    start, end = edits[0][0], edits[-1][1]
+    new, at = "", start
+    for first, last, written in edits:
+        new, at = new + text[at:first] + written, last
+    wanted = read()
+    wanted = {key: value for key, value in wanted.items() if key != "plugins"}
+    settings = {k: v for k, v in (wanted.get("runtime") or {}).items() if k != "runtime_plugins"}
+    wanted["runtime"] = {**settings, "record_to": list(fix.entries)}
+    try:
+        made = read_yaml(text[:start] + new + text[end:])
+    except yaml.YAMLError:
+        return None
+    return (document.span_of(start, end), new) if made == wanted else None
+
+
+def _is_flow(text: str, mapping: _At) -> bool:
+    return text[mapping.node.start] == "{"
+
+
+def _indent(text: str, at: int) -> str:
+    return " " * (at - text.rfind("\n", 0, at) - 1)
+
+
+def _without(text: str, mapping: _At, pair: tuple[int, int]) -> tuple[int, int, str]:
+    """The edit that takes *pair* out of *mapping*: with its comma, or with its lines."""
+    start, end = pair
+    if _is_flow(text, mapping):
+        if after := re.match(r"\s*,\s*", text[end:]):
+            return start, end + after.end(), ""
+        before = re.search(r"\s*,\s*\Z", text[:start])
+        return before.start() if before else start, end, ""
+    line = text.find("\n", end)
+    return text.rfind("\n", 0, start) + 1, len(text) if line < 0 else line + 1, ""
+
+
+def _record_to(
+    document: Document, mapping: _At, fix: RecordersOfToday, *, in_runtime: bool = False
+) -> str:
+    """``record_to`` with its entries as it is written in *mapping*, or the whole of a
+    ``runtime`` with nothing else in it."""
+    if _is_flow(document.text, mapping):
+        written = f'"record_to": {json.dumps(list(fix.entries), ensure_ascii=False)}'
+        return f'"runtime": {{{written}}}' if in_runtime else written
+    indent = _indent(document.text, mapping.node.pairs[0][0].start)
+    if in_runtime:
+        indent += "  "
+    lines = ["record_to:"]
+    for entry in fix.entries:
+        flow = yaml.safe_dump(
+            entry, default_flow_style=True, allow_unicode=True, sort_keys=False, width=float("inf")
+        )
+        lines.append(f"{indent}  - {flow.removesuffix(chr(10)).removesuffix(chr(10) + '...')}")
+    return ("runtime:\n" + indent if in_runtime else "") + "\n".join(lines)
 
 
 def _value_fix(

@@ -5,55 +5,22 @@ and Cloudflare account-scoped credentials.
 
 Optional dep: ``boto3``. Its extra is ``r2``.
 
-Required:
-  - ``R2_ACCOUNT_ID`` env or ``runtime_plugins.r2.account_id``.
-  - ``R2_ACCESS_KEY_ID`` env or ``runtime_plugins.r2.access_key_id``.
-  - ``R2_SECRET_ACCESS_KEY`` env or ``runtime_plugins.r2.secret_access_key``.
-  - ``R2_BUCKET`` env or ``runtime_plugins.r2.bucket``.
-
-Optional:
-  - ``runtime_plugins.r2.prefix`` (default ``"runs/"``).
-  - ``runtime_plugins.r2.endpoint_url`` (defaults to the standard
-    ``https://<account_id>.r2.cloudflarestorage.com``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
+from collections.abc import Mapping
 from typing import Any
 
 from ._snapshot_persistence import SnapshotPersistenceBase
 
 
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str | None]:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("r2", {})
-    account_id = os.environ.get("R2_ACCOUNT_ID") or cfg.get("account_id")
-    return {
-        "account_id": account_id,
-        "access_key_id": (
-            os.environ.get("R2_ACCESS_KEY_ID") or cfg.get("access_key_id")
-        ),
-        "secret_access_key": (
-            os.environ.get("R2_SECRET_ACCESS_KEY")
-            or cfg.get("secret_access_key")
-        ),
-        "bucket": os.environ.get("R2_BUCKET") or cfg.get("bucket"),
-        "prefix": cfg.get("prefix") or "runs/",
-        "endpoint_url": (
-            cfg.get("endpoint_url")
-            or (
-                f"https://{account_id}.r2.cloudflarestorage.com"
-                if account_id
-                else None
-            )
-        ),
-    }
-
-
 class R2Plugin(SnapshotPersistenceBase):
     name: str = "r2"
+    kind = "r2"
 
     def __init__(self) -> None:
         super().__init__()
@@ -66,25 +33,24 @@ class R2Plugin(SnapshotPersistenceBase):
             return False, ["library:boto3"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         import boto3  # type: ignore[import-not-found]
 
-        cfg = _resolve_config(context.runtime_config or {})
         for required in ("account_id", "access_key_id", "secret_access_key", "bucket"):
-            if not cfg.get(required):
+            if not settings[required]:
                 raise RuntimeError(
-                    f"r2: {required} not configured. Set R2_{required.upper()} "
-                    f"or runtime.runtime_plugins.r2.{required}."
+                    f"r2: it needs `{required}`, or the variable R2_{required.upper()}."
                 )
         self._client = boto3.client(
             "s3",
-            endpoint_url=cfg["endpoint_url"],
-            aws_access_key_id=cfg["access_key_id"],
-            aws_secret_access_key=cfg["secret_access_key"],
+            endpoint_url=settings["endpoint_url"]
+            or f"https://{settings['account_id']}.r2.cloudflarestorage.com",
+            aws_access_key_id=settings["access_key_id"],
+            aws_secret_access_key=settings["secret_access_key"],
             region_name="auto",
         )
-        self._bucket = cfg["bucket"]
-        self._prefix = cfg["prefix"] or "runs/"
+        self._bucket = settings["bucket"]
+        self._prefix = settings["prefix"]
         if not self._prefix.endswith("/"):
             self._prefix = self._prefix + "/"
 

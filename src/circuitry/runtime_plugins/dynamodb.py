@@ -7,33 +7,22 @@ table must already exist with a ``run_id`` (string) partition key —
 the plugin doesn't create tables (table creation is an
 infrastructure concern best handled via Terraform / CloudFormation).
 
-Config sources (priority order):
-  1. Env var ``DYNAMODB_TABLE`` / ``runtime_plugins.dynamodb.table``
-     (required).
-  2. Env var ``DYNAMODB_REGION`` / ``runtime_plugins.dynamodb.region``.
-  3. Standard boto3 credential chain for auth.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
+from collections.abc import Mapping
 from typing import Any
 
 from ._snapshot_persistence import SnapshotPersistenceBase
 
 
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str | None]:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("dynamodb", {})
-    return {
-        "table": os.environ.get("DYNAMODB_TABLE") or cfg.get("table"),
-        "region": os.environ.get("DYNAMODB_REGION") or cfg.get("region"),
-    }
-
-
 class DynamodbPlugin(SnapshotPersistenceBase):
     name: str = "dynamodb"
+    kind = "dynamodb"
 
     def __init__(self) -> None:
         super().__init__()
@@ -44,20 +33,16 @@ class DynamodbPlugin(SnapshotPersistenceBase):
             return False, ["library:boto3"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         import boto3  # type: ignore[import-not-found]
 
-        cfg = _resolve_config(context.runtime_config or {})
-        if not cfg["table"]:
-            raise RuntimeError(
-                "dynamodb: table not configured. Set DYNAMODB_TABLE or "
-                "runtime.runtime_plugins.dynamodb.table."
-            )
+        if not settings["table"]:
+            raise RuntimeError("dynamodb: it needs `table`, or the variable DYNAMODB_TABLE.")
         kwargs: dict[str, Any] = {}
-        if cfg["region"]:
-            kwargs["region_name"] = cfg["region"]
+        if settings["region"]:
+            kwargs["region_name"] = settings["region"]
         resource = boto3.resource("dynamodb", **kwargs)
-        self._table = resource.Table(cfg["table"])
+        self._table = resource.Table(settings["table"])
 
     def _upsert_snapshot(self, run_id: str, snapshot: dict[str, Any]) -> None:
         # DynamoDB attribute values must be one of its native types

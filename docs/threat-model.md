@@ -19,14 +19,14 @@ network beacons of any kind. The only outbound traffic Circuitry initiates is
 to:
 
 - the configured LLM adapter — every compiled-in adapter (`cof list --extensions`), not just Ollama/OpenAI/Anthropic/LiteLLM
-- whichever tool plugin an orchestration's `tool:` effects configure, when that plugin reaches the network or a local binary (not just ComfyUI/ffmpeg — see `docs/plugins/` and `src/circuitry/plugins/` for the full set)
+- whichever tool an orchestration's `tool:` effects configure, when that tool reaches the network or a local binary (not just ComfyUI/ffmpeg — see `docs/plugins/` and `src/circuitry/plugins/` for the full set)
 - the shared-library service when `cof fetch`/`cof run-library` is invoked
   with a configured library URL
 - the configured persistence backend (`jsonl-file`, `mongodb`, `postgres`, or `sqlite`) when configured
-- any runtime plugin you enable (observability exporters such as Sentry, Datadog,
-  Honeycomb, Loki or CloudWatch, and the persistence and pub/sub plugins such as
+- any recorder you enable (observability exporters such as Sentry, Datadog,
+  Honeycomb, Loki or CloudWatch, and the databases, buckets and messages such as
   S3, GCS or Redis): each sends run data to the service it names, and only once
-  enabled. See [`runtime-plugins.md`](./runtime-plugins.md)
+  enabled. See [`recorders.md`](./recorders.md)
 - the library sources you configure, when `cof library refresh` fetches them
   (for example a GitHub source)
 
@@ -54,7 +54,7 @@ effect. The validator is `_validate_inline_yaml`, in the same file.
 **Residual risk.** A user who explicitly opts out (`validate: false`) bypasses
 the schema check. Schema validation also does not protect against
 *semantically* malicious orchestrations — for example, a `use(inline:)` that
-references an attacker-controlled bundled tool plugin path. A model that
+references an attacker-controlled bundled tool path. A model that
 is jailbroken into emitting `validate: false` could escape this gate.
 
 **Recommendation.** Never set `validate: false` for inline YAML produced by
@@ -62,7 +62,7 @@ an LLM unless you have an out-of-band check (e.g. a downstream `if` that
 allow-lists the operations). Treat `use(inline:)` like `eval()` — keep it
 on a tight leash.
 
-### 2. Tool plugin shell-out
+### 2. Tool shell-out
 
 The bundled `ffmpeg` and `comfyui` plugins shell out to external binaries
 (`ffmpeg`) or HTTP services (ComfyUI). Both take user-supplied parameters
@@ -156,7 +156,7 @@ command line.** Every curl-based adapter (`openai`, `anthropic`, `ollama`,
 `replicate`, `watsonx` — including its IAM token exchange — and the ~20
 providers that share transport via
 [`adapters/_openai_compat.py`](../src/circuitry/adapters/_openai_compat.py))
-and most of each curl-based tool plugin's calls (`comfyui`'s JSON calls,
+and most of each curl-based tool's calls (`comfyui`'s JSON calls,
 `web_search`, `weather`) shell out through
 [`circuitry/curl_support.py`](../src/circuitry/curl_support.py)'s
 `run_curl()`, which always passes `-q` first (so a local user's
@@ -329,7 +329,7 @@ a library name served by a github or folder source, `use: ref:`, an MCP or REST
 caller and a model-generated plan all run documents someone else wrote or
 chose. Host settings (`config.json` layers and `CIRCUITRY_*` environment
 variables) decide where an adapter sends prompts and credentials, which binary
-or environment a tool plugin gets, which MCP server commands start, where state
+or environment a tool gets, which MCP server commands start, where state
 is persisted and which Python modules are imported.
 
 **The rule.** A file you run by path is trusted like a script you run:
@@ -361,9 +361,9 @@ directory, which stays limited for the reason above.
 **Mitigation.** A limited document's `runtime:` block contributes only the
 author-level keys in `ORCHESTRATION_RUNTIME_KEYS` — `runtime.complexity`,
 `runtime.limits` (which can only lower the host's) and `runtime.state`. Every other key (`adapters`, `plugins`, `persistence`,
-`library`, `mcp`, unknown keys) is dropped from the effective settings, with
+`record_to`, `library`, `mcp`, unknown keys) is dropped from the effective settings, with
 one warning per key in `cof run` (stderr) and `cof check` output, and its
-top-level `plugins:` list only loads runtime-plugin modules config already
+top-level `plugins:` list only loads recorder modules config already
 lists in `plugins` or `enabled_plugins`. A trusted document that applies host
 settings is announced: `cof run` (stderr) and `cof check` print one line,
 `Applied host settings from <file>: ...`, naming the key paths (never values,
@@ -426,9 +426,9 @@ before.
 
 `circuitry.config.json` or `config.json` in the working directory is
 discovered automatically, and a config file carries full host authority:
-adapter endpoints (and so where prompts and credentials go), tool plugin
+adapter endpoints (and so where prompts and credentials go), tool
 binaries and environments, MCP server commands, persistence targets, library
-sources and runtime plugin imports. A cloned or downloaded repository can ship
+sources and recorders. A cloned or downloaded repository can ship
 one, so "run anything in this directory" would otherwise mean "apply settings
 nobody reviewed".
 
@@ -539,7 +539,7 @@ its `shell`/`python_eval`/filesystem-write/network tool effects exactly like
 a document the operator wrote themselves — no prompt, no record that anyone
 saw it coming.
 
-**Mitigation.** Every bundled tool plugin is tagged, in the one place
+**Mitigation.** Every bundled tool is tagged, in the one place
 (`circuitry.plugins.capabilities.PLUGIN_CAPABILITIES`, next to the plugin
 registry so the tag can't drift from it), with what it can do to the host:
 `shell` (runs an external binary with effect-supplied arguments — the
@@ -921,7 +921,7 @@ effect anywhere in that document's own text, including inside a literal
 asks through that tool's plugin), plus whatever the generating `use`/`reflector`
 effect's own literal `allow_tools:` field adds — never a rendered value,
 `params_json`, or a state reference; `cof check` rejects any of those, and
-validates each name against the known tool-plugin providers. Because
+validates each name against the known tool providers. Because
 generated-ness is inherited, a nested `use`/`reflector` effect's own
 `allow_tools:` is itself part of the enclosing generated document's text
 whenever that document is itself generated, and can never grant anything
@@ -1068,9 +1068,9 @@ repeatedly.
 ### 14. The `service` tool
 
 `service` starts, queries and stops a long-running background process by
-name — one of several tool plugins that run an operator- or
+name — one of several tools that run an operator- or
 document-supplied command outside the `shell` allowlist (see
-[Section 16](#16-tool-plugins-that-run-a-command-outside-the-shell-allowlist)),
+[Section 16](#16-tools-that-run-a-command-outside-the-shell-allowlist)),
 and the only one that leaves something running after the effect returns.
 
 **Mitigation.** `ServicePlugin._start` records ownership (`check_ownership`,
@@ -1096,7 +1096,7 @@ command it is given, as an argv list or (with `shell: true`) a `/bin/sh
 plugin's own pin, never applied to `service` and still does not.
 `service`'s own pin bounds *which* program it may run, never what that
 program's own arguments can do once started (the same residual risk
-Section 16 describes for every tool plugin with a fixed or pinned
+Section 16 describes for every tool with a fixed or pinned
 binary). A host that enables `service` without setting
 `runtime.plugins.service.allowed_commands` still lets a document run any
 command through it — being in `enabled_tools` without a pin of its own
@@ -1135,7 +1135,7 @@ environment variable `systemone` sends as a bearer token, not only config
 the network unencrypted; `systemone` does not enforce `https://` for a
 remote server, only loopback-by-default.
 
-### 16. Tool plugins that run a command outside the shell allowlist
+### 16. Tools that run a command outside the shell allowlist
 
 `runtime.plugins.shell.allowed_commands` governs only the dedicated `shell`
 plugin. Every other plugin tagged with the `shell` capability in
@@ -1178,7 +1178,7 @@ runs an external binary, and that pin does not reach any of them:
   arbitrary argv the same way, defined under `runtime.secrets` by the
   host or a trusted document (see [Section 12](#12-secrets-runtimesecrets-and-secret-)).
 - **Not a single command at all.** `agent` (see
-  [Section 2](#2-tool-plugin-shell-out)) runs a whole delegated coding-agent
+  [Section 2](#2-tool-shell-out)) runs a whole delegated coding-agent
   session with the user's own permissions — not sandboxed by this or any
   other allowlist.
 
@@ -1248,7 +1248,7 @@ treated as expected behavior, not vulnerabilities.
 - **Malicious user-authored orchestrations.** A user with the ability to
   write a `.yml` file in the project directory can do anything the host's
   config lets Circuitry do — invoke the configured models, shell out via
-  enabled tool plugins, download from the shared library, etc. Circuitry runs
+  enabled tools, download from the shared library, etc. Circuitry runs
   YAML it is told to run; what a document cannot do is change the host's
   config (see 6 above).
 - **Models that exfiltrate data via tool calls.** A model can choose to

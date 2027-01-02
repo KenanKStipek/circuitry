@@ -11,8 +11,8 @@ Multi-model (document / graph / relational) persistence inside an
 orchestration — writing structured results a later effect (or a later run)
 reads back, or querying an existing SurrealDB with SurrealQL.
 
-This is a **tool plugin** (an LLM-callable effect), not a persistence runtime
-plugin. It does not store run state; see [plugins.md](../plugins.md) for that.
+This is a **tool**, which a step uses. What writes every run down in SurrealDB is
+the [recorder `surrealdb`](../recorders.md#surrealdb).
 
 ## Configuration
 

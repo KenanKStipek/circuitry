@@ -24,7 +24,7 @@ use crate::{CheckOptions, DocumentOrigin, compile, load};
 use electricity_bytecode::{
     EffectPath, PERMANENTLY_REFUSED_ADAPTERS, PathSegment, Refusal, RefusalReason, Supported,
     all_unsupported, format_config_refusal, format_permanent_adapter_refusal, format_refusal,
-    runtime_plugins_reason,
+    recorders_reason, runtime_plugins_reason,
 };
 use electricity_platform::run_place::{self, RunPlace};
 use electricity_value::{Value, pycompat::py_strip};
@@ -348,6 +348,11 @@ fn unsupported(
             let message = format_config_refusal(&runtime_plugins_reason(&names));
             field("plugins", message, Some(&plugins));
         }
+    }
+    if let Some(kinds) = electricity_config::recorder_kinds(runtime) {
+        let own = root.get("runtime").and_then(|at| at.value.get("record_to"));
+        let message = format_config_refusal(&recorders_reason(&kinds));
+        field("runtime.record_to", message, own.as_ref());
     }
     if electricity_config::persistence_enabled(runtime) {
         let own = root

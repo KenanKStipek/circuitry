@@ -8,25 +8,22 @@ direct-exchange) with the routing key set to the topic name, which
 delivers to the queue with that name. For fan-out / topic-routed
 deployments, set ``exchange`` and ``exchange_type`` per-plugin.
 
-Config sources (priority order):
-  1. Env var ``RABBITMQ_URL`` / ``runtime_plugins.rabbitmq.url``
-     (default ``"amqp://guest:guest@localhost:5672/"``).
-  2. ``runtime_plugins.rabbitmq.topic`` (default ``"circuitry-runs"``).
-  3. ``runtime_plugins.rabbitmq.exchange`` (default ``""``).
-  4. ``runtime_plugins.rabbitmq.exchange_type`` (default ``"direct"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+from collections.abc import Mapping
 from typing import Any
 
+from ..recorders.settings import address_in
 from ._pubsub import PubSubBase
 
 
 class RabbitmqPlugin(PubSubBase):
     name: str = "rabbitmq"
+    kind = "rabbitmq"
 
     def __init__(self) -> None:
         super().__init__()
@@ -40,33 +37,26 @@ class RabbitmqPlugin(PubSubBase):
             return False, ["library:pika"]
         return True, []
 
-    def _open_publisher(self, runtime_config: dict[str, Any]) -> None:
+    def _open_publisher(self, settings: Mapping[str, Any]) -> None:
         import pika  # type: ignore[import-not-found]
 
-        cfg = (
-            (runtime_config or {}).get("runtime_plugins", {}).get("rabbitmq", {})
-        )
-        url = (
-            os.environ.get("RABBITMQ_URL")
-            or cfg.get("url")
-            or "amqp://guest:guest@localhost:5672/"
-        )
-        params = pika.URLParameters(url)
+        address_in(self.kind, "url", settings["url"])
+        params = pika.URLParameters(settings["url"])
         self._connection = pika.BlockingConnection(params)
         self._channel = self._connection.channel()
-        self._exchange = str(cfg.get("exchange") or "")
-        self._exchange_type = str(cfg.get("exchange_type") or "direct")
+        self._exchange = settings["exchange"] or ""
+        self._exchange_type = settings["exchange_type"]
         if self._exchange:
             self._channel.exchange_declare(
                 exchange=self._exchange,
                 exchange_type=self._exchange_type,
-                durable=bool(cfg.get("durable", False)),
+                durable=settings["durable"],
             )
         else:
             # Default exchange routes by queue name = topic.
             self._channel.queue_declare(
                 queue=self._topic,
-                durable=bool(cfg.get("durable", False)),
+                durable=settings["durable"],
             )
 
     def _publish(self, topic: str, payload: bytes) -> None:

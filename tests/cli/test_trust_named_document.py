@@ -189,10 +189,12 @@ def test_notice_names_key_paths_and_unlisted_plugins_never_values() -> None:
             "runtime.persistence, runtime.made_up_key, plugins: acme.telemetry"
         )
     ]
-    assert len(effective.warnings) == 1
-    assert effective.warnings[0].endswith("plugins: acme.telemetry, listed.plugin")
-    assert DOCUMENT_API_KEY not in effective.warnings[0]
-    assert "SECRET_NAME" not in effective.warnings[0]
+    notice, old_form = effective.warnings
+    assert notice.endswith("plugins: acme.telemetry, listed.plugin")
+    assert "runtime.record_to" not in notice
+    for warning in (notice, old_form):
+        assert DOCUMENT_API_KEY not in warning
+        assert "SECRET_NAME" not in warning
 
 
 def test_notice_keeps_an_odd_key_on_one_line() -> None:
@@ -411,7 +413,9 @@ def test_trusted_document_loads_an_unlisted_plugin(
     )
 
     assert result.state["runtime"]["plugins"]["loaded"] == [name]
-    assert result.warnings == [f"Applied host settings from orch.yml: plugins: {name}"]
+    notice, old_form = result.warnings
+    assert notice == f"Applied host settings from orch.yml: plugins: {name}"
+    assert f'{{"record_to": [{{"module": "{name}"}}]}}' in old_form
 
 
 # ── scheduler, REST, MCP ─────────────────────────────────────────────────────

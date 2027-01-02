@@ -1,4 +1,4 @@
-# `service` tool plugin: start, own and stop background processes
+# `service` tool: start, own and stop background processes
 
 Tool effects are synchronous calls. `service` is the one that leaves
 something running: it starts a long-running process (a dev server for

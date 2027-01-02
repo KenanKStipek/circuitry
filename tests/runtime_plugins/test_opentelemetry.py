@@ -50,7 +50,9 @@ def plugin_with_exporter(
     the plugin hook that ends them returns."""
     exporter = InMemorySpanExporter()
 
-    def _build_provider(self: otel_mod.OpentelemetryPlugin) -> TracerProvider:
+    def _build_provider(
+        self: otel_mod.OpentelemetryPlugin, settings: dict[str, Any]
+    ) -> TracerProvider:
         del self
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))

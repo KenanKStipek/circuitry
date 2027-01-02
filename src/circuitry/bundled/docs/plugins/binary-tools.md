@@ -1,6 +1,6 @@
-# Binary tool plugins: `binary` and `env`
+# Binary tools: `binary` and `env`
 
-Every tool plugin that wraps a command-line binary — the 18
+Every tool that wraps a command-line binary — the 18
 `GenericSubprocessTool`-based plugins (`awk`, `docker`, `exiftool`, `gh`,
 `git`, `imagemagick`, `kubectl`, `linter`, `mediainfo`, `ocr`, `pandoc`,
 `ping`, `pytest`, `ripgrep`, `sed`, `7z`, `traceroute`, `yt_dlp`) plus

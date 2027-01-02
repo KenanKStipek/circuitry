@@ -58,6 +58,9 @@ from ..core.tool_param_check import tool_param_findings
 from ..plugins.factory import PLUGIN_REGISTRY, build_plugin
 from ..preflight import CheckResult, call_check
 from ..python_libraries import how_to_add
+from ..recorders.kinds import is_enabled
+from ..recorders.old_form import each_once
+from ..recorders.record_to import check_recorder, not_enabled, read_record_to
 
 __all__ = [
     "CATEGORIES",
@@ -81,18 +84,18 @@ __all__ = [
 ]
 
 #: Extension categories, in the order the Doctor view lists them.
-CATEGORIES: tuple[str, ...] = ("adapter", "tool", "runtime_plugin")
+CATEGORIES: tuple[str, ...] = ("adapter", "tool", "recorder")
 
 CATEGORY_LABELS: dict[str, str] = {
     "adapter": "Adapters",
-    "tool": "Tool plugins",
-    "runtime_plugin": "Runtime plugins",
+    "tool": "Tools",
+    "recorder": "Recorders",
 }
 
 CATEGORY_NOUNS: dict[str, tuple[str, str]] = {
     "adapter": ("adapter", "adapters"),
-    "tool": ("tool plugin", "tool plugins"),
-    "runtime_plugin": ("runtime plugin", "runtime plugins"),
+    "tool": ("tool", "tools"),
+    "recorder": ("recorder", "recorders"),
 }
 
 
@@ -221,7 +224,11 @@ def check_targets(config: CircuitryConfig) -> tuple[CheckTarget, ...]:
         CheckTarget("tool", name)
         for name in _allowed_or_compiled(config.enabled_tools, PLUGIN_REGISTRY.keys())
     ]
-    targets += [CheckTarget("runtime_plugin", name) for name in config.plugins]
+    record_to = read_record_to(config.runtime)
+    targets += [CheckTarget("recorder", entry.label) for entry in record_to.entries]
+    # (One that can't be read has no kind to call it by.)
+    targets += [CheckTarget("recorder", str(error.path)) for error in record_to.errors]
+    targets += [CheckTarget("recorder", name) for name in each_once(config.plugins, record_to)[0]]
     return tuple(targets)
 
 
@@ -259,11 +266,20 @@ def run_check(target: CheckTarget, config: CircuitryConfig) -> ExtensionCheck:
             return ExtensionCheck(target, "error", (), str(exc))
         return _from_result(target, call_check(tool))
 
+    record_to = read_record_to(runtime)
+    wrong = [error for error in record_to.errors if error.path == target.name]
+    if wrong:
+        return ExtensionCheck(target, "error", (), " ".join(wrong))
+    entry = next((it for it in record_to.entries if it.label == target.name), None)
+    if entry is not None:
+        if not is_enabled(entry.module, config.enabled_plugins):
+            return ExtensionCheck(target, "error", (), not_enabled(entry))
+        return _from_result(target, check_recorder(entry, runtime))
     for load_result in load_plugins([target.name], allowed=config.enabled_plugins):
         if load_result.plugin is None:
             return ExtensionCheck(target, "error", (), f"load failed: {load_result.error}")
         return _from_result(target, call_check(load_result.plugin))
-    return ExtensionCheck(target, "error", (), "plugin was not loaded (not allowlisted?)")
+    return ExtensionCheck(target, "error", (), "the recorder was not loaded")
 
 
 def run_checks(config: CircuitryConfig) -> tuple[ExtensionCheck, ...]:

@@ -1,4 +1,4 @@
-# `ask` tool plugin: a question to a person
+# `ask` tool: a question to a person
 
 An `ask` step puts a question into a run, and its value is the answer. A later
 step can go one way or another by it, as with any other value.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write what follows from the tools' tables of parameters.
+"""Write what follows from the tables of the tools, and from that of the recorders.
 
     python scripts/generate-tool-params.py            # rewrite what is stale
     python scripts/generate-tool-params.py --check    # exit 1 if something is
@@ -10,6 +10,10 @@ aren't written in Python; ``docs/tools.md``; and, in the pages in ``PAGES``, wha
 stands between ``<!-- params: <tool> -->`` and ``<!-- /params -->``. The first
 marker can name a mode too, ``<!-- params: service start -->``: then the table
 has only what counts in it.
+
+The recorders have one table, ``circuitry.recorders.kinds``. From it come
+``src/circuitry/schema/recorders.json``, and what stands between the two markers in
+``docs/recorders.md``.
 """
 
 from __future__ import annotations
@@ -38,6 +42,8 @@ from circuitry.plugins.tool_params import (  # noqa: E402
     tools_by_group,
 )
 from circuitry.python_libraries import libraries_of, without_version  # noqa: E402
+from circuitry.recorders.kinds import VALUES, kinds_by_group  # noqa: E402
+from circuitry.recorders.page import recorder_json, recorder_markdown  # noqa: E402
 
 #: The pages with a tool's table between two markers.
 PAGES = (DOCS / "orchestration-reference.md", *sorted((DOCS / "plugins").glob("*.md")))
@@ -142,6 +148,30 @@ def with_tables(text: str) -> str:
     return _BETWEEN.sub(table, text)
 
 
+def recorders_json() -> str:
+    groups = dict(kinds_by_group())
+    everything = {
+        "schema_version": "1",
+        "kinds": VALUES,
+        "groups": [{"name": name, "recorders": [kind.name for kind in kinds]} for name, kinds in groups.items()],
+        "recorders": {kind.name: recorder_json(kind) for kinds in groups.values() for kind in kinds},
+    }
+    return json.dumps(everything, indent=2, ensure_ascii=False) + "\n"
+
+
+_RECORDERS = re.compile(r"(<!-- recorders:start -->\n).*?(<!-- recorders:end -->)", re.DOTALL)
+
+
+def with_recorders(text: str) -> str:
+    """The page of the recorders, with each of them as the table has it."""
+    parts = []
+    for group, kinds in kinds_by_group():
+        names = ", ".join(f"[`{kind.name}`](#{kind.name})" for kind in kinds)
+        parts.append(f"### {group}\n\n{names}\n")
+        parts += [recorder_markdown(kind, level=4) for kind in kinds]
+    return _RECORDERS.sub(lambda found: f"{found[1]}\n{chr(10).join(parts)}\n{found[2]}", text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -151,6 +181,8 @@ def main() -> int:
     files = {
         ROOT / "src" / "circuitry" / "schema" / "tool-params.json": tools_json(),
         DOCS / "tools.md": tools_page(),
+        ROOT / "src" / "circuitry" / "schema" / "recorders.json": recorders_json(),
+        DOCS / "recorders.md": with_recorders((DOCS / "recorders.md").read_text(encoding="utf-8")),
         **{page: with_tables(page.read_text(encoding="utf-8")) for page in PAGES},
     }
     stale = []

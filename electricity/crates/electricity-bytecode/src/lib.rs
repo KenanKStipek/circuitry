@@ -111,8 +111,8 @@ pub use refusal::{
 };
 pub use refusal_text::{
     PERMANENTLY_REFUSED_ADAPTERS, PREVIEW_MARKER, format_config_refusal,
-    format_permanent_adapter_refusal, format_refusal, format_refused_child, refusal_reason_text,
-    runtime_plugins_reason,
+    format_permanent_adapter_refusal, format_refusal, format_refused_child, looks_like_a_key,
+    recorder_name, recorders_reason, refusal_reason_text, runtime_plugins_reason,
 };
 pub use region::{Condition, ExpectCondition, LoopFlow, LoopSpec, Region};
 pub use template::{Escape, TemplateText};

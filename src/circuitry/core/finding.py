@@ -11,11 +11,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 __all__ = [
     "PROBLEM_CODES",
     "BareInput",
     "Finding",
+    "RecordersOfToday",
     "Rename",
     "Replace",
     "Rewrite",
@@ -131,7 +133,15 @@ class ToolOfAKind:
     kind: str
 
 
-Fix = Replace | Rename | StateName | BareInput | Rewrite | ToolOfAKind
+@dataclass(frozen=True)
+class RecordersOfToday:
+    """The document's ``plugins`` and ``runtime.runtime_plugins``, written as these
+    *entries* of ``runtime.record_to``: each is a kind, or a mapping."""
+
+    entries: tuple[Any, ...]
+
+
+Fix = Replace | Rename | StateName | BareInput | Rewrite | ToolOfAKind | RecordersOfToday
 
 
 class Finding(str):

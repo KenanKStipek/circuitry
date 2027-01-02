@@ -6,39 +6,22 @@ Indexes one document per run at ``<index>/_doc/<run_id>``. Uses
 ``client.index(...)`` so subsequent writes for the same run_id
 overwrite (Elasticsearch routes by ``_id`` and replaces the document).
 
-Config sources (priority order):
-  1. Env var ``ES_URL`` / ``ELASTICSEARCH_URL`` /
-     ``runtime_plugins.elasticsearch.url``.
-  2. ``ELASTICSEARCH_API_KEY`` env or ``runtime_plugins.elasticsearch.api_key``.
-  3. ``runtime_plugins.elasticsearch.index`` (default ``"circuitry-runs"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+from collections.abc import Mapping
 from typing import Any
 
+from ..recorders.settings import address_in
 from ._snapshot_persistence import SnapshotPersistenceBase
-
-
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str | None]:
-    cfg = (
-        (runtime_config or {}).get("runtime_plugins", {}).get("elasticsearch", {})
-    )
-    return {
-        "url": (
-            os.environ.get("ES_URL")
-            or os.environ.get("ELASTICSEARCH_URL")
-            or cfg.get("url")
-        ),
-        "api_key": os.environ.get("ELASTICSEARCH_API_KEY") or cfg.get("api_key"),
-        "index": cfg.get("index") or "circuitry-runs",
-    }
 
 
 class ElasticsearchPlugin(SnapshotPersistenceBase):
     name: str = "elasticsearch"
+    kind = "elasticsearch"
 
     def __init__(self) -> None:
         super().__init__()
@@ -50,20 +33,17 @@ class ElasticsearchPlugin(SnapshotPersistenceBase):
             return False, ["library:elasticsearch"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         from elasticsearch import Elasticsearch  # type: ignore[import-not-found]
 
-        cfg = _resolve_config(context.runtime_config or {})
-        if not cfg["url"]:
-            raise RuntimeError(
-                "elasticsearch: URL not configured. Set ES_URL or "
-                "runtime.runtime_plugins.elasticsearch.url."
-            )
-        kwargs: dict[str, Any] = {"hosts": [cfg["url"]]}
-        if cfg["api_key"]:
-            kwargs["api_key"] = cfg["api_key"]
+        if not settings["url"]:
+            raise RuntimeError("elasticsearch: it needs `url`, or the variable ES_URL.")
+        address_in(self.kind, "url", settings["url"])
+        kwargs: dict[str, Any] = {"hosts": [settings["url"]]}
+        if settings["api_key"]:
+            kwargs["api_key"] = settings["api_key"]
         self._client = Elasticsearch(**kwargs)
-        self._index = cfg["index"] or "circuitry-runs"
+        self._index = settings["index"]
 
     def _upsert_snapshot(self, run_id: str, snapshot: dict[str, Any]) -> None:
         # client.index() with an explicit id replaces the document on

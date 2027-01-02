@@ -18,6 +18,8 @@ from ..allowlist_gate import require_adapter
 from ..default_models import UNCHOSEN_MODEL_KEY, model_argument
 from ..output import ResilientConsole
 from ..python_libraries import has_command
+from ..recorders.kinds import is_enabled
+from ..recorders.record_to import check_recorder, not_enabled
 from .config import (
     GLOBAL_CONFIG_DIR,
     GLOBAL_CONFIG_PATH,
@@ -31,7 +33,11 @@ from .config import (
 )
 from .detect import detect_all
 from .document_consent import enforce_consent
-from .effective_settings import resolve_effective_settings
+from .effective_settings import (
+    old_form_warnings,
+    recorders_of_a_run,
+    resolve_effective_settings,
+)
 from .orchestration_loader import load_orchestration_file
 
 console = ResilientConsole()
@@ -45,7 +51,7 @@ def _load_extension_registries() -> None:
 
     `register_doctor` runs at `cli.app` import time, but `cof doctor` is the
     only command that needs the full adapter/plugin registry (every adapter
-    SDK, every tool plugin) — real cost for diagnostics, wasted on `--help`/
+    SDK, every tool) — real cost for diagnostics, wasted on `--help`/
     every other command. See the `TYPE_CHECKING` imports above for the
     static types.
     """
@@ -286,7 +292,7 @@ def _print_with_commands(table: Table, below: list[str]) -> None:
 
 
 def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
-    """Render adapter / tool / runtime-plugin check() results.
+    """Render the check() results of adapters, tools and recorders.
 
     Returns True if any check failed. Used to set the doctor exit code.
     """
@@ -328,11 +334,11 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
             any_failed = any_failed or not r.ok
         _print_with_commands(table, below)
 
-    # Tool plugins
+    # Tools
     tool_names, tool_mode = select(cfg.enabled_tools, PLUGIN_REGISTRY.keys())
     if tool_names:
         table = Table(
-            title=f"Tool plugins ({tool_mode})", show_header=True, header_style="bold cyan"
+            title=f"Tools ({tool_mode})", show_header=True, header_style="bold cyan"
         )
         below = []
         table.add_column("Name")
@@ -350,19 +356,28 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
             any_failed = any_failed or not r.ok
         _print_with_commands(table, below)
 
-    # Runtime plugins (only those configured for this project)
-    if cfg.plugins:
+    # Recorders (only those that the config has)
+    plugins, record_to = recorders_of_a_run(
+        runtime_cfg, list(cfg.plugins), cfg=cfg, orch_runtime={}, document_name=None
+    )
+    old_form = old_form_warnings([], {}, runtime_cfg, cfg=cfg, trusted=False, document_name=None)
+    if plugins or record_to.entries:
         table = Table(
-            title="Runtime plugins (configured)",
+            title="Recorders (configured)",
             show_header=True, header_style="bold cyan",
         )
         below = []
         table.add_column("Name")
         table.add_column("Status")
         table.add_column("Missing / message")
-        for load_result in load_plugins(
-            list(cfg.plugins), allowed=cfg.enabled_plugins
-        ):
+        for entry in record_to.entries:
+            if not is_enabled(entry.module, cfg.enabled_plugins):
+                table.add_row(escape(entry.label), "[yellow]not enabled[/yellow]", escape(not_enabled(entry)))
+                continue
+            r = check_recorder(entry, runtime_cfg)
+            _add_result(table, entry.label, r, below)
+            any_failed = any_failed or not r.ok
+        for load_result in load_plugins(plugins, allowed=cfg.enabled_plugins):
             display = load_result.plugin_id
             if load_result.plugin is None:
                 message = str(load_result.error)
@@ -377,5 +392,7 @@ def _check_extensions(cfg) -> bool:  # type: ignore[no-untyped-def]
             _add_result(table, display, r, below)
             any_failed = any_failed or not r.ok
         _print_with_commands(table, below)
+    for warning in (*record_to.warnings, *old_form):
+        console.print(f"[yellow]Warning:[/yellow] {escape(warning)}", soft_wrap=True)
 
     return any_failed

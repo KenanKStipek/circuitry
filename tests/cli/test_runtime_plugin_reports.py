@@ -1,4 +1,4 @@
-"""What runtime plugins hear of a run, and what a wrong name in `plugins` says
+"""What recorders hear of a run, and what a wrong name in `plugins` says
 (#1114)."""
 
 from __future__ import annotations
@@ -104,12 +104,15 @@ def test_a_wrong_name_is_one_sentence_with_its_place(
     assert result.stdout == "hi\n"
     assert "Traceback" not in result.stderr
     assert "".join(result.stderr.split()) == "".join(
-        "Warning: There is no runtime plugin 'not_there.plugin': Python finds no module "
+        f"Warning: {config}: 'plugins' is the old way to say what writes a run down. In its "
+        'place, write {"runtime": {"record_to": [{"module": "not_there.plugin"}]}}. The old '
+        "form goes on working. "
+        "Warning: There is no recorder 'not_there.plugin': Python finds no module "
         f"'not_there'. It is in 'plugins' in {config}. The run goes on without it.".split()
     )
 
     doctor = CliRunner().invoke(app, ["doctor", "-c", str(config)], env={"COLUMNS": "400"})
-    assert "There is no runtime plugin 'not_there.plugin'" in doctor.stdout
+    assert "There is no recorder 'not_there.plugin'" in doctor.stdout
     assert f"in 'plugins' in {config}." in doctor.stdout
 
 
@@ -124,7 +127,7 @@ def test_a_wrong_name_in_the_document_names_the_document(tmp_path: Path) -> None
     )
     assert result.ok
     assert any(
-        "'json' is no runtime plugin" in warning and f"in {document}." in warning
+        "'json' is no recorder" in warning and f"in {document}." in warning
         for warning in result.warnings
     )
 

@@ -6,49 +6,22 @@ Stores one document per run, keyed by ``_id = run_id``, in the
 configured collection. Uses ``replace_one(..., upsert=True)`` so the
 final-status snapshot replaces the in-progress one.
 
-Config sources (priority order):
-  1. Env var ``MONGODB_URI``.
-  2. ``runtime.runtime_plugins.mongodb.uri`` in config.json.
-  3. Default ``mongodb://localhost:27017``.
-
-  4. Env var ``MONGODB_DATABASE`` / runtime config ``database``
-     (default ``"circuitry"``).
-  5. Env var ``MONGODB_COLLECTION`` / runtime config ``collection``
-     (default ``"runs"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+from collections.abc import Mapping
 from typing import Any
 
+from ..recorders.settings import address_in
 from ._snapshot_persistence import SnapshotPersistenceBase
-
-
-def _resolve_config(runtime_config: dict[str, Any]) -> dict[str, str]:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("mongodb", {})
-    return {
-        "uri": (
-            os.environ.get("MONGODB_URI")
-            or cfg.get("uri")
-            or "mongodb://localhost:27017"
-        ),
-        "database": (
-            os.environ.get("MONGODB_DATABASE")
-            or cfg.get("database")
-            or "circuitry"
-        ),
-        "collection": (
-            os.environ.get("MONGODB_COLLECTION")
-            or cfg.get("collection")
-            or "runs"
-        ),
-    }
 
 
 class MongodbPlugin(SnapshotPersistenceBase):
     name: str = "mongodb"
+    kind = "mongodb"
 
     def __init__(self) -> None:
         super().__init__()
@@ -60,12 +33,12 @@ class MongodbPlugin(SnapshotPersistenceBase):
             return False, ["library:pymongo"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         from pymongo import MongoClient  # type: ignore[import-not-found]
 
-        cfg = _resolve_config(context.runtime_config or {})
-        self._client = MongoClient(cfg["uri"])
-        self._collection = self._client[cfg["database"]][cfg["collection"]]
+        address_in(self.kind, "url", settings["url"])
+        self._client = MongoClient(settings["url"])
+        self._collection = self._client[settings["database"]][settings["collection"]]
 
     def _upsert_snapshot(self, run_id: str, snapshot: dict[str, Any]) -> None:
         # Use _id = run_id so MongoDB's natural unique index handles

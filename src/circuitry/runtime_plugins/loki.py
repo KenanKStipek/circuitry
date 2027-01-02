@@ -6,14 +6,7 @@ Pushes JSON-encoded lifecycle events to Loki's HTTP push endpoint at
 
 Optional dep: ``requests``. Its extra is ``loki``.
 
-Required:
-  - ``LOKI_URL`` env or ``runtime_plugins.loki.url`` (e.g.
-    ``http://loki:3100``).
-
-Optional:
-  - ``LOKI_USER`` / ``LOKI_PASSWORD`` for basic auth.
-  - ``runtime_plugins.loki.labels`` (dict) — additional static labels
-    merged with the per-event labels.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
@@ -21,13 +14,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
-import os
 import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder, address_in
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +34,9 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class LokiPlugin:
+class LokiPlugin(Recorder):
     name: str = "loki"
+    kind = "loki"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -58,24 +52,16 @@ class LokiPlugin:
 
     def on_run_start(self, *, state: dict[str, Any], context: Any) -> None:
         del state
-        cfg = (
-            (context.runtime_config or {})
-            .get("runtime_plugins", {})
-            .get("loki", {})
-        )
-        base_url = (os.environ.get("LOKI_URL") or cfg.get("url") or "").rstrip("/")
-        if not base_url:
-            logger.info("loki: no LOKI_URL configured; plugin is a no-op.")
+        settings = self.settings(context.runtime_config)
+        if not settings["url"]:
+            logger.info("loki: no address; it writes nothing down.")
             self._url = ""
             return
-        self._url = f"{base_url}/loki/api/v1/push"
-        user = os.environ.get("LOKI_USER") or cfg.get("user")
-        password = os.environ.get("LOKI_PASSWORD") or cfg.get("password")
+        address_in(self.kind, "url", settings["url"])
+        self._url = f"{settings['url'].rstrip('/')}/loki/api/v1/push"
+        user, password = settings["user"], settings["password"]
         self._auth = (user, password) if user and password else None
-        labels = cfg.get("labels") or {}
-        if not isinstance(labels, dict):
-            labels = {}
-        self._static_labels = {str(k): str(v) for k, v in labels.items()}
+        self._static_labels = {str(k): str(v) for k, v in (settings["labels"] or {}).items()}
         self._static_labels.setdefault("service", "circuitry")
         self._post(
             event="run_start",
@@ -210,7 +196,7 @@ class LokiPlugin:
                     kwargs["auth"] = self._auth
                 requests.post(self._url, **kwargs)
             except Exception as exc:
-                logger.warning("loki: push failed: %s", exc)
+                logger.warning("loki: push failed: %s", self.without_secrets(str(exc)))
 
 
 def plugin() -> LokiPlugin:

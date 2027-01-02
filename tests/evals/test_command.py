@@ -224,6 +224,19 @@ def test_no_step_with_a_stand_in_begins_and_nothing_stays(here: Here) -> None:
     assert _files(here.folder) == before
 
 
+def test_no_recorder_hears_of_an_eval(here: Here) -> None:
+    """Nor does one that couldn't write anything keep it from starting."""
+    here.server()
+    module = "circuitry.runtime_plugins.sqlite"
+    recorders = {"record_to": ["jsonl", {"kind": "loki"}, {"module": "not_there_1327"}]}
+    here.document({**DOCUMENT, "runtime": recorders, "plugins": [module]})
+    here.cases("a", repeat=2)
+    before = _files(here.folder)
+    ended = here.eval()
+    assert ended.code == 0, ended.err
+    assert _files(here.folder) == before
+
+
 def _files(folder: Path) -> set[str]:
     # The caches of other programs aren't ours.
     return {str(path.relative_to(folder)) for path in folder.rglob("*") if "Library" not in path.parts}

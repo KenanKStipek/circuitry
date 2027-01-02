@@ -7,15 +7,7 @@ pre-created (group lifecycle is an infrastructure concern).
 
 Optional dep: ``boto3``. Its extra is ``cloudwatch``.
 
-Auth: standard AWS credentials chain.
-
-Required:
-  - ``CLOUDWATCH_LOG_GROUP`` / ``runtime_plugins.cloudwatch.log_group``.
-
-Optional:
-  - ``CLOUDWATCH_REGION`` / ``runtime_plugins.cloudwatch.region``.
-  - ``runtime_plugins.cloudwatch.log_stream`` (default
-    ``"circuitry-{run_id}"``).
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
@@ -23,13 +15,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
-import os
 import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 from ..preflight import CheckResult
+from ..recorders.settings import Recorder
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +30,9 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class CloudwatchPlugin:
+class CloudwatchPlugin(Recorder):
     name: str = "cloudwatch"
+    kind = "cloudwatch"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -59,25 +52,17 @@ class CloudwatchPlugin:
             import boto3  # type: ignore[import-not-found]
         except ImportError:
             return
-        cfg = (
-            (context.runtime_config or {})
-            .get("runtime_plugins", {})
-            .get("cloudwatch", {})
-        )
-        log_group = (
-            os.environ.get("CLOUDWATCH_LOG_GROUP") or cfg.get("log_group")
-        )
-        if not log_group:
-            logger.info("cloudwatch: no log group configured; plugin is a no-op.")
+        settings = self.settings(context.runtime_config)
+        if not settings["log_group"]:
+            logger.info("cloudwatch: no log group; it writes nothing down.")
             return
         kwargs: dict[str, Any] = {}
-        region = os.environ.get("CLOUDWATCH_REGION") or cfg.get("region")
-        if region:
-            kwargs["region_name"] = region
+        if settings["region"]:
+            kwargs["region_name"] = settings["region"]
         self._client = boto3.client("logs", **kwargs)
-        self._log_group = log_group
+        self._log_group = settings["log_group"]
         self._log_stream = (
-            cfg.get("log_stream") or f"circuitry-{context.run_id}"
+            settings["log_stream"] or f"circuitry-{context.run_id}"
         )
         try:
             self._client.create_log_stream(

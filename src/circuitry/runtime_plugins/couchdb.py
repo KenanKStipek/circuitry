@@ -7,43 +7,39 @@ plugin tracks it across the run's lifecycle.
 
 Optional dep: ``requests``. Its extra is ``couchdb``.
 
-Config sources (priority order):
-  1. Env var ``COUCHDB_URL`` (full URL incl. credentials and database
-     path, e.g. ``http://admin:pw@localhost:5984/circuitry``).
-  2. Env var ``COUCHDB_HOST``+``COUCHDB_USER``+``COUCHDB_PASSWORD``+
-     ``COUCHDB_DATABASE``.
-  3. ``runtime_plugins.couchdb.{url,host,...}`` in config.json.
+Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 from urllib.parse import quote
 
+from ..recorders.settings import address_in
 from ._snapshot_persistence import SnapshotPersistenceBase
 
 
-def _resolve_db_url(runtime_config: dict[str, Any]) -> str:
-    cfg = (runtime_config or {}).get("runtime_plugins", {}).get("couchdb", {})
-    url = os.environ.get("COUCHDB_URL") or cfg.get("url")
-    if url:
-        return url.rstrip("/")
-    host = os.environ.get("COUCHDB_HOST") or cfg.get("host") or ""
-    user = os.environ.get("COUCHDB_USER") or cfg.get("user") or ""
-    password = os.environ.get("COUCHDB_PASSWORD") or cfg.get("password") or ""
-    database = os.environ.get("COUCHDB_DATABASE") or cfg.get("database") or ""
-    if not host or not database:
+def _address_of(settings: Mapping[str, Any]) -> str:
+    """The address of the database, or nothing where nobody says it."""
+    if settings["url"]:
+        address_in("couchdb", "url", settings["url"])
+        return str(settings["url"]).rstrip("/")
+    if not settings["host"] or not settings["database"]:
         return ""
-    if not host.startswith(("http://", "https://")):
-        host = f"http://{host}"
-    auth = f"{quote(user)}:{quote(password)}@" if user else ""
-    return f"{host.split('://', 1)[0]}://{auth}{host.split('://', 1)[1].rstrip('/')}/{database}"
+    read = address_in("couchdb", "host", settings["host"])
+    assert read is not None  # CouchDB has no addresses in pairs.
+    own = replace(
+        read, user=settings["user"] or read.user, password=settings["password"] or read.password
+    )
+    return f"{own.text().rstrip('/')}/{settings['database']}"
 
 
 class CouchdbPlugin(SnapshotPersistenceBase):
     name: str = "couchdb"
+    kind = "couchdb"
 
     def __init__(self) -> None:
         super().__init__()
@@ -57,14 +53,14 @@ class CouchdbPlugin(SnapshotPersistenceBase):
             return False, ["library:requests"]
         return True, []
 
-    def _init_run(self, context: Any) -> None:
+    def _init_run(self, settings: Mapping[str, Any]) -> None:
         import requests  # type: ignore[import-not-found]
 
-        self._db_url = _resolve_db_url(context.runtime_config or {})
+        self._db_url = _address_of(settings)
         if not self._db_url:
             raise RuntimeError(
-                "couchdb: database URL not configured. Set COUCHDB_URL or "
-                "COUCHDB_HOST + COUCHDB_DATABASE."
+                "couchdb: it needs `url`, or `host` and `database`, or the variables "
+                "COUCHDB_URL, or COUCHDB_HOST and COUCHDB_DATABASE."
             )
         self._session = requests.Session()
         self._rev = None

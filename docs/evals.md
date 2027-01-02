@@ -335,7 +335,7 @@ in it, as long as the text is YAML before those are filled in: put them in quote
 
 Each run is an ordinary run of the document, with your config, its secrets and its limits. But
 none of them leaves a trace: `cof run --last` doesn't know them, `runtime.persistence` doesn't
-save them, and runtime plugins don't hear of them.
+save them, and [recorders](recorders.md) don't hear of them.
 
 The electricity runner and the Studio don't have this command yet.
 

@@ -2,7 +2,7 @@
 
 # Catalog
 
-Every tool, adapter and runtime plugin that comes with Circuitry. `cof list --extensions` prints the same lists for the version you have, and `cof doctor` says which of them are ready to use on your computer.
+Every tool, adapter and recorder that comes with Circuitry. `cof list --extensions` prints the same lists for the version you have, and `cof doctor` says which of them are ready to use on your computer.
 
 ## Tools
 
@@ -217,34 +217,73 @@ The last column is the model that is asked for [when nobody chooses one](11-conf
 
 ## Runtime plugins
 
-A runtime plugin observes a run and changes nothing about its semantics:
+These are called **recorders** now. A recorder writes down what every run does, or sends it somewhere. The configuration names the ones that you want, each by its kind, with its settings beside it:
 
-```python
-class MyPlugin:
-    name = "my-plugin"
-
-    def on_run_start(self, *, state, context): ...
-    def on_run_success(self, *, state, context): ...
-    def on_run_failure(self, *, state, context, error): ...
-
-    # The last three are optional.
-    def on_effect_start(
-        self, *, state, context, effect_path, effect_node
-    ): ...
-    def on_effect_complete(
-        self, *, state, context, effect_path, effect_result
-    ): ...
-    def on_report(self, *, state, context, report): ...
+```json
+{"runtime": {"record_to": ["jsonl", {"kind": "sqlite", "path": "runs.db"}]}}
 ```
 
-`context` carries `run_id`, `orchestration_path`, `dry_run`, `validate_only`, `runtime_config`, and `environment` (`CircuitryConfig.environment`, feeding the persistence plugins' `store_raw` default). The per-effect pair is balanced — an effect that fires one fires the other, failure included — and namespaced through `use` children. A `report` effect fires `on_report` instead of the pair. Plugins register in config (`"plugins": ["my_package.plugins:make_plugin"]`, a `module:attr` that may be a zero-argument factory); a plugin that raises is recorded under `runtime.plugins.events` and never fails the run. The contract version is reported at `runtime.plugins.contract_version`.
+[Recorders](../recorders.md) has the settings of each kind, and `cof info recorder:<kind>` prints them. A recorder changes nothing in a run, and one that fails doesn't stop it: what went wrong is in the state, under `runtime.plugins.events`.
 
-| What they do | Plugins |
+### Files
+
+| Recorder | What it does |
 | --- | --- |
-| Store runs in SQL (one schema, seven dialects) | `sqlite`, `postgres`, `mysql`, `mssql`, `cockroachdb`, `duckdb`, `clickhouse` |
-| Store runs as documents or objects | `mongodb`, `couchdb`, `firestore`, `dynamodb`, `elasticsearch`, `opensearch`, `surrealdb`, `redis`, `memcached`, `s3`, `gcs`, `azure_blob`, `r2` |
-| Append to a file | `jsonl_file` |
-| Publish each event | `kafka`, `nats`, `rabbitmq` |
-| Send to monitoring | `opentelemetry`, `sentry`, `datadog`, `honeycomb`, `prometheus`, `loki`, `cloudwatch` |
+| `jsonl` | Adds a line of JSON to a file for everything that happens in a run. |
+| `sqlite` | Writes each run, and each of its steps, into the tables of an SQLite file. |
+| `duckdb` | Writes each run, and each of its steps, into the tables of a DuckDB file. |
 
-The exporters turn the per-effect pair into spans, events, or metrics; the stores turn the run record into rows. None of them touch control flow, which is the point of the protocol: you can add Datadog to a deployment without re-validating a single orchestration. The [Runtime Plugin Catalog](../runtime-plugins.md) has the settings of each, and the [Plugin Extension Guide](../plugins.md) says how to write one.
+### Databases
+
+| Recorder | What it does |
+| --- | --- |
+| `postgres` | Writes each run, and each of its steps, into the tables of a Postgres database. |
+| `cockroachdb` | Writes each run, and each of its steps, into the tables of a CockroachDB database. |
+| `mysql` | Writes each run, and each of its steps, into the tables of a MySQL or MariaDB database. |
+| `mssql` | Writes each run, and each of its steps, into the tables of a SQL Server database. |
+| `clickhouse` | Writes each run, and each of its steps, into the tables of a ClickHouse database. |
+| `surrealdb` | Writes each run, and each of its steps, into the tables of a SurrealDB database. |
+
+### Documents and keys
+
+| Recorder | What it does |
+| --- | --- |
+| `mongodb` | Keeps the state of each run as a document in a MongoDB collection. |
+| `couchdb` | Keeps the state of each run as a document in a CouchDB database. |
+| `firestore` | Keeps the state of each run as a document in Google Firestore. |
+| `elasticsearch` | Keeps the state of each run as a document in an Elasticsearch index. |
+| `opensearch` | Keeps the state of each run as a document in an OpenSearch index. |
+| `redis` | Keeps the state of each run as JSON in Redis, under the key `run:<run id>`. |
+| `memcached` | Keeps the state of each run as JSON in Memcached, under the key `run:<run id>`. |
+| `dynamodb` | Keeps the state of each run as an item in a DynamoDB table. |
+
+### Buckets
+
+| Recorder | What it does |
+| --- | --- |
+| `s3` | Writes the state of each run into a file of its own in an S3 bucket. |
+| `gcs` | Writes the state of each run into a file of its own in a bucket of Google Cloud Storage. |
+| `azure_blob` | Writes the state of each run into a file of its own in a container of Azure Blob Storage. |
+| `r2` | Writes the state of each run into a file of its own in a bucket of Cloudflare R2. |
+
+### Messages
+
+| Recorder | What it does |
+| --- | --- |
+| `kafka` | Sends a message to a Kafka topic for everything that happens in a run. |
+| `rabbitmq` | Sends a message to RabbitMQ for everything that happens in a run. |
+| `nats` | Sends a message to NATS for everything that happens in a run. |
+
+### Logs, traces and numbers
+
+| Recorder | What it does |
+| --- | --- |
+| `opentelemetry` | Sends a trace of each run, with a span for each step, to an OpenTelemetry collector. |
+| `honeycomb` | Sends a trace of each run to Honeycomb. |
+| `sentry` | Tells Sentry when a run fails, with the steps that came before. |
+| `datadog` | Counts runs, steps and tokens in Datadog, through the agent on the same computer. |
+| `prometheus` | Counts runs, steps and tokens for Prometheus. |
+| `cloudwatch` | Writes a line to CloudWatch Logs for everything that happens in a run. |
+| `loki` | Writes a line to Grafana Loki for everything that happens in a run. |
+
+For a place that isn't here, you can [write a recorder of your own](../plugins.md), and name its module: `{"module": "my_package.recorder:Recorder"}`.

@@ -142,7 +142,7 @@ by default.
 **Circuitry's allowlists remain the boundary, but at plugin level.** The
 dispatch above is the document's own allowlist, and it is the only thing that
 keeps this agent read-only. The host's allowlists are a level above it:
-`enabled_tools` in config.json limits the tool plugins that any run may
+`enabled_tools` in config.json limits the tools that any run may
 build. This document needs `env_vars`, `uuid`, `fs`, `json`, `ripgrep` and
 `git`, so `"enabled_tools": ["env_vars", "uuid", "fs", "json", "ripgrep", "git"]`
 lets this agent run and blocks every other plugin. It does not keep a changed
