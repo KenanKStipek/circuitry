@@ -101,6 +101,8 @@ class Condition:
     #: What its other parts read, that aren't followed.
     guesses: tuple[Source, ...] = ()
     given: tuple[Given, ...] = ()
+    #: All that it goes back to: what it reads, and what that is made of.
+    sources: frozenset[Source] = frozenset()
 
 
 @dataclass(frozen=True, eq=False)

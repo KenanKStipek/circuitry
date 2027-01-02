@@ -324,7 +324,7 @@ class _Assumed:
 
     @property
     def is_odd(self) -> bool:
-        """Whether a question fails for it. Of those that there are for sure, none does."""
+        """Whether a question fails for it."""
         return any(said not in (True, False) for said in self.says.values())
 
     def answer(self, question: _Question) -> bool | str | None:
@@ -352,11 +352,17 @@ class _Cell:
     limits: dict[int, tuple[Callable[[Any], bool], bool]] = field(default_factory=dict)
     #: The loops over it, or over a list in it.
     loops: set[int] = field(default_factory=set)
-    #: Whether the run can go on after a step has left nothing there.
-    can_be_missing: bool = False
+    #: Whether a step leaves only some values there with which the run goes on, or nothing.
+    has_limits: bool = False
     _candidates: dict[Any, list[Any]] = field(default_factory=dict)
     _known: dict[Any, int] = field(default_factory=dict)
     _said: dict[tuple[_Question, str], bool | str] = field(default_factory=dict)
+
+    def is_odd(self, value: Any) -> bool:
+        """Whether nobody can say that there is such a value: a question fails for it that
+        fails for none that there is for sure, or a loop goes through something in it that no
+        condition can read."""
+        return value.is_odd if isinstance(value, _Assumed) else bool(self.loops) and _is_too_large(value)
 
     def allows(self, value: Any) -> bool:
         return not self.limits or any(can_be(value) for can_be, _ in self.limits.values())
@@ -560,6 +566,12 @@ class _Cell:
 def _more_than(taken: Sized, first: float) -> Iterator[float]:
     """One more number than there are in *taken*."""
     return (first + n for n in range(len(taken) + 1))
+
+
+def _is_too_large(value: Any) -> bool:
+    """Whether there is a number in *value* that no condition can read."""
+    inner = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return value == _TOO_LARGE or any(map(_is_too_large, inner))
 
 
 def _as_decimal(value: Any) -> Any:
@@ -865,7 +877,7 @@ class _Builder:
             said = "isn't there" if value is _ABSENT else f"is {_in_words(value, cell)}"
             number = cell.kind_of(value)
             is_assumed = isinstance(value, _Assumed)
-            own = (*by, None) if isinstance(value, _Assumed) and value.is_odd else by
+            own = (*by, None) if cell.is_odd(value) else by
             found.setdefault(number, Answer(number, said, guess=own, is_assumed=is_assumed))
         return Given(cell.number, shown, tuple(found.values()))
 
@@ -963,9 +975,12 @@ class _Builder:
             return seen[values, sure]
 
         given = (self._given(cell, place) for cell in cells.values())
+        paths = {read.path for part in expression.parts for read in part.reads}
+        sources = {it for path in paths if path[0] == "state" for it in self._origins(path, place)}
         return Condition(
             False, tuple(cells), remembered, tuple(weights.values()), tuple(guesses),
             tuple(one for one in given if one is not None),
+            frozenset(sources if own is None else {*sources, own.number}),
         )  # fmt: skip
 
     def _about_value(self, expr: str, root: str) -> Iterator[tuple[_Part, _Question | None]]:
@@ -1032,7 +1047,7 @@ class _Builder:
                 continue
             passes = frozenset({True}) if expect is None else _EITHER
             own, questions = guess, weight
-            if isinstance(value, _Assumed) and value.is_odd:
+            if cell.is_odd(value):
                 own = (*guess, None)
             if asked:
                 passes = self.says(asked, "value", cell, number)
@@ -1157,7 +1172,8 @@ class _Builder:
             cell = self.cell(cells)
             cell.kind_of(None)  # What a step leaves that is switched off, or passed over.
             is_off = not getattr(effect, "enabled", True)
-            cell.can_be_missing |= is_off or getattr(effect, "on_error", "fail") != "fail"
+            can_be_missing = is_off or getattr(effect, "on_error", "fail") != "fail"
+            cell.has_limits |= can_be_missing or getattr(effect, "expect", None) is not None
             for rule in self.rules:
                 if rule.when is not None and rule.roles_of(StepOutline(path, shown))[1]:
                     self._ask_of(rule.when, "when", cell)
@@ -1378,7 +1394,7 @@ class _Builder:
         made_of = place.made_of.get(path[1], ()) if path[0] == "input" else ()
         around = [each.source for each in place.items if self.cells.get(each.cell) is cell]
         schema = self._range(("state", *path), place)
-        has_limits = cell.can_be_missing or (schema is not None and not _is_free(schema))
+        has_limits = cell.has_limits or (schema is not None and not _is_free(schema))
         is_made = has_limits or any(each is not None for each in made_of) or any(
             one.number in around and len(one.loops) > 1 for one in self.cells.values()
         )
@@ -1716,13 +1732,13 @@ def _in_words(value: Any, cell: _Cell) -> str:
             for (text, root), said in value.says.items() if root == "when" and said is True
         ]  # fmt: skip
         return f"something with {' and '.join(so)}" if so else "something else"
-    if _TOO_LARGE in (value, *(value if isinstance(value, list) else ())) or (
-        isinstance(value, dict) and _TOO_LARGE in value.values()
-    ):
-        return "a number that is too large for a condition"
+    if _is_too_large(value):
+        what = "a number that is too large for a condition"
+        return f"something with {what}" if isinstance(value, (dict, list)) else what
     if isinstance(value, list) and value and value == [value[0]] * len(value) and value[0] in _FILLED_WITH:
-        # What is in it can be anything else.
-        return f"a list with {'one thing' if len(value) == 1 else f'{len(value)} things'} in it"
+        # What is in it can be anything else, and it may stand for all that are longer.
+        more = " or more" if cell.answers([*value, value[0]]) == cell.answers(value) else ""
+        return f"a list with {'one thing' if len(value) == 1 else f'{len(value)} things'}{more} in it"
     text = json.dumps(value, default=str, ensure_ascii=False)
     return text if len(text) <= 60 else f"{text[:57]}..."
 

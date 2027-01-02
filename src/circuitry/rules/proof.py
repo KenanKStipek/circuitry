@@ -218,6 +218,8 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
                 uses.append((loop.source, 1, True))
             there = lists.setdefault(loop.source, _List())
             there.loops += said.node not in begun
+            if said.node not in begun:
+                there.runs[loop.item] = there.loops
             passes = begun.pop(said.node, 0)
             if said.what == "another pass":
                 begun[said.node] = passes + 1
@@ -232,8 +234,8 @@ def _doubtful(graph: Graph, way: list[Move]) -> frozenset[Source]:
             for source, _, _ in uses:
                 # Two things in a list can be as different as they like. But the next loop
                 # over it finds the same ones.
-                if (of := _item_of(source)) in lists:
-                    lists[of].read_in.add(lists[of].loops)
+                if (of := _item_of(source)) in lists and node.given is not None:
+                    lists[of].read_in.add(lists[of].runs.get(node.given.cell, 0))
                     if len(lists[of].read_in) > 1:
                         found.add(source)
             uses = [use for use in uses if _item_of(use[0]) not in lists]
@@ -266,6 +268,8 @@ class _List:
     loops: int = 0
     lengths: set[int] = field(default_factory=set)
     least: int = 0
+    #: Which of the loops it was that gave a cell what is in there.
+    runs: dict[int | None, int] = field(default_factory=dict)
     #: In which of the loops something in it was read.
     read_in: set[int] = field(default_factory=set)
 

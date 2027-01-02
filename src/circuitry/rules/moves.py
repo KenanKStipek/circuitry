@@ -222,7 +222,8 @@ class Moves:
     def _at_given(self, at: int, node: Node, known: Known) -> Iterator[Any]:
         assert node.given is not None
         for answer in node.given.answers or (Answer(UNKNOWN),):
-            uses = tuple(Uses(source, 1, True) for source in answer.guess)
+            # It is as this way has it, also for what is made of it.
+            uses = (Uses(node.given.cell, 1), *(Uses(source, 1, True) for source in answer.guess))
             if answer.is_assumed:
                 uses = (*uses, Uses(node.given.cell, 0, True))
             if self.graph.with_open or self._is_allowed(uses):

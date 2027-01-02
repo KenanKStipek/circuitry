@@ -125,6 +125,8 @@ class Graph:
         self._needed: set[int] = set()
         #: What the other parts of these conditions read, which nobody follows.
         self._guessed: set[Source] = set()
+        #: All that is asked on a way, and what that is made of.
+        self._asked: set[Source] = set()
         #: The loops over the list in a cell.
         self._loops: dict[int, set[int]] = {}
         self._kept: dict[int, bool] = {}
@@ -159,10 +161,10 @@ class Graph:
         """The cells that a condition reads which has to be followed, until no more
         are found."""
         while True:
-            before = len(self._needed) + len(self._guessed)
+            before = len(self._needed) + len(self._guessed) + len(self._asked)
             self._kept.clear()
             self._look(self.root)
-            if len(self._needed) + len(self._guessed) == before:
+            if len(self._needed) + len(self._guessed) + len(self._asked) == before:
                 return
 
     def _look(self, effect: Effect) -> None:
@@ -171,6 +173,12 @@ class Graph:
         for condition in _asked_by(effect):
             self._needed.update(condition.reads)
             self._guessed.update(condition.guesses)
+            self._asked.update(condition.sources - {None})
+        if isinstance(effect, Loop) and effect.condition is None:
+            self._asked.update({effect.source, *effect.made_of} - {None})
+        if isinstance(effect, (Step, Use)) and self.rule and self.rule.when and self._own_roles(effect)[1]:
+            made_of = {source for answer in effect.answers for source in answer.guess}
+            self._asked.update({effect.cell, *made_of} - {None})
         if isinstance(effect, Loop) and effect.length is not None:
             # What one loop alone asks, each list can answer as it likes.
             loops = self._loops.setdefault(effect.length.cell, set())
@@ -198,8 +206,8 @@ class Graph:
         """Whether the run only goes on behind it with some values that matter, or never."""
         if isinstance(effect, Loop) and effect.condition is None:
             # One whose list is too long fails.
-            length = effect.length if effect.too_long and effect.on_error == "fail" else None
-            return length is not None and length.cell in self._needed
+            can_fail = effect.too_long and effect.items is None and effect.on_error == "fail"
+            return can_fail and not self._asked.isdisjoint({effect.source, *effect.made_of})
         if isinstance(effect, Loop):
             return self._matters(effect.condition)
         if isinstance(effect, If):
@@ -210,15 +218,14 @@ class Graph:
             return True
         is_asked = any(answer.weight or False in answer.passes for answer in effect.answers)
         never = not any(True in answer.passes for answer in effect.answers)
-        return effect.is_gate or never or (is_asked and effect.cell in self._guessed)
+        return effect.is_gate or never or (is_asked and effect.cell in self._asked)
 
     def _matters(self, condition: Condition | None, *, if_it_fails: bool = False) -> bool:
         """Whether *condition* asks about a value that something else asks about, too. Then not
         every one can be there where the run goes on. *if_it_fails*: if that is why."""
         if condition is None or condition.by_model or (if_it_fails and not _can_fail(condition, False)):
             return False
-        asked = {*condition.reads, *condition.guesses} - {None}
-        return not asked.isdisjoint(self._needed | self._guessed)
+        return not self._asked.isdisjoint(condition.sources)
 
     def first_failure(self, effect: Effect) -> _Failure | None:
         """The first step that can make *effect* fail, and how, if there is one: better one

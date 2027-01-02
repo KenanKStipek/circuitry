@@ -619,7 +619,7 @@ def test_a_loop_has_as_many_passes_as_a_condition_says_of_its_list(flow: str) ->
         assert holds([when(some, step("approve")), pays], AFTER) == "always"
         assert holds([when(some, **{"then": [], "else": [pays]})], {"step": "pay", "at_most": 0}) == "always"
     found = way([when(f"size({orders}) > 1", step("approve")), pays], AFTER)
-    assert found[:2] == ["input.orders is a list with one thing in it", "if the condition is false"]
+    assert found[:2] == ["input.orders is a list with one thing or more in it", "if the condition is false"]
     assert found[-1] == "all.pay runs, and approve hasn't ended before"
 
     guarded = [when(f"size({orders}) <= 2", pays)]
