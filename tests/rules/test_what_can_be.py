@@ -318,6 +318,23 @@ def test_what_a_schema_lets_through(result: str, schema: Any, expr: str, rule: d
     is_said(result, [answers(schema), when(expr, PAY)], rule)
 
 
+@pytest.mark.parametrize("inside", [True, False, {}, {"type": "string"}], ids=str)
+def test_a_schema_inside_of_one_can_be_true_or_false(inside: Any, tmp_path: Path) -> None:
+    """`true` allows everything, and `false` nothing."""
+    inner = {"interface": {"inputs": {"x": {"type": "string"}}}, "effects": [when("state.input.x == 'a'", PAY)]}
+    (tmp_path / "ship.yml").write_text(yaml.safe_dump(inner))
+    ship = {"type": "use", "name": "ship", "path": "ship.yml", "inputs": {"x": {"from": "prime.b.value.k"}}}
+    field = answers({"type": "object", "properties": {"k": inside}, "required": ["k"]})
+    items = answers({"type": "array", "items": inside})
+    for steps in (
+        [field, passes("said", "prime.b.value.k"), when("state.prime.said.value == 'a'", PAY)],
+        [field, made("said", f"{VALUE}.k"), when("state.prime.said.value == 'a'", PAY)],
+        [field, ship],
+        [items, each("prime.b.value", when("state.item == 'a'", PAY))],
+    ):
+        is_said(UNDECIDED if inside is False else BROKEN, steps, NEVER, folder=tmp_path)
+
+
 def test_a_loop_over_a_list_that_has_limits() -> None:
     always = {"step": "pay", "always_after": "log"}
     first_three = {"in": "prime.b.value", "as": "item", "truncate": True}

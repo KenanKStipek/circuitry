@@ -772,6 +772,7 @@ class _Builder:
 
     def _can_be(self, cell: _Cell, schema: Any) -> None:
         """A step leaves any value in *cell* that *schema* allows. None: nobody knows which."""
+        schema = _as_keys(schema)
         if _has_no_end(schema):
             self._endless.add(cell.number)
         is_same = self._ranges.get(cell.number, schema) == schema
@@ -1656,6 +1657,7 @@ def _field_of(schema: Any, fields: Sequence[str]) -> Any:
             schema = (schema.get("properties") or {}).get(name)
         else:
             return None
+        schema = _as_keys(schema)
     return schema
 
 
@@ -1664,7 +1666,14 @@ def _of_each(schema: Any) -> Any:
     if _is_free(schema):
         return {} if schema.get("type", "array") == "array" else None
     known = _ONLY_TYPE | {"items", "minItems", "maxItems"}
-    return schema.get("items", {}) if isinstance(schema, Mapping) and known.issuperset(schema) else None
+    is_known = isinstance(schema, Mapping) and known.issuperset(schema)
+    return _as_keys(schema.get("items", {})) if is_known else None
+
+
+def _as_keys(schema: Any) -> Any:
+    """A schema can be ``true``, too, which allows everything. None for one that says nothing
+    of what there can be."""
+    return {} if schema is True else schema if isinstance(schema, Mapping) else None
 
 
 def _as_type(schema: Any, kind: Any) -> Any:
