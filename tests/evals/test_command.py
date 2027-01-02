@@ -741,14 +741,13 @@ app(sys.argv[1:])
 @pytest.mark.parametrize("rule", ["holds", "can't be proven", "can be broken"])
 def test_the_rules_of_the_document_are_proven_once(here: Here, rule: str) -> None:
     well = {"mode": "cel", "expr": "state.prime.look.meta.attempts == 1"}
-    later = [{"type": "if", "if": well, "then": [{"type": "yield", "name": name, "template": "x"}]}
-             for name in ("first", "last")]  # fmt: skip
+    later = {"type": "if", "if": well, "then": [{"type": "yield", "name": "last", "template": "x"}]}
     rules = {
         "holds": {"step": "look", "at_most": 1},
-        "can't be proven": {"step": "last", "only_after": "first"},
-        "can be broken": {"step": "last", "always": True},
+        "can't be proven": {"step": "last", "always": True},
+        "can be broken": {"step": "look", "at_most": 0},
     }
-    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], *later], "rules": [rules[rule]]})
+    here.document({**DOCUMENT, "effects": [*DOCUMENT["effects"], later], "rules": [rules[rule]]})
     server = here.server()
     here.cases("a", "b", "c", repeat=4)
     write(here.folder, "counts.py", COUNTS)
@@ -761,7 +760,7 @@ def test_the_rules_of_the_document_are_proven_once(here: Here, rule: str) -> Non
     assert ended.err.count("this rule") == (0 if rule == "holds" else 1), ended.err
     if rule == "can be broken":
         assert ended.code == 2
-        assert "this rule can be broken: last always runs" in ended.err
+        assert "this rule can be broken: look never runs" in ended.err
         assert server.asked == []
     else:
         assert ended.code == 0, ended.err

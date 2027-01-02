@@ -87,23 +87,36 @@ def test_what_the_page_says_of_conditions(tmp_path: Path) -> None:
     assert says(value, "value == true", schema={"type": "boolean"}) == "holds"
 
 
-def test_a_condition_that_isn_t_followed_goes_both_ways(tmp_path: Path) -> None:
+def test_the_question_to_ask_instead_is_proven(tmp_path: Path) -> None:
     step = "{name: %s, type: tool, provider: shell, params: {command: x, allowed_commands: [x]}%s}"
-    text = "\n".join([
-        "effects:",
-        "  - " + step % ("check", ", on_error: skip"),
-        "  - type: if",
-        '    if: {mode: cel, expr: "state.prime.check.meta.exit_code == 0"}',
-        "    then:",
-        "      - " + step % ("deploy", ""),
-        "rules:",
-        "  - {step: deploy, at_most: 1}",
-        "  - {step: deploy, only_after: check}",
-    ])  # fmt: skip
-    checked = _checked(tmp_path, "deploy.yml", text)
+    looks = '{mode: search, pattern: passed, input: "{{prime.tests.value}}"}'
+
+    def rule_behind(condition: str, rule: str, on_error: str = "") -> dict[str, Any]:
+        return _checked(tmp_path, "deploy.yml", "\n".join([
+            "effects:",
+            "  - " + step % ("tests", on_error),
+            "  - {name: passed, type: tool, provider: regex, params: " + looks + "}",
+            "  - type: if",
+            '    if: {mode: cel, expr: "' + condition + '"}',
+            "    then:",
+            "      - " + step % ("deploy", ""),
+            "rules:",
+            "  - " + rule,
+        ]))  # fmt: skip
+
+    rule = """{step: deploy, only_after: tests, when: "value.contains('passed')"}"""
+    checked = rule_behind("state.prime.passed.value != null", rule)
     assert checked["ok"], checked["errors"]
     (warning,) = [each for each in checked["warnings"] if "proven" in each]
     assert f"Warning: {warning}\n" in _blocks("text")
+    instead = "state.prime.tests.value.contains('passed')"
+    assert f'`if: "{instead}"`' in PAGE.read_text("utf-8")
+    assert rule_behind(instead, rule)["rules"][0]["result"] == "holds"
+    # How the program has ended, can be asked, too.
+    for well in ("state.prime.tests.meta.error == null", "state.prime.tests.meta.exit_code == 0"):
+        assert f"`{well}`" in PAGE.read_text("utf-8")
+        checked = rule_behind(well, "{step: deploy, only_after: tests}", ", on_error: skip")
+        assert checked["rules"][0]["result"] == "holds"
 
 
 def test_the_warning_about_a_plan_is_the_one_shown(tmp_path: Path) -> None:

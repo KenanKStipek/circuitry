@@ -94,7 +94,7 @@ THE_ERROR = tool("j", "json", mode="parse", input="{{prime.approve.value}}") | O
         pytest.param(
             [
                 tool("j", "regex", mode="search", pattern="yes", input="{{prime.approve.value}}"),
-                made("v", "state.prime.j.value"), when("state.prime.v.value.matched == true", PAY),
+                made("v", "state.prime.j.value"), when("state.prime.v.value != null", PAY),
             ],
             id="regex, cel",
         ),

@@ -119,6 +119,7 @@ same question about an input run both, or none of them does.
 | The `value` of a step, or a field in it | `state.prime.review.value.score >= 0.8` |
 | An input | `state.input.amount > 100` |
 | What a loop goes through | `state.order.total > 100`, with `as: order` |
+| How a step went | `state.prime.tests.meta.error == null`, or `state.prime.tests.meta.exit_code == 0` for a program |
 
 These are followed to the end, also with `&&`, `||` and `!` between them:
 
@@ -130,8 +131,10 @@ How many passes a loop over a list has is such a question, too. Two loops over `
 have the same number of them, and behind `size(state.input.orders) > 0` there is at least one.
 
 So `value >= 0.8` in the `expect` of a step is enough for a rule `when: "value > 0.5"`.
-What a step can give is taken into account, too: the `options` of a question, yes or no for
-`prompt_type: boolean`, the types in the `schema` of a prompt, the `outputs` of a `use`.
+What a step can give is taken into account, too: the `type`, the `options` and the limits of a
+question, also in a form; yes or no for `prompt_type: boolean`; the types, the limits and each
+`enum` in the `schema` of a prompt; the `outputs` of a `use`. A step that only passes a value on,
+such as a `yield` with `{{prime.approve.value}}`, gives what that one can.
 
 An `expect` can ask about another step: behind `expect: "state.prime.approve.value == 'yes'"`
 the run only goes on after a yes. A question can also have a step of its own, with the tool `cel`.
@@ -142,38 +145,38 @@ With any other question, such as `value.startsWith('ok')` or `value.matches('^[0
 check knows that the same one has the same answer. It doesn't know which answers go together:
 that nothing begins with `ok` and with `no`, for example.
 
-Some questions can go either way each time:
+Other questions can go either way:
 
-- One that compares two values with each other, or asks about the `meta` of a step. If a rule
-  could only be broken by two such answers that may not go together, it isn't called broken.
-- One about what a step makes of another value: `json`, `math`, `regex`, a `yield` with a template, and
-  `cel` with an expression that gives more than true or false, such as a number. The check knows where
-  it comes from, but not which value gives which. If a rule could only be broken by two answers that
-  may not go together, it isn't called broken.
+- One that compares two values with each other.
+- One about what a step makes of another value: `json`, `math`, `regex`, a `yield` with more in its
+  template than one tag, and `cel` with an expression that gives more than true or false, such as a number.
+- One about what else is in the `meta` of a step, such as `meta.stdout`.
 - One about what the run itself decides: which pass it is (`state.iter`), which branch an `if` has
   chosen (`value.branch`), how a loop has ended or what it has collected
   (`value.termination`, `value.collected`), the pass before (`prev`), and a step in a document that a
   `use` runs (give it `outputs`, and let the question and the rule be about the `use`). The passes of a loop
-  over such a list count as one, too. A rule that could only be broken behind one of them isn't
-  called broken.
+  over such a list count as one, too.
 
-It can't be proven then, and the warning has the way:
+The check knows what they go back to, also over several steps, but not which value gives which.
+If a rule could only be broken by two answers that may not go together, or by one that may not
+be there, it isn't called broken. It can't be proven then, and the warning has the way:
 
 ```text
-Warning: deploy.yml:9: this rule can't be proven: deploy runs only after check (nobody can say before a run whether this can happen):
-    check   fails
+Warning: deploy.yml:9: this rule can't be proven: deploy runs only after tests (value.contains('passed')) (nobody can say before a run whether this can happen):
+    tests   gives "another text"
+    passed  gives "another text"
     if      the condition is true
-    deploy  runs, and check has failed
+    deploy  runs, and the last result of tests wasn't so
 ```
 
-Here the condition is `state.prime.check.meta.exit_code == 0`, which can't be true after
-a failure. Say it in a way that can be followed: let the failure end the run (leave
-out `on_error`), or ask about a `value`.
+Here the step `passed` looks for that word with `regex`, and `if: state.prime.passed.value != null`
+asks whether it has found it. Ask about the value itself, and the rule holds:
+`if: "state.prime.tests.value.contains('passed')"`.
 
 An `if` takes more than `true` for true: every text but an empty one, every number but 0, also
 `"false"` and `"no"`. So with `if: state.prime.check.value`, a rule `when: "value == true"` can
-be broken, and the way says by which value. Ask `== true` in both, or let the prompt say nothing else,
-with `prompt_type: boolean` or `type: boolean` in its `schema`.
+be broken, and the way says by which value. Ask `== true` in both, or let nothing else be said, with
+`prompt_type: boolean` for a prompt, or `type: boolean` in its `schema` or in the question to a person.
 
 ## What can't be proven
 
