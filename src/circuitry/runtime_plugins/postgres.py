@@ -1,18 +1,19 @@
 """PostgreSQL B-prime persistence runtime plugin.
 
-Optional dep: ``psycopg2-binary``. Its extra is ``postgres``.
+Optional dep: ``psycopg[binary]``, as for the tool ``sql``. Its extra is ``postgres``.
+``psycopg2`` goes on working for now, where it is there alone.
 
 Its settings are in ``recorders.kinds``.
 """
 
 from __future__ import annotations
 
-import importlib.util
 from collections.abc import Mapping
 from typing import Any
 
+from ..plugins.sql.postgres import KIND
 from ..recorders.settings import address_in
-from ._sql_persistence import SqlPersistenceBase
+from ._sql_persistence import WithDriverOfTheTool
 from ._sql_schema import POSTGRES
 
 
@@ -23,22 +24,23 @@ def for_libpq(kind: str, url: str) -> str:
     return read.text() if read is not None else url
 
 
-class PostgresPlugin(SqlPersistenceBase):
+class PostgresPlugin(WithDriverOfTheTool):
     name: str = "postgres"
     kind = "postgres"
     dialect = POSTGRES
-
-    def _check_dep(self) -> tuple[bool, list[str]]:
-        # psycopg2 import name; psycopg2-binary is the wheel package.
-        if importlib.util.find_spec("psycopg2") is None:
-            return False, ["library:psycopg2-binary"]
-        return True, []
+    of_tool = KIND
+    old_module = "psycopg2"
 
     def _open_connection(self, settings: Mapping[str, Any]) -> Any:
-        import psycopg2  # type: ignore[import-not-found]
-
+        library, is_old = self._driver()
         # Without an address, libpq looks at PGHOST, PGUSER and so on by itself.
-        return psycopg2.connect(for_libpq(self.kind, settings["url"] or ""))
+        address = for_libpq(self.kind, settings["url"] or "")
+        if is_old:
+            self.notice = self._of_old_driver()
+            return library.connect(address)
+        # psycopg 3 prepares a statement that comes often, for the whole connection, which
+        # a pooler such as PgBouncer can give to another client in between. psycopg2 never did.
+        return library.connect(address, prepare_threshold=None)
 
 
 def plugin() -> PostgresPlugin:

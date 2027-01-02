@@ -147,6 +147,7 @@ from ..recorders.record_to import (
     load_recorders,
     read_record_to,
 )
+from ..recorders.settings import Recorder
 from ..secrets import runtime_env_secret_paths
 from .allowlist import (
     ToolUsage,
@@ -1338,6 +1339,7 @@ def run(req: RunRequest) -> RunResult:
                 ),
             )
             state["runtime"]["plugins"]["events"].extend(start_events)
+            warnings.extend(_notices(plugins))
 
         # The structural gate `cof check` applies, then compile YAML -> core
         # definitions, both before adapter/model initialization and before
@@ -2167,6 +2169,7 @@ def run(req: RunRequest) -> RunResult:
                             context=failure_context,
                         )
                     )
+                    warnings.extend(_notices(plugins))
                 failure_events = invoke_plugins(
                     plugins=plugins,
                     hook_name="on_run_failure",
@@ -3572,6 +3575,12 @@ def _require_resolved_settings(
             f"(model source: {effective.sources.get('model')})"
         )
     return (effective.adapter, effective.model or "")
+
+
+def _notices(plugins: list[RuntimePlugin]) -> list[str]:
+    """What there is to say of the recorders that have begun, each sentence once."""
+    said = [plugin.notice for plugin in plugins if isinstance(plugin, Recorder) and plugin.notice]
+    return list(dict.fromkeys(said))
 
 
 def _initialize_plugins(

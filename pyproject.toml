@@ -135,12 +135,13 @@ vector_search = ["chromadb>=0.4"]
 
 # SQL B-prime persistence runtime plugins. sqlite uses stdlib so no
 # extra is required. The remaining six dialects each ship as their own
-# extra; install only what your deployment needs.
-postgres = ["psycopg2-binary>=2.9"]
-cockroachdb = ["psycopg2-binary>=2.9"]
+# extra; install only what your deployment needs. A database that the tool
+# `sql` knows too has the same driver there.
+postgres = ["psycopg[binary]>=3.1"]
+cockroachdb = ["psycopg[binary]>=3.1"]
 mysql = ["mysql-connector-python>=8.0"]
 duckdb = ["duckdb>=0.9"]
-mssql = ["pyodbc>=5.0"]
+mssql = ["mssql-python>=1.20"]
 clickhouse = ["clickhouse-connect>=0.7"]
 
 # SurrealDB B-prime persistence runtime plugin uses SurrealQL, not SQL,

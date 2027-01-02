@@ -135,6 +135,8 @@ class Recorder:
     kind: ClassVar[str]
     #: What ``runtime.record_to`` has for it; ``None`` for one of the old lists.
     entry: Mapping[str, Any] | None = None
+    #: What a run says once of this recorder, when it has begun. It works all the same.
+    notice: str | None = None
     _hidden: SecretValues | None = None
 
     def settings(self, runtime_config: Mapping[str, Any] | None) -> dict[str, Any]:

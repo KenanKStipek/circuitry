@@ -1,7 +1,7 @@
 """Shared base class for B-prime SQL persistence runtime plugins.
 
-DBAPI-compatible drivers (sqlite3, psycopg2, mysql.connector, duckdb,
-pyodbc) inherit from :class:`SqlPersistenceBase` and provide three
+DBAPI-compatible drivers (sqlite3, psycopg, mysql.connector, duckdb,
+mssql-python) inherit from :class:`SqlPersistenceBase` and provide three
 overrides: a dependency check, a connection-opening method, and an
 optional connection-setup hook (pragmas, isolation level, etc).
 
@@ -20,19 +20,25 @@ The base class handles:
 
 ClickHouse uses a different driver model (clickhouse-connect's Client
 doesn't follow DBAPI cursor semantics) and has its own plugin file.
+
+Postgres, CockroachDB and SQL Server have the driver of the tool ``sql``, and for now
+the one they had before, too: :class:`WithDriverOfTheTool`.
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import os
 import threading
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, ClassVar
 
+from ..plugins.sql.kind import Kind
 from ..preflight import CheckResult
+from ..python_libraries import how_to_add
 from ..recorders.settings import Recorder, as_bool
 from ._sql_schema import (
     INDEX_DDL,
@@ -280,3 +286,44 @@ class SqlPersistenceBase(Recorder):
                     pass
                 self._conn = None
                 self._run_id = None
+
+
+class WithDriverOfTheTool(SqlPersistenceBase):
+    """One with the same driver as the tool ``sql`` has for its database. Where only the
+    driver is there that it had before, that one goes on working, and :attr:`notice` says so."""
+
+    #: What the tool knows of this kind of database.
+    of_tool: ClassVar[Kind]
+    #: The module of the driver before, which is also how people call it.
+    old_module: ClassVar[str]
+
+    def _driver(self) -> tuple[Any, bool]:
+        """The library, and whether it is the old one. One that is there and can't be
+        loaded, such as ``psycopg`` without its libpq, is as if it weren't."""
+        for module in (self.of_tool.module, self.old_module):
+            try:
+                return importlib.import_module(module), module == self.old_module
+            except (ImportError, OSError):
+                continue
+        new = self.of_tool.package
+        raise RuntimeError(f"{self.kind}: it needs the library {new}. {how_to_add(new)}")
+
+    def _of_old_driver(self) -> str:
+        new = self.of_tool.package
+        return (
+            f"Your runs are written down with the library {self.old_module}, which a later version "
+            f"of cof won't use any more. {new} takes its place. {how_to_add(new)}"
+        )
+
+    def _check_dep(self) -> tuple[bool, list[str]]:
+        try:
+            self._driver()
+        except RuntimeError:
+            return False, [f"library:{self.of_tool.package}"]
+        return True, []
+
+    def check(self) -> CheckResult:
+        ready = super().check()
+        if ready.ok and self._driver()[1]:
+            return CheckResult(ok=True, message=self._of_old_driver())
+        return ready

@@ -97,8 +97,23 @@ class _Session(Session):
         self._connection.close()
 
 
-def _in_braces(value: str) -> str:
-    return "{" + value.replace("}", "}}") + "}"
+def pairs_of(text: str) -> dict[str, str]:
+    """The address *text* in Microsoft's own form, by its keys in small letters, each with
+    the name that this driver knows. Of a key that is there twice, the first one counts, as
+    in ODBC."""
+    pairs: dict[str, str] = {}
+    for key, quoted, plain in _PAIR.findall(text):
+        name = key.lower()
+        pairs.setdefault(_SAME.get(name, name), quoted.replace("}}", "}") or plain)
+    # Of another driver, which this one doesn't need.
+    pairs.pop("driver", None)
+    return pairs
+
+
+def connection_text(pairs: Mapping[str, str]) -> str:
+    return "".join(
+        f"{name}={{{value.replace('}', '}}')}}};" for name, value in pairs.items() if value
+    )
 
 
 class MssqlKind(ServerKind):
@@ -147,11 +162,7 @@ class MssqlKind(ServerKind):
             }
             pairs = {name: value for name, value in pairs.items() if value}
         elif text:
-            for key, quoted, plain in _PAIR.findall(text):
-                name = key.lower()
-                pairs[_SAME.get(name, name)] = quoted.replace("}}", "}") or plain
-            # Of another driver, which this one doesn't need.
-            pairs.pop("driver", None)
+            pairs = pairs_of(text)
             if "server" not in pairs:
                 raise ValueError(
                     f"{place.variable or self.variables[0]} has to be like "
@@ -189,10 +200,9 @@ class MssqlKind(ServerKind):
         is_encrypted = pairs.get("encrypt", "yes").lower() not in _NOT_ENCRYPTED
         if not is_encrypted and not address.is_this_computer:
             refuse_unencrypted(self, place, "Take `Encrypt` out of the address.")
-        text = "".join(f"{name}={_in_braces(value)};" for name, value in pairs.items())
         # (The timeout is the one for logging in.)
         timeout = int(place.settings.get("connect_timeout_s") or 10)
-        connection = mssql.connect(text, autocommit=False, timeout=timeout)
+        connection = mssql.connect(connection_text(pairs), autocommit=False, timeout=timeout)
         return _Session(connection, time.monotonic() + milliseconds_for(place, job) / 1000)
 
     def failure(self, exc: BaseException) -> Failure:
